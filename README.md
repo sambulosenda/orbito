@@ -11,6 +11,16 @@ gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift 
 - `app/` – SwiftPM: `AnimatorKit` (AVAssetReader -> render -> AVAssetWriter), `demo-animator-cli`,
   `DemoAnimatorApp` (minimal SwiftUI window).
 
+## App
+
+One window: motion presets and formats on the left, live 60 fps canvas with a filmstrip timeline and
+trim handles in the centre, an inspector (background, device, shadow and light, motion) on the right,
+and Export (⌘E) at the top right. Drop a video on the canvas or press ⌘O. Screenshots: docs/screenshots/.
+`./scripts/bundle-app.sh` builds build/DemoAnimator.app.
+
+Screenshots are produced by the app itself: `DEMO_ANIMATOR_SHOTS=docs/screenshots DEMO_ANIMATOR_INPUT=clip.mp4
+build/DemoAnimator.app/Contents/MacOS/DemoAnimator`.
+
 ## Build & run
     ./scripts/build-ffi.sh
     cd app && swift build -c release

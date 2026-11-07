@@ -69,7 +69,7 @@ func rgbaPixels(_ image: CGImage, maxEdge: Int) -> (Data, Int, Int) {
     return (data, w, h)
 }
 
-func paletteColors(_ image: CGImage) -> (Rgb, Rgb) {
+public func paletteColors(_ image: CGImage) -> (Rgb, Rgb) {
     let (px, _, _) = rgbaPixels(image, maxEdge: 96)
     let c = autoBackgroundColors(rgba: px)
     return (c[0], c[1])

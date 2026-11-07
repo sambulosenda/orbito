@@ -1,0 +1,99 @@
+import AnimatorKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct CanvasView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var preview: PreviewController
+    @State private var dropTargeted = false
+
+    /// The preview is owned by the model; observe it directly for its per-frame state.
+    init(preview: PreviewController) {
+        _preview = ObservedObject(wrappedValue: preview)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Color(nsColor: .underPageBackgroundColor)
+                if model.input == nil {
+                    EmptyCanvas(targeted: dropTargeted)
+                } else {
+                    PreviewView(controller: preview)
+                        .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+                        .padding(28)
+                        .accessibilityLabel("Preview")
+                        .accessibilityValue("\(model.currentPreset.title), \(formatTime(preview.time))")
+                    if let error = preview.error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout)
+                            .padding(10)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 16)
+                    }
+                    if dropTargeted {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [10, 6]))
+                            .padding(12)
+                    }
+                }
+            }
+            .dropDestination(for: URL.self) { urls, _ in
+                guard let url = urls.first(where: { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) ?? false }) else {
+                    return false
+                }
+                model.open(url)
+                return true
+            } isTargeted: { dropTargeted = $0 }
+
+            if model.input != nil {
+                TransportBar(preview: preview)
+            }
+        }
+    }
+}
+
+struct EmptyCanvas: View {
+    @EnvironmentObject private var model: AppModel
+    let targeted: Bool
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(targeted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
+                    .frame(width: 112, height: 112)
+                Image(systemName: targeted ? "arrow.down.circle.fill" : "iphone.gen3")
+                    .font(.system(size: 46, weight: .light))
+                    .foregroundStyle(targeted ? Color.accentColor : .secondary)
+                    .symbolRenderingMode(.hierarchical)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            VStack(spacing: 6) {
+                Text("Drop a Screen Recording")
+                    .font(.title2.weight(.semibold))
+                Text("A MOV or MP4 from your iPhone, iPad or Simulator becomes\na device demo you can export in seconds.")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            Button("Choose Video…") { model.chooseVideo() }
+                .controlSize(.large)
+                .keyboardShortcut("o")
+            Text("or press ⌘O").font(.caption).foregroundStyle(.tertiary)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(targeted ? Color.accentColor : Color.secondary.opacity(0.35),
+                              style: StrokeStyle(lineWidth: targeted ? 2.5 : 1.5, dash: [8, 6]))
+                .padding(24)
+        }
+        .animation(.snappy(duration: 0.2), value: targeted)
+        .accessibilityElement(children: .contain)
+    }
+}

@@ -1,0 +1,157 @@
+import AnimatorKit
+import SwiftUI
+
+struct InspectorView: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject private var preview: PreviewController
+
+    init(preview: PreviewController) { _preview = ObservedObject(wrappedValue: preview) }
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Style", selection: $model.backgroundMode) {
+                    ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
+                }
+                switch model.backgroundMode {
+                case .auto:
+                    LabeledContent("From video") { PaletteSwatches(colors: preview.palette) }
+                    if preview.palette.count == 2 {
+                        Button("Edit as Gradient") { model.usePaletteAsGradient() }
+                            .help("Start a custom gradient from the video's colours")
+                    }
+                case .gradient:
+                    ColorPicker("Top", selection: $model.color1, supportsOpacity: false)
+                    ColorPicker("Bottom", selection: $model.color2, supportsOpacity: false)
+                    if preview.palette.count == 2 {
+                        LabeledContent("From video") {
+                            Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
+                                .buttonStyle(.plain)
+                                .help("Use the video's colours")
+                        }
+                    }
+                case .solid:
+                    ColorPicker("Colour", selection: $model.color1, supportsOpacity: false)
+                case .image:
+                    LabeledContent("Image") {
+                        Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                case .blur:
+                    Text("The recording itself, blurred and dimmed behind the device.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            } header: {
+                Label("Background", systemImage: "square.fill.on.square.fill")
+            }
+
+            Section {
+                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
+                ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
+            } header: {
+                Label("Device", systemImage: "iphone")
+            }
+
+            Section {
+                ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
+                ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
+                ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
+            } header: {
+                Label("Shadow & Light", systemImage: "sun.max")
+            }
+
+            Section {
+                LabeledContent("Preset") {
+                    Picker("Preset", selection: $model.motion) {
+                        ForEach(motionPresets) { Label($0.title, systemImage: $0.symbol).tag($0.preset) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                Text(model.currentPreset.summary)
+                    .font(.callout).foregroundStyle(.secondary)
+                if model.input != nil {
+                LabeledContent("Trim") {
+                    Text("\(formatTime(preview.trimStart)) – \(formatTime(preview.trimEnd))")
+                        .monospacedDigit()
+                }
+                }
+            } header: {
+                Label("Motion", systemImage: "wind")
+            }
+
+            Section {
+                Button("Reset All Styling") { model.style = defaultStyle }
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+enum SliderFormat { case percent, degrees }
+
+struct ValueSlider: View {
+    let title: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+    let format: SliderFormat
+
+    init(_ title: String, value: Binding<Float>, in range: ClosedRange<Float>, format: SliderFormat) {
+        self.title = title
+        _value = value
+        self.range = range
+        self.format = format
+    }
+
+    private var text: String {
+        switch format {
+        case .percent: return "\(Int((value * 100).rounded()))%"
+        case .degrees: return "\(Int(value.rounded()))°"
+        }
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Slider(value: $value, in: range)
+                    .controlSize(.small)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(text)
+                Text(text)
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+struct PaletteSwatches: View {
+    let colors: [Rgb]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if colors.isEmpty {
+                Text("—").foregroundStyle(.tertiary)
+            }
+            ForEach(Array(colors.enumerated()), id: \.offset) { _, c in
+                Circle()
+                    .fill(Color(.sRGB, red: Double(c.r), green: Double(c.g), blue: Double(c.b)))
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(.primary.opacity(0.15)))
+            }
+            if colors.count == 2 {
+                LinearGradient(colors: colors.map { Color(.sRGB, red: Double($0.r), green: Double($0.g), blue: Double($0.b)) },
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(width: 34, height: 18)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(.primary.opacity(0.15)))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Colours picked from the video")
+    }
+}

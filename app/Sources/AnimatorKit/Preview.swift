@@ -18,6 +18,14 @@ public final class PreviewController: ObservableObject {
     @Published public private(set) var trimEnd: Double = 0
     @Published public private(set) var renderMs: Double = 0
     @Published public private(set) var error: String?
+    /// Gradient colours picked from the video (shown as swatches; used by the auto background).
+    @Published public private(set) var palette: [Rgb] = []
+    /// Evenly spaced frames for the timeline.
+    @Published public private(set) var filmstrip: [CGImage] = []
+    /// A frame from the video, right way up, for preset thumbnails.
+    @Published public private(set) var poster: CGImage?
+    /// Display size of the input video.
+    @Published public private(set) var videoSize: CGSize = .zero
     public private(set) var framesRendered = 0
     private var lastOutput: CVPixelBuffer?
 
@@ -82,6 +90,17 @@ public final class PreviewController: ObservableObject {
             let info = try await VideoInfo.load(track)
             self.asset = asset
             self.background = try await BackgroundResolver.resolve(backgroundChoice, asset: asset, duration: info.duration)
+            let poster = try await BackgroundResolver.thumbnail(asset, duration: info.duration)
+            self.poster = poster
+            let (top, bottom) = paletteColors(poster)
+            self.palette = [top, bottom]
+            if let track = try await asset.loadTracks(withMediaType: .video).first {
+                let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+                let shown = size.applying(transform)
+                self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
+            }
+            self.filmstrip = []
+            Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: info.duration) }
             let item = AVPlayerItem(asset: asset)
             let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
             item.add(output)
@@ -216,6 +235,26 @@ public final class PreviewController: ObservableObject {
 }
 
 extension PreviewController {
+    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int = 14) async -> [CGImage] {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 120, height: 120)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
+        var out: [CGImage] = []
+        for i in 0..<count {
+            let t = CMTime(seconds: duration * (Double(i) + 0.5) / Double(count), preferredTimescale: 600)
+            if let img = try? await gen.image(at: t).image { out.append(img) }
+        }
+        return out
+    }
+
+    /// The most recent preview frame as an image (debug snapshots).
+    public func lastFrameImage() -> CGImage? {
+        guard let pb = lastOutput else { return nil }
+        return CIContext().createCGImage(CIImage(cvPixelBuffer: pb), from: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+
     /// Debug: writes the most recent preview frame as a PNG.
     public func writeSnapshot(to url: URL) throws {
         guard let pb = lastOutput else { throw ExportError.pixelBuffer("no preview frame yet") }

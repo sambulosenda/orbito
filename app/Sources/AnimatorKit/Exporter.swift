@@ -40,14 +40,35 @@ public enum OutputAspect: String, CaseIterable, Sendable {
 public let defaultStyle: Style = defaultRenderSettings(width: 16, height: 9, screenAspect: 0.5).style
 
 /// Motion presets by their CLI / UI name, in display order.
-public let motionPresets: [(name: String, preset: MotionPreset)] = [
-    ("tilt-slide", .tiltSlide),
-    ("float", .float),
-    ("parallax-tilt", .parallaxTilt),
-    ("zoom-to-area", .zoomToArea),
-    ("spin-reveal", .spinReveal),
-    ("slide-in", .slideIn),
-    ("static", .static),
+public struct MotionPresetInfo: Identifiable, Sendable {
+    /// CLI name, e.g. "spin-reveal".
+    public let name: String
+    public let title: String
+    public let summary: String
+    public let preset: MotionPreset
+    /// A moment that shows the preset's character, for still thumbnails.
+    public let heroTime: Double
+    /// SF Symbol for compact UI.
+    public let symbol: String
+    public var id: String { name }
+}
+
+/// Motion presets in display order.
+public let motionPresets: [MotionPresetInfo] = [
+    .init(name: "tilt-slide", title: "Tilt & Slide", summary: "Springs up into frame and untilts, then sways.",
+          preset: .tiltSlide, heroTime: 0.62, symbol: "arrow.up.forward"),
+    .init(name: "float", title: "Float", summary: "Settles in gently, then bobs and sways.",
+          preset: .float, heroTime: 2.4, symbol: "cloud"),
+    .init(name: "parallax-tilt", title: "Parallax Tilt", summary: "Sweeps slowly side to side for depth.",
+          preset: .parallaxTilt, heroTime: 0.45, symbol: "rotate.3d"),
+    .init(name: "zoom-to-area", title: "Zoom to Area", summary: "Pushes in on the top of the screen, then back out.",
+          preset: .zoomToArea, heroTime: 3.2, symbol: "plus.magnifyingglass"),
+    .init(name: "spin-reveal", title: "Spin Reveal", summary: "Starts on the back and spins round to the front.",
+          preset: .spinReveal, heroTime: 0.8, symbol: "arrow.trianglehead.2.clockwise.rotate.90"),
+    .init(name: "slide-in", title: "Slide In", summary: "Slides in from the right, leaning into the move.",
+          preset: .slideIn, heroTime: 0.62, symbol: "arrow.left"),
+    .init(name: "static", title: "Still", summary: "A straight-on phone with no motion.",
+          preset: .static, heroTime: 1.0, symbol: "iphone"),
 ]
 
 public enum OutputCodec: String, CaseIterable, Sendable {
@@ -92,9 +113,11 @@ public enum ExportError: Error, CustomStringConvertible {
     case reader(String)
     case writer(String)
     case pixelBuffer(String)
+    case cancelled
 
     public var description: String {
         switch self {
+        case .cancelled: return "cancelled"
         case .noVideoTrack: return "input has no video track"
         case .reader(let m): return "reader: \(m)"
         case .writer(let m): return "writer: \(m)"
@@ -105,8 +128,21 @@ public enum ExportError: Error, CustomStringConvertible {
 
 /// Decodes `input` with AVAssetReader, renders each output frame through the Rust core straight
 /// into IOSurface-backed encoder buffers, and encodes with AVAssetWriter. No pixel copies on the CPU.
-public final class Exporter {
+public final class Exporter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
     public init() {}
+
+    /// Stops a running export at the next frame; `export` then throws `ExportError.cancelled`.
+    public func cancel() {
+        lock.lock(); cancelled = true; lock.unlock()
+    }
+
+    private var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return cancelled
+    }
 
     public func export(
         input: URL, output: URL, options: ExportOptions,
@@ -212,6 +248,12 @@ public final class Exporter {
 
         let frameCount = Int((seconds * Double(options.fps)).rounded(.down))
         for i in 0..<frameCount {
+            if isCancelled {
+                writer.cancelWriting()
+                reader.cancelReading()
+                try? FileManager.default.removeItem(at: output)
+                throw ExportError.cancelled
+            }
             let t = Double(i) / Double(options.fps)
 
             mark = clock.now

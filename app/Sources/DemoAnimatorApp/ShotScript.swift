@@ -1,0 +1,148 @@
+import AnimatorKit
+import AppKit
+import ImageIO
+import SwiftUI
+
+/// Debug harness: DEMO_ANIMATOR_SHOTS=<dir> [DEMO_ANIMATOR_INPUT=<video>] walks through the main
+/// states and saves PNGs of the window, so the UI can be reviewed without screen-recording access.
+@MainActor
+enum ShotScript {
+    /// DEMO_ANIMATOR_ICON=<png>: renders the 1024 px app icon with the engine and quits.
+    static func renderIcon(to url: URL) {
+        let side = 1024
+        let thumbs = ThumbnailRenderer(width: side, height: side)
+        var style = defaultStyle
+        style.deviceScale = 0.74
+        style.shadowSoftness = 0.65
+        style.cornerRadius = 0.5
+        thumbs.configure(poster: nil, palette: [Rgb(r: 0.45, g: 0.5, b: 1.0), Rgb(r: 0.14, g: 0.05, b: 0.34)], style: style)
+        guard let art = thumbs.image(.float, at: 2.4, cached: false) else { return }
+        let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        // macOS icon grid: 824 pt body centred on a 1024 canvas.
+        let body = CGRect(x: 100, y: 100, width: 824, height: 824)
+        let path = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.3))
+        ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
+        ctx.restoreGState()
+        ctx.addPath(path); ctx.clip()
+        ctx.draw(art, in: body.insetBy(dx: -40, dy: -40))
+        if let img = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, img, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
+
+    static func runIfRequested(_ model: AppModel) async {
+        let env = ProcessInfo.processInfo.environment
+        if let icon = env["DEMO_ANIMATOR_ICON"] {
+            renderIcon(to: URL(fileURLWithPath: icon))
+            NSApp.terminate(nil)
+            return
+        }
+        guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
+        let out = URL(fileURLWithPath: dir)
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        func shot(_ name: String) async {
+            await wait(0.6)
+            save(out.appendingPathComponent(name + ".png"), preview: model.preview)
+            print("shot \(name)")
+            fflush(stdout)
+        }
+        func appearance(_ dark: Bool) async {
+            NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            await wait(0.4)
+        }
+        if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
+        await wait(1.0)
+        await appearance(false); await shot("01-empty-light")
+        await appearance(true); await shot("02-empty-dark")
+        guard let input = env["DEMO_ANIMATOR_INPUT"] else { NSApp.terminate(nil); return }
+        await appearance(false)
+        model.open(URL(fileURLWithPath: input))
+        while model.preview.duration == 0 { await wait(0.1) }
+        await wait(2.0)
+        model.preview.setTrim(start: 1.5, end: 11.0)
+        await wait(1.0)
+        await shot("03-loaded-light")
+        await appearance(true)
+        model.motion = .spinReveal
+        model.backgroundMode = .blur
+        await wait(1.5)
+        await shot("04-loaded-dark-blur")
+        await appearance(false)
+        model.backgroundMode = .auto
+        model.motion = .tiltSlide
+        model.aspect = .portrait
+        await wait(1.0)
+        await shot("05-portrait")
+        model.aspect = .landscape
+        model.quality = .hd1080
+        model.exportURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("demo-animator-shot.mp4")
+        model.showExport = true
+        await wait(0.8)
+        await shot("06-export-sheet")
+        model.startExport()
+        while true {
+            if case .running(let p, _) = model.exportState, p > 0.35 { break }
+            if case .done = model.exportState { break }
+            await wait(0.02)
+        }
+        await shot("07-export-progress")
+        while case .running = model.exportState { await wait(0.1) }
+        await shot("08-export-done")
+        await appearance(true); await shot("09-export-done-dark")
+        try? FileManager.default.removeItem(at: model.exportURL!)
+        NSApp.terminate(nil)
+    }
+
+    static func mainWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.sheetParent == nil && $0.frame.width > 600 }
+    }
+
+    /// Captures a window's view hierarchy (and an attached sheet) without screen-recording
+    /// permission. The live preview is an IOSurface layer, which view caching skips, so its last
+    /// frame is drawn in at the preview's position.
+    static func save(_ url: URL, preview: PreviewController) {
+        guard let window = mainWindow(), let frameView = window.contentView?.superview else { return }
+        let bounds = frameView.bounds
+        guard let rep = frameView.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        frameView.cacheDisplay(in: bounds, to: rep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        if let pv = findView(frameView, where: { String(describing: type(of: $0)).contains("PreviewNSView") }),
+           let img = preview.lastFrameImage() {
+            let r = frameView.convert(pv.bounds, from: pv)
+            let ar = CGFloat(img.width) / CGFloat(img.height)
+            var fit = r
+            if r.width / r.height > ar { fit.size.width = r.height * ar } else { fit.size.height = r.width / ar }
+            fit.origin.x = r.midX - fit.width / 2
+            fit.origin.y = r.midY - fit.height / 2
+            NSGraphicsContext.current?.cgContext.draw(img, in: fit)
+        }
+        if let sheet = window.attachedSheet, let sv = sheet.contentView?.superview,
+           let srep = sv.bitmapImageRepForCachingDisplay(in: sv.bounds) {
+            sv.cacheDisplay(in: sv.bounds, to: srep)
+            let origin = NSPoint(x: sheet.frame.minX - window.frame.minX, y: sheet.frame.minY - window.frame.minY)
+            // Dim the parent like the sheet's backdrop, then draw the sheet with a soft shadow.
+            NSColor.black.withAlphaComponent(0.12).setFill()
+            bounds.fill(using: .sourceOver)
+            let ctx = NSGraphicsContext.current!.cgContext
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 30, color: NSColor.black.withAlphaComponent(0.35).cgColor)
+            srep.draw(in: NSRect(origin: origin, size: sv.bounds.size))
+            ctx.restoreGState()
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+    }
+
+    static func findView(_ root: NSView, where match: (NSView) -> Bool) -> NSView? {
+        if match(root) { return root }
+        for sub in root.subviews { if let hit = findView(sub, where: match) { return hit } }
+        return nil
+    }
+}
