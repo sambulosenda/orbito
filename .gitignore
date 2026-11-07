@@ -5,3 +5,5 @@ samples/*.mp4
 samples/*.mov
 *.profraw
 .DS_Store
+/*.mp4
+/*.mov
