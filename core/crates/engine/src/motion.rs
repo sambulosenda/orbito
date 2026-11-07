@@ -47,6 +47,40 @@ pub enum Preset {
     TiltSlide,
     /// No motion: a straight-on phone. Useful as a reference.
     Static,
+    /// Settles in with a small rise, then bobs and sways gently.
+    Float,
+    /// Springs in from a steep angle, then sweeps slowly left and right for depth.
+    ParallaxTilt,
+    /// Holds the full phone, pushes in on the top of the screen, then pulls back out.
+    ZoomToArea,
+    /// Starts showing the back and spins round to the front with a bouncy spring.
+    SpinReveal,
+    /// Slides in from the right, leaning into the motion, and settles.
+    SlideIn,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 7] = [
+        Preset::TiltSlide,
+        Preset::Float,
+        Preset::ParallaxTilt,
+        Preset::ZoomToArea,
+        Preset::SpinReveal,
+        Preset::SlideIn,
+        Preset::Static,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Preset::TiltSlide => "tilt-slide",
+            Preset::Static => "static",
+            Preset::Float => "float",
+            Preset::ParallaxTilt => "parallax-tilt",
+            Preset::ZoomToArea => "zoom-to-area",
+            Preset::SpinReveal => "spin-reveal",
+            Preset::SlideIn => "slide-in",
+        }
+    }
 }
 
 fn deg(d: f64) -> f64 {
@@ -83,6 +117,72 @@ impl Preset {
                     roll: lerp(deg(-6.0), deg(0.0), sr) as f32,
                 }
             }
+            Preset::Float => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.6, 1.0);
+                let tau = 2.0 * PI;
+                Pose {
+                    x: 0.0,
+                    y: (lerp(-0.25, 0.0, s) + 0.045 * (tau * t / 4.2).sin()) as f32,
+                    z: lerp(-0.6, 0.0, s) as f32,
+                    pitch: (deg(4.0) + deg(2.5) * (tau * t / 5.3 + 0.7).sin()) as f32,
+                    yaw: (deg(-10.0) + deg(5.0) * (tau * t / 7.1).sin()) as f32,
+                    roll: (deg(1.2) * (tau * t / 6.1 + 2.0).sin()) as f32,
+                }
+            }
+            Preset::ParallaxTilt => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.8, 0.7);
+                let sweep = smoothstep(0.6, 1.8, t);
+                let tau = 2.0 * PI;
+                Pose {
+                    x: 0.0,
+                    y: 0.0,
+                    z: lerp(-1.0, 0.0, s) as f32,
+                    pitch: (lerp(deg(25.0), deg(5.0), s) + deg(6.0) * (tau * t / 9.0).cos() * sweep) as f32,
+                    yaw: (lerp(deg(-55.0), deg(-18.0), s) + deg(36.0) * (0.5 - 0.5 * (tau * t / 9.0).cos()) * sweep)
+                        as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::ZoomToArea => {
+                // Push in at 1.5 s, hold, pull back at 5.5 s. Focus: the top part of the screen.
+                let zin = spring(t - 1.5, 2.0 * PI * 0.55, 0.85);
+                let zout = spring(t - 5.5, 2.0 * PI * 0.55, 0.85);
+                let k = zin * (1.0 - zout);
+                let focus_y = 0.5; // phone-local y of the area to zoom to (top of screen = ~0.95)
+                Pose {
+                    x: 0.0,
+                    y: (-focus_y * k) as f32,
+                    z: (2.4 * k) as f32,
+                    pitch: lerp(deg(4.0), 0.0, k) as f32,
+                    yaw: lerp(deg(-10.0), 0.0, k) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::SpinReveal => {
+                let s = spring(t - 0.2, 2.0 * PI * 0.7, 0.55);
+                let rise = spring(t - 0.1, 2.0 * PI * 0.8, 0.9);
+                Pose {
+                    x: 0.0,
+                    y: lerp(-0.4, 0.0, rise) as f32,
+                    z: lerp(-1.2, 0.0, rise) as f32,
+                    pitch: lerp(deg(10.0), deg(4.0), s) as f32,
+                    yaw: lerp(deg(-190.0), deg(-12.0), s) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::SlideIn => {
+                let s = spring(t - 0.15, 2.0 * PI * 0.75, 0.6);
+                // Lean follows velocity: rotation lags position, so it tips into the move and rights itself.
+                let lean = spring(t - 0.3, 2.0 * PI * 0.6, 0.65);
+                Pose {
+                    x: lerp(4.2, 0.0, s) as f32,
+                    y: 0.0,
+                    z: 0.0,
+                    pitch: deg(4.0) as f32,
+                    yaw: lerp(deg(40.0), deg(-12.0), lean) as f32,
+                    roll: lerp(deg(-8.0), 0.0, lean) as f32,
+                }
+            }
         }
     }
 }
@@ -113,6 +213,16 @@ mod tests {
 
     #[test]
     fn pose_is_deterministic() {
-        assert_eq!(Preset::TiltSlide.pose(3.21), Preset::TiltSlide.pose(3.21));
+        for p in Preset::ALL {
+            assert_eq!(p.pose(3.21), p.pose(3.21));
+        }
+    }
+
+    #[test]
+    fn every_preset_ends_with_the_phone_in_frame() {
+        for p in Preset::ALL {
+            let pose = p.pose(12.0);
+            assert!(pose.x.abs() < 0.2 && pose.y.abs() < 0.2 && pose.z.abs() < 0.2, "{p:?} {pose:?}");
+        }
     }
 }

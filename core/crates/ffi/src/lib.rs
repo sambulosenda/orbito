@@ -20,6 +20,11 @@ pub enum RenderError {
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
 pub enum MotionPreset {
     TiltSlide,
+    Float,
+    ParallaxTilt,
+    ZoomToArea,
+    SpinReveal,
+    SlideIn,
     Static,
 }
 
@@ -75,6 +80,11 @@ impl FrameRenderer {
         cfg.msaa = settings.msaa;
         cfg.preset = match settings.preset {
             MotionPreset::TiltSlide => Preset::TiltSlide,
+            MotionPreset::Float => Preset::Float,
+            MotionPreset::ParallaxTilt => Preset::ParallaxTilt,
+            MotionPreset::ZoomToArea => Preset::ZoomToArea,
+            MotionPreset::SpinReveal => Preset::SpinReveal,
+            MotionPreset::SlideIn => Preset::SlideIn,
             MotionPreset::Static => Preset::Static,
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];

@@ -2,6 +2,7 @@ import AVFoundation
 import AnimatorBindings
 import CoreVideo
 import Foundation
+@_exported import enum AnimatorBindings.MotionPreset
 
 public enum OutputPreset: String, CaseIterable, Sendable {
     case uhd4k = "4k"
@@ -15,6 +16,17 @@ public enum OutputPreset: String, CaseIterable, Sendable {
     }
 }
 
+/// Motion presets by their CLI / UI name, in display order.
+public let motionPresets: [(name: String, preset: MotionPreset)] = [
+    ("tilt-slide", .tiltSlide),
+    ("float", .float),
+    ("parallax-tilt", .parallaxTilt),
+    ("zoom-to-area", .zoomToArea),
+    ("spin-reveal", .spinReveal),
+    ("slide-in", .slideIn),
+    ("static", .static),
+]
+
 public enum OutputCodec: String, CaseIterable, Sendable {
     case hevc, h264
 }
@@ -23,6 +35,7 @@ public struct ExportOptions: Sendable {
     public var preset: OutputPreset = .uhd4k
     public var codec: OutputCodec = .hevc
     public var fps: Int = 60
+    public var motion: MotionPreset = .tiltSlide
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
     public init() {}
@@ -92,6 +105,7 @@ public final class Exporter {
         let (w, h) = options.preset.size
         var settings = defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect)
         settings.inputQuarterTurns = quarterTurns
+        settings.preset = options.motion
         let renderer = try FrameRenderer(settings: settings)
 
         // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.

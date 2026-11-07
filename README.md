@@ -14,8 +14,14 @@ gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift 
 ## Build & run
     ./scripts/build-ffi.sh
     cd app && swift build -c release
-    .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc
-    .build/release/DemoAnimatorApp
+    .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc --preset spin-reveal
+    .build/release/DemoAnimatorApp [clip.mov]      # live preview, motion picker, export
+
+Motion presets (all springs, pure functions of t): tilt-slide, float, parallax-tilt, zoom-to-area,
+spin-reveal, slide-in, static. Portrait recordings with a rotation flag are displayed upright.
+
+Debug: `DEMO_ANIMATOR_SNAPSHOT=/tmp/p DEMO_ANIMATOR_PRESET=float DemoAnimatorApp clip.mp4` saves two
+preview frames and logs the preview frame rate.
 
 ## Spike results (M4 Pro, 15 s 1206x2622 60 fps input, full-motion test pattern)
 | output          | wall time | throughput |
@@ -27,5 +33,5 @@ gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift 
 GPU render is ~3.4 ms/frame at 4K with 4x MSAA. The hardware encoder is the bottleneck (~80% of wall time).
 
 ## Known gaps
-- Input rotation transforms are ignored; arm64 only; no mipmaps on the video texture (shimmer on
-  fine text when downscaled at 1080p); single motion preset; no preview window yet.
+- Mirrored (front camera) transforms are ignored; arm64 only; no mipmaps on the video texture
+  (shimmer on fine text when downscaled at 1080p); zoom-to-area always targets the top of the screen.

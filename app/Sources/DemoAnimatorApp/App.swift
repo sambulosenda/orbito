@@ -22,6 +22,7 @@ final class ExportModel: ObservableObject {
     @Published var input: URL?
     @Published var preset: OutputPreset = .uhd4k
     @Published var codec: OutputCodec = .hevc
+    @Published var motion: MotionPreset = .tiltSlide
     @Published var progress = 0.0
     @Published var running = false
     @Published var status = "Pick a screen recording (MOV or MP4)."
@@ -41,6 +42,7 @@ final class ExportModel: ObservableObject {
         var options = ExportOptions()
         options.preset = preset
         options.codec = codec
+        options.motion = motion
         running = true
         progress = 0
         output = nil
@@ -99,6 +101,11 @@ struct ContentView: View {
                 .disabled(model.running)
                 Text(model.input?.lastPathComponent ?? "No file").foregroundStyle(.secondary).lineLimit(1)
             }
+            Picker("Motion", selection: $model.motion) {
+                ForEach(motionPresets, id: \.name) { Text($0.name).tag($0.preset) }
+            }
+            .frame(maxWidth: 260)
+            .onChange(of: model.motion) { _, new in preview.setMotion(new) }
             HStack {
                 Picker("Resolution", selection: $model.preset) {
                     ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue + " · 60 fps").tag($0) }
@@ -123,6 +130,13 @@ struct ContentView: View {
             }
         }
         .padding(16)
+        .onAppear {
+            if let m = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_PRESET"],
+               let found = motionPresets.first(where: { $0.name == m }) {
+                model.motion = found.preset
+                preview.setMotion(found.preset)
+            }
+        }
         .task {
             // Optional file path argument, handy for testing: DemoAnimatorApp clip.mp4
             if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }) {
