@@ -64,6 +64,9 @@ public struct ExportOptions: Sendable {
     public var style: Style = defaultStyle
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
+    /// Trim, in seconds of the input. The output (and the motion preset's clock) starts at `start`.
+    public var start: Double = 0
+    public var end: Double? = nil
     public init() {}
 }
 
@@ -117,7 +120,10 @@ public final class Exporter {
         let screenAspect = info.displayAspect
         let quarterTurns = info.quarterTurns
         let background = try await BackgroundResolver.resolve(options.background, asset: asset, duration: info.duration)
-        var seconds = info.duration
+        let start = max(0, min(options.start, info.duration))
+        let end = min(options.end ?? info.duration, info.duration)
+        guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
+        var seconds = end - start
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         return try await Task.detached(priority: .userInitiated) {
             try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, background: background, seconds: seconds,
@@ -139,6 +145,8 @@ public final class Exporter {
 
         // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.
         let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: max(0, options.start), preferredTimescale: 600),
+                                       duration: CMTime(seconds: seconds + 0.1, preferredTimescale: 600))
         let readerOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
@@ -197,7 +205,8 @@ public final class Exporter {
         var mark = clock.now
         var current = readerOutput.copyNextSampleBuffer()
         var next = readerOutput.copyNextSampleBuffer()
-        let firstPTS = current.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? 0
+        // Output time 0 is the trim start (or the first frame, if the track starts later).
+        let firstPTS = max(max(0, options.start), current.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? 0)
         stats.decodeSeconds += elapsed(mark)
         guard current != nil else { throw ExportError.reader(reader.error?.localizedDescription ?? "no frames") }
 

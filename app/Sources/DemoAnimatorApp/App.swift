@@ -29,6 +29,8 @@ final class ExportModel: ObservableObject {
     @Published var color2 = Color(red: 0.09, green: 0.07, blue: 0.25)
     @Published var bgImage: URL?
     @Published var style: Style = defaultStyle
+    @Published var trimStart: Double = 0
+    @Published var trimEnd: Double? = nil
 
     var background: BackgroundChoice {
         switch bgKind {
@@ -73,6 +75,8 @@ final class ExportModel: ObservableObject {
         options.aspect = aspect
         options.background = background
         options.style = style
+        options.start = trimStart
+        options.end = trimEnd
         if aspect.isAppStore { // App Store previews: at most 30 fps, H.264
             options.fps = 30
             options.codec = .h264
@@ -141,6 +145,22 @@ struct ContentView: View {
                     .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                     .help("GPU render time per preview frame")
             }
+
+            HStack(spacing: 10) {
+                Text("Trim").frame(width: 34, alignment: .leading)
+                Button("Set In") { applyTrim(preview.setTrim(start: preview.time)) }
+                    .keyboardShortcut("i", modifiers: [])
+                Text(String(format: "%.2f s", preview.trimStart)).font(.system(.caption, design: .monospaced))
+                Text("→")
+                Text(String(format: "%.2f s", preview.trimEnd)).font(.system(.caption, design: .monospaced))
+                Button("Set Out") { applyTrim(preview.setTrim(end: preview.time)) }
+                    .keyboardShortcut("o", modifiers: [])
+                Button("Clear") { applyTrim(preview.setTrim(start: 0, end: preview.duration)) }
+                Spacer()
+                Text(String(format: "Length %.2f s", preview.trimEnd - preview.trimStart))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(model.input == nil)
 
             Divider()
 
@@ -228,6 +248,16 @@ struct ContentView: View {
                 model.motion = found.preset
                 preview.setMotion(found.preset)
             }
+            if let t = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_TRIM"] {
+                // "start,end" in seconds; applied once the video has loaded.
+                let parts = t.split(separator: ",").compactMap { Double($0) }
+                if parts.count == 2 {
+                    Task {
+                        while preview.duration == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+                        applyTrim(preview.setTrim(start: parts[0], end: parts[1]))
+                    }
+                }
+            }
             if let c = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_CORNER"], let v = Float(c) {
                 model.style.cornerRadius = v
             }
@@ -259,7 +289,14 @@ struct ContentView: View {
         }
     }
 
+    private func applyTrim(_ trim: (Double, Double)) {
+        model.trimStart = trim.0
+        model.trimEnd = trim.1 >= preview.duration - 0.001 ? nil : trim.1
+    }
+
     private func open(_ url: URL) {
+        model.trimStart = 0
+        model.trimEnd = nil
         model.input = url
         model.status = url.lastPathComponent
         Task { await preview.load(url) }

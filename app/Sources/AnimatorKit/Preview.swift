@@ -13,6 +13,9 @@ public final class PreviewController: ObservableObject {
     @Published public private(set) var isPlaying = false
     /// Current preview time in seconds. Updated every frame while playing.
     @Published public var time: Double = 0
+    /// Trim in and out points (seconds of the input). Playback loops between them.
+    @Published public private(set) var trimStart: Double = 0
+    @Published public private(set) var trimEnd: Double = 0
     @Published public private(set) var renderMs: Double = 0
     @Published public private(set) var error: String?
     public private(set) var framesRendered = 0
@@ -92,6 +95,8 @@ public final class PreviewController: ObservableObject {
             self.videoOutput = output
             self.player = AVPlayer(playerItem: item)
             self.duration = info.duration
+            self.trimStart = 0
+            self.trimEnd = info.duration
             self.lastInput = nil
             self.time = 0
             try makeRenderer()
@@ -138,7 +143,7 @@ public final class PreviewController: ObservableObject {
 
     public func play() {
         guard let player else { return }
-        if time >= duration - 0.05 { seek(to: 0) }
+        if time >= trimEnd - 0.05 || time < trimStart { seek(to: trimStart) }
         player.play()
         isPlaying = true
     }
@@ -155,15 +160,31 @@ public final class PreviewController: ObservableObject {
         player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    /// Sets the trim; nil leaves that end unchanged. Returns the applied (start, end).
+    @discardableResult
+    public func setTrim(start: Double? = nil, end: Double? = nil) -> (Double, Double) {
+        var s = start ?? trimStart, e = end ?? trimEnd
+        s = max(0, min(s, duration))
+        e = max(0, min(e, duration))
+        if e < s + 0.1 { if start != nil { s = max(0, e - 0.1) } else { e = min(duration, s + 0.1) } }
+        trimStart = s
+        trimEnd = e
+        if time < s || time > e { seek(to: s) }
+        return (s, e)
+    }
+
     private func loopToStart() {
-        seek(to: 0)
+        seek(to: trimStart)
         if isPlaying { player?.play() }
     }
 
     /// Called once per display refresh.
     func tick() {
         guard let player, let item = player.currentItem else { return }
-        if isPlaying { time = item.currentTime().seconds }
+        if isPlaying {
+            time = item.currentTime().seconds
+            if time >= trimEnd { loopToStart() }
+        }
         renderCurrent()
     }
 
@@ -179,7 +200,7 @@ public final class PreviewController: ObservableObject {
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
         let start = CACurrentMediaTime()
         do {
-            try renderer.renderFrame(t: time, inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
+            try renderer.renderFrame(t: max(0, time - trimStart), inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
         } catch {
             self.error = "\(error)"
             return
