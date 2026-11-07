@@ -9,7 +9,7 @@ struct Globals {
     bg_bottom: vec4<f32>,   // linear
     screen_uv: vec4<f32>,   // xy scale, zw offset (cover fit)
     phone: vec4<f32>,       // half_w, half_h, corner_r, shadow plane z
-    shadow: vec4<f32>,      // strength, unused, time, output aspect (w/h)
+    shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
 };
 
@@ -185,7 +185,13 @@ fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
-    let uv = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    // Display uv -> stored-frame uv, undoing the track's clockwise display rotation.
+    var uv = d;
+    let turns = u32(g.shadow.y + 0.5);
+    if (turns == 1u) { uv = vec2<f32>(d.y, 1.0 - d.x); }
+    else if (turns == 2u) { uv = vec2<f32>(1.0 - d.x, 1.0 - d.y); }
+    else if (turns == 3u) { uv = vec2<f32>(1.0 - d.y, d.x); }
     var c = textureSample(video_tex, video_samp, uv).rgb;
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);

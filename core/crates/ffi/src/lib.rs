@@ -41,6 +41,8 @@ pub struct RenderSettings {
     /// sRGB, 0..1.
     pub bg_top: Rgb,
     pub bg_bottom: Rgb,
+    /// Clockwise quarter turns from the video track's preferredTransform (0..3).
+    pub input_quarter_turns: u32,
 }
 
 #[uniffi::export]
@@ -54,6 +56,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
         preset: MotionPreset::TiltSlide,
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
         bg_bottom: Rgb { r: c.bg_bottom[0], g: c.bg_bottom[1], b: c.bg_bottom[2] },
+        input_quarter_turns: 0,
     }
 }
 
@@ -77,6 +80,7 @@ impl FrameRenderer {
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];
         cfg.output_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        cfg.input_quarter_turns = settings.input_quarter_turns % 4;
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
         Ok(Arc::new(FrameRenderer { engine, lock: Mutex::new(()) }))
     }

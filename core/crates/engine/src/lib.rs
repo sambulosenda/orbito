@@ -33,6 +33,8 @@ pub struct EngineConfig {
     pub preset: Preset,
     pub msaa: u32,
     /// Must be an *_srgb format; the shaders output linear colour.
+    /// Clockwise quarter turns to apply to the input frame for display (track preferredTransform).
+    pub input_quarter_turns: u32,
     pub output_format: wgpu::TextureFormat,
 }
 
@@ -46,6 +48,7 @@ impl EngineConfig {
             bg_bottom: [0.09, 0.07, 0.25],
             preset: Preset::TiltSlide,
             msaa: 4,
+            input_quarter_turns: 0,
             output_format: wgpu::TextureFormat::Bgra8UnormSrgb,
         }
     }
@@ -370,7 +373,7 @@ impl Engine {
             bg_bottom: lin4(self.cfg.bg_bottom),
             screen_uv: [1.0, 1.0, 0.0, 0.0],
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
-            shadow: [0.75, 0.0, t as f32, aspect],
+            shadow: [0.75, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
             resolution: [
                 self.cfg.width as f32,
                 self.cfg.height as f32,

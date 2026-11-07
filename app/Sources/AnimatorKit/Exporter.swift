@@ -84,24 +84,26 @@ public final class Exporter {
         let (naturalSize, transform, duration) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
         let shown = naturalSize.applying(transform)
         let screenAspect = Float(abs(shown.width) / abs(shown.height))
-        if transform != .identity {
-            FileHandle.standardError.write("warning: input has a rotation transform; the spike ignores it\n".data(using: .utf8)!)
-        }
+        // Clockwise display rotation in quarter turns (portrait iPhone recordings are stored
+        // landscape with a 90 degree transform). Mirroring is ignored.
+        let degrees = atan2(Double(transform.b), Double(transform.a)) * 180 / .pi
+        let quarterTurns = UInt32((Int((degrees / 90).rounded()) % 4 + 4) % 4)
         var seconds = duration.duration.seconds
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         return try await Task.detached(priority: .userInitiated) {
-            try self.run(asset: asset, track: track, screenAspect: screenAspect, seconds: seconds,
+            try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, seconds: seconds,
                          output: output, options: options, progress: progress)
         }.value
     }
 
     private func run(
-        asset: AVAsset, track: AVAssetTrack, screenAspect: Float, seconds: Double,
+        asset: AVAsset, track: AVAssetTrack, screenAspect: Float, quarterTurns: UInt32, seconds: Double,
         output: URL, options: ExportOptions, progress: (@Sendable (Double) -> Void)?
     ) throws -> ExportStats {
         let (w, h) = options.preset.size
-        let renderer = try FrameRenderer(
-            settings: defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect))
+        var settings = defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect)
+        settings.inputQuarterTurns = quarterTurns
+        let renderer = try FrameRenderer(settings: settings)
 
         // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.
         let reader = try AVAssetReader(asset: asset)
