@@ -372,6 +372,9 @@ name = "ffi"
 version = "0.1.0"
 dependencies = [
  "engine",
+ "objc2",
+ "objc2-io-surface",
+ "objc2-metal",
  "thiserror",
  "uniffi",
 ]
@@ -839,6 +842,7 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-foundation",
+ "objc2-io-surface",
 ]
 
 [[package]]

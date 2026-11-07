@@ -8,4 +8,5 @@ edition = "2021"
 license = "UNLICENSED"
 
 [profile.release]
-debug = 1
+debug = 0
+strip = "debuginfo"
