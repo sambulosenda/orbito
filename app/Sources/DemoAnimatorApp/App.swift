@@ -1,3 +1,4 @@
+import AnimatorBindings
 import AnimatorKit
 import AppKit
 import SwiftUI
@@ -12,8 +13,7 @@ struct DemoAnimatorApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Demo Animator") { ExportView().frame(minWidth: 460, minHeight: 260) }
-            .windowResizability(.contentSize)
+        WindowGroup("Demo Animator") { ContentView().frame(minWidth: 720, minHeight: 600) }
     }
 }
 
@@ -27,13 +27,11 @@ final class ExportModel: ObservableObject {
     @Published var status = "Pick a screen recording (MOV or MP4)."
     @Published var output: URL?
 
-    func pick() {
+    func pick() -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
-        if panel.runModal() == .OK, let url = panel.url {
-            input = url
-            status = url.lastPathComponent
-        }
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        return url
     }
 
     func export() {
@@ -64,25 +62,57 @@ final class ExportModel: ObservableObject {
     }
 }
 
-struct ExportView: View {
+struct ContentView: View {
     @StateObject private var model = ExportModel()
+    @StateObject private var preview = PreviewController()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            PreviewView(controller: preview)
+                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+
+            HStack(spacing: 10) {
+                Button {
+                    preview.togglePlay()
+                } label: {
+                    Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill").frame(width: 16)
+                }
+                .keyboardShortcut(.space, modifiers: [])
+                .disabled(model.input == nil)
+                Slider(value: Binding(get: { preview.time }, set: { preview.pause(); preview.seek(to: $0) }),
+                       in: 0...max(preview.duration, 0.01))
+                    .disabled(model.input == nil)
+                Text(String(format: "%5.2f / %.2f s", preview.time, preview.duration))
+                    .font(.system(.caption, design: .monospaced))
+                Text(String(format: "%.1f ms", preview.renderMs))
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+                    .help("GPU render time per preview frame")
+            }
+
+            Divider()
+
             HStack {
-                Button("Choose Video…") { model.pick() }.disabled(model.running)
+                Button("Choose Video…") {
+                    if let url = model.pick() { open(url) }
+                }
+                .disabled(model.running)
                 Text(model.input?.lastPathComponent ?? "No file").foregroundStyle(.secondary).lineLimit(1)
             }
-            Picker("Resolution", selection: $model.preset) {
-                ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue + " · 60 fps").tag($0) }
-            }
-            Picker("Codec", selection: $model.codec) {
-                ForEach(OutputCodec.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            ProgressView(value: model.progress)
-            Text(model.status).font(.callout).textSelection(.enabled)
             HStack {
+                Picker("Resolution", selection: $model.preset) {
+                    ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue + " · 60 fps").tag($0) }
+                }
+                .frame(maxWidth: 220)
+                Picker("Codec", selection: $model.codec) {
+                    ForEach(OutputCodec.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 200)
+            }
+            ProgressView(value: model.progress)
+            HStack {
+                Text(preview.error ?? model.status).font(.callout).textSelection(.enabled)
                 Spacer()
                 if let out = model.output {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([out]) }
@@ -92,6 +122,30 @@ struct ExportView: View {
                     .disabled(model.input == nil || model.running)
             }
         }
-        .padding(20)
+        .padding(16)
+        .task {
+            // Optional file path argument, handy for testing: DemoAnimatorApp clip.mp4
+            if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }) {
+                open(URL(fileURLWithPath: path))
+            }
+            // Debug: DEMO_ANIMATOR_SNAPSHOT=/path/prefix saves preview frames and logs playback rate.
+            if let prefix = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SNAPSHOT"] {
+                try? await Task.sleep(for: .seconds(3))
+                let f0 = preview.framesRendered, t0 = preview.time
+                try? preview.writeSnapshot(to: URL(fileURLWithPath: prefix + "-a.png"))
+                try? await Task.sleep(for: .seconds(2))
+                try? preview.writeSnapshot(to: URL(fileURLWithPath: prefix + "-b.png"))
+                print(String(format: "preview: %.0f frames/s, time %.2f -> %.2f s, render %.2f ms, playing %@, error %@",
+                             Double(preview.framesRendered - f0) / 2, t0, preview.time, preview.renderMs,
+                             preview.isPlaying ? "yes" : "no", preview.error ?? "none"))
+                fflush(stdout)
+            }
+        }
+    }
+
+    private func open(_ url: URL) {
+        model.input = url
+        model.status = url.lastPathComponent
+        Task { await preview.load(url) }
     }
 }

@@ -61,13 +61,6 @@ public enum ExportError: Error, CustomStringConvertible {
     }
 }
 
-private func ioSurfacePointer(_ pb: CVPixelBuffer) throws -> UInt64 {
-    guard let surface = CVPixelBufferGetIOSurface(pb)?.takeUnretainedValue() else {
-        throw ExportError.pixelBuffer("not IOSurface-backed")
-    }
-    return UInt64(UInt(bitPattern: Unmanaged.passUnretained(surface).toOpaque()))
-}
-
 /// Decodes `input` with AVAssetReader, renders each output frame through the Rust core straight
 /// into IOSurface-backed encoder buffers, and encodes with AVAssetWriter. No pixel copies on the CPU.
 public final class Exporter {
@@ -81,14 +74,10 @@ public final class Exporter {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw ExportError.noVideoTrack
         }
-        let (naturalSize, transform, duration) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
-        let shown = naturalSize.applying(transform)
-        let screenAspect = Float(abs(shown.width) / abs(shown.height))
-        // Clockwise display rotation in quarter turns (portrait iPhone recordings are stored
-        // landscape with a 90 degree transform). Mirroring is ignored.
-        let degrees = atan2(Double(transform.b), Double(transform.a)) * 180 / .pi
-        let quarterTurns = UInt32((Int((degrees / 90).rounded()) % 4 + 4) % 4)
-        var seconds = duration.duration.seconds
+        let info = try await VideoInfo.load(track)
+        let screenAspect = info.displayAspect
+        let quarterTurns = info.quarterTurns
+        var seconds = info.duration
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         return try await Task.detached(priority: .userInitiated) {
             try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, seconds: seconds,
