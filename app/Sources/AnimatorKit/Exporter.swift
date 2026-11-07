@@ -36,6 +36,9 @@ public enum OutputAspect: String, CaseIterable, Sendable {
     }
 }
 
+/// The renderer's default look.
+public let defaultStyle: Style = defaultRenderSettings(width: 16, height: 9, screenAspect: 0.5).style
+
 /// Motion presets by their CLI / UI name, in display order.
 public let motionPresets: [(name: String, preset: MotionPreset)] = [
     ("tilt-slide", .tiltSlide),
@@ -58,6 +61,7 @@ public struct ExportOptions: Sendable {
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
+    public var style: Style = defaultStyle
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
     public init() {}
@@ -130,6 +134,7 @@ public final class Exporter {
         settings.inputQuarterTurns = quarterTurns
         settings.preset = options.motion
         background.apply(to: &settings)
+        settings.style = options.style
         let renderer = try FrameRenderer(settings: settings)
 
         // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.

@@ -12,6 +12,7 @@ struct Globals {
     shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
+    style: vec4<f32>,       // shadow blur scale, unused x3
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -137,7 +138,7 @@ struct ShOut {
     @location(0) local: vec2<f32>,
 };
 
-const SHADOW_MARGIN: f32 = 0.9;
+const SHADOW_MARGIN: f32 = 1.5; // covers the widest blur (scale 1.6 x 0.9)
 
 @vertex
 fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
@@ -165,8 +166,9 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     let d = sd_round_rect(in.local, g.phone.xy, g.phone.z);
     // Two lobes: a tighter contact-ish shadow and a wide ambient one.
-    let tight = 1.0 - smoothstep(-0.12, 0.28, d);
-    let wide = 1.0 - smoothstep(-0.3, SHADOW_MARGIN, d);
+    let k = g.style.x;
+    let tight = 1.0 - smoothstep(-0.12 * k, 0.28 * k, d);
+    let wide = 1.0 - smoothstep(-0.3 * k, 0.9 * k, d);
     let a = g.shadow.x * (0.55 * tight + 0.45 * wide * wide);
     let tint = g.bg_bottom.rgb * 0.25;
     return vec4<f32>(tint * a, a);

@@ -27,6 +27,7 @@ public final class PreviewController: ObservableObject {
     private var info: VideoInfo?
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
+    private var style: Style = defaultStyle
     private var backgroundChoice: BackgroundChoice = .auto
     private var background: ResolvedBackground?
     private var asset: AVAsset?
@@ -114,7 +115,14 @@ public final class PreviewController: ObservableObject {
 
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
-        try? makeRenderer()
+        renderer?.setPreset(preset: preset)
+        renderCurrent()
+    }
+
+    /// Live style change: no renderer rebuild, so sliders stay smooth.
+    public func setStyle(_ newStyle: Style) {
+        style = newStyle
+        renderer?.setStyle(style: newStyle)
         renderCurrent()
     }
 
@@ -124,6 +132,7 @@ public final class PreviewController: ObservableObject {
         settings.inputQuarterTurns = info.quarterTurns
         settings.preset = motion
         background?.apply(to: &settings)
+        settings.style = style
         renderer = try FrameRenderer(settings: settings)
     }
 

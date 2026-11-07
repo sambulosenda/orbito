@@ -14,6 +14,16 @@ if let r = take("--res") { options.preset = OutputPreset(rawValue: r) ?? .uhd4k 
 let codecArg = take("--codec")
 if let c = codecArg { options.codec = OutputCodec(rawValue: c) ?? .hevc }
 if let s = take("--seconds") { options.maxSeconds = Double(s) }
+func float(_ flag: String) -> Float? {
+    guard let v = take(flag) else { return nil }
+    guard let f = Float(v) else { print("\(flag) needs a number"); exit(2) }
+    return f
+}
+if let v = float("--corner") { options.style.cornerRadius = v }
+if let v = float("--scale") { options.style.deviceScale = v }
+if let v = float("--shadow-soft") { options.style.shadowSoftness = v }
+if let v = float("--shadow-opacity") { options.style.shadowOpacity = v }
+if let v = float("--light-angle") { options.style.lightAngleDeg = v }
 let bgKind = take("--bg"), bgImage = take("--bg-image")
 let color1 = take("--color1").map { Rgb(hex: $0) }, color2 = take("--color2").map { Rgb(hex: $0) }
 if color1 == .some(nil) || color2 == .some(nil) { print("colours must be #RRGGBB"); exit(2) }
@@ -52,7 +62,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])

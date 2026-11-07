@@ -7,6 +7,42 @@ use std::sync::{Arc, Mutex};
 use engine::wgpu;
 use engine::{Background, Engine, EngineConfig, Preset};
 
+/// Look controls that can change while rendering. All 0..1 except the angle.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct Style {
+    pub corner_radius: f32,
+    /// Share of the frame height the resting phone fills (0.3..0.95).
+    pub device_scale: f32,
+    pub shadow_softness: f32,
+    pub shadow_opacity: f32,
+    /// Where the light comes from, degrees clockwise from straight up.
+    pub light_angle_deg: f32,
+}
+
+impl From<Style> for engine::Style {
+    fn from(s: Style) -> Self {
+        engine::Style {
+            corner_radius: s.corner_radius,
+            device_scale: s.device_scale,
+            shadow_softness: s.shadow_softness,
+            shadow_opacity: s.shadow_opacity,
+            light_angle_deg: s.light_angle_deg,
+        }
+    }
+}
+
+fn map_preset(p: MotionPreset) -> Preset {
+    match p {
+        MotionPreset::TiltSlide => Preset::TiltSlide,
+        MotionPreset::Float => Preset::Float,
+        MotionPreset::ParallaxTilt => Preset::ParallaxTilt,
+        MotionPreset::ZoomToArea => Preset::ZoomToArea,
+        MotionPreset::SpinReveal => Preset::SpinReveal,
+        MotionPreset::SlideIn => Preset::SlideIn,
+        MotionPreset::Static => Preset::Static,
+    }
+}
+
 uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -63,6 +99,7 @@ pub struct RenderSettings {
     pub msaa: u32,
     pub preset: MotionPreset,
     pub background: BackgroundKind,
+    pub style: Style,
     /// sRGB, 0..1. Gradient stops (Solid uses bg_top); also tint reflections and shadow.
     pub bg_top: Rgb,
     pub bg_bottom: Rgb,
@@ -80,6 +117,16 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
         msaa: c.msaa,
         preset: MotionPreset::TiltSlide,
         background: BackgroundKind::Gradient,
+        style: {
+            let d = engine::Style::default();
+            Style {
+                corner_radius: d.corner_radius,
+                device_scale: d.device_scale,
+                shadow_softness: d.shadow_softness,
+                shadow_opacity: d.shadow_opacity,
+                light_angle_deg: d.light_angle_deg,
+            }
+        },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
         bg_bottom: Rgb { r: c.bg_bottom[0], g: c.bg_bottom[1], b: c.bg_bottom[2] },
         input_quarter_turns: 0,
@@ -88,9 +135,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
 
 #[derive(uniffi::Object)]
 pub struct FrameRenderer {
-    engine: Engine,
     // Serialises frames: the engine has one uniform buffer and one MSAA target.
-    lock: Mutex<()>,
+    engine: Mutex<Engine>,
 }
 
 #[uniffi::export]
@@ -99,15 +145,8 @@ impl FrameRenderer {
     pub fn new(settings: RenderSettings) -> Result<Arc<Self>, RenderError> {
         let mut cfg = EngineConfig::new(settings.width, settings.height, settings.screen_aspect);
         cfg.msaa = settings.msaa;
-        cfg.preset = match settings.preset {
-            MotionPreset::TiltSlide => Preset::TiltSlide,
-            MotionPreset::Float => Preset::Float,
-            MotionPreset::ParallaxTilt => Preset::ParallaxTilt,
-            MotionPreset::ZoomToArea => Preset::ZoomToArea,
-            MotionPreset::SpinReveal => Preset::SpinReveal,
-            MotionPreset::SlideIn => Preset::SlideIn,
-            MotionPreset::Static => Preset::Static,
-        };
+        cfg.preset = map_preset(settings.preset);
+        cfg.style = settings.style.into();
         cfg.background = match settings.background {
             BackgroundKind::Solid => Background::Solid,
             BackgroundKind::Gradient => Background::Gradient,
@@ -124,7 +163,17 @@ impl FrameRenderer {
         cfg.output_format = wgpu::TextureFormat::Bgra8UnormSrgb;
         cfg.input_quarter_turns = settings.input_quarter_turns % 4;
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
-        Ok(Arc::new(FrameRenderer { engine, lock: Mutex::new(()) }))
+        Ok(Arc::new(FrameRenderer { engine: Mutex::new(engine) }))
+    }
+
+    /// Changes the look for subsequent frames without recreating the renderer.
+    pub fn set_style(&self, style: Style) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_style(style.into());
+    }
+
+    /// Changes the motion preset for subsequent frames.
+    pub fn set_preset(&self, preset: MotionPreset) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_preset(map_preset(preset));
     }
 
     /// Renders the frame at time `t` (seconds) and blocks until the GPU has finished writing it.
@@ -133,21 +182,21 @@ impl FrameRenderer {
     /// caller for us; they must stay alive for the duration of the call). Both must be 32BGRA;
     /// the output must be `width x height`.
     pub fn render_frame(&self, t: f64, input_surface: u64, output_surface: u64) -> Result<(), RenderError> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        let input = unsafe { apple::wrap_surface(&self.engine, input_surface, false)? };
-        let output = unsafe { apple::wrap_surface(&self.engine, output_surface, true)? };
-        let cfg = self.engine.config();
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
         if output.width() != cfg.width || output.height() != cfg.height {
             return Err(RenderError::InvalidSurface {
                 message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
             });
         }
-        let idx = self.engine.render(
+        let idx = engine.render(
             t,
             &input.create_view(&Default::default()),
             &output.create_view(&Default::default()),
         );
-        self.engine.wait(idx);
+        engine.wait(idx);
         Ok(())
     }
 }

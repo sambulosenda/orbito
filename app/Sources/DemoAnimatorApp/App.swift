@@ -28,6 +28,7 @@ final class ExportModel: ObservableObject {
     @Published var color1 = Color(red: 0.36, green: 0.42, blue: 0.98)
     @Published var color2 = Color(red: 0.09, green: 0.07, blue: 0.25)
     @Published var bgImage: URL?
+    @Published var style: Style = defaultStyle
 
     var background: BackgroundChoice {
         switch bgKind {
@@ -71,6 +72,7 @@ final class ExportModel: ObservableObject {
         options.motion = motion
         options.aspect = aspect
         options.background = background
+        options.style = style
         if aspect.isAppStore { // App Store previews: at most 30 fps, H.264
             options.fps = 30
             options.codec = .h264
@@ -92,6 +94,21 @@ final class ExportModel: ObservableObject {
                 status = "Export failed: \(error)"
             }
             running = false
+        }
+    }
+}
+
+struct StyleSlider: View {
+    let label: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+
+    var body: some View {
+        HStack {
+            Text(label).frame(width: 110, alignment: .leading)
+            Slider(value: $value, in: range).frame(width: 150)
+            Text(String(format: range.upperBound > 10 ? "%.0f°" : "%.2f", value))
+                .font(.system(.caption, design: .monospaced)).frame(width: 40, alignment: .trailing)
         }
     }
 }
@@ -166,6 +183,21 @@ struct ContentView: View {
                 }
             }
             .onChange(of: model.background) { _, new in Task { await preview.setBackground(new) } }
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 4) {
+                GridRow {
+                    StyleSlider(label: "Corners", value: $model.style.cornerRadius, range: 0...1)
+                    StyleSlider(label: "Device size", value: $model.style.deviceScale, range: 0.4...0.95)
+                }
+                GridRow {
+                    StyleSlider(label: "Shadow softness", value: $model.style.shadowSoftness, range: 0...1)
+                    StyleSlider(label: "Shadow opacity", value: $model.style.shadowOpacity, range: 0...1)
+                }
+                GridRow {
+                    StyleSlider(label: "Light angle", value: $model.style.lightAngleDeg, range: -180...180)
+                    Button("Reset style") { model.style = defaultStyle }
+                }
+            }
+            .onChange(of: model.style) { _, new in preview.setStyle(new) }
             HStack {
                 Picker("Resolution", selection: $model.preset) {
                     ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -195,6 +227,9 @@ struct ContentView: View {
                let found = motionPresets.first(where: { $0.name == m }) {
                 model.motion = found.preset
                 preview.setMotion(found.preset)
+            }
+            if let c = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_CORNER"], let v = Float(c) {
+                model.style.cornerRadius = v
             }
             if let b = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_BG"] {
                 model.bgKind = b

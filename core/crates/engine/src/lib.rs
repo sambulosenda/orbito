@@ -12,6 +12,7 @@ use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
+pub use palette::Rgb;
 pub use wgpu;
 
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +30,7 @@ pub struct EngineConfig {
     /// Width / height of the video that goes on the screen.
     pub screen_aspect: f32,
     pub background: Background,
+    pub style: Style,
     /// sRGB colours, 0..1. Gradient stops (Solid uses `bg_top`); for every background they also
     /// tint reflections and the shadow.
     pub bg_top: [f32; 3],
@@ -39,6 +41,33 @@ pub struct EngineConfig {
     pub input_quarter_turns: u32,
     /// Must be an *_srgb format; the shaders output linear colour.
     pub output_format: wgpu::TextureFormat,
+}
+
+/// Look controls that can change while rendering (see [`Engine::set_style`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    /// 0..1, from nearly square to very round corners.
+    pub corner_radius: f32,
+    /// Share of the frame height the resting phone fills (0.3..0.95). Lower means more padding.
+    pub device_scale: f32,
+    /// 0..1, from a crisp contact shadow to a wide, diffuse one.
+    pub shadow_softness: f32,
+    /// 0..1.
+    pub shadow_opacity: f32,
+    /// Where the light comes from, in degrees clockwise from straight up (shadow falls opposite).
+    pub light_angle_deg: f32,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style { corner_radius: 0.42, device_scale: 0.78, shadow_softness: 0.5, shadow_opacity: 0.75, light_angle_deg: -35.0 }
+    }
+}
+
+impl Style {
+    fn corner_r(&self) -> f32 {
+        0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +98,7 @@ impl EngineConfig {
             height,
             screen_aspect,
             background: Background::Gradient,
+            style: Style::default(),
             bg_top: [0.36, 0.42, 0.98],
             bg_bottom: [0.09, 0.07, 0.25],
             preset: Preset::TiltSlide,
@@ -93,6 +123,7 @@ struct Globals {
     shadow: [f32; 4],
     resolution: [f32; 4],
     bg_params: [f32; 4],
+    style: [f32; 4],
 }
 
 struct GpuMesh {
@@ -165,7 +196,7 @@ impl Engine {
     }
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, cfg: EngineConfig) -> Self {
-        let dims = mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect);
+        let dims = mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect, cfg.style.corner_r());
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
             source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
@@ -321,21 +352,8 @@ impl Engine {
             depth_state(true, wgpu::CompareFunction::LessEqual),
         );
 
-        let upload = |m: mesh::Mesh, label: &str| GpuMesh {
-            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(&m.vertices),
-                usage: wgpu::BufferUsages::VERTEX,
-            }),
-            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(&m.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            }),
-            count: m.indices.len() as u32,
-        };
-        let body = upload(mesh::phone_body(&dims), "body");
-        let screen = upload(mesh::phone_screen(&dims), "screen");
+        let body = upload_mesh(&device, mesh::phone_body(&dims), "body");
+        let screen = upload_mesh(&device, mesh::phone_screen(&dims), "screen");
 
         let size = wgpu::Extent3d { width: cfg.width, height: cfg.height, depth_or_array_layers: 1 };
         let msaa_view = (cfg.msaa > 1).then(|| {
@@ -449,13 +467,30 @@ impl Engine {
         &self.cfg
     }
 
+    /// Changes the look without rebuilding pipelines; the phone mesh is rebuilt only when the
+    /// corner radius changes.
+    pub fn set_style(&mut self, style: Style) {
+        if style.corner_r() != self.cfg.style.corner_r() {
+            self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r());
+            self.body = upload_mesh(&self.device, mesh::phone_body(&self.dims), "body");
+            self.screen = upload_mesh(&self.device, mesh::phone_screen(&self.dims), "screen");
+        }
+        self.cfg.style = style;
+    }
+
+    /// Changes the motion preset (cheap: it only affects the per-frame uniforms).
+    pub fn set_preset(&mut self, preset: Preset) {
+        self.cfg.preset = preset;
+    }
+
     fn globals_at(&self, t: f64) -> Globals {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
-        // Frame the resting phone so it fills FILL of the height, or of the width on narrow outputs.
-        const FILL: f32 = 0.78;
+        // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
+        // width on narrow outputs.
+        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95);
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let dist_h = self.dims.half_h / FILL / tan_half;
-        let dist_w = self.dims.half_w / 0.62 / (tan_half * aspect);
+        let dist_h = self.dims.half_h / fill / tan_half;
+        let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
         let cam = Vec3::new(0.0, 0.0, dist_h.max(dist_w));
         let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
         let view = Mat4::look_at_rh(cam, Vec3::ZERO, Vec3::Y);
@@ -464,7 +499,8 @@ impl Engine {
             * Mat4::from_rotation_y(pose.yaw)
             * Mat4::from_rotation_x(pose.pitch)
             * Mat4::from_rotation_z(pose.roll);
-        let light = Vec3::new(-0.45, 0.65, 1.0).normalize();
+        let a = self.cfg.style.light_angle_deg.to_radians();
+        let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
         Globals {
             view_proj: (proj * view).to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -474,7 +510,7 @@ impl Engine {
             bg_bottom: lin4(self.cfg.bg_bottom),
             screen_uv: [1.0, 1.0, 0.0, 0.0],
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
-            shadow: [0.75, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
+            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0), (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
             resolution: [
                 self.cfg.width as f32,
                 self.cfg.height as f32,
@@ -482,6 +518,8 @@ impl Engine {
                 1.0 / self.cfg.height as f32,
             ],
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
+            // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse).
+            style: [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
         }
     }
 
@@ -632,6 +670,22 @@ impl Engine {
     /// Uploads RGBA8 sRGB pixels as a texture usable as `input` (stills and tests).
     pub fn texture_from_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
         rgba_texture(&self.device, &self.queue, width, height, rgba)
+    }
+}
+
+fn upload_mesh(device: &wgpu::Device, m: mesh::Mesh, label: &str) -> GpuMesh {
+    GpuMesh {
+        vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&m.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(&m.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        }),
+        count: m.indices.len() as u32,
     }
 }
 
