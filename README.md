@@ -1,0 +1,31 @@
+# Demo Animator (spike)
+
+Turns a screen recording into a demo video: a brandless 3D phone with the recording on its screen,
+gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift host via UniFFI.
+
+## Layout
+- `core/crates/engine` – wgpu renderer, procedural phone mesh, motion presets (pure functions of t).
+  `cargo run -p engine --release --example still -- <out_dir>` renders PNG stills without Swift.
+- `core/crates/ffi` – UniFFI API: `FrameRenderer(settings).renderFrame(t, inputSurface, outputSurface)`.
+  Surfaces are IOSurfaceRef pointers; Rust wraps them as Metal textures, so frames are never copied.
+- `app/` – SwiftPM: `AnimatorKit` (AVAssetReader -> render -> AVAssetWriter), `demo-animator-cli`,
+  `DemoAnimatorApp` (minimal SwiftUI window).
+
+## Build & run
+    ./scripts/build-ffi.sh
+    cd app && swift build -c release
+    .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc
+    .build/release/DemoAnimatorApp
+
+## Spike results (M4 Pro, 15 s 1206x2622 60 fps input, full-motion test pattern)
+| output          | wall time | throughput |
+|-----------------|-----------|------------|
+| 4K60 HEVC 40Mb  | 15.5 s    | 58 fps     |
+| 4K60 H.264 70Mb | 14.5 s    | 62 fps     |
+| 1080p60 HEVC    | 4.1 s     | 219 fps    |
+
+GPU render is ~3.4 ms/frame at 4K with 4x MSAA. The hardware encoder is the bottleneck (~80% of wall time).
+
+## Known gaps
+- Input rotation transforms are ignored; arm64 only; no mipmaps on the video texture (shimmer on
+  fine text when downscaled at 1080p); single motion preset; no preview window yet.
