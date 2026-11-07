@@ -7,3 +7,4 @@ samples/*.mov
 .DS_Store
 /*.mp4
 /*.mov
+build/
