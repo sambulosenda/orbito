@@ -19,6 +19,10 @@ guard args.count == 2 else {
 }
 let input = URL(fileURLWithPath: args[0])
 let output = URL(fileURLWithPath: args[1])
+guard FileManager.default.fileExists(atPath: input.path) else {
+    print("input not found: \(input.path)")
+    exit(1)
+}
 print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.preset.rawValue)\(options.fps) \(options.codec.rawValue)")
 do {
     let stats = try await Exporter().export(input: input, output: output, options: options)
