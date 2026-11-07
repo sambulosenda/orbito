@@ -2,7 +2,7 @@ import AVFoundation
 import AnimatorBindings
 import CoreVideo
 import Foundation
-@_exported import enum AnimatorBindings.MotionPreset
+@_exported import AnimatorBindings
 
 /// Output quality tier. For the social aspects, the short edge is 2160 (4k) or 1080 (1080p).
 public enum OutputPreset: String, CaseIterable, Sendable {
@@ -57,6 +57,7 @@ public struct ExportOptions: Sendable {
     public var codec: OutputCodec = .hevc
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
+    public var background: BackgroundChoice = .auto
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
     public init() {}
@@ -111,22 +112,24 @@ public final class Exporter {
         let info = try await VideoInfo.load(track)
         let screenAspect = info.displayAspect
         let quarterTurns = info.quarterTurns
+        let background = try await BackgroundResolver.resolve(options.background, asset: asset, duration: info.duration)
         var seconds = info.duration
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         return try await Task.detached(priority: .userInitiated) {
-            try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, seconds: seconds,
+            try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, background: background, seconds: seconds,
                          output: output, options: options, progress: progress)
         }.value
     }
 
     private func run(
-        asset: AVAsset, track: AVAssetTrack, screenAspect: Float, quarterTurns: UInt32, seconds: Double,
+        asset: AVAsset, track: AVAssetTrack, screenAspect: Float, quarterTurns: UInt32, background: ResolvedBackground, seconds: Double,
         output: URL, options: ExportOptions, progress: (@Sendable (Double) -> Void)?
     ) throws -> ExportStats {
         let (w, h) = options.aspect.size(options.preset)
         var settings = defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect)
         settings.inputQuarterTurns = quarterTurns
         settings.preset = options.motion
+        background.apply(to: &settings)
         let renderer = try FrameRenderer(settings: settings)
 
         // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.

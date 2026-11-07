@@ -14,6 +14,23 @@ if let r = take("--res") { options.preset = OutputPreset(rawValue: r) ?? .uhd4k 
 let codecArg = take("--codec")
 if let c = codecArg { options.codec = OutputCodec(rawValue: c) ?? .hevc }
 if let s = take("--seconds") { options.maxSeconds = Double(s) }
+let bgKind = take("--bg"), bgImage = take("--bg-image")
+let color1 = take("--color1").map { Rgb(hex: $0) }, color2 = take("--color2").map { Rgb(hex: $0) }
+if color1 == .some(nil) || color2 == .some(nil) { print("colours must be #RRGGBB"); exit(2) }
+switch bgKind ?? (bgImage != nil ? "image" : "auto") {
+case "auto": options.background = .auto
+case "blur": options.background = .blurredVideo
+case "solid":
+    options.background = .solid((color1 ?? nil) ?? Rgb(r: 0.95, g: 0.95, b: 0.97))
+case "gradient":
+    options.background = .gradient(top: (color1 ?? nil) ?? Rgb(r: 0.36, g: 0.42, b: 0.98),
+                                   bottom: (color2 ?? nil) ?? Rgb(r: 0.09, g: 0.07, b: 0.25))
+case "image":
+    guard let path = bgImage else { print("--bg image needs --bg-image PATH"); exit(2) }
+    options.background = .image(URL(fileURLWithPath: path))
+case let other:
+    print("unknown --bg \(other); choose auto, gradient, solid, image or blur"); exit(2)
+}
 var fpsGiven = false
 if let f = take("--fps"), let v = Int(f) { options.fps = v; fpsGiven = true }
 if let a = take("--aspect") {
@@ -35,7 +52,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -44,7 +61,7 @@ guard FileManager.default.fileExists(atPath: input.path) else {
     print("input not found: \(input.path)")
     exit(1)
 }
-print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.aspect.size(options.preset).width)x\(options.aspect.size(options.preset).height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name)")
+print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.aspect.size(options.preset).width)x\(options.aspect.size(options.preset).height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name), background \(options.background.name)")
 do {
     let stats = try await Exporter().export(input: input, output: output, options: options)
     print(stats)

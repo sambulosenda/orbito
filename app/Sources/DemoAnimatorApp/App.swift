@@ -24,6 +24,31 @@ final class ExportModel: ObservableObject {
     @Published var codec: OutputCodec = .hevc
     @Published var motion: MotionPreset = .tiltSlide
     @Published var aspect: OutputAspect = .landscape
+    @Published var bgKind = "auto"
+    @Published var color1 = Color(red: 0.36, green: 0.42, blue: 0.98)
+    @Published var color2 = Color(red: 0.09, green: 0.07, blue: 0.25)
+    @Published var bgImage: URL?
+
+    var background: BackgroundChoice {
+        switch bgKind {
+        case "gradient": return .gradient(top: rgb(color1), bottom: rgb(color2))
+        case "solid": return .solid(rgb(color1))
+        case "image": return bgImage.map { .image($0) } ?? .auto
+        case "blur": return .blurredVideo
+        default: return .auto
+        }
+    }
+
+    private func rgb(_ c: Color) -> Rgb {
+        let n = NSColor(c).usingColorSpace(.sRGB) ?? .white
+        return Rgb(r: Float(n.redComponent), g: Float(n.greenComponent), b: Float(n.blueComponent))
+    }
+
+    func pickImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        if panel.runModal() == .OK { bgImage = panel.url }
+    }
     @Published var progress = 0.0
     @Published var running = false
     @Published var status = "Pick a screen recording (MOV or MP4)."
@@ -45,6 +70,7 @@ final class ExportModel: ObservableObject {
         options.codec = codec
         options.motion = motion
         options.aspect = aspect
+        options.background = background
         if aspect.isAppStore { // App Store previews: at most 30 fps, H.264
             options.fps = 30
             options.codec = .h264
@@ -121,6 +147,26 @@ struct ContentView: View {
                 .onChange(of: model.aspect) { _, new in preview.setAspect(new) }
             }
             HStack {
+                Picker("Background", selection: $model.bgKind) {
+                    Text("Auto (from video)").tag("auto")
+                    Text("Gradient").tag("gradient")
+                    Text("Solid").tag("solid")
+                    Text("Image").tag("image")
+                    Text("Blurred video").tag("blur")
+                }
+                .frame(maxWidth: 260)
+                if model.bgKind == "gradient" || model.bgKind == "solid" {
+                    ColorPicker("", selection: $model.color1).labelsHidden()
+                }
+                if model.bgKind == "gradient" {
+                    ColorPicker("", selection: $model.color2).labelsHidden()
+                }
+                if model.bgKind == "image" {
+                    Button(model.bgImage?.lastPathComponent ?? "Choose Image…") { model.pickImage() }
+                }
+            }
+            .onChange(of: model.background) { _, new in Task { await preview.setBackground(new) } }
+            HStack {
                 Picker("Resolution", selection: $model.preset) {
                     ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
@@ -149,6 +195,9 @@ struct ContentView: View {
                let found = motionPresets.first(where: { $0.name == m }) {
                 model.motion = found.preset
                 preview.setMotion(found.preset)
+            }
+            if let b = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_BG"] {
+                model.bgKind = b
             }
             if let a = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_ASPECT"], let found = OutputAspect(rawValue: a) {
                 model.aspect = found

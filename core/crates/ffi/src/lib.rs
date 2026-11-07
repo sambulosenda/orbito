@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use engine::wgpu;
-use engine::{Engine, EngineConfig, Preset};
+use engine::{Background, Engine, EngineConfig, Preset};
 
 uniffi::setup_scaffolding!();
 
@@ -35,6 +35,25 @@ pub struct Rgb {
     pub b: f32,
 }
 
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum BackgroundKind {
+    /// Fills with `bg_top`.
+    Solid,
+    /// `bg_top` to `bg_bottom`.
+    Gradient,
+    /// RGBA8 sRGB pixels, cover-fitted.
+    Image { rgba: Vec<u8>, width: u32, height: u32 },
+    /// The video itself, blurred and dimmed.
+    BlurredVideo,
+}
+
+/// Gradient colours [top, bottom] picked from a small RGBA8 thumbnail of the video (k-means).
+#[uniffi::export]
+pub fn auto_background_colors(rgba: Vec<u8>) -> Vec<Rgb> {
+    let (top, bottom) = engine::palette::auto_gradient(&rgba);
+    [top, bottom].into_iter().map(|c| Rgb { r: c[0], g: c[1], b: c[2] }).collect()
+}
+
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct RenderSettings {
     pub width: u32,
@@ -43,7 +62,8 @@ pub struct RenderSettings {
     pub screen_aspect: f32,
     pub msaa: u32,
     pub preset: MotionPreset,
-    /// sRGB, 0..1.
+    pub background: BackgroundKind,
+    /// sRGB, 0..1. Gradient stops (Solid uses bg_top); also tint reflections and shadow.
     pub bg_top: Rgb,
     pub bg_bottom: Rgb,
     /// Clockwise quarter turns from the video track's preferredTransform (0..3).
@@ -59,6 +79,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
         screen_aspect,
         msaa: c.msaa,
         preset: MotionPreset::TiltSlide,
+        background: BackgroundKind::Gradient,
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
         bg_bottom: Rgb { r: c.bg_bottom[0], g: c.bg_bottom[1], b: c.bg_bottom[2] },
         input_quarter_turns: 0,
@@ -86,6 +107,17 @@ impl FrameRenderer {
             MotionPreset::SpinReveal => Preset::SpinReveal,
             MotionPreset::SlideIn => Preset::SlideIn,
             MotionPreset::Static => Preset::Static,
+        };
+        cfg.background = match settings.background {
+            BackgroundKind::Solid => Background::Solid,
+            BackgroundKind::Gradient => Background::Gradient,
+            BackgroundKind::Image { rgba, width, height } => {
+                if rgba.len() != (width as usize) * (height as usize) * 4 {
+                    return Err(RenderError::InvalidSurface { message: "background image size mismatch".into() });
+                }
+                Background::Image { width, height, rgba }
+            }
+            BackgroundKind::BlurredVideo => Background::BlurredVideo,
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];

@@ -11,11 +11,29 @@ struct Globals {
     phone: vec4<f32>,       // half_w, half_h, corner_r, shadow plane z
     shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
+    bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(1) @binding(0) var video_tex: texture_2d<f32>;
 @group(1) @binding(1) var video_samp: sampler;
+@group(1) @binding(2) var bg_tex: texture_2d<f32>;
+
+// Display uv -> stored-frame uv, undoing the track's clockwise display rotation.
+fn video_uv(d: vec2<f32>) -> vec2<f32> {
+    let turns = u32(g.shadow.y + 0.5);
+    if (turns == 1u) { return vec2<f32>(d.y, 1.0 - d.x); }
+    if (turns == 2u) { return vec2<f32>(1.0 - d.x, 1.0 - d.y); }
+    if (turns == 3u) { return vec2<f32>(1.0 - d.y, d.x); }
+    return d;
+}
+
+// Maps output uv to source uv so a source of aspect `src` covers an output of aspect `dst`.
+fn cover(uv: vec2<f32>, dst: f32, src: f32) -> vec2<f32> {
+    var p = uv - 0.5;
+    if (dst > src) { p.y *= src / dst; } else { p.x *= dst / src; }
+    return p + 0.5;
+}
 
 fn to_srgb(c: vec3<f32>) -> vec3<f32> {
     let lo = c * 12.92;
@@ -67,14 +85,49 @@ fn vs_bg(@builtin(vertex_index) i: u32) -> BgOut {
 @fragment
 fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
-    var c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uv.y * 0.85 + uv.x * 0.15));
-    // Soft glow behind the phone.
-    let q = (uv - vec2<f32>(0.5, 0.42)) * vec2<f32>(g.shadow.w, 1.0);
-    c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+    let mode = u32(g.bg_params.x + 0.5);
+    // Sample unconditionally (uniform control flow), then choose.
+    let img = textureSample(bg_tex, video_samp, cover(uv, g.shadow.w, g.bg_params.y)).rgb;
+    let buv = cover(uv, g.shadow.w, g.bg_params.z);
+    let o = vec2<f32>(0.035, 0.035 * g.shadow.w);
+    var blur = textureSample(bg_tex, video_samp, buv).rgb * 0.36;
+    blur += textureSample(bg_tex, video_samp, buv + vec2<f32>(o.x, 0.0)).rgb * 0.16;
+    blur += textureSample(bg_tex, video_samp, buv - vec2<f32>(o.x, 0.0)).rgb * 0.16;
+    blur += textureSample(bg_tex, video_samp, buv + vec2<f32>(0.0, o.y)).rgb * 0.16;
+    blur += textureSample(bg_tex, video_samp, buv - vec2<f32>(0.0, o.y)).rgb * 0.16;
+    var c: vec3<f32>;
+    if (mode == 0u) {
+        c = g.bg_top.rgb;
+    } else if (mode == 2u) {
+        c = img;
+    } else if (mode == 3u) {
+        // Dim and slightly desaturate so the phone stays the subject.
+        let luma = dot(blur, vec3<f32>(0.2126, 0.7152, 0.0722));
+        c = mix(vec3<f32>(luma), blur, 0.85) * 0.55;
+    } else {
+        c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uv.y * 0.85 + uv.x * 0.15));
+        // Soft glow behind the phone.
+        let q = (uv - vec2<f32>(0.5, 0.42)) * vec2<f32>(g.shadow.w, 1.0);
+        c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+    }
     // Vignette.
     let v = uv - 0.5;
     c *= 1.0 - 0.35 * dot(v, v);
     return vec4<f32>(dither(c, in.pos.xy), 1.0);
+}
+
+// Averages an 8x8 grid of video samples over each texel of the small blur target.
+@fragment
+fn fs_downsample(in: BgOut) -> @location(0) vec4<f32> {
+    let fw = fwidth(in.uv);
+    var acc = vec3<f32>(0.0);
+    for (var j = 0; j < 8; j++) {
+        for (var i = 0; i < 8; i++) {
+            let off = (vec2<f32>(f32(i), f32(j)) + 0.5) / 8.0 - 0.5;
+            acc += textureSampleLevel(video_tex, video_samp, video_uv(in.uv + off * fw), 0.0).rgb;
+        }
+    }
+    return vec4<f32>(acc / 64.0, 1.0);
 }
 
 // ---------- soft shadow on a plane behind the phone ----------
@@ -186,12 +239,7 @@ fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
     let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
-    // Display uv -> stored-frame uv, undoing the track's clockwise display rotation.
-    var uv = d;
-    let turns = u32(g.shadow.y + 0.5);
-    if (turns == 1u) { uv = vec2<f32>(d.y, 1.0 - d.x); }
-    else if (turns == 2u) { uv = vec2<f32>(1.0 - d.x, 1.0 - d.y); }
-    else if (turns == 3u) { uv = vec2<f32>(1.0 - d.y, d.x); }
+    let uv = video_uv(d);
     var c = textureSample(video_tex, video_samp, uv).rgb;
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);

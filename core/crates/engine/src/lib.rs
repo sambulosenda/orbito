@@ -5,6 +5,7 @@
 
 pub mod mesh;
 pub mod motion;
+pub mod palette;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -27,15 +28,38 @@ pub struct EngineConfig {
     pub height: u32,
     /// Width / height of the video that goes on the screen.
     pub screen_aspect: f32,
-    /// sRGB-encoded background gradient colours, 0..1.
+    pub background: Background,
+    /// sRGB colours, 0..1. Gradient stops (Solid uses `bg_top`); for every background they also
+    /// tint reflections and the shadow.
     pub bg_top: [f32; 3],
     pub bg_bottom: [f32; 3],
     pub preset: Preset,
     pub msaa: u32,
-    /// Must be an *_srgb format; the shaders output linear colour.
     /// Clockwise quarter turns to apply to the input frame for display (track preferredTransform).
     pub input_quarter_turns: u32,
+    /// Must be an *_srgb format; the shaders output linear colour.
     pub output_format: wgpu::TextureFormat,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Background {
+    Solid,
+    Gradient,
+    /// RGBA8 sRGB pixels, cover-fitted to the frame.
+    Image { width: u32, height: u32, rgba: Vec<u8> },
+    /// The video itself, heavily blurred and dimmed, filling the frame.
+    BlurredVideo,
+}
+
+impl Background {
+    fn mode(&self) -> f32 {
+        match self {
+            Background::Solid => 0.0,
+            Background::Gradient => 1.0,
+            Background::Image { .. } => 2.0,
+            Background::BlurredVideo => 3.0,
+        }
+    }
 }
 
 impl EngineConfig {
@@ -44,6 +68,7 @@ impl EngineConfig {
             width,
             height,
             screen_aspect,
+            background: Background::Gradient,
             bg_top: [0.36, 0.42, 0.98],
             bg_bottom: [0.09, 0.07, 0.25],
             preset: Preset::TiltSlide,
@@ -67,6 +92,7 @@ struct Globals {
     phone: [f32; 4],
     shadow: [f32; 4],
     resolution: [f32; 4],
+    bg_params: [f32; 4],
 }
 
 struct GpuMesh {
@@ -92,6 +118,11 @@ pub struct Engine {
     screen: GpuMesh,
     msaa_view: Option<wgpu::TextureView>,
     depth_view: wgpu::TextureView,
+    /// Background image, or a 1x1 placeholder when there is none.
+    bg_view: wgpu::TextureView,
+    bg_aspect: f32,
+    /// Small blurred copy of the video, for `Background::BlurredVideo`.
+    blur: Option<(wgpu::TextureView, wgpu::RenderPipeline)>,
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -183,12 +214,24 @@ impl Engine {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("video"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
 
@@ -249,7 +292,7 @@ impl Engine {
                 cache: None,
             })
         };
-        let bg_pipe = pipeline("bg", &layout0, "vs_bg", "fs_bg", &[], None, depth_state(false, wgpu::CompareFunction::Always));
+        let bg_pipe = pipeline("bg", &layout1, "vs_bg", "fs_bg", &[], None, depth_state(false, wgpu::CompareFunction::Always));
         let shadow_pipe = pipeline(
             "shadow",
             &layout0,
@@ -322,6 +365,55 @@ impl Engine {
             })
             .create_view(&Default::default());
 
+        let (bg_view, bg_aspect) = match &cfg.background {
+            Background::Image { width, height, rgba } if rgba.len() == (*width * *height * 4) as usize => (
+                rgba_texture(&device, &queue, *width, *height, rgba).create_view(&Default::default()),
+                *width as f32 / *height as f32,
+            ),
+            _ => (rgba_texture(&device, &queue, 1, 1, &[255, 255, 255, 255]).create_view(&Default::default()), 1.0),
+        };
+        let blur = (cfg.background == Background::BlurredVideo).then(|| {
+            let bh = ((20.0 / cfg.screen_aspect).round() as u32).clamp(1, 256);
+            let view = device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("blurred video"),
+                    size: wgpu::Extent3d { width: 20, height: bh, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("downsample"),
+                layout: Some(&layout1),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_bg"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_downsample"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            (view, pipe)
+        });
+
         Engine {
             device,
             queue,
@@ -339,6 +431,9 @@ impl Engine {
             screen,
             msaa_view,
             depth_view,
+            bg_view,
+            bg_aspect,
+            blur,
         }
     }
 
@@ -386,6 +481,7 @@ impl Engine {
                 1.0 / self.cfg.width as f32,
                 1.0 / self.cfg.height as f32,
             ],
+            bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
         }
     }
 
@@ -393,16 +489,44 @@ impl Engine {
     /// `cfg.output_format` with RENDER_ATTACHMENT usage. Returns the submission to wait on.
     pub fn render(&self, t: f64, input: &wgpu::TextureView, output: &wgpu::TextureView) -> wgpu::SubmissionIndex {
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
-        let video_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("video"),
-            layout: &self.video_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-            ],
-        });
+        let video_group = |bg: &wgpu::TextureView| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("video"),
+                layout: &self.video_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(bg) },
+                ],
+            })
+        };
 
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        let video_bg = if let Some((blur_view, blur_pipe)) = &self.blur {
+            // Average the video into a tiny texture first; the background then upsamples it smoothly.
+            let downsample_group = video_group(&self.bg_view);
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("downsample"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: blur_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(blur_pipe);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_bind_group(1, &downsample_group, &[]);
+            pass.draw(0..3, 0..1);
+            drop(pass);
+            video_group(blur_view)
+        } else {
+            video_group(&self.bg_view)
+        };
         {
             let (view, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(output)),
@@ -429,6 +553,7 @@ impl Engine {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_bind_group(1, &video_bg, &[]);
 
             pass.set_pipeline(&self.bg_pipe);
             pass.draw(0..3, 0..1);
@@ -442,7 +567,6 @@ impl Engine {
             pass.draw_indexed(0..self.body.count, 0, 0..1);
 
             pass.set_pipeline(&self.screen_pipe);
-            pass.set_bind_group(1, &video_bg, &[]);
             pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
             pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.screen.count, 0, 0..1);
@@ -507,8 +631,14 @@ impl Engine {
 
     /// Uploads RGBA8 sRGB pixels as a texture usable as `input` (stills and tests).
     pub fn texture_from_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
-        self.device.create_texture_with_data(
-            &self.queue,
+        rgba_texture(&self.device, &self.queue, width, height, rgba)
+    }
+}
+
+fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
+    {
+        device.create_texture_with_data(
+            queue,
             &wgpu::TextureDescriptor {
                 label: Some("still input"),
                 size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },

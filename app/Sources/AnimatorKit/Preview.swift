@@ -27,6 +27,9 @@ public final class PreviewController: ObservableObject {
     private var info: VideoInfo?
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
+    private var backgroundChoice: BackgroundChoice = .auto
+    private var background: ResolvedBackground?
+    private var asset: AVAsset?
     private var outputPool: CVPixelBufferPool?
     private var lastInput: CVPixelBuffer?
     private var endObserver: NSObjectProtocol?
@@ -73,6 +76,8 @@ public final class PreviewController: ObservableObject {
                 return
             }
             let info = try await VideoInfo.load(track)
+            self.asset = asset
+            self.background = try await BackgroundResolver.resolve(backgroundChoice, asset: asset, duration: info.duration)
             let item = AVPlayerItem(asset: asset)
             let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
             item.add(output)
@@ -95,6 +100,18 @@ public final class PreviewController: ObservableObject {
         }
     }
 
+    public func setBackground(_ choice: BackgroundChoice) async {
+        backgroundChoice = choice
+        guard let asset, let info else { return }
+        do {
+            background = try await BackgroundResolver.resolve(choice, asset: asset, duration: info.duration)
+            try makeRenderer()
+            renderCurrent()
+        } catch {
+            self.error = "\(error)"
+        }
+    }
+
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
         try? makeRenderer()
@@ -106,6 +123,7 @@ public final class PreviewController: ObservableObject {
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: info.displayAspect)
         settings.inputQuarterTurns = info.quarterTurns
         settings.preset = motion
+        background?.apply(to: &settings)
         renderer = try FrameRenderer(settings: settings)
     }
 
