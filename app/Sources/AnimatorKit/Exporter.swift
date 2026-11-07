@@ -4,14 +4,34 @@ import CoreVideo
 import Foundation
 @_exported import enum AnimatorBindings.MotionPreset
 
+/// Output quality tier. For the social aspects, the short edge is 2160 (4k) or 1080 (1080p).
 public enum OutputPreset: String, CaseIterable, Sendable {
     case uhd4k = "4k"
     case hd1080 = "1080p"
 
-    public var size: (width: Int, height: Int) {
+    var shortEdge: Int { self == .uhd4k ? 2160 : 1080 }
+}
+
+/// Output shape. App Store preview sizes are fixed and ignore the quality tier.
+public enum OutputAspect: String, CaseIterable, Sendable {
+    case landscape = "16:9"
+    case portrait = "9:16"
+    case social = "4:5"
+    case square = "1:1"
+    case appStore886 = "appstore-886x1920"
+    case appStore1080 = "appstore-1080x1920"
+
+    public var isAppStore: Bool { self == .appStore886 || self == .appStore1080 }
+
+    public func size(_ quality: OutputPreset) -> (width: Int, height: Int) {
+        let s = quality.shortEdge
         switch self {
-        case .uhd4k: return (3840, 2160)
-        case .hd1080: return (1920, 1080)
+        case .landscape: return (s * 16 / 9, s)
+        case .portrait: return (s, s * 16 / 9)
+        case .social: return (s, s * 5 / 4)
+        case .square: return (s, s)
+        case .appStore886: return (886, 1920)
+        case .appStore1080: return (1080, 1920)
         }
     }
 }
@@ -33,6 +53,7 @@ public enum OutputCodec: String, CaseIterable, Sendable {
 
 public struct ExportOptions: Sendable {
     public var preset: OutputPreset = .uhd4k
+    public var aspect: OutputAspect = .landscape
     public var codec: OutputCodec = .hevc
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
@@ -102,7 +123,7 @@ public final class Exporter {
         asset: AVAsset, track: AVAssetTrack, screenAspect: Float, quarterTurns: UInt32, seconds: Double,
         output: URL, options: ExportOptions, progress: (@Sendable (Double) -> Void)?
     ) throws -> ExportStats {
-        let (w, h) = options.preset.size
+        let (w, h) = options.aspect.size(options.preset)
         var settings = defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect)
         settings.inputQuarterTurns = quarterTurns
         settings.preset = options.motion
@@ -122,12 +143,9 @@ public final class Exporter {
         try? FileManager.default.removeItem(at: output)
         let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
         let isHEVC = options.codec == .hevc
-        let bitrate: Int = switch (options.preset, isHEVC) {
-        case (.uhd4k, true): 40_000_000
-        case (.uhd4k, false): 70_000_000
-        case (.hd1080, true): 12_000_000
-        case (.hd1080, false): 20_000_000
-        }
+        // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
+        let bitsPerPixel = isHEVC ? 0.08 : 0.14
+        let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
         let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,

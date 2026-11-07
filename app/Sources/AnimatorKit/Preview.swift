@@ -18,8 +18,8 @@ public final class PreviewController: ObservableObject {
     public private(set) var framesRendered = 0
     private var lastOutput: CVPixelBuffer?
 
-    public let width: Int
-    public let height: Int
+    @Published public private(set) var width: Int
+    @Published public private(set) var height: Int
     let layer = CALayer()
 
     private var player: AVPlayer?
@@ -36,6 +36,10 @@ public final class PreviewController: ObservableObject {
         self.height = height
         layer.contentsGravity = .resizeAspect
         layer.backgroundColor = NSColor.black.cgColor
+        makePool()
+    }
+
+    private func makePool() {
         var pool: CVPixelBufferPool?
         var attrs = ioSurfaceBGRAAttributes
         attrs[kCVPixelBufferWidthKey as String] = width
@@ -43,6 +47,20 @@ public final class PreviewController: ObservableObject {
         CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey as String: 3] as CFDictionary,
                                 attrs as CFDictionary, &pool)
         outputPool = pool
+    }
+
+    /// Resizes the preview to the export aspect, with a long edge of at most 1280 px.
+    public func setAspect(_ aspect: OutputAspect) {
+        let full = aspect.size(.hd1080)
+        let scale = min(1.0, 1280.0 / Double(max(full.width, full.height)))
+        let w = Int((Double(full.width) * scale / 2).rounded()) * 2
+        let h = Int((Double(full.height) * scale / 2).rounded()) * 2
+        guard w != width || h != height else { return }
+        width = w
+        height = h
+        makePool()
+        try? makeRenderer()
+        renderCurrent()
     }
 
     public func load(_ url: URL) async {

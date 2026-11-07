@@ -23,6 +23,7 @@ final class ExportModel: ObservableObject {
     @Published var preset: OutputPreset = .uhd4k
     @Published var codec: OutputCodec = .hevc
     @Published var motion: MotionPreset = .tiltSlide
+    @Published var aspect: OutputAspect = .landscape
     @Published var progress = 0.0
     @Published var running = false
     @Published var status = "Pick a screen recording (MOV or MP4)."
@@ -38,11 +39,16 @@ final class ExportModel: ObservableObject {
     func export() {
         guard let input else { return }
         let out = input.deletingPathExtension()
-            .appendingPathExtension("\(preset.rawValue)-\(codec.rawValue).demo.mp4")
+            .appendingPathExtension("\(aspect.rawValue.replacingOccurrences(of: ":", with: "x"))-\(preset.rawValue)-\(codec.rawValue).demo.mp4")
         var options = ExportOptions()
         options.preset = preset
         options.codec = codec
         options.motion = motion
+        options.aspect = aspect
+        if aspect.isAppStore { // App Store previews: at most 30 fps, H.264
+            options.fps = 30
+            options.codec = .h264
+        }
         running = true
         progress = 0
         output = nil
@@ -71,7 +77,8 @@ struct ContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             PreviewView(controller: preview)
-                .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: 520)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
 
             HStack(spacing: 10) {
@@ -101,14 +108,21 @@ struct ContentView: View {
                 .disabled(model.running)
                 Text(model.input?.lastPathComponent ?? "No file").foregroundStyle(.secondary).lineLimit(1)
             }
-            Picker("Motion", selection: $model.motion) {
-                ForEach(motionPresets, id: \.name) { Text($0.name).tag($0.preset) }
+            HStack {
+                Picker("Motion", selection: $model.motion) {
+                    ForEach(motionPresets, id: \.name) { Text($0.name).tag($0.preset) }
+                }
+                .frame(maxWidth: 260)
+                .onChange(of: model.motion) { _, new in preview.setMotion(new) }
+                Picker("Aspect", selection: $model.aspect) {
+                    ForEach(OutputAspect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .frame(maxWidth: 260)
+                .onChange(of: model.aspect) { _, new in preview.setAspect(new) }
             }
-            .frame(maxWidth: 260)
-            .onChange(of: model.motion) { _, new in preview.setMotion(new) }
             HStack {
                 Picker("Resolution", selection: $model.preset) {
-                    ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue + " · 60 fps").tag($0) }
+                    ForEach(OutputPreset.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .frame(maxWidth: 220)
                 Picker("Codec", selection: $model.codec) {
@@ -135,6 +149,10 @@ struct ContentView: View {
                let found = motionPresets.first(where: { $0.name == m }) {
                 model.motion = found.preset
                 preview.setMotion(found.preset)
+            }
+            if let a = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_ASPECT"], let found = OutputAspect(rawValue: a) {
+                model.aspect = found
+                preview.setAspect(found)
             }
         }
         .task {

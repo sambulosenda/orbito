@@ -108,6 +108,7 @@ fn lin4(c: [f32; 3]) -> [f32; 4] {
 
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_PLANE_Z: f32 = -0.75;
+const FOV_Y_DEG: f32 = 30.0;
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
@@ -355,8 +356,13 @@ impl Engine {
 
     fn globals_at(&self, t: f64) -> Globals {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
-        let cam = Vec3::new(0.0, 0.0, 5.0);
-        let proj = Mat4::perspective_rh(30f32.to_radians(), aspect, 0.1, 50.0);
+        // Frame the resting phone so it fills FILL of the height, or of the width on narrow outputs.
+        const FILL: f32 = 0.78;
+        let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
+        let dist_h = self.dims.half_h / FILL / tan_half;
+        let dist_w = self.dims.half_w / 0.62 / (tan_half * aspect);
+        let cam = Vec3::new(0.0, 0.0, dist_h.max(dist_w));
+        let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
         let view = Mat4::look_at_rh(cam, Vec3::ZERO, Vec3::Y);
         let pose = self.cfg.preset.pose(t);
         let model = Mat4::from_translation(Vec3::new(pose.x, pose.y, pose.z))
