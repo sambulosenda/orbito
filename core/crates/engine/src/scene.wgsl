@@ -1,0 +1,198 @@
+// All lighting is done in linear space. Render targets are *_srgb, so the hardware encodes.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    model: mat4x4<f32>,
+    cam_pos: vec4<f32>,
+    light_dir: vec4<f32>,   // unit vector pointing toward the light
+    bg_top: vec4<f32>,      // linear
+    bg_bottom: vec4<f32>,   // linear
+    screen_uv: vec4<f32>,   // xy scale, zw offset (cover fit)
+    phone: vec4<f32>,       // half_w, half_h, corner_r, shadow plane z
+    shadow: vec4<f32>,      // strength, unused, time, output aspect (w/h)
+    resolution: vec4<f32>,  // width, height, 1/width, 1/height
+};
+
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(1) @binding(0) var video_tex: texture_2d<f32>;
+@group(1) @binding(1) var video_samp: sampler;
+
+fn to_srgb(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn to_linear(c: vec3<f32>) -> vec3<f32> {
+    let lo = c / 12.92;
+    let hi = pow((max(c, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(443.897, 441.423));
+    let r = q + dot(q, q.yx + 19.19);
+    return fract((r.x + r.y) * r.x);
+}
+
+// Adds +-0.5 LSB of noise in encoded space so gradients do not band after 8-bit encoding.
+fn dither(c: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
+    let n = (hash(frag + vec2<f32>(g.shadow.z * 37.0, 0.0)) - 0.5) / 255.0;
+    return to_linear(to_srgb(c) + vec3<f32>(n));
+}
+
+fn env(dir: vec3<f32>) -> vec3<f32> {
+    // Fake environment for reflections: the background gradient plus a bright softbox up-left.
+    let base = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+    let softbox = pow(max(dot(dir, normalize(vec3<f32>(-0.45, 0.7, 0.55))), 0.0), 24.0) * 3.0;
+    return base * 0.6 + vec3<f32>(softbox);
+}
+
+// ---------- background ----------
+
+struct BgOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_bg(@builtin(vertex_index) i: u32) -> BgOut {
+    let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: BgOut;
+    o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(p.x, 1.0 - p.y);
+    return o;
+}
+
+@fragment
+fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
+    let uv = in.uv;
+    var c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uv.y * 0.85 + uv.x * 0.15));
+    // Soft glow behind the phone.
+    let q = (uv - vec2<f32>(0.5, 0.42)) * vec2<f32>(g.shadow.w, 1.0);
+    c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+    // Vignette.
+    let v = uv - 0.5;
+    c *= 1.0 - 0.35 * dot(v, v);
+    return vec4<f32>(dither(c, in.pos.xy), 1.0);
+}
+
+// ---------- soft shadow on a plane behind the phone ----------
+
+struct ShOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+};
+
+const SHADOW_MARGIN: f32 = 0.9;
+
+@vertex
+fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
+    let corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
+    let world = g.model * vec4<f32>(local, 0.0, 1.0);
+    // Project the phone's mid-plane onto the shadow plane along the light direction.
+    let travel = -g.light_dir.xyz;
+    let s = (g.phone.w - world.z) / travel.z;
+    let p = world.xyz + travel * s;
+    var o: ShOut;
+    o.pos = g.view_proj * vec4<f32>(p, 1.0);
+    o.local = local;
+    return o;
+}
+
+fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - half + vec2<f32>(r);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+@fragment
+fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
+    let d = sd_round_rect(in.local, g.phone.xy, g.phone.z);
+    // Two lobes: a tighter contact-ish shadow and a wide ambient one.
+    let tight = 1.0 - smoothstep(-0.12, 0.28, d);
+    let wide = 1.0 - smoothstep(-0.3, SHADOW_MARGIN, d);
+    let a = g.shadow.x * (0.55 * tight + 0.45 * wide * wide);
+    let tint = g.bg_bottom.rgb * 0.25;
+    return vec4<f32>(tint * a, a);
+}
+
+// ---------- phone body ----------
+
+struct VIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) material: f32,
+};
+
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) material: f32,
+};
+
+@vertex
+fn vs_phone(in: VIn) -> VOut {
+    let world = g.model * vec4<f32>(in.pos, 1.0);
+    var o: VOut;
+    o.pos = g.view_proj * world;
+    o.world = world.xyz;
+    o.normal = (g.model * vec4<f32>(in.normal, 0.0)).xyz;
+    o.uv = in.uv;
+    o.material = in.material;
+    return o;
+}
+
+fn fresnel(cos_t: f32, f0: f32) -> f32 {
+    return f0 + (1.0 - f0) * pow(1.0 - cos_t, 5.0);
+}
+
+@fragment
+fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let l = g.light_dir.xyz;
+    let h = normalize(l + v);
+    let r = reflect(-v, n);
+    let ndl = max(dot(n, l), 0.0);
+    let ndv = max(dot(n, v), 0.0);
+
+    var c: vec3<f32>;
+    if (in.material < 0.5) {
+        // Brushed metal frame.
+        let albedo = vec3<f32>(0.42, 0.43, 0.45);
+        c = albedo * (0.12 + 0.55 * ndl) + albedo * env(r) * 0.8
+            + vec3<f32>(pow(max(dot(n, h), 0.0), 48.0) * 1.2);
+    } else if (in.material < 1.5) {
+        // Black front glass (bezel).
+        let f = fresnel(ndv, 0.04);
+        c = vec3<f32>(0.004) + env(r) * f + vec3<f32>(pow(max(dot(n, h), 0.0), 200.0) * 0.8);
+    } else {
+        // Back: dark satin glass.
+        let albedo = vec3<f32>(0.03, 0.032, 0.036);
+        c = albedo * (0.3 + ndl) + env(r) * fresnel(ndv, 0.04) * 0.6
+            + vec3<f32>(pow(max(dot(n, h), 0.0), 24.0) * 0.15);
+    }
+    return vec4<f32>(c, 1.0);
+}
+
+// ---------- screen ----------
+
+@fragment
+fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
+    let uv = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    var c = textureSample(video_tex, video_samp, uv).rgb;
+    let n = normalize(in.normal);
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let r = reflect(-v, n);
+    // Cover glass: faint environment reflection and a soft diagonal sheen.
+    c += env(r) * fresnel(max(dot(n, v), 0.0), 0.02) * 0.5;
+    let sheen = smoothstep(0.35, 0.0, abs(in.uv.x * 0.6 - in.uv.y + 0.25)) * 0.025;
+    c += vec3<f32>(sheen);
+    return vec4<f32>(c, 1.0);
+}

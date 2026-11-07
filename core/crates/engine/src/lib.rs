@@ -1,0 +1,517 @@
+//! Offscreen wgpu renderer for device-mockup demo videos.
+//!
+//! The engine never decodes or encodes video. The host hands it an input texture (a video frame)
+//! and an output texture, and a time `t`. Rendering is a pure function of `t` and the input frame.
+
+pub mod mesh;
+pub mod motion;
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Mat4, Vec3};
+use wgpu::util::DeviceExt;
+
+pub use motion::{Pose, Preset};
+pub use wgpu;
+
+#[derive(Debug, thiserror::Error)]
+pub enum EngineError {
+    #[error("no Metal GPU adapter: {0}")]
+    NoAdapter(String),
+    #[error("could not open GPU device: {0}")]
+    Device(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct EngineConfig {
+    pub width: u32,
+    pub height: u32,
+    /// Width / height of the video that goes on the screen.
+    pub screen_aspect: f32,
+    /// sRGB-encoded background gradient colours, 0..1.
+    pub bg_top: [f32; 3],
+    pub bg_bottom: [f32; 3],
+    pub preset: Preset,
+    pub msaa: u32,
+    /// Must be an *_srgb format; the shaders output linear colour.
+    pub output_format: wgpu::TextureFormat,
+}
+
+impl EngineConfig {
+    pub fn new(width: u32, height: u32, screen_aspect: f32) -> Self {
+        EngineConfig {
+            width,
+            height,
+            screen_aspect,
+            bg_top: [0.36, 0.42, 0.98],
+            bg_bottom: [0.09, 0.07, 0.25],
+            preset: Preset::TiltSlide,
+            msaa: 4,
+            output_format: wgpu::TextureFormat::Bgra8UnormSrgb,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    model: [[f32; 4]; 4],
+    cam_pos: [f32; 4],
+    light_dir: [f32; 4],
+    bg_top: [f32; 4],
+    bg_bottom: [f32; 4],
+    screen_uv: [f32; 4],
+    phone: [f32; 4],
+    shadow: [f32; 4],
+    resolution: [f32; 4],
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+pub struct Engine {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    cfg: EngineConfig,
+    dims: mesh::PhoneDims,
+    globals: wgpu::Buffer,
+    globals_bg: wgpu::BindGroup,
+    video_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    bg_pipe: wgpu::RenderPipeline,
+    shadow_pipe: wgpu::RenderPipeline,
+    phone_pipe: wgpu::RenderPipeline,
+    screen_pipe: wgpu::RenderPipeline,
+    body: GpuMesh,
+    screen: GpuMesh,
+    msaa_view: Option<wgpu::TextureView>,
+    depth_view: wgpu::TextureView,
+}
+
+fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn lin4(c: [f32; 3]) -> [f32; 4] {
+    [srgb_to_linear(c[0]), srgb_to_linear(c[1]), srgb_to_linear(c[2]), 1.0]
+}
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const SHADOW_PLANE_Z: f32 = -0.75;
+
+impl Engine {
+    pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(|e| EngineError::NoAdapter(e.to_string()))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("demo-animator"),
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: 8192,
+                ..wgpu::Limits::default()
+            },
+            ..Default::default()
+        }))
+        .map_err(|e| EngineError::Device(e.to_string()))?;
+        Ok(Self::with_device(device, queue, cfg))
+    }
+
+    pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, cfg: EngineConfig) -> Self {
+        let dims = mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("scene"),
+            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+        });
+
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let globals_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &globals_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
+        });
+        let video_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("video"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("video"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let layout0 = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("globals only"),
+            bind_group_layouts: &[Some(&globals_layout)],
+            immediate_size: 0,
+        });
+        let layout1 = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("globals + video"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&video_layout)],
+            immediate_size: 0,
+        });
+
+        let multisample = wgpu::MultisampleState { count: cfg.msaa, ..Default::default() };
+        let vertex_layout = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<mesh::Vertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32],
+        };
+        let depth_state = |write: bool, compare: wgpu::CompareFunction| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(write),
+            depth_compare: Some(compare),
+            stencil: Default::default(),
+            bias: Default::default(),
+        };
+        let pipeline = |label: &str,
+                        layout: &wgpu::PipelineLayout,
+                        vs: &str,
+                        fs: &str,
+                        buffers: &[Option<wgpu::VertexBufferLayout>],
+                        blend: Option<wgpu::BlendState>,
+                        depth: wgpu::DepthStencilState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth),
+                multisample,
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: cfg.output_format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let bg_pipe = pipeline("bg", &layout0, "vs_bg", "fs_bg", &[], None, depth_state(false, wgpu::CompareFunction::Always));
+        let shadow_pipe = pipeline(
+            "shadow",
+            &layout0,
+            "vs_shadow",
+            "fs_shadow",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+        );
+        let phone_pipe = pipeline(
+            "phone",
+            &layout0,
+            "vs_phone",
+            "fs_phone",
+            &[Some(vertex_layout.clone())],
+            None,
+            depth_state(true, wgpu::CompareFunction::Less),
+        );
+        let screen_pipe = pipeline(
+            "screen",
+            &layout1,
+            "vs_phone",
+            "fs_screen",
+            &[Some(vertex_layout)],
+            None,
+            depth_state(true, wgpu::CompareFunction::LessEqual),
+        );
+
+        let upload = |m: mesh::Mesh, label: &str| GpuMesh {
+            vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(&m.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            indices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(&m.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            }),
+            count: m.indices.len() as u32,
+        };
+        let body = upload(mesh::phone_body(&dims), "body");
+        let screen = upload(mesh::phone_screen(&dims), "screen");
+
+        let size = wgpu::Extent3d { width: cfg.width, height: cfg.height, depth_or_array_layers: 1 };
+        let msaa_view = (cfg.msaa > 1).then(|| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("msaa color"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: cfg.msaa,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: cfg.output_format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        });
+        let depth_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size,
+                mip_level_count: 1,
+                sample_count: cfg.msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+
+        Engine {
+            device,
+            queue,
+            cfg,
+            dims,
+            globals,
+            globals_bg,
+            video_layout,
+            sampler,
+            bg_pipe,
+            shadow_pipe,
+            phone_pipe,
+            screen_pipe,
+            body,
+            screen,
+            msaa_view,
+            depth_view,
+        }
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    pub fn config(&self) -> &EngineConfig {
+        &self.cfg
+    }
+
+    fn globals_at(&self, t: f64) -> Globals {
+        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        let cam = Vec3::new(0.0, 0.0, 5.0);
+        let proj = Mat4::perspective_rh(30f32.to_radians(), aspect, 0.1, 50.0);
+        let view = Mat4::look_at_rh(cam, Vec3::ZERO, Vec3::Y);
+        let pose = self.cfg.preset.pose(t);
+        let model = Mat4::from_translation(Vec3::new(pose.x, pose.y, pose.z))
+            * Mat4::from_rotation_y(pose.yaw)
+            * Mat4::from_rotation_x(pose.pitch)
+            * Mat4::from_rotation_z(pose.roll);
+        let light = Vec3::new(-0.45, 0.65, 1.0).normalize();
+        Globals {
+            view_proj: (proj * view).to_cols_array_2d(),
+            model: model.to_cols_array_2d(),
+            cam_pos: [cam.x, cam.y, cam.z, 1.0],
+            light_dir: [light.x, light.y, light.z, 0.0],
+            bg_top: lin4(self.cfg.bg_top),
+            bg_bottom: lin4(self.cfg.bg_bottom),
+            screen_uv: [1.0, 1.0, 0.0, 0.0],
+            phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
+            shadow: [0.75, 0.0, t as f32, aspect],
+            resolution: [
+                self.cfg.width as f32,
+                self.cfg.height as f32,
+                1.0 / self.cfg.width as f32,
+                1.0 / self.cfg.height as f32,
+            ],
+        }
+    }
+
+    /// Encodes and submits one frame. `output` must be `cfg.width x cfg.height` in
+    /// `cfg.output_format` with RENDER_ATTACHMENT usage. Returns the submission to wait on.
+    pub fn render(&self, t: f64, input: &wgpu::TextureView, output: &wgpu::TextureView) -> wgpu::SubmissionIndex {
+        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
+        let video_bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("video"),
+            layout: &self.video_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        });
+
+        let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
+        {
+            let (view, resolve) = match &self.msaa_view {
+                Some(m) => (m, Some(output)),
+                None => (output, None),
+            };
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: resolve,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: if resolve.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+
+            pass.set_pipeline(&self.bg_pipe);
+            pass.draw(0..3, 0..1);
+
+            pass.set_pipeline(&self.shadow_pipe);
+            pass.draw(0..6, 0..1);
+
+            pass.set_pipeline(&self.phone_pipe);
+            pass.set_vertex_buffer(0, self.body.vertices.slice(..));
+            pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.body.count, 0, 0..1);
+
+            pass.set_pipeline(&self.screen_pipe);
+            pass.set_bind_group(1, &video_bg, &[]);
+            pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
+            pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.screen.count, 0, 0..1);
+        }
+        self.queue.submit([enc.finish()])
+    }
+
+    /// Blocks until the given submission has finished on the GPU.
+    pub fn wait(&self, submission: wgpu::SubmissionIndex) {
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
+    }
+
+    /// Renders one frame into an internal texture and returns tightly packed RGBA8 (sRGB) pixels.
+    /// For stills, tests and thumbnails; the export path renders straight into host surfaces.
+    pub fn render_to_rgba(&self, t: f64, input: &wgpu::TextureView) -> Vec<u8> {
+        let (w, h) = (self.cfg.width, self.cfg.height);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("still"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.cfg.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        self.render(t, input, &target.create_view(&Default::default()));
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        let idx = self.queue.submit([enc.finish()]);
+        buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.wait(idx);
+        let data = buf.slice(..).get_mapped_range().expect("map readback");
+        let bgra = matches!(self.cfg.output_format, wgpu::TextureFormat::Bgra8UnormSrgb | wgpu::TextureFormat::Bgra8Unorm);
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let line = &data[(y * row) as usize..(y * row + w * 4) as usize];
+            for px in line.chunks_exact(4) {
+                if bgra {
+                    out.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
+                } else {
+                    out.extend_from_slice(px);
+                }
+            }
+        }
+        out
+    }
+
+    /// Uploads RGBA8 sRGB pixels as a texture usable as `input` (stills and tests).
+    pub fn texture_from_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
+        self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("still input"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            rgba,
+        )
+    }
+}

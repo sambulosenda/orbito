@@ -1,0 +1,160 @@
+//! Procedural, brandless phone: a rounded-rectangle slab with rounded front/back edges,
+//! a black glass front, and a separate screen surface the video is textured onto.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{Vec2, Vec3};
+
+pub const MAT_FRAME: f32 = 0.0;
+pub const MAT_GLASS: f32 = 1.0;
+pub const MAT_BACK: f32 = 2.0;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub struct Vertex {
+    pub pos: [f32; 3],
+    pub normal: [f32; 3],
+    pub uv: [f32; 2],
+    pub material: f32,
+}
+
+pub struct Mesh {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+}
+
+/// Dimensions of the generated phone, in world units. The body is 2 units tall.
+#[derive(Clone, Copy, Debug)]
+pub struct PhoneDims {
+    pub half_w: f32,
+    pub half_h: f32,
+    pub corner_r: f32,
+    pub half_depth: f32,
+    pub edge_r: f32,
+    /// Distance from the body outline to the screen edge (frame + black bezel).
+    pub screen_inset: f32,
+}
+
+impl PhoneDims {
+    /// Sizes the phone so its screen has exactly `screen_aspect` (width / height), so the video
+    /// fills the screen without cropping.
+    pub fn for_screen_aspect(screen_aspect: f32) -> Self {
+        let half_h = 1.0;
+        let screen_inset = 0.042;
+        let screen_half_h = half_h - screen_inset;
+        let screen_half_w = screen_aspect * screen_half_h;
+        PhoneDims {
+            half_w: screen_half_w + screen_inset,
+            half_h,
+            corner_r: 0.135,
+            half_depth: 0.042,
+            edge_r: 0.016,
+            screen_inset,
+        }
+    }
+
+    pub fn screen_half(&self) -> Vec2 {
+        Vec2::new(self.half_w - self.screen_inset, self.half_h - self.screen_inset)
+    }
+
+    pub fn screen_corner_r(&self) -> f32 {
+        self.corner_r - self.screen_inset
+    }
+}
+
+/// Counter-clockwise rounded-rectangle outline: (point, outward normal).
+fn outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
+    let centers = [
+        Vec2::new(half_w - r, half_h - r),
+        Vec2::new(-(half_w - r), half_h - r),
+        Vec2::new(-(half_w - r), -(half_h - r)),
+        Vec2::new(half_w - r, -(half_h - r)),
+    ];
+    let mut out = Vec::with_capacity(4 * (segs + 1));
+    for (i, c) in centers.iter().enumerate() {
+        let a0 = i as f32 * std::f32::consts::FRAC_PI_2;
+        for s in 0..=segs {
+            let a = a0 + s as f32 / segs as f32 * std::f32::consts::FRAC_PI_2;
+            let n = Vec2::new(a.cos(), a.sin());
+            out.push((*c + n * r, n));
+        }
+    }
+    out
+}
+
+fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32, uv_of: impl Fn(Vec2) -> [f32; 2], flip: bool) {
+    let base = mesh.vertices.len() as u32;
+    mesh.vertices.push(Vertex { pos: [0.0, 0.0, z], normal: normal.into(), uv: uv_of(Vec2::ZERO), material });
+    for p in ring {
+        mesh.vertices.push(Vertex { pos: [p.x, p.y, z], normal: normal.into(), uv: uv_of(*p), material });
+    }
+    let n = ring.len() as u32;
+    for i in 0..n {
+        let a = base + 1 + i;
+        let b = base + 1 + (i + 1) % n;
+        if flip {
+            mesh.indices.extend_from_slice(&[base, b, a]);
+        } else {
+            mesh.indices.extend_from_slice(&[base, a, b]);
+        }
+    }
+}
+
+/// Body (frame + glass front + back). Drawn with the lit phone pipeline.
+pub fn phone_body(d: &PhoneDims) -> Mesh {
+    let segs = 16;
+    let ring = outline(d.half_w, d.half_h, d.corner_r, segs);
+    let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
+
+    // Edge profile from back to front: back quarter-arc, flat side, front quarter-arc.
+    let arc_steps = 6;
+    let e = d.edge_r;
+    let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new(); // (inset, z, n_xy, n_z)
+    for k in 0..=arc_steps {
+        let phi = -std::f32::consts::FRAC_PI_2 + k as f32 / arc_steps as f32 * std::f32::consts::FRAC_PI_2;
+        profile.push((e - e * phi.cos(), -d.half_depth + e + e * phi.sin(), phi.cos(), phi.sin()));
+    }
+    for k in 0..=arc_steps {
+        let phi = k as f32 / arc_steps as f32 * std::f32::consts::FRAC_PI_2;
+        profile.push((e - e * phi.cos(), d.half_depth - e + e * phi.sin(), phi.cos(), phi.sin()));
+    }
+
+    let ring_len = ring.len() as u32;
+    for (inset, z, nxy, nz) in &profile {
+        for (p, n) in &ring {
+            let pos = *p - *n * *inset;
+            let normal = Vec3::new(n.x * nxy, n.y * nxy, *nz).normalize();
+            mesh.vertices.push(Vertex { pos: [pos.x, pos.y, *z], normal: normal.into(), uv: [0.0, 0.0], material: MAT_FRAME });
+        }
+    }
+    for j in 0..profile.len() as u32 - 1 {
+        for i in 0..ring_len {
+            let a = j * ring_len + i;
+            let b = j * ring_len + (i + 1) % ring_len;
+            let c = a + ring_len;
+            let dd = b + ring_len;
+            mesh.indices.extend_from_slice(&[a, b, dd, a, dd, c]);
+        }
+    }
+
+    let cap: Vec<Vec2> = ring.iter().map(|(p, n)| *p - *n * e).collect();
+    push_fan(&mut mesh, &cap, d.half_depth, Vec3::Z, MAT_GLASS, |_| [0.0, 0.0], false);
+    push_fan(&mut mesh, &cap, -d.half_depth, -Vec3::Z, MAT_BACK, |_| [0.0, 0.0], true);
+    mesh
+}
+
+/// Screen surface, just above the glass. UV (0,0) is the top-left of the video frame.
+pub fn phone_screen(d: &PhoneDims) -> Mesh {
+    let sh = d.screen_half();
+    let ring: Vec<Vec2> = outline(sh.x, sh.y, d.screen_corner_r(), 24).into_iter().map(|(p, _)| p).collect();
+    let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
+    push_fan(
+        &mut mesh,
+        &ring,
+        d.half_depth + 0.0008,
+        Vec3::Z,
+        MAT_GLASS,
+        |p| [(p.x + sh.x) / (2.0 * sh.x), 1.0 - (p.y + sh.y) / (2.0 * sh.y)],
+        false,
+    );
+    mesh
+}
