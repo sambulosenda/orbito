@@ -89,7 +89,7 @@ struct CanvasTitles: View {
 
     private func select(_ title: Title) {
         model.selectedTitle = title.id
-        model.inspectorTab = .overlays
+        model.inspectorTab = .text
     }
 
     private func move(_ title: Title, by translation: CGSize, box: CGSize, in size: CGSize) {

@@ -119,9 +119,9 @@ struct EventTrack: View {
 
     private func select(_ e: TimelineEvent) {
         switch e.kind {
-        case .title: model.selectedTitle = e.modelID; model.inspectorTab = .overlays
-        case .camera: model.selectedShot = e.modelID; model.inspectorTab = .motion
-        case .blur: model.selectedCensor = e.modelID; model.inspectorTab = .privacy
+        case .title: model.selectedTitle = e.modelID; model.inspectorTab = .text
+        case .camera: model.selectedShot = e.modelID; model.inspectorTab = .camera
+        case .blur: model.selectedCensor = e.modelID; model.inspectorTab = .blur
         }
     }
 

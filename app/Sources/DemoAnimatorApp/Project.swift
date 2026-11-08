@@ -89,6 +89,7 @@ extension AppModel {
     }
 
     func openProject(_ url: URL) {
+        mode = .edit // a saved project is mid-edit
         do {
             let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
             let refs = file.clips ?? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)]

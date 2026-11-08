@@ -59,7 +59,13 @@ final class AppModel {
     var showSafeZones = false
     /// The clip picked in the timeline; edits act on it (else on the clip under the playhead).
     var selectedClip: Int?
-    var inspectorTab: InspectorTab = .style
+    var inspectorTab: InspectorTab = .text
+    /// Style (looks, motion, format), Edit (timeline and overlays). Share opens the export sheet.
+    var mode: AppMode = .style
+    /// The preset shown on the canvas while the pointer rests on its card; nothing is changed.
+    private(set) var livePreviewName: String?
+    /// Where playback was when a hover preview started, to put it back afterwards.
+    @ObservationIgnored private var hoverResume: (time: Double, playing: Bool)?
     /// Thumbnails for the Looks strip, rendered from the current recording.
     private(set) var lookImages: [String: CGImage] = [:]
     @ObservationIgnored private var lookPoster: CGImage?
@@ -116,6 +122,56 @@ final class AppModel {
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
     var showInspector = true
+    // MARK: Live preview (hovering a preset card)
+
+    /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
+    func previewMotion(_ preset: MotionPreset?, name: String? = nil) {
+        if let preset {
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            livePreviewName = name
+            preview.setMotion(preset)
+            if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
+        } else {
+            livePreviewName = nil
+            preview.setMotion(motion)
+            restorePlayback()
+        }
+    }
+
+    /// Shows `look` on the canvas without changing the project; nil puts the saved look back.
+    func previewLook(_ look: Look?) {
+        if let look {
+            livePreviewName = look.name
+            preview.setStyle(look.style(from: style))
+            let choice: BackgroundChoice
+            switch (look.background, look.colors) {
+            case (.solid, let c?): choice = .solid(c.0)
+            case (.gradient, let c?): choice = .gradient(top: c.0, bottom: c.1)
+            default: choice = .auto
+            }
+            Task { await preview.setBackground(choice) }
+        } else {
+            livePreviewName = nil
+            preview.setStyle(style)
+            let choice = background
+            Task { await preview.setBackground(choice) }
+        }
+    }
+
+    /// Makes the previewed motion the project's: one undo step, and no jump back on leaving.
+    func applyMotion(_ preset: MotionPreset) {
+        hoverResume = nil
+        livePreviewName = nil
+        motion = preset
+    }
+
+    private func restorePlayback() {
+        guard let r = hoverResume else { return }
+        hoverResume = nil
+        preview.seek(to: r.time)
+        if r.playing { preview.play() } else { preview.pause() }
+    }
+
     /// Timeline zoom, 1 = whole video fits. Shared so the View menu can zoom too.
     var timelineZoom: CGFloat = 1
     func zoomTimeline(by factor: CGFloat) { timelineZoom = min(12, max(1, timelineZoom * factor)) }
@@ -513,6 +569,7 @@ final class AppModel {
         }
         projectURL = nil
         savedSnapshot = nil
+        mode = .style // a new recording starts by picking its look
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
@@ -981,7 +1038,7 @@ final class AppModel {
         checkpoint()
         shots[i] = shots[i].asKeyframes()
         selectedShot = id
-        inspectorTab = .motion
+        inspectorTab = .camera
     }
 
     func addShot(_ kind: CameraMoveKind) {

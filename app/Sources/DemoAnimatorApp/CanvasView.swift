@@ -5,11 +5,14 @@ import UniformTypeIdentifiers
 struct CanvasView: View {
     @Environment(AppModel.self) private var model
     private let preview: PreviewController
+    /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
+    private let showsTimeline: Bool
     @State private var dropTargeted = false
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
-    init(preview: PreviewController) {
+    init(preview: PreviewController, showsTimeline: Bool = true) {
         self.preview = preview
+        self.showsTimeline = showsTimeline
     }
 
     var body: some View {
@@ -57,6 +60,8 @@ struct CanvasView: View {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }
                         }
                         .padding(20)
+                        // Changing format reshapes the canvas rather than jumping.
+                        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: model.aspect)
                         .accessibilityLabel("Preview")
                         .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                     if let error = preview.error {
@@ -108,7 +113,7 @@ struct CanvasView: View {
                 return true
             } isTargeted: { dropTargeted = $0 }
 
-            if model.input != nil {
+            if model.input != nil && showsTimeline {
                 TimelinePanel(preview: preview)
             }
         }

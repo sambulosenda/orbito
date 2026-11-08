@@ -113,11 +113,11 @@ struct AddAtPlayheadMenu: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
                 .padding(.bottom, 2)
-            item("Title", symbol: "textformat", color: EventKind.title.color) { model.addTitle(); model.inspectorTab = .overlays }
+            item("Title", symbol: "textformat", color: EventKind.title.color) { model.addTitle(); model.inspectorTab = .text }
             item("Zoom Here", symbol: "plus.viewfinder", color: EventKind.camera.color) { model.addShot(.zoomToArea) }
                 .disabled(!model.canEdit && model.input == nil)
             item("Blur Area", symbol: "eye.slash", color: EventKind.blur.color) { model.drawCensor() }
-            item("Tap", symbol: "hand.tap", color: .orange) { model.addingTaps = true; model.inspectorTab = .overlays }
+            item("Tap", symbol: "hand.tap", color: .orange) { model.addingTaps = true; model.inspectorTab = .taps }
             item("Freeze Frame", symbol: "snowflake", color: .cyan) { model.freezeAtPlayhead(seconds: 2) }
                 .disabled(!model.canEdit)
         }

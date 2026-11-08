@@ -114,6 +114,12 @@ struct DemoAnimatorApp: App {
                     .disabled(!model.hasEdits)
             }
             CommandGroup(after: .sidebar) {
+                ForEach(AppMode.allCases) { mode in
+                    Button(mode == .share ? "Share…" : mode.rawValue) { model.switchMode(to: mode) }
+                        .keyboardShortcut(mode.shortcut, modifiers: [.command])
+                        .disabled(model.input == nil)
+                }
+                Divider()
                 Toggle("Show Social Safe Zones", isOn: $model.showSafeZones)
                     .keyboardShortcut("'", modifiers: [.command])
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }

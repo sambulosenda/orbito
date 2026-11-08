@@ -505,11 +505,32 @@ final class PreviewNSView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // Pin the render layer to the view on every layout. Autoresizing applies size changes as
+    // deltas, so a resize landing mid-animation (changing format) left it offset for good.
+    override func layout() {
+        super.layout()
+        guard let layer = controller?.layer, layer.superlayer === self.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = bounds
+        CATransaction.commit()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate()
         link = nil
         guard window != nil else { return }
+        // The controller has one render layer. SwiftUI can make a second view that never reaches
+        // a window; taking the layer here (not in makeNSView) leaves it with the one on screen.
+        if let layer = controller?.layer, layer.superlayer !== self.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeFromSuperlayer()
+            layer.frame = bounds
+            self.layer?.addSublayer(layer)
+            CATransaction.commit()
+        }
         let link = displayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -527,10 +548,7 @@ public struct PreviewView: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> NSView {
         let view = PreviewNSView(frame: .zero)
-        view.controller = controller
-        controller.layer.frame = view.bounds
-        controller.layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        view.layer?.addSublayer(controller.layer)
+        view.controller = controller // takes the render layer when it reaches a window
         return view
     }
 

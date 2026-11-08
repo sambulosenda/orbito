@@ -163,7 +163,7 @@ struct TapMarks: View {
     private func jump(to track: TouchTrack) {
         preview.pause()
         preview.seek(to: max(0, track.begin - 0.3))
-        model.inspectorTab = .overlays
+        model.inspectorTab = .taps
     }
 }
 

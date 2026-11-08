@@ -14,24 +14,28 @@ struct ProminentToolbarButton: ViewModifier {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
-    @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
         @Bindable var model = model
-        NavigationSplitView(columnVisibility: $columns) {
-            PresetSidebar()
-                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
-        } detail: {
-            CanvasView(preview: model.preview)
-                .inspector(isPresented: $model.showInspector) {
-                    InspectorView(preview: model.preview)
-                        .inspectorColumnWidth(min: 280, ideal: 300, max: 380)
-                }
+        Group {
+            if model.mode == .style && model.input != nil {
+                StyleMode(preview: model.preview)
+            } else {
+                CanvasView(preview: model.preview)
+                    .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
+                    .inspector(isPresented: $model.showInspector) {
+                        InspectorView(preview: model.preview)
+                            .inspectorColumnWidth(min: 280, ideal: 300, max: 380)
+                    }
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: model.mode)
         .navigationTitle(model.fileName)
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
+                HStack(spacing: 12) {
+                ModeSwitcher()
                 if let a = model.activity {
                     HStack(spacing: 8) {
                         if let p = a.progress {
@@ -53,6 +57,7 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
                 }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 ExportStatusItem()
@@ -70,12 +75,14 @@ struct ContentView: View {
                 .help("Export video (⌘E)")
             }
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    model.showInspector.toggle()
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.trailing")
+                if model.mode == .edit || model.input == nil {
+                    Button {
+                        model.showInspector.toggle()
+                    } label: {
+                        Label("Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help(model.showInspector ? "Hide inspector" : "Show inspector")
                 }
-                .help(model.showInspector ? "Hide inspector" : "Show inspector")
             }
         }
         .sheet(isPresented: $model.showExport) {
@@ -93,5 +100,30 @@ struct ContentView: View {
     private var subtitle: String {
         guard model.input != nil else { return "No video" }
         return model.videoSummary.isEmpty ? "Loading…" : model.videoSummary
+    }
+}
+
+/// In Edit mode, the current motion and look; click to go back and change them.
+struct StyleChip: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let look = Look.all.first(where: { model.isCurrent($0) })?.name ?? "Custom look"
+        Button {
+            model.switchMode(to: .style)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "paintpalette")
+                Text("\(model.currentPreset.title) · \(look)")
+            }
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .padding(14)
+        .help("Change the motion or look (⌘1)")
     }
 }
