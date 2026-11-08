@@ -93,6 +93,19 @@ private struct BarHover<Content: View>: View {
     }
 }
 
+/// A bar toggle that reads as on: filled while on, plain while off.
+struct BarToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            configuration.label
+                .foregroundStyle(configuration.isOn ? Color.white : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 7).fill(configuration.isOn ? Color.accentColor.opacity(0.85) : .clear))
+        }
+        .buttonStyle(BarButtonStyle())
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
+    }
+}
+
 /// A menu shown as its current value, like a pop-up button.
 struct BarMenu<Items: View>: View {
     let label: String
@@ -172,8 +185,7 @@ private struct TitleTools: View {
                 set: { title.wrappedValue.weight = $0 ? .bold : .regular })) {
                 Image(systemName: "bold").frame(width: 28, height: 28)
             }
-            .toggleStyle(.button)
-            .buttonStyle(BarButtonStyle())
+            .toggleStyle(BarToggleStyle())
             .help("Bold")
             .accessibilityLabel("Bold")
             BarButton(symbol: "minus", help: "Smaller") { title.wrappedValue.size = max(0.03, title.wrappedValue.size - 0.01) }
@@ -248,10 +260,10 @@ private struct CensorTools: View {
             let censor = $model.censors[i]
             BarTitle(symbol: "eye.slash", text: censor.wrappedValue.label == "Area" ? "Blur" : "Blur · \(censor.wrappedValue.label)")
             BarDivider()
-            Toggle("Whole video", isOn: censor.wholeVideo)
-                .toggleStyle(.button)
-                .buttonStyle(BarButtonStyle())
-                .padding(.horizontal, 4)
+            Toggle(isOn: censor.wholeVideo) {
+                Text("Whole video").padding(.horizontal, 8).frame(height: 28)
+            }
+            .toggleStyle(BarToggleStyle())
                 .help("Blur this area for the whole video, not just while it's on screen")
             BarButton(symbol: "trash", help: "Delete blur (⌫)", role: .destructive) { model.deleteSelection() }
         }
@@ -269,10 +281,9 @@ private struct TapTools: View {
         Toggle(isOn: Binding(
             get: { model.style.rippleSize > 0 },
             set: { model.style.rippleSize = $0 ? 0.4 : 0 })) {
-            Text("Ripples").padding(.horizontal, 4)
+            Text("Ripples").padding(.horizontal, 8).frame(height: 28)
         }
-        .toggleStyle(.button)
-        .buttonStyle(BarButtonStyle())
+        .toggleStyle(BarToggleStyle())
         .help("Ripples on all taps")
         if model.style.rippleSize > 0 {
             BarSlider(title: "Size", value: $model.style.rippleSize, range: 0.1...1, format: percent)
