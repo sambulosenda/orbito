@@ -13,3 +13,4 @@ samples/**/*.mov
 samples/**/*.gif
 samples/**/*.png
 samples/**/*.heic
+samples/**/*.demoanimator
