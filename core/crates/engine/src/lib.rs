@@ -88,6 +88,15 @@ pub struct Style {
     pub zoom_hold: f32,
     /// Seconds before the motion preset starts (an intro card covers the start).
     pub motion_delay: f32,
+    /// Where the resting device sits: its centre's offset from the frame centre, as fractions
+    /// of the frame width (x, right) and height (y, down). A lens shift, so perspective is kept.
+    pub device_x: f32,
+    pub device_y: f32,
+    /// Resting turn of the device on top of the preset's motion, degrees: yaw (screen faces
+    /// right when positive), pitch (top tips back) and roll (clockwise).
+    pub device_yaw_deg: f32,
+    pub device_pitch_deg: f32,
+    pub device_roll_deg: f32,
 }
 
 impl Default for Style {
@@ -109,6 +118,11 @@ impl Default for Style {
             auto_zoom: 0.0,
             zoom_hold: 1.0,
             motion_delay: 0.0,
+            device_x: 0.0,
+            device_y: 0.0,
+            device_yaw_deg: 0.0,
+            device_pitch_deg: 0.0,
+            device_roll_deg: 0.0,
         }
     }
 }
@@ -889,7 +903,11 @@ impl Engine {
             self.cfg.style.motion_speed as f64,
             self.cfg.style.motion_bounce as f64,
         );
+        let st = &self.cfg.style;
         let model = Mat4::from_translation(Vec3::new(pose.x, pose.y, pose.z))
+            * Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
+            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians())
             * Mat4::from_rotation_y(pose.yaw)
             * Mat4::from_rotation_x(pose.pitch)
             * Mat4::from_rotation_z(pose.roll);
@@ -897,6 +915,8 @@ impl Engine {
         // Auto-zoom: glide the camera towards the tapped point and closer, then back.
         let mut target = Vec3::new(0.0, -lift, 0.0);
         let mut dist = dist_h.max(dist_w);
+        // How far a zoom has taken over; the off-centre placement fades out so zooms stay centred.
+        let mut focus_k = 0.0f32;
         let zoom = self.cfg.style.auto_zoom.clamp(0.0, 1.0);
         if zoom > 0.0 && !self.touches.is_empty() {
             let (k, [du, dv]) = touch::zoom_at(&self.touches, video_t, self.cfg.style.zoom_hold.max(0.0) as f64);
@@ -906,6 +926,7 @@ impl Engine {
                 let focus = model.transform_point3(Vec3::new((u * 2.0 - 1.0) * sh.x, (1.0 - v * 2.0) * sh.y, self.dims.half_depth));
                 target = target.lerp(focus, k);
                 dist = dist * (1.0 - k) + dist / (1.0 + 1.8 * zoom) * k;
+                focus_k = focus_k.max(k);
             }
         }
         // Timeline camera moves: frame a screen area, orbit, push in or out, sweep.
@@ -923,11 +944,16 @@ impl Engine {
             let fit = need_h.max(need_w).clamp(dist * 0.15, dist);
             target = target.lerp(focus, k);
             dist = dist * (1.0 - k) + fit * k;
+            focus_k = focus_k.max(k);
         }
         dist *= cm.dist_scale;
         let orbit = Mat4::from_rotation_y(cm.yaw) * Mat4::from_rotation_x(-cm.pitch);
         let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
-        let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
+        // Lens shift: moves the whole rendered scene in the frame without changing its perspective.
+        let shift = 1.0 - focus_k;
+        let (sx, sy) = (st.device_x.clamp(-0.5, 0.5) * 2.0 * shift, -st.device_y.clamp(-0.5, 0.5) * 2.0 * shift);
+        let proj = Mat4::from_translation(Vec3::new(sx, sy, 0.0))
+            * Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
         let view = Mat4::look_at_rh(cam, target, Vec3::Y);
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];

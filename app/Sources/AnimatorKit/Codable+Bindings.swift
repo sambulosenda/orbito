@@ -83,7 +83,8 @@ extension CameraMoveKind: NamedEnumCodable {
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, motionSpeed,
-             motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay
+             motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -105,6 +106,11 @@ extension Style: Codable {
         s.hideIndicators = try b(.hideIndicators) ?? s.hideIndicators
         s.autoZoom = try f(.autoZoom) ?? s.autoZoom
         s.zoomHold = try f(.zoomHold) ?? s.zoomHold
+        s.deviceX = try f(.deviceX) ?? s.deviceX
+        s.deviceY = try f(.deviceY) ?? s.deviceY
+        s.deviceYawDeg = try f(.deviceYawDeg) ?? s.deviceYawDeg
+        s.devicePitchDeg = try f(.devicePitchDeg) ?? s.devicePitchDeg
+        s.deviceRollDeg = try f(.deviceRollDeg) ?? s.deviceRollDeg
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -125,5 +131,10 @@ extension Style: Codable {
         try c.encode(hideIndicators, forKey: .hideIndicators)
         try c.encode(autoZoom, forKey: .autoZoom)
         try c.encode(zoomHold, forKey: .zoomHold)
+        try c.encode(deviceX, forKey: .deviceX)
+        try c.encode(deviceY, forKey: .deviceY)
+        try c.encode(deviceYawDeg, forKey: .deviceYawDeg)
+        try c.encode(devicePitchDeg, forKey: .devicePitchDeg)
+        try c.encode(deviceRollDeg, forKey: .deviceRollDeg)
     }
 }

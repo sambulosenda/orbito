@@ -71,6 +71,7 @@ struct InspectorView: View {
                     .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
                     ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
                     ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
+                    DevicePlacementControls()
                 } header: {
                     Label("Device", systemImage: "iphone")
                 }

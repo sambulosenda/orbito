@@ -38,6 +38,13 @@ pub struct Style {
     pub zoom_hold: f32,
     /// Seconds before the motion preset starts (an intro card covers the start).
     pub motion_delay: f32,
+    /// Resting device placement: centre offset as fractions of the frame (x right, y down).
+    pub device_x: f32,
+    pub device_y: f32,
+    /// Resting device turn in degrees, on top of the preset's motion.
+    pub device_yaw_deg: f32,
+    pub device_pitch_deg: f32,
+    pub device_roll_deg: f32,
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -215,6 +222,11 @@ impl From<Style> for engine::Style {
             auto_zoom: s.auto_zoom,
             zoom_hold: s.zoom_hold,
             motion_delay: s.motion_delay,
+            device_x: s.device_x,
+            device_y: s.device_y,
+            device_yaw_deg: s.device_yaw_deg,
+            device_pitch_deg: s.device_pitch_deg,
+            device_roll_deg: s.device_roll_deg,
         }
     }
 }
@@ -338,6 +350,11 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 auto_zoom: d.auto_zoom,
                 zoom_hold: d.zoom_hold,
                 motion_delay: d.motion_delay,
+                device_x: d.device_x,
+                device_y: d.device_y,
+                device_yaw_deg: d.device_yaw_deg,
+                device_pitch_deg: d.device_pitch_deg,
+                device_roll_deg: d.device_roll_deg,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },

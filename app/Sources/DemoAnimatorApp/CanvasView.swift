@@ -27,6 +27,7 @@ struct CanvasView: View {
                                 ZoomAreaDrawer()
                             } else if !model.addingTaps {
                                 ZStack {
+                                    CanvasDevice(preview: preview)
                                     CanvasTitles(preview: preview)
                                     CanvasAreas(preview: preview)
                                 }
