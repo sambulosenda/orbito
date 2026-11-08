@@ -26,7 +26,10 @@ struct CanvasView: View {
                             if model.drawingZoom || model.drawingCensor {
                                 ZoomAreaDrawer()
                             } else if !model.addingTaps {
-                                CanvasTitles(preview: preview)
+                                ZStack {
+                                    CanvasTitles(preview: preview)
+                                    CanvasAreas(preview: preview)
+                                }
                             }
                         }
                         .overlay {

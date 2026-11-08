@@ -270,6 +270,13 @@ public final class PreviewController {
         return (p[0], p[1])
     }
 
+    /// Where a point of the device screen (normalized video coordinates) appears in the preview
+    /// (0..1), at the current time.
+    public func framePoint(x: Float, y: Float) -> CGPoint? {
+        guard let p = renderer?.framePoint(t: max(0, time - trimStart), x: x, y: y), p.count == 2 else { return nil }
+        return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
+    }
+
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
         renderer?.setPreset(preset: preset)

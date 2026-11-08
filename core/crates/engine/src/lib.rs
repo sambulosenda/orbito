@@ -760,6 +760,23 @@ impl Engine {
         ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([cx + u * cw, cy + v * ch])
     }
 
+    /// The inverse of `screen_point`: where a point of the device screen (normalized video
+    /// coordinates, x right, y down) appears in the output at time `t`, as 0..1 of the output.
+    /// None when the point is behind the camera.
+    pub fn frame_point(&self, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
+        let g = self.globals_at(t);
+        let [cx, cy, cw, ch] = self.cfg.crop;
+        let (u, v) = ((x - cx) / cw.max(1e-3), (y - cy) / ch.max(1e-3));
+        let sh = self.dims.screen_half();
+        let local = Vec3::new(u * 2.0 * sh.x - sh.x, (1.0 - v) * 2.0 * sh.y - sh.y, self.dims.half_depth + 0.0008);
+        let world = Mat4::from_cols_array_2d(&g.model).transform_point3(local);
+        let clip = Mat4::from_cols_array_2d(&g.view_proj) * world.extend(1.0);
+        if clip.w <= 1e-6 {
+            return None;
+        }
+        Some([(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0])
+    }
+
     /// Displayed-video coordinates to screen coordinates (they differ when cropped).
     fn display_to_screen(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         let [cx, cy, cw, ch] = self.cfg.crop;

@@ -681,7 +681,15 @@ struct ShotEditor: View {
         ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
         if shot.kind == .zoomToArea {
             LabeledContent("Area") {
-                Button("Redraw…") { model.redrawZoom(shot.id) }
+                HStack(spacing: 6) {
+                    Button("Edit on Canvas") {
+                        // Just before the zoom, the area shows at its real size on the device.
+                        model.preview.pause()
+                        model.preview.seek(to: model.preview.trimStart + shot.start)
+                    }
+                    .help("Shows the area on the device: drag it, or drag a corner to resize")
+                    Button("Redraw…") { model.redrawZoom(shot.id) }
+                }
             }
         } else {
             ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)

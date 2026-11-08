@@ -400,6 +400,12 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
     }
 
+    /// Where a point of the device screen (normalized video coordinates) appears in the output
+    /// at time `t`, as 0..1 of the output; nil when it's behind the camera.
+    pub fn frame_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).frame_point(t, x, y).map(|p| p.to_vec())
+    }
+
     /// Replaces the blurred-out regions.
     pub fn set_censors(&self, regions: Vec<CensorRegion>) {
         let censors = regions
