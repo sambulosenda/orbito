@@ -41,8 +41,8 @@ public struct Footage: Equatable, Hashable, Sendable {
     /// One clip: the file itself. Several: video and sound joined back to back, in clip order.
     /// Clips must share a shape and rotation (`ClipCheck` makes sure of that before adding).
     public func asset() async throws -> AVAsset {
-        // A single whole file plays as itself; anything else is joined.
-        guard clips.count > 1 || (clips.first?.sourceIn ?? 0) > 0.0005 else {
+        // A single whole recording plays as itself; anything else is joined.
+        guard clips.count > 1 || (clips.first?.sourceIn ?? 0) > 0.0005 || clips.first.map({ MediaInput.isImage($0.url) }) == true else {
             guard let url = first else { throw ExportError.reader("no recording") }
             return AVURLAsset(url: url)
         }
@@ -50,15 +50,23 @@ public struct Footage: Equatable, Hashable, Sendable {
         guard let video = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw ExportError.reader("cannot join the clips")
         }
+        // The recordings' rotation (portrait iPhone recordings are stored sideways); screenshots
+        // are stored to match it.
+        var turns: UInt32 = 0
+        if let rec = clips.first(where: { !MediaInput.isImage($0.url) }),
+           let t = try await AVURLAsset(url: rec.url).loadTracks(withMediaType: .video).first {
+            video.preferredTransform = try await t.load(.preferredTransform)
+            turns = try await VideoInfo.load(t).quarterTurns
+        }
         var audio: AVMutableCompositionTrack?
         var at = CMTime.zero
-        for (i, clip) in clips.enumerated() {
-            let asset = AVURLAsset(url: clip.url)
+        for clip in clips {
+            let file = MediaInput.isImage(clip.url) ? try await StillClip.movie(for: clip.url, quarterTurns: turns) : clip.url
+            let asset = AVURLAsset(url: file)
             guard let v = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
             let fileLength = try await asset.load(.duration).seconds
             let length = clip.duration > 0 ? min(clip.duration, fileLength - clip.sourceIn) : fileLength - clip.sourceIn
             let duration = CMTime(seconds: max(0.01, length), preferredTimescale: 6000)
-            if i == 0 { video.preferredTransform = try await v.load(.preferredTransform) }
             let range = CMTimeRange(start: CMTime(seconds: clip.sourceIn, preferredTimescale: 6000), duration: duration)
             try video.insertTimeRange(range, of: v, at: at)
             if let a = try await asset.loadTracks(withMediaType: .audio).first {
@@ -84,6 +92,8 @@ public enum ClipCheck {
         public let displayAspect: Float
         public let quarterTurns: UInt32
         public let deviceName: String
+        /// A screenshot (held for `duration`).
+        public let isStill: Bool
     }
 
     public enum Problem: Error, CustomStringConvertible {
@@ -93,7 +103,7 @@ public enum ClipCheck {
         public var description: String {
             switch self {
             case .notAVideo:
-                return "Only screen recordings can be added as clips for now. Screenshots are coming."
+                return "That file isn't a screen recording or a screenshot this app can read."
             case .differentShape(let have, let new):
                 return "This recording is a different shape (\(new)) from the first clip (\(have)). Clips in one video need the same device and orientation for now."
             }
@@ -101,21 +111,29 @@ public enum ClipCheck {
     }
 
     public static func info(_ url: URL) async throws -> Info {
-        if MediaInput.isImage(url) { throw Problem.notAVideo }
+        if MediaInput.isImage(url) {
+            guard let image = try? MediaInput.loadImage(url) else { throw Problem.notAVideo }
+            let aspect = Float(image.width) / Float(image.height)
+            return Info(duration: StillClip.defaultHold, displayAspect: aspect, quarterTurns: 0,
+                        deviceName: describe(aspect), isStill: true)
+        }
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Problem.notAVideo }
         let v = try await VideoInfo.load(track)
-        let a = max(Double(v.displayAspect), 1 / Double(v.displayAspect))
-        let device = a < 1.7 ? "tablet" : "phone"
-        let orientation = v.displayAspect < 1 ? "portrait" : "landscape"
         return Info(duration: v.duration, displayAspect: v.displayAspect, quarterTurns: v.quarterTurns,
-                    deviceName: "\(device), \(orientation)")
+                    deviceName: describe(v.displayAspect), isStill: false)
     }
 
-    /// Throws `Problem.differentShape` unless `new` matches `existing` closely enough to share a device.
+    private static func describe(_ aspect: Float) -> String {
+        let a = max(Double(aspect), 1 / Double(aspect))
+        return "\(a < 1.7 ? "tablet" : "phone"), \(aspect < 1 ? "portrait" : "landscape")"
+    }
+
+    /// Throws `Problem.differentShape` unless `new` matches `existing` closely enough to share a
+    /// device. Screenshots are turned to match, so only recordings need the same rotation.
     public static func check(_ new: Info, against existing: Info) throws {
         let same = abs(new.displayAspect - existing.displayAspect) / existing.displayAspect < 0.02
-            && new.quarterTurns == existing.quarterTurns
+            && (new.isStill || existing.isStill || new.quarterTurns == existing.quarterTurns)
         if !same { throw Problem.differentShape(existing.deviceName, new.deviceName) }
     }
 }

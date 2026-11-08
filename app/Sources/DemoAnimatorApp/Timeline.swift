@@ -65,6 +65,7 @@ struct TimelinePanel: View {
 
             Divider().frame(height: 18)
             ClipActions()
+            AddClipMenu()
             Spacer(minLength: 8)
 
             HStack(spacing: 4) {
@@ -181,17 +182,6 @@ struct ClipActions: View {
                 .disabled(!model.canDeleteClip)
                 .help("Delete the selected clip (⌘⌫)")
             TrimPausesButton()
-            Menu {
-                Button("Add at End…") { model.chooseClipsToAdd() }
-                Button("Insert at Playhead…") { model.chooseClipsToInsert() }
-            } label: {
-                Label("Add Clip", systemImage: "plus.rectangle.on.rectangle")
-            } primaryAction: {
-                model.chooseClipsToAdd()
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("Add recordings after the last clip (⇧⌘O). The arrow inserts at the playhead (⌥⇧⌘O).")
         }
         .labelStyle(.titleAndIcon)
         .buttonStyle(.borderless)
@@ -549,7 +539,7 @@ struct VideoLane: View {
 
             // Clips: boundaries, badges, selection.
             ForEach(Array(model.clipSegments.enumerated()), id: \.offset) { i, seg in
-                ClipCell(index: i, label: seg.label, height: height)
+                ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
                     .frame(width: max(2, x(seg.start + seg.duration) - x(seg.start)), height: height)
                     .offset(x: x(seg.start))
             }
@@ -611,11 +601,37 @@ struct VideoLane: View {
     }
 }
 
+/// Add recordings or screenshots, at the end or at the playhead. Works for screenshot projects
+/// too, where the clip actions are off.
+struct AddClipMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("Add at End…") { model.chooseClipsToAdd() }
+            Button("Insert at Playhead…") { model.chooseClipsToInsert() }
+        } label: {
+            Label("Add Clip", systemImage: "plus.rectangle.on.rectangle")
+        }
+        .menuIndicator(.hidden)
+        // Same look as the clip actions beside it.
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.borderless)
+        .foregroundStyle(.primary)
+        .fixedSize()
+        .font(.system(size: 12))
+        .disabled(model.input == nil)
+        .help("Add recordings or screenshots at the end (⇧⌘O) or at the playhead (⌥⇧⌘O)")
+    }
+}
+
 /// One clip of the edited video in the video lane: click to select; right-click for actions.
 struct ClipCell: View {
     @Environment(AppModel.self) private var model
     let index: Int
     let label: String?
+    /// The recording's name, when this clip is where a recording starts (and there are several).
+    let recording: String?
     let height: CGFloat
 
     var body: some View {
@@ -647,6 +663,15 @@ struct ClipCell: View {
                             .disabled(k == 0)
                         Button("Move Recording Later") { model.moveRecording(k, by: 1) }
                             .disabled(k >= model.clipCount - 1)
+                        if model.isScreenshot(k) {
+                            Menu("Hold For") {
+                                ForEach([2.0, 3.0, 5.0, 8.0], id: \.self) { s in
+                                    Toggle(String(format: "%g s", s), isOn: Binding(
+                                        get: { abs(model.hold(of: k) - s) < 0.01 },
+                                        set: { _ in model.setHold(k, seconds: s) }))
+                                }
+                            }
+                        }
                         Button("Replace Recording…") { model.chooseReplacement(for: k) }
                         Button("Remove Recording", role: .destructive) { model.removeRecording(k) }
                             .disabled(model.clipCount < 2)
@@ -654,7 +679,7 @@ struct ClipCell: View {
                 }
             }
             .accessibilityElement()
-            .accessibilityLabel("Clip \(index + 1)\(label.map { ", " + $0 } ?? "")")
+            .accessibilityLabel("Clip \(index + 1)\(recording.map { ", " + $0 } ?? "")\(label.map { ", " + $0 } ?? "")")
             .accessibilityAddTraits(model.selectedClip == index ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -675,6 +700,19 @@ struct ClipCell: View {
     }
 
     @ViewBuilder private var badge: some View {
+        if let recording {
+            Text(recording)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background { Capsule().fill(.black.opacity(0.6)) }
+                .padding(4)
+                .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                .allowsHitTesting(false)
+        }
         if let label {
             Text(label)
                 .font(.system(size: 9, weight: .bold))

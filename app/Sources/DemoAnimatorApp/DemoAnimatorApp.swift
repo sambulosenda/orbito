@@ -61,10 +61,10 @@ struct DemoAnimatorApp: App {
             CommandGroup(after: .newItem) {
                 Button("Add Clip…") { model.chooseClipsToAdd() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
-                    .disabled(!model.canEdit)
+                    .disabled(model.input == nil)
                 Button("Insert Clip at Playhead…") { model.chooseClipsToInsert() }
                     .keyboardShortcut("o", modifiers: [.command, .shift, .option])
-                    .disabled(!model.canEdit)
+                    .disabled(model.input == nil)
                 Divider()
                 Button("Export…") { model.showExport = true }
                     .keyboardShortcut("e")

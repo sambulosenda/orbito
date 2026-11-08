@@ -548,27 +548,21 @@ final class AppModel {
 
     /// Asks for recordings to add after the last clip.
     func chooseClipsToAdd() {
-        guard footage != nil, !preview.isStill else { return }
+        guard footage != nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowedContentTypes = Self.clipTypes
         panel.allowsMultipleSelection = true
-        panel.message = "Choose recordings to add after the last clip"
+        panel.message = "Choose recordings or screenshots to add after the last clip"
         if panel.runModal() == .OK { addClips(panel.urls) }
     }
 
     /// Adds recordings after the last clip, each as its own clip on the timeline, in one undo step.
     /// They must share the first clip's shape; otherwise nothing is added and the reason is shown.
     func addClips(_ urls: [URL]) {
-        guard let current = footage, let first = current.first, !urls.isEmpty else { return }
+        guard let current = footage, !urls.isEmpty else { return }
         Task {
             do {
-                let reference = try await ClipCheck.info(first)
-                var added: [FootageClip] = []
-                for url in urls {
-                    let info = try await ClipCheck.info(url)
-                    try ClipCheck.check(info, against: reference)
-                    added.append(FootageClip(url: url, duration: info.duration))
-                }
+                let added = try await checkedClips(urls, matching: shapeReference(current))
                 guard sameFootage(current) else { return }
                 checkpoint()
                 var e = workingEdits
@@ -584,10 +578,7 @@ final class AppModel {
                 // Find taps in the new clips too (unless they were placed by hand or imported).
                 if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
             } catch {
-                let alert = NSAlert()
-                alert.messageText = urls.count == 1 ? "Couldn't add that recording" : "Couldn't add those recordings"
-                alert.informativeText = (error as? ClipCheck.Problem)?.description ?? Self.friendly(error)
-                alert.runModal()
+                showClipProblem(error, count: urls.count)
             }
         }
     }
@@ -605,6 +596,13 @@ final class AppModel {
         return recordingIndex(atSource: e.segments[i].sourceStart + 1e-4)
     }
 
+    /// The name to show on timeline clip `i` if a recording starts there (only with several clips).
+    func recordingStartingAt(segment i: Int) -> String? {
+        guard clipCount > 1, let k = recording(ofSegment: i) else { return nil }
+        if i > 0, recording(ofSegment: i - 1) == k { return nil }
+        return recordingName(k)
+    }
+
     func recordingName(_ k: Int) -> String {
         guard let clips = footage?.clips, clips.indices.contains(k) else { return "" }
         return clips[k].url.deletingPathExtension().lastPathComponent
@@ -618,12 +616,14 @@ final class AppModel {
 
     /// Rebuilds the clip list as `clips` (`sources[i]`: the old clip new clip i came from, nil if
     /// new) and moves edits, taps and blurs to match. One undo step unless `checkpointFirst` is off.
-    private func rearrange(_ clips: [FootageClip], sources: [Int?], checkpointFirst: Bool = true) {
+    private func rearrange(_ clips: [FootageClip], sources: [Int?], checkpointFirst: Bool = true,
+                           adjust: (inout EditList) -> Void = { _ in }) {
         guard let old = footage else { return }
         let new = Footage(clips)
         let remap = FootageRemap(old: old, new: new, sources: sources)
         if checkpointFirst { checkpoint() }
-        let e = remap.edits(workingEdits)
+        var e = remap.edits(workingEdits)
+        adjust(&e)
         touches = remap.touches(touches)
         censors = remap.censors(censors)
         footage = new
@@ -648,20 +648,20 @@ final class AppModel {
 
     /// Asks for recordings to put at the playhead (splitting the clip there if it's mid-clip).
     func chooseClipsToInsert() {
-        guard footage != nil, !preview.isStill else { return }
+        guard footage != nil else { return }
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowedContentTypes = Self.clipTypes
         panel.allowsMultipleSelection = true
         panel.message = "Choose recordings to insert at the playhead"
         if panel.runModal() == .OK { insertClips(panel.urls) }
     }
 
     func insertClips(_ urls: [URL]) {
-        guard let current = footage, let first = current.first, !urls.isEmpty else { return }
+        guard let current = footage, !urls.isEmpty else { return }
         let source = workingEdits.sourceTime(at: preview.time)
         Task {
             do {
-                let added = try await checkedClips(urls, matching: first)
+                let added = try await checkedClips(urls, matching: shapeReference(current))
                 guard sameFootage(current), var clips = footage?.clips, let k = recordingIndex(atSource: source) else { return }
                 checkpoint()
                 let local = source - Footage(clips).starts[k]
@@ -692,7 +692,7 @@ final class AppModel {
     /// times where they still fit.
     func chooseReplacement(for k: Int) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowedContentTypes = Self.clipTypes
         panel.message = "Choose the recording to use instead of “\(recordingName(k))”"
         if panel.runModal() == .OK, let url = panel.url { replaceRecording(k, with: url) }
     }
@@ -701,14 +701,45 @@ final class AppModel {
         guard let current = footage, current.clips.indices.contains(k) else { return }
         Task {
             do {
-                let reference = current.clips[k == 0 && current.clips.count > 1 ? 1 : 0].url
-                let new = try await checkedClips([url], matching: current.clips.count > 1 ? reference : url)
+                // Must fit the other clips (a project's only clip can be swapped for anything).
+                var others = current
+                others.clips.remove(at: k)
+                let new = try await checkedClips([url], matching: others.clips.isEmpty ? url : shapeReference(others))
                 guard sameFootage(current), var clips = footage?.clips else { return }
                 clips[k] = new[0]
                 rearrange(clips, sources: Array(clips.indices))
                 if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
             } catch {
                 showClipProblem(error, count: 1)
+            }
+        }
+    }
+
+    static let clipTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image]
+
+    /// The clip new ones must match: the first recording (screenshots are turned to fit it), else the first clip.
+    private func shapeReference(_ f: Footage) -> URL {
+        (f.clips.first { !MediaInput.isImage($0.url) } ?? f.clips[0]).url
+    }
+
+    func isScreenshot(_ k: Int) -> Bool {
+        guard let clips = footage?.clips, clips.indices.contains(k) else { return false }
+        return MediaInput.isImage(clips[k].url)
+    }
+
+    func hold(of k: Int) -> Double { footage?.clips.indices.contains(k) == true ? footage!.clips[k].duration : 0 }
+
+    /// How long a screenshot clip stays on screen. Its clip on the timeline grows or shrinks with it.
+    func setHold(_ k: Int, seconds: Double) {
+        guard isScreenshot(k), var clips = footage?.clips else { return }
+        let old = clips[k].duration
+        clips[k].duration = min(StillClip.maxHold, max(0.5, seconds))
+        let start = Footage(clips).starts[k], now = clips[k].duration
+        rearrange(clips, sources: Array(clips.indices)) { e in
+            // A clip that showed the whole screenshot keeps showing all of it.
+            for i in e.segments.indices where !e.segments[i].freeze
+                && abs(e.segments[i].sourceStart - start) < 1e-3 && abs(e.segments[i].sourceEnd - (start + min(old, now))) < 1e-3 {
+                e.segments[i].sourceEnd = start + now
             }
         }
     }
