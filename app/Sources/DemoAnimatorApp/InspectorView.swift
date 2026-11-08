@@ -301,7 +301,7 @@ struct TapsSection: View {
             .help("Pause where the finger lands, then click that spot on the device")
 
             if !model.touches.isEmpty {
-                ForEach(Array(model.touches.tracks.enumerated()), id: \.offset) { i, track in
+                ForEach(model.touches.tracks.enumerated(), id: \.element.begin) { i, track in
                     TapRow(index: i, track: track)
                 }
             }

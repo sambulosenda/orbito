@@ -23,7 +23,7 @@ struct VideoTrack: View {
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
 
-            ForEach(Array(model.clipSegments.enumerated()), id: \.offset) { i, seg in
+            ForEach(model.clipSegments.enumerated(), id: \.element.id) { i, seg in
                 ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
                     .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
                     .offset(x: scale.x(seg.start))
@@ -180,7 +180,7 @@ struct TapMarks: View {
     let height: CGFloat
 
     var body: some View {
-        ForEach(Array(model.editedTouches.tracks.enumerated()), id: \.offset) { _, track in
+        ForEach(model.editedTouches.tracks, id: \.begin) { track in
             let a = scale.x(track.begin), b = scale.x(track.end)
             let label = track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))"
             let selected = model.selection == .tap(track.begin)

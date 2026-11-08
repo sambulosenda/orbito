@@ -84,7 +84,7 @@ struct PauseHighlights: View {
 
     var body: some View {
         if let keep = model.pausePreviewKeep {
-            ForEach(Array(model.pauseHighlights(keep: keep).enumerated()), id: \.offset) { _, r in
+            ForEach(model.pauseHighlights(keep: keep), id: \.lowerBound) { r in
                 Rectangle()
                     .fill(Color.red.opacity(0.35))
                     .overlay { Rectangle().strokeBorder(Color.red.opacity(0.9), lineWidth: 1) }

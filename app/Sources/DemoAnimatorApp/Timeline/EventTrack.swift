@@ -216,7 +216,7 @@ struct EventPill: View {
         .overlay {
             if !event.marks.isEmpty {
                 GeometryReader { g in
-                    ForEach(Array(event.marks.enumerated()), id: \.offset) { _, m in
+                    ForEach(event.marks, id: \.self) { m in
                         Image(systemName: "diamond.fill")
                             .font(.system(size: 7))
                             .foregroundStyle(.white)

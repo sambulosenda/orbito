@@ -938,11 +938,12 @@ final class AppModel {
     }
 
     /// Segments for the timeline: start, length and a badge ("2×", "Freeze").
-    var clipSegments: [(start: Double, duration: Double, label: String?)] {
+    /// The edited video's clips, each with its segment's id so views keep track of it across edits.
+    var clipSegments: [(id: UUID, start: Double, duration: Double, label: String?)] {
         guard let edits else { return [] }
         return zip(edits.segments, edits.starts).map { s, start in
             let label: String? = s.freeze ? "Freeze" : s.speed != 1 ? String(format: s.speed < 1 ? "%.2g×" : "%g×", s.speed) : nil
-            return (start, s.duration, label)
+            return (s.id, start, s.duration, label)
         }
     }
 
