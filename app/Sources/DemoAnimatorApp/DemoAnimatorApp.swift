@@ -77,7 +77,7 @@ struct DemoAnimatorApp: App {
                     .keyboardShortcut("o", modifiers: [.command, .shift, .option])
                     .disabled(model.input == nil)
                 Divider()
-                Button("Export…") { model.showExport = true }
+                Button("Export…") { model.switchMode(to: .share) }
                     .keyboardShortcut("e")
                     .disabled(model.input == nil)
             }
@@ -115,7 +115,7 @@ struct DemoAnimatorApp: App {
             }
             CommandGroup(after: .sidebar) {
                 ForEach(AppMode.allCases) { mode in
-                    Button(mode == .share ? "Share…" : mode.rawValue) { model.switchMode(to: mode) }
+                    Button(mode.rawValue) { model.switchMode(to: mode) }
                         .keyboardShortcut(mode.shortcut, modifiers: [.command])
                         .disabled(model.input == nil)
                 }

@@ -20,6 +20,8 @@ struct ContentView: View {
         Group {
             if model.mode == .style && model.input != nil {
                 StyleMode(preview: model.preview)
+            } else if model.mode == .share && model.input != nil {
+                ShareMode(preview: model.preview)
             } else {
                 CanvasView(preview: model.preview)
                     .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
@@ -64,8 +66,9 @@ struct ContentView: View {
                 ExportStatusItem()
             }
             ToolbarItem(placement: .primaryAction) {
+                if model.mode != .share {
                 Button {
-                    model.showExport = true
+                    model.switchMode(to: .share)
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                         .labelStyle(.titleAndIcon)
@@ -73,7 +76,8 @@ struct ContentView: View {
                 .modifier(ProminentToolbarButton())
                 .tint(.accentColor)
                 .disabled(model.input == nil)
-                .help("Export video (⌘E)")
+                .help("Choose where it's going and export (⌘E)")
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 if model.mode == .edit || model.input == nil {

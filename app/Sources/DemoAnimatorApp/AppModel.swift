@@ -198,6 +198,11 @@ final class AppModel {
     /// "2 of 4 · Reels" while a batch runs.
     private(set) var exportLabel: String?
     private(set) var exportedFiles: [URL] = []
+    /// While a batch runs: the presets it's exporting, in order, and which one is underway.
+    private(set) var exportJobIDs: [String] = []
+    private(set) var exportJobIndex = 0
+    /// Progress of the job underway, 0...1.
+    private(set) var exportJobProgress: Double = 0
     /// The finished (or failed) export's popover in the toolbar.
     var showExportResult = false
     var isExporting: Bool { if case .running = exportState { return true }; return false }
@@ -297,6 +302,27 @@ final class AppModel {
             return (w, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
         }
         return aspect.size(quality)
+    }
+
+    /// Rough file size for a destination preset at the current trim.
+    func estimatedBytes(for spec: ExportPresetSpec) -> Double {
+        let size = spec.aspect.size(spec.quality)
+        let seconds = max(0, preview.trimEnd - preview.trimStart)
+        switch spec.kind {
+        case .png: return Double(size.width * size.height) * 1.2
+        case .gif:
+            let w = min(spec.gifWidth, spec.aspect.size(.hd1080).width)
+            let h = Double(w) * Double(size.height) / Double(size.width)
+            return min(15_000_000, Double(w) * h * 20 * seconds * 0.18)
+        case .mp4:
+            let bpp = spec.codec == .hevc ? 0.08 : 0.14
+            return Double(size.width * size.height * spec.fps) * bpp * seconds / 8
+        }
+    }
+
+    /// Share mode: shows a destination's shape on the canvas; nil goes back to the project's.
+    func previewDestination(_ spec: ExportPresetSpec?) {
+        preview.setAspect(spec?.aspect ?? aspect)
     }
 
     /// Rough output size from the encoder bitrate.
@@ -1311,6 +1337,9 @@ final class AppModel {
             ? batchJobs
             : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
         guard !jobs.isEmpty else { return }
+        exportJobIDs = exportMode == .batch ? ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id) : []
+        exportJobIndex = 0
+        exportJobProgress = 0
         // The jobs above hold a copy of every setting, so editing while this runs doesn't change it.
         exportedFiles = []
         exportState = .running(progress: 0, remaining: nil)
@@ -1324,9 +1353,12 @@ final class AppModel {
                     let exporter = Exporter()
                     self.exporter = exporter
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
+                    exportJobIndex = i
+                    exportJobProgress = 0
                     _ = try await exporter.export(footage: footage, output: job.url, options: job.options) { p in
                         Task { @MainActor in
                             guard case .running = self.exportState else { return }
+                            self.exportJobProgress = p
                             let overall = (Double(i) + p) / Double(jobs.count)
                             let elapsed = Date().timeIntervalSince(started)
                             let remaining = overall > 0.05 ? elapsed / overall * (1 - overall) : nil
@@ -1335,6 +1367,7 @@ final class AppModel {
                     }
                     exportedFiles.append(job.url)
                 }
+                exportJobIndex = jobs.count
                 exportLabel = nil
                 exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
                 showExportResult = true

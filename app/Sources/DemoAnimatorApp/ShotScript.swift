@@ -101,7 +101,7 @@ enum ShotScript {
             model.exportMode = .batch
             model.batchPresets = ["web-1080", "reels", "gif", "poster"]
             model.exportFolder = URL(fileURLWithPath: folder)
-            model.showExport = true
+            model.switchMode(to: .share)
             await wait(0.8)
             model.startExport()
             while true {

@@ -14,21 +14,13 @@ enum AppMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The toolbar's centre control. Share opens the export sheet and leaves you where you were.
+/// The toolbar's centre control.
 struct ModeSwitcher: View {
     @Environment(AppModel.self) private var model
-    /// What the control shows. Kept apart from `model.mode` because picking Share doesn't change
-    /// the mode, so without this the control would stay highlighting Share.
-    @State private var shown: AppMode = .style
-
     var body: some View {
         Picker("Mode", selection: Binding(
-            get: { shown },
-            set: { picked in
-                shown = picked
-                model.switchMode(to: picked)
-                if picked == .share { DispatchQueue.main.async { shown = model.mode } }
-            })) {
+            get: { model.mode },
+            set: { model.switchMode(to: $0) })) {
             ForEach(AppMode.allCases) { mode in
                 Text(mode.rawValue).tag(mode)
             }
@@ -38,20 +30,15 @@ struct ModeSwitcher: View {
         .frame(width: 240)
         .disabled(model.input == nil)
         .help("Style the look, edit the timeline, then share (⌘1, ⌘2, ⌘3)")
-        .onAppear { shown = model.mode }
-        .onChange(of: model.mode) { _, m in shown = m }
     }
 }
 
 extension AppModel {
     func switchMode(to mode: AppMode) {
         guard input != nil else { return }
-        if mode == .share {
-            showExport = true
-        } else {
-            previewMotion(nil)
-            previewLook(nil)
-            self.mode = mode
-        }
+        previewMotion(nil)
+        previewLook(nil)
+        if self.mode == .share && mode != .share { previewDestination(nil) }
+        self.mode = mode
     }
 }
