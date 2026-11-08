@@ -328,6 +328,7 @@ final class AppModel: ObservableObject {
     var canDeleteClip: Bool { (edits?.segments.count ?? 1) > 1 }
 
     private func apply(_ new: EditList) {
+        checkpoint()
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
         guard let input else { return }
@@ -420,6 +421,7 @@ final class AppModel: ObservableObject {
 
     /// Adds a tap where the preview was clicked (x, y in 0..1 of the preview), at the playhead.
     func addTap(previewX: Double, previewY: Double) {
+        checkpoint()
         guard let p = preview.screenPoint(x: previewX, y: previewY) else {
             NSSound.beep()
             return
@@ -433,6 +435,7 @@ final class AppModel: ObservableObject {
     }
 
     func removeTap(at index: Int) {
+        checkpoint()
         var set = touches
         guard set.tracks.indices.contains(index) else { return }
         set.tracks.remove(at: index)
@@ -440,11 +443,15 @@ final class AppModel: ObservableObject {
         touches = set
     }
 
-    func clearTaps() { touches = TouchSet() }
+    func clearTaps() {
+        checkpoint()
+        touches = TouchSet()
+    }
 
     // MARK: Camera moves
 
     func addShot(_ kind: CameraMoveKind) {
+        checkpoint()
         if kind == .zoomToArea {
             redrawShot = nil
             drawingZoom = true
@@ -466,6 +473,7 @@ final class AppModel: ObservableObject {
     /// Finishes drawing: corners are 0..1 of the preview. Returns false if the drag missed the screen.
     @discardableResult
     func finishZoomArea(from a: CGPoint, to b: CGPoint) -> Bool {
+        checkpoint()
         if drawingCensor { return finishCensorArea(from: a, to: b) }
         drawingZoom = false
         guard abs(a.x - b.x) > 0.01, abs(a.y - b.y) > 0.01,
@@ -500,6 +508,7 @@ final class AppModel: ObservableObject {
 
     @discardableResult
     func finishCensorArea(from a: CGPoint, to b: CGPoint) -> Bool {
+        checkpoint()
         drawingCensor = false
         guard abs(a.x - b.x) > 0.005, abs(a.y - b.y) > 0.005,
               let p = preview.screenPoint(x: min(a.x, b.x), y: min(a.y, b.y)),
@@ -535,11 +544,13 @@ final class AppModel: ObservableObject {
     }
 
     func removeCensor(_ id: UUID) {
+        checkpoint()
         censors.removeAll { $0.id == id }
         if selectedCensor == id { selectedCensor = nil }
     }
 
     func removeShot(_ id: UUID) {
+        checkpoint()
         shots.removeAll { $0.id == id }
         if selectedShot == id { selectedShot = nil }
     }
@@ -553,6 +564,7 @@ final class AppModel: ObservableObject {
 
     /// Adds a title at the playhead and selects it.
     func addTitle() {
+        checkpoint()
         var t = Title()
         t.start = max(0, preview.time - preview.trimStart)
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
@@ -561,6 +573,7 @@ final class AppModel: ObservableObject {
     }
 
     func removeTitle(_ id: UUID) {
+        checkpoint()
         titles.removeAll { $0.id == id }
         if selectedTitle == id { selectedTitle = nil }
     }
@@ -587,6 +600,7 @@ final class AppModel: ObservableObject {
     }
 
     func usePaletteAsGradient() {
+        checkpoint()
         guard preview.palette.count == 2 else { return }
         color1 = color(preview.palette[0])
         color2 = color(preview.palette[1])
