@@ -25,6 +25,27 @@ struct DemoAnimatorApp: App {
                     ])
                 }
             }
+            CommandGroup(replacing: .undoRedo) {
+                Button(model.undoTitle) {
+                    // Text fields keep their own typing undo.
+                    if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canUndo == true {
+                        text.undoManager?.undo()
+                    } else {
+                        model.undo()
+                    }
+                }
+                .keyboardShortcut("z")
+                .disabled(!model.canUndo)
+                Button(model.redoTitle) {
+                    if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canRedo == true {
+                        text.undoManager?.redo()
+                    } else {
+                        model.redo()
+                    }
+                }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+                .disabled(!model.canRedo)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")

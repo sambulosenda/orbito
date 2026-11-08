@@ -1,6 +1,7 @@
 import AVFoundation
 import AnimatorKit
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -93,6 +94,7 @@ final class AppModel: ObservableObject {
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
+        DispatchQueue.main.async { self.startUndo() }
     }
 
     var fileName: String { input?.deletingPathExtension().lastPathComponent ?? "Demo Animator" }
@@ -148,6 +150,138 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Undo
+
+    /// Everything the user edits: one value, so undo is a matter of keeping old ones.
+    struct Snapshot: Equatable {
+        var motion: MotionPreset
+        var aspect: OutputAspect
+        var backgroundMode: BackgroundMode
+        var color1: Color
+        var color2: Color
+        var backgroundImage: URL?
+        var style: Style
+        var audio: AudioSettings
+        var titles: [Title]
+        var cards: CardSettings
+        var shots: [CameraShot]
+        var crop: CropSettings
+        var censors: [Censor]
+        var touches: TouchSet
+        var edits: EditList?
+    }
+
+    private var snapshot: Snapshot {
+        Snapshot(motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
+                 backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards,
+                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
+    }
+
+    private var history: [Snapshot] = []
+    private var historyIndex = 0
+    private var restoring = false
+    private var checkpointWatch: AnyCancellable?
+
+    /// Starts tracking changes; called once the model exists.
+    func startUndo() {
+        history = [snapshot]
+        historyIndex = 0
+        // Changes settle for a moment before they become a step, so a slider drag is one undo.
+        checkpointWatch = objectWillChange
+            .debounce(for: .milliseconds(450), scheduler: RunLoop.main)
+            .sink { [weak self] in self?.checkpoint() }
+    }
+
+    private func resetHistory() {
+        history = [snapshot]
+        historyIndex = 0
+        objectWillChange.send()
+    }
+
+    private func checkpoint() {
+        guard !restoring, !history.isEmpty else { return }
+        let now = snapshot
+        guard now != history[historyIndex] else { return }
+        history.removeSubrange((historyIndex + 1)...)
+        history.append(now)
+        if history.count > 200 { history.removeFirst(history.count - 200) }
+        historyIndex = history.count - 1
+    }
+
+    var canUndo: Bool { historyIndex > 0 || (!history.isEmpty && snapshot != history[historyIndex]) }
+    var canRedo: Bool { historyIndex < history.count - 1 }
+
+    /// What the step changed, for "Undo Split" style menu titles.
+    private func stepName(from a: Snapshot, to b: Snapshot) -> String {
+        if a.edits != b.edits {
+            let sa = a.edits?.segments ?? [], sb = b.edits?.segments ?? []
+            let freezes = { (x: [EditSegment]) in x.filter(\.freeze).count }
+            if b.edits == nil { return "Reset Edits" }
+            if freezes(sb) != freezes(sa) { return "Freeze Frame" }
+            if sb.count > max(1, sa.count) { return "Split" }
+            if sb.count < sa.count { return "Delete Clip" }
+            return "Speed Change"
+        }
+        if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
+        if a.shots != b.shots { return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change" }
+        if a.censors != b.censors { return "Blur" }
+        if a.crop != b.crop { return "Crop" }
+        if a.touches != b.touches { return "Taps" }
+        if a.cards != b.cards { return "Intro & Outro" }
+        if a.audio != b.audio { return "Audio Change" }
+        if a.motion != b.motion { return "Motion Preset" }
+        if a.aspect != b.aspect { return "Format" }
+        if a.style != b.style { return "Style Change" }
+        return "Background Change"
+    }
+
+    var undoTitle: String {
+        guard canUndo else { return "Undo" }
+        let current = snapshot
+        let base = current != history[historyIndex] ? history[historyIndex] : history[max(0, historyIndex - 1)]
+        let target = current != history[historyIndex] ? current : history[historyIndex]
+        return "Undo " + stepName(from: base, to: target)
+    }
+
+    var redoTitle: String {
+        canRedo ? "Redo " + stepName(from: history[historyIndex], to: history[historyIndex + 1]) : "Redo"
+    }
+
+    func undo() {
+        checkpoint()
+        guard historyIndex > 0 else { return }
+        historyIndex -= 1
+        restore(history[historyIndex])
+    }
+
+    func redo() {
+        checkpoint()
+        guard canRedo else { return }
+        historyIndex += 1
+        restore(history[historyIndex])
+    }
+
+    private func restore(_ s: Snapshot) {
+        restoring = true
+        motion = s.motion
+        aspect = s.aspect
+        backgroundMode = s.backgroundMode
+        color1 = s.color1
+        color2 = s.color2
+        backgroundImage = s.backgroundImage
+        style = s.style
+        audio = s.audio
+        titles = s.titles
+        cards = s.cards
+        shots = s.shots
+        crop = s.crop
+        censors = s.censors
+        touches = s.touches
+        if s.edits != edits { apply(s.edits ?? EditList(duration: sourceDuration)) }
+        // Stay out of history until this restore's own change notifications have settled.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.restoring = false }
+    }
+
     func open(_ url: URL) {
         input = url
         exportURL = nil
@@ -162,6 +296,7 @@ final class AppModel: ObservableObject {
         Task {
             await preview.load(url)
             sourceDuration = preview.duration
+            resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()
             refreshThumbnails()
@@ -255,9 +390,12 @@ final class AppModel: ObservableObject {
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
                 } else {
+                    let firstScan = history.count == 1
                     touches = found
                     style.hideIndicators = !found.isEmpty
                     tapStatus = found.isEmpty ? "No recorded touch indicators found" : ""
+                    // Detection on open is part of loading, not a step to undo.
+                    if firstScan { resetHistory() }
                 }
             } catch {
                 tapStatus = "Tap detection failed: \(error)"

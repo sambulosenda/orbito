@@ -58,6 +58,31 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_UNDO"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(1.0)
+            func state(_ label: String) {
+                print(String(format: "%@: softness %.2f, titles %d, clips %d | menu: '%@' / '%@'", label,
+                             model.style.shadowSoftness, model.titles.count, model.clipSegments.count,
+                             model.undoTitle, model.redoTitle))
+            }
+            state("start")
+            for i in 1...10 { model.style.shadowSoftness = 0.5 + Float(i) * 0.04; await wait(0.03) }
+            await wait(0.8)
+            model.addTitle()
+            await wait(0.8)
+            model.preview.seek(to: 5)
+            model.splitAtPlayhead()
+            await wait(1.5)
+            state("after drag + title + split")
+            model.undo(); await wait(1.5); state("undo 1")
+            model.undo(); await wait(1.0); state("undo 2")
+            model.undo(); await wait(1.0); state("undo 3")
+            model.redo(); await wait(1.0); state("redo 1")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PRIVACY"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))
