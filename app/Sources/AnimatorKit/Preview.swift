@@ -45,7 +45,7 @@ public final class PreviewController {
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
     private var touches = TouchSet()
-    private var loadedURL: URL?
+    private var loadedFootage: Footage?
     private var audio = AudioSettings()
     private var titles: [Title] = []
     private var shots: [CameraShot] = []
@@ -102,12 +102,17 @@ public final class PreviewController {
     /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
     /// the same file after an edit.
     public func load(_ url: URL, edits: EditList? = nil) async {
-        let resume = url == loadedURL ? min(time, edits?.duration ?? time) : nil
+        await load(Footage.single(url), edits: edits)
+    }
+
+    /// Loads the project's clips, joined back to back (as edited, when `edits` is given).
+    public func load(_ footage: Footage, edits: EditList? = nil) async {
+        let resume = footage == loadedFootage ? min(time, edits?.duration ?? time) : nil
         pause()
         error = nil
         do {
-            let media = try await MediaInput.load(url, edits: edits)
-            loadedURL = url
+            let media = try await MediaInput.load(footage, edits: edits)
+            loadedFootage = footage
             self.media = media
             self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
             self.poster = media.poster

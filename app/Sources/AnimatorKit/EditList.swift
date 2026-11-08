@@ -14,6 +14,14 @@ public struct EditSegment: Equatable, Sendable, Identifiable, Codable {
     public var hold: Double = 0
 
     public var duration: Double { freeze ? hold : (sourceEnd - sourceStart) / speed }
+
+    public init(sourceStart: Double, sourceEnd: Double, speed: Double = 1, freeze: Bool = false, hold: Double = 0) {
+        self.sourceStart = sourceStart
+        self.sourceEnd = sourceEnd
+        self.speed = speed
+        self.freeze = freeze
+        self.hold = hold
+    }
 }
 
 /// The recording as edited: segments in recording order (so recording time only moves forward),

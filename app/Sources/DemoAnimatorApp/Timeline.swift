@@ -181,6 +181,8 @@ struct ClipActions: View {
                 .disabled(!model.canDeleteClip)
                 .help("Delete the selected clip (⌘⌫)")
             TrimPausesButton()
+            Button { model.chooseClipsToAdd() } label: { Label("Add Clip", systemImage: "plus.rectangle.on.rectangle") }
+                .help("Add recordings after the last clip (⇧⌘O)")
         }
         .labelStyle(.titleAndIcon)
         .buttonStyle(.borderless)

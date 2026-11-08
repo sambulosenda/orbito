@@ -13,9 +13,9 @@ public enum IdleDetection {
     /// Frames are decoded tiny (about 96 px wide, grey) at up to 15 fps; a frame counts as
     /// changed when more than a sliver of its pixels move (so a ticking clock doesn't count,
     /// but a recorded touch dot does). `breaks` (recording seconds, e.g. tap times) split a pause.
-    public static func find(_ url: URL, minPause: Double = 0.8, breaks: [Double] = [],
+    public static func find(_ footage: Footage, minPause: Double = 0.8, breaks: [Double] = [],
                             progress: (@Sendable (Double) -> Void)? = nil) async throws -> [Pause] {
-        let asset = AVURLAsset(url: url)
+        let asset = try await footage.asset()
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
         let natural = try await track.load(.naturalSize)
         let duration = try await asset.load(.duration).seconds

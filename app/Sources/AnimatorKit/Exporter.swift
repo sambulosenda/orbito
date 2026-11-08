@@ -190,7 +190,14 @@ public final class Exporter: @unchecked Sendable {
         input: URL, output: URL, options: ExportOptions,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ExportStats {
-        let media = try await MediaInput.load(input, stillDuration: options.stillDuration, edits: options.edits)
+        try await export(footage: .single(input), output: output, options: options, progress: progress)
+    }
+
+    public func export(
+        footage: Footage, output: URL, options: ExportOptions,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> ExportStats {
+        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
         let start = max(0, min(options.start, media.duration))
         let end = min(options.end ?? media.duration, media.duration)

@@ -181,11 +181,16 @@ public enum PrivacyScan {
     /// Scans a recording (about 3 frames a second) or a screenshot for emails, phone numbers and
     /// API-key-like strings. Regions in neighbouring frames that line up are merged.
     public static func scan(_ url: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> [Censor] {
-        if MediaInput.isImage(url) {
+        try await scan(Footage.single(url), progress: progress)
+    }
+
+    /// Scans all clips as one recording (times are recording seconds of the joined clips).
+    public static func scan(_ footage: Footage, progress: (@Sendable (Double) -> Void)? = nil) async throws -> [Censor] {
+        if footage.clips.count == 1, let url = footage.first, MediaInput.isImage(url) {
             let image = try MediaInput.loadImage(url)
             return try await find(in: image).map { Censor(rect: $0.1, start: 0, end: 0, label: $0.0, wholeVideo: true) }
         }
-        let asset = AVURLAsset(url: url)
+        let asset = try await footage.asset()
         let duration = try await asset.load(.duration).seconds
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true

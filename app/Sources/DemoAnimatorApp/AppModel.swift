@@ -32,7 +32,10 @@ final class AppModel {
     let preview = PreviewController()
     let thumbnails = ThumbnailRenderer()
 
-    private(set) var input: URL?
+    /// The project's recordings, played back to back (one clip for most projects).
+    private(set) var footage: Footage?
+    /// The first clip (names the project and its exports).
+    var input: URL? { footage?.first }
     /// The saved project file, once saved or opened.
     private(set) var projectURL: URL?
     private var savedSnapshot: Snapshot?
@@ -174,8 +177,8 @@ final class AppModel {
         updateSummary()
     }
 
-    func loadProject(_ file: ProjectFile, video: URL, from url: URL) {
-        input = video
+    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL) {
+        footage = loaded
         exportURL = nil
         if !isExporting { exportState = .idle }
         tapStatus = ""
@@ -185,9 +188,16 @@ final class AppModel {
         videoSummary = ""
         edits = file.edits
         Task {
-            await preview.load(video, edits: file.edits)
-            sourceDuration = (try? await AVURLAsset(url: video).load(.duration).seconds) ?? preview.duration
-            restore(Snapshot(motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
+            // Older projects don't store clip lengths: read them.
+            var clips = loaded.clips
+            for i in clips.indices where clips[i].duration <= 0 {
+                clips[i].duration = (try? await AVURLAsset(url: clips[i].url).load(.duration).seconds) ?? 0
+            }
+            footage = Footage(clips)
+            await preview.load(Footage(clips), edits: file.edits)
+            sourceDuration = clips.count > 1 ? Footage(clips).duration
+                : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
+            restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
                              shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
@@ -335,6 +345,7 @@ final class AppModel {
 
     /// Everything the user edits: one value, so undo is a matter of keeping old ones.
     struct Snapshot: Equatable {
+        var clips: [FootageClip]
         var motion: MotionPreset
         var aspect: OutputAspect
         var backgroundMode: BackgroundMode
@@ -353,7 +364,7 @@ final class AppModel {
     }
 
     var snapshot: Snapshot {
-        Snapshot(motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
+        Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards,
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
     }
@@ -386,6 +397,13 @@ final class AppModel {
                 watchSnapshot()
             }
         }
+    }
+
+    /// Folds the current state into the latest undo step, if that step already holds the
+    /// current clips (otherwise the pending checkpoint will record everything together).
+    private func amendLastStep() {
+        guard historyIndex > 0, history.indices.contains(historyIndex), history[historyIndex].clips == footage?.clips else { return }
+        history[historyIndex] = snapshot
     }
 
     func resetHistory() {
@@ -472,7 +490,13 @@ final class AppModel {
         crop = s.crop
         censors = s.censors
         touches = s.touches
-        if s.edits != edits { apply(s.edits ?? EditList(duration: sourceDuration)) }
+        let clipsChanged = !s.clips.isEmpty && s.clips != footage?.clips
+        if clipsChanged {
+            footage = Footage(s.clips)
+            sourceDuration = Footage(s.clips).duration
+            pauses = nil
+        }
+        if s.edits != edits || clipsChanged { apply(s.edits ?? EditList(duration: sourceDuration)) }
         // Stay out of history until this restore's own change notifications have settled.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.restoring = false }
     }
@@ -484,7 +508,7 @@ final class AppModel {
         }
         projectURL = nil
         savedSnapshot = nil
-        input = url
+        footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
@@ -498,6 +522,7 @@ final class AppModel {
         Task {
             await preview.load(url)
             sourceDuration = preview.duration
+            footage = .single(url, duration: preview.duration)
             resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()
@@ -516,6 +541,57 @@ final class AppModel {
 
     private var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
 
+    /// Still the same clips (lengths may fill in after loading), so a finished scan applies.
+    private func sameFootage(_ f: Footage) -> Bool { footage?.clips.map(\.url) == f.clips.map(\.url) }
+
+    // MARK: Clips
+
+    /// Asks for recordings to add after the last clip.
+    func chooseClipsToAdd() {
+        guard footage != nil, !preview.isStill else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose recordings to add after the last clip"
+        if panel.runModal() == .OK { addClips(panel.urls) }
+    }
+
+    /// Adds recordings after the last clip, each as its own clip on the timeline, in one undo step.
+    /// They must share the first clip's shape; otherwise nothing is added and the reason is shown.
+    func addClips(_ urls: [URL]) {
+        guard let current = footage, let first = current.first, !urls.isEmpty else { return }
+        Task {
+            do {
+                let reference = try await ClipCheck.info(first)
+                var added: [FootageClip] = []
+                for url in urls {
+                    let info = try await ClipCheck.info(url)
+                    try ClipCheck.check(info, against: reference)
+                    added.append(FootageClip(url: url, duration: info.duration))
+                }
+                guard sameFootage(current) else { return }
+                checkpoint()
+                var e = workingEdits
+                var end = sourceDuration
+                for clip in added {
+                    e.segments.append(EditSegment(sourceStart: end, sourceEnd: end + clip.duration))
+                    end += clip.duration
+                }
+                footage = Footage((footage?.clips ?? []) + added)
+                sourceDuration = end
+                pauses = nil
+                reload(edits: e)
+                // Find taps in the new clips too (unless they were placed by hand or imported).
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = urls.count == 1 ? "Couldn't add that recording" : "Couldn't add those recordings"
+                alert.informativeText = (error as? ClipCheck.Problem)?.description ?? Self.friendly(error)
+                alert.runModal()
+            }
+        }
+    }
+
     // MARK: Pauses
 
     /// Still stretches of the recording (recording seconds), once found.
@@ -526,13 +602,13 @@ final class AppModel {
     var pausePreviewKeep: Double?
 
     func findPauses() {
-        guard let input, !preview.isStill, !findingPauses else { return }
+        guard let footage, !preview.isStill, !findingPauses else { return }
         findingPauses = true
         let taps = touches.tracks.map(\.begin)
         Task {
             defer { findingPauses = false }
-            let found = (try? await IdleDetection.find(input, breaks: taps)) ?? []
-            guard self.input == input else { return }
+            let found = (try? await IdleDetection.find(footage, breaks: taps)) ?? []
+            guard sameFootage(footage) else { return }
             pauses = found
         }
     }
@@ -581,13 +657,18 @@ final class AppModel {
 
     private func apply(_ new: EditList) {
         checkpoint()
+        reload(edits: new)
+    }
+
+    /// Shows `new` (nil when it's the untouched recording) without recording an undo step.
+    private func reload(edits new: EditList) {
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
         if let i = selectedClip, (edits?.segments.count ?? 1) <= i { selectedClip = nil }
-        guard let input else { return }
+        guard let footage else { return }
         let target = edits
         Task {
-            await preview.load(input, edits: target)
+            await preview.load(footage, edits: target)
             preview.setTouches(editedTouches)
             pushCensors()
             updateSummary()
@@ -641,19 +722,21 @@ final class AppModel {
 
     func resetEdits() { apply(EditList(duration: sourceDuration)) }
 
-    func detectTaps() {
-        guard let input, !preview.isStill else { return }
+    /// `amendStep`: the result belongs to the change just made (adding clips), so it joins that
+    /// undo step instead of becoming one of its own.
+    func detectTaps(amendStep: Bool = false) {
+        guard let footage, !preview.isStill else { return }
         detectingTaps = true
         tapStatus = ""
         activity = ("Looking for taps", 0)
         activityTask = Task {
             defer { if detectingTaps { activity = nil }; detectingTaps = false }
             do {
-                let found = try await TouchDetection.detect(input) { p in
+                let found = try await TouchDetection.detect(footage) { p in
                     Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for taps", p) } }
                 }
                 try Task.checkCancellation()
-                guard self.input == input else { return }
+                guard self.sameFootage(footage) else { return }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
                 } else {
@@ -662,7 +745,7 @@ final class AppModel {
                     style.hideIndicators = !found.isEmpty
                     tapStatus = found.isEmpty ? "" : "Found \(found.tracks.count) tap\(found.tracks.count == 1 ? "" : "s") in the recording. Ripples added."
                     // Detection on open is part of loading, not a step to undo.
-                    if firstScan { resetHistory() }
+                    if firstScan { resetHistory() } else if amendStep { amendLastStep() }
                 }
             } catch {
                 tapStatus = error is CancellationError ? "" : Self.friendly(error)
@@ -791,18 +874,18 @@ final class AppModel {
     }
 
     func findPrivateInfo() {
-        guard let input else { return }
+        guard let footage else { return }
         scanningPrivacy = true
         privacyStatus = ""
         activity = ("Finding private info", 0)
         activityTask = Task {
             defer { if scanningPrivacy { activity = nil }; scanningPrivacy = false }
             do {
-                let found = try await PrivacyScan.scan(input) { p in
+                let found = try await PrivacyScan.scan(footage) { p in
                     Task { @MainActor in if self.scanningPrivacy { self.activity = ("Finding private info", p) } }
                 }
                 try Task.checkCancellation()
-                guard self.input == input else { return }
+                guard self.sameFootage(footage) else { return }
                 censors.removeAll { $0.label != "Area" }
                 censors += found
                 let kinds = Set(found.map(\.label)).sorted().joined(separator: ", ")
@@ -978,7 +1061,7 @@ final class AppModel {
     }
 
     func startExport() {
-        guard let input else { return }
+        guard let footage else { return }
         saveExportSettings()
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
             ? batchJobs
@@ -997,7 +1080,7 @@ final class AppModel {
                     let exporter = Exporter()
                     self.exporter = exporter
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
-                    _ = try await exporter.export(input: input, output: job.url, options: job.options) { p in
+                    _ = try await exporter.export(footage: footage, output: job.url, options: job.options) { p in
                         Task { @MainActor in
                             guard case .running = self.exportState else { return }
                             let overall = (Double(i) + p) / Double(jobs.count)

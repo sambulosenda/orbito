@@ -36,12 +36,17 @@ public struct MediaInput: @unchecked Sendable {
     /// With `edits`, a video is loaded as its edited composition, so every later step works on
     /// the edited timeline.
     public static func load(_ url: URL, stillDuration: Double = defaultStillDuration, edits: EditList? = nil) async throws -> MediaInput {
-        if isImage(url) {
+        try await load(Footage.single(url), stillDuration: stillDuration, edits: edits)
+    }
+
+    /// Several clips load as one recording, joined back to back.
+    public static func load(_ footage: Footage, stillDuration: Double = defaultStillDuration, edits: EditList? = nil) async throws -> MediaInput {
+        if footage.clips.count == 1, let url = footage.first, isImage(url) {
             let image = try loadImage(url)
             return MediaInput(kind: .still(image), displayAspect: Float(image.width) / Float(image.height),
                               quarterTurns: 0, duration: stillDuration, poster: image)
         }
-        var asset: AVAsset = AVURLAsset(url: url)
+        var asset: AVAsset = try await footage.asset()
         if let edits {
             asset = try await edits.composition(of: asset)
         }

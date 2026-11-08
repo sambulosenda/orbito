@@ -99,7 +99,12 @@ public enum TouchDetection {
     /// Scans a video for recorded touch indicators. Frames are decoded small (about 240 px wide)
     /// at up to 30 fps. Returns tracks in display coordinates.
     public static func detect(_ url: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> TouchSet {
-        let asset = AVURLAsset(url: url)
+        try await detect(Footage.single(url), progress: progress)
+    }
+
+    /// Scans all clips as one recording (tap times are recording seconds of the joined clips).
+    public static func detect(_ footage: Footage, progress: (@Sendable (Double) -> Void)? = nil) async throws -> TouchSet {
+        let asset = try await footage.asset()
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
         let info = try await VideoInfo.load(track)
         let natural = try await track.load(.naturalSize)
