@@ -48,6 +48,21 @@ struct DemoAnimatorApp: App {
                     .disabled(model.input == nil)
                 Button("Clear Trim") { model.preview.setTrim(start: 0, end: model.preview.duration) }
                     .disabled(model.input == nil)
+                Divider()
+                Button("Split at Playhead") { model.splitAtPlayhead() }
+                    .keyboardShortcut("b")
+                    .disabled(!model.canEdit)
+                Button("Delete Clip at Playhead") { model.deleteClipAtPlayhead() }
+                    .keyboardShortcut(.delete, modifiers: [.command])
+                    .disabled(!model.canDeleteClip)
+                Button("Cut Out In–Out Range") { model.cutTrimmedRange() }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
+                    .disabled(!model.canEdit)
+                Button("Freeze Frame at Playhead") { model.freezeAtPlayhead(seconds: 2) }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                    .disabled(!model.canEdit)
+                Button("Reset Edits") { model.resetEdits() }
+                    .disabled(!model.hasEdits)
             }
             CommandGroup(after: .sidebar) {
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }

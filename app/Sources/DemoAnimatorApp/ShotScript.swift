@@ -58,6 +58,29 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_EDITS"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .float
+            model.preview.pause()
+            func settle() async { await wait(1.0) }
+            print(String(format: "start %.2f s", model.preview.duration))
+            model.preview.seek(to: 4.0); model.splitAtPlayhead(); await settle()
+            model.preview.seek(to: 8.0); model.splitAtPlayhead(); await settle()
+            model.preview.seek(to: 5.0); model.setClipSpeed(2); await settle()
+            print(String(format: "after 2x on 4-8: %.2f s (expect 14.17)", model.preview.duration))
+            model.preview.seek(to: 8.0); model.freezeAtPlayhead(seconds: 2); await settle()
+            print(String(format: "after 2 s freeze: %.2f s (expect 16.17)", model.preview.duration))
+            model.preview.setTrim(start: 1.0, end: 3.0)
+            model.cutTrimmedRange(); await settle()
+            print(String(format: "after cutting 1-3: %.2f s (expect 14.17), %d clips", model.preview.duration, model.clipSegments.count))
+            model.preview.seek(to: 7.0)
+            await wait(1.2)
+            await shot("24-edits")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_TITLES"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

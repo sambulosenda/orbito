@@ -43,6 +43,7 @@ public final class PreviewController: ObservableObject {
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
     private var touches = TouchSet()
+    private var loadedURL: URL?
     private var audio = AudioSettings()
     private var titles: [Title] = []
     private var cards = CardSettings()
@@ -93,11 +94,15 @@ public final class PreviewController: ObservableObject {
     /// "Phone" or "Tablet", from the input's aspect ratio.
     public var deviceName: String { media?.deviceName ?? "Phone" }
 
-    public func load(_ url: URL) async {
+    /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
+    /// the same file after an edit.
+    public func load(_ url: URL, edits: EditList? = nil) async {
+        let resume = url == loadedURL ? min(time, edits?.duration ?? time) : nil
         pause()
         error = nil
         do {
-            let media = try await MediaInput.load(url)
+            let media = try await MediaInput.load(url, edits: edits)
+            loadedURL = url
             self.media = media
             self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
             self.poster = media.poster
@@ -141,7 +146,11 @@ public final class PreviewController: ObservableObject {
             self.time = 0
             try makeRenderer()
             scheduleMusicRebuild(delay: 0)
-            play()
+            if let resume {
+                seek(to: resume)
+            } else {
+                play()
+            }
         } catch {
             self.error = "\(error)"
         }

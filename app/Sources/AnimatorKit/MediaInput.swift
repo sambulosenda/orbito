@@ -33,15 +33,21 @@ public struct MediaInput: @unchecked Sendable {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
     }
 
-    public static func load(_ url: URL, stillDuration: Double = defaultStillDuration) async throws -> MediaInput {
+    /// With `edits`, a video is loaded as its edited composition, so every later step works on
+    /// the edited timeline.
+    public static func load(_ url: URL, stillDuration: Double = defaultStillDuration, edits: EditList? = nil) async throws -> MediaInput {
         if isImage(url) {
             let image = try loadImage(url)
             return MediaInput(kind: .still(image), displayAspect: Float(image.width) / Float(image.height),
                               quarterTurns: 0, duration: stillDuration, poster: image)
         }
-        let asset = AVURLAsset(url: url)
+        var asset: AVAsset = AVURLAsset(url: url)
+        if let edits {
+            asset = try await edits.composition(of: asset)
+        }
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
-        let info = try await VideoInfo.load(track)
+        var info = try await VideoInfo.load(track)
+        if let edits { info.duration = edits.duration }
         let poster = try await BackgroundResolver.thumbnail(asset, duration: info.duration)
         return MediaInput(kind: .video(asset, track), displayAspect: info.displayAspect,
                           quarterTurns: info.quarterTurns, duration: info.duration, poster: poster)

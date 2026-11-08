@@ -1,0 +1,165 @@
+import AVFoundation
+import AnimatorBindings
+import Foundation
+
+/// One stretch of the edited video: a range of the recording at some speed, or a held frame.
+public struct EditSegment: Equatable, Sendable, Identifiable {
+    public var id = UUID()
+    /// Recording seconds. A freeze holds the frame at `sourceStart`.
+    public var sourceStart: Double
+    public var sourceEnd: Double
+    public var speed: Double = 1
+    public var freeze = false
+    /// Length of a freeze, in output seconds.
+    public var hold: Double = 0
+
+    public var duration: Double { freeze ? hold : (sourceEnd - sourceStart) / speed }
+}
+
+/// The recording as edited: segments in recording order (so recording time only moves forward),
+/// played back to back. Times called "edited" are on the resulting timeline.
+public struct EditList: Equatable, Sendable {
+    public var segments: [EditSegment]
+
+    public init(duration: Double) {
+        segments = [EditSegment(sourceStart: 0, sourceEnd: duration)]
+    }
+
+    public var duration: Double { segments.reduce(0) { $0 + $1.duration } }
+
+    /// Untouched: one segment covering the recording at normal speed.
+    public func isIdentity(sourceDuration: Double) -> Bool {
+        segments.count == 1 && !segments[0].freeze && segments[0].speed == 1
+            && segments[0].sourceStart <= 0.001 && abs(segments[0].sourceEnd - sourceDuration) < 0.01
+    }
+
+    /// Start of each segment on the edited timeline.
+    public var starts: [Double] {
+        var t = 0.0
+        return segments.map { s in defer { t += s.duration }; return t }
+    }
+
+    public func segmentIndex(at t: Double) -> Int? {
+        var start = 0.0
+        for (i, s) in segments.enumerated() {
+            if t < start + s.duration || i == segments.count - 1 { return t >= start - 1e-6 ? i : nil }
+            start += s.duration
+        }
+        return nil
+    }
+
+    /// Recording time shown at edited time `t`.
+    public func sourceTime(at t: Double) -> Double {
+        guard let i = segmentIndex(at: t) else { return segments.first?.sourceStart ?? 0 }
+        let s = segments[i]
+        if s.freeze { return s.sourceStart }
+        return min(s.sourceEnd, s.sourceStart + (t - starts[i]) * s.speed)
+    }
+
+    /// Edited time where recording time `source` plays, or nil if it was cut (or only frozen).
+    public func editedTime(ofSource source: Double) -> Double? {
+        for (s, start) in zip(segments, starts) where !s.freeze {
+            if source >= s.sourceStart - 1e-6 && source < s.sourceEnd {
+                return start + (source - s.sourceStart) / s.speed
+            }
+        }
+        return nil
+    }
+
+    // MARK: Edits (all at edited times)
+
+    /// Splits the segment under `t` in two. Returns false at an existing cut or inside a freeze.
+    @discardableResult
+    public mutating func split(at t: Double) -> Bool {
+        guard let i = segmentIndex(at: t), !segments[i].freeze else { return false }
+        let local = t - starts[i]
+        guard local > 0.05, segments[i].duration - local > 0.05 else { return false }
+        let src = sourceTime(at: t)
+        var a = segments[i], b = segments[i]
+        a.sourceEnd = src
+        b.id = UUID()
+        b.sourceStart = src
+        segments.replaceSubrange(i...i, with: [a, b])
+        return true
+    }
+
+    /// Removes the edited range [from, to): splits at both ends and deletes what's between.
+    public mutating func cut(from: Double, to: Double) {
+        guard to - from > 0.05 else { return }
+        split(at: to)
+        split(at: from)
+        let starts = self.starts
+        segments = zip(segments, starts).filter { s, start in
+            let mid = start + s.duration / 2
+            return !(mid > from && mid < to)
+        }.map(\.0)
+        if segments.isEmpty { segments = [EditSegment(sourceStart: 0, sourceEnd: 0.1)] }
+    }
+
+    public mutating func delete(segment i: Int) {
+        guard segments.indices.contains(i), segments.count > 1 else { return }
+        segments.remove(at: i)
+    }
+
+    public mutating func setSpeed(_ speed: Double, segment i: Int) {
+        guard segments.indices.contains(i), !segments[i].freeze else { return }
+        segments[i].speed = min(max(speed, 0.1), 8)
+    }
+
+    /// Holds the frame at `t` for `seconds`, then carries on.
+    public mutating func freeze(at t: Double, seconds: Double) {
+        let src = sourceTime(at: t)
+        split(at: t)
+        let insertAt = segments.firstIndex { !$0.freeze && $0.sourceStart >= src - 1e-6 } ?? segments.count
+        segments.insert(EditSegment(sourceStart: src, sourceEnd: src, freeze: true, hold: max(0.1, seconds)), at: insertAt)
+    }
+
+    /// Video and sound of the recording laid out as edited. Freezes hold one frame (and are silent).
+    public func composition(of asset: AVAsset) async throws -> AVMutableComposition {
+        let comp = AVMutableComposition()
+        guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
+        let audio = try await asset.loadTracks(withMediaType: .audio).first
+        let (transform, fps) = try await video.load(.preferredTransform, .nominalFrameRate)
+        let frame = 1.0 / Double(fps > 1 ? fps : 30)
+        guard let cv = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
+            throw ExportError.reader("cannot build the edited video")
+        }
+        cv.preferredTransform = transform
+        let ca = audio == nil ? nil : comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
+        func time(_ s: Double) -> CMTime { CMTime(seconds: s, preferredTimescale: 6000) }
+        var at = 0.0
+        for s in segments {
+            let out = s.duration
+            guard out > 0.001 else { continue }
+            if s.freeze {
+                let src = CMTimeRange(start: time(s.sourceStart), duration: time(frame))
+                try cv.insertTimeRange(src, of: video, at: time(at))
+                cv.scaleTimeRange(CMTimeRange(start: time(at), duration: time(frame)), toDuration: time(out))
+                ca?.insertEmptyTimeRange(CMTimeRange(start: time(at), duration: time(out)))
+            } else {
+                let src = CMTimeRange(start: time(s.sourceStart), end: time(s.sourceEnd))
+                try cv.insertTimeRange(src, of: video, at: time(at))
+                if let ca, let audio { try ca.insertTimeRange(src, of: audio, at: time(at)) }
+                if s.speed != 1 {
+                    let inserted = CMTimeRange(start: time(at), duration: src.duration)
+                    cv.scaleTimeRange(inserted, toDuration: time(out))
+                    ca?.scaleTimeRange(inserted, toDuration: time(out))
+                }
+            }
+            at += out
+        }
+        return comp
+    }
+
+    /// Touches moved onto the edited timeline; those in cut stretches are dropped.
+    public func remap(_ set: TouchSet) -> TouchSet {
+        var out = set
+        out.tracks = set.tracks.compactMap { tr in
+            let pts = tr.points.compactMap { p -> TouchPoint? in
+                editedTime(ofSource: Double(p.t)).map { TouchPoint(t: Float($0), x: p.x, y: p.y) }
+            }
+            return pts.isEmpty ? nil : TouchTrack(points: pts)
+        }
+        return out
+    }
+}

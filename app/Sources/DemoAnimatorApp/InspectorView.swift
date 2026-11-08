@@ -298,7 +298,7 @@ struct TapRow: View {
                 .accessibilityHidden(true)
             Button {
                 model.preview.pause()
-                model.preview.seek(to: max(0, track.begin - 0.3))
+                if let t = model.editedTime(ofSource: track.begin) { model.preview.seek(to: max(0, t - 0.3)) }
             } label: {
                 Text(formatTime(track.begin)).monospacedDigit()
             }

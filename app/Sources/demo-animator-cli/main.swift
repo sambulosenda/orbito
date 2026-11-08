@@ -1,3 +1,4 @@
+import AVFoundation
 import AnimatorKit
 import Foundation
 
@@ -18,6 +19,11 @@ func float(_ flag: String) -> Float? {
     guard let v = take(flag) else { return nil }
     guard let f = Float(v) else { print("\(flag) needs a number"); exit(2) }
     return f
+}
+// Edits, in recording seconds: --cut A-B, --clip-speed A-B:X, --freeze T:SECONDS (each may repeat).
+var editSpecs: [(String, String)] = []
+for flag in ["--cut", "--clip-speed", "--freeze"] {
+    while let v = take(flag) { editSpecs.append((flag, v)) }
 }
 if let v = float("--start") { options.start = Double(v) }
 if let v = float("--end") { options.end = Double(v) }
@@ -109,7 +115,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME | --outro NAME] [--tagline TEXT] [--logo PNG]\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME | --outro NAME] [--tagline TEXT] [--logo PNG]\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -120,6 +126,37 @@ guard FileManager.default.fileExists(atPath: input.path) else {
 }
 print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.aspect.size(options.preset).width)x\(options.aspect.size(options.preset).height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name), background \(options.background.name)")
 do {
+    if !editSpecs.isEmpty {
+        let sourceDuration = try await AVURLAsset(url: input).load(.duration).seconds
+        var edits = EditList(duration: sourceDuration)
+        func nums(_ s: String, _ sep: Character) -> [Double] { s.split(separator: sep).compactMap { Double($0) } }
+        for (flag, spec) in editSpecs {
+            switch flag {
+            case "--cut":
+                let r = nums(spec, "-")
+                guard r.count == 2, let a = edits.editedTime(ofSource: r[0]), let b = edits.editedTime(ofSource: r[1]) else {
+                    print("bad --cut \(spec) (use A-B in recording seconds)"); exit(2)
+                }
+                edits.cut(from: a, to: b)
+            case "--clip-speed":
+                let parts = spec.split(separator: ":")
+                let r = parts.count == 2 ? nums(String(parts[0]), "-") : []
+                guard r.count == 2, let x = Double(parts[1]), let a = edits.editedTime(ofSource: r[0]),
+                      let b = edits.editedTime(ofSource: r[1]) else {
+                    print("bad --clip-speed \(spec) (use A-B:X)"); exit(2)
+                }
+                edits.split(at: b)
+                edits.split(at: a)
+                if let i = edits.segmentIndex(at: a + 0.01) { edits.setSpeed(x, segment: i) }
+            default:
+                let r = nums(spec, ":")
+                guard r.count == 2, let t = edits.editedTime(ofSource: r[0]) else { print("bad --freeze \(spec) (use T:SECONDS)"); exit(2) }
+                edits.freeze(at: t, seconds: r[1])
+            }
+        }
+        options.edits = edits
+        print(String(format: "edits: %d segments, %.2f s -> %.2f s", edits.segments.count, sourceDuration, edits.duration))
+    }
     if let log = tapsLog {
         let media = try await MediaInput.load(input)
         options.touches = try TouchImport.load(URL(fileURLWithPath: log),

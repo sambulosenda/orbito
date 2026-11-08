@@ -50,7 +50,12 @@ final class AppModel: ObservableObject {
     @Published var titles: [Title] = [] { didSet { pushTitles() } }
     @Published var cards = CardSettings() { didSet { pushTitles() } }
     @Published var selectedTitle: UUID?
-    @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(touches) } }
+    /// Touches in recording time; shown on the edited timeline via `editedTouches`.
+    @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
+    /// Cuts, speed changes and freezes (nil: the recording as is).
+    @Published private(set) var edits: EditList?
+    private var sourceDuration: Double = 0
+    var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
     @Published private(set) var detectingTaps = false
     @Published private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
@@ -136,21 +141,92 @@ final class AppModel: ObservableObject {
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         videoSummary = ""
         touches = TouchSet()
+        edits = nil
         tapStatus = ""
         addingTaps = false
         Task {
             await preview.load(url)
+            sourceDuration = preview.duration
             if !preview.isStill { detectTaps() }
-            let s = preview.videoSize
-            let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
-            videoSummary = (preview.isStill ? "Screenshot" : formatTime(preview.duration)) + size + " · " + preview.deviceName
+            updateSummary()
             refreshThumbnails()
         }
     }
 
     // MARK: Taps
 
-    var tapTimes: [Double] { touches.tracks.map(\.begin) }
+    var tapTimes: [Double] { editedTouches.tracks.map(\.begin) }
+
+    /// Edited-timeline time of a recording time (for jumping to a tap).
+    func editedTime(ofSource t: Double) -> Double? { edits.map { $0.editedTime(ofSource: t) } ?? t }
+
+    // MARK: Edits
+
+    private var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
+
+    /// Segments for the timeline: start, length and a badge ("2×", "Freeze").
+    var clipSegments: [(start: Double, duration: Double, label: String?)] {
+        guard let edits else { return [] }
+        return zip(edits.segments, edits.starts).map { s, start in
+            let label: String? = s.freeze ? "Freeze" : s.speed != 1 ? String(format: s.speed < 1 ? "%.2g×" : "%g×", s.speed) : nil
+            return (start, s.duration, label)
+        }
+    }
+
+    var canEdit: Bool { input != nil && !preview.isStill && sourceDuration > 0 }
+    var hasEdits: Bool { edits != nil }
+    var canDeleteClip: Bool { (edits?.segments.count ?? 1) > 1 }
+
+    private func apply(_ new: EditList) {
+        let identity = new.isIdentity(sourceDuration: sourceDuration)
+        edits = identity ? nil : new
+        guard let input else { return }
+        let target = edits
+        Task {
+            await preview.load(input, edits: target)
+            preview.setTouches(editedTouches)
+            updateSummary()
+        }
+    }
+
+    func splitAtPlayhead() {
+        var e = workingEdits
+        if e.split(at: preview.time) { apply(e) } else { NSSound.beep() }
+    }
+
+    func deleteClipAtPlayhead() {
+        var e = workingEdits
+        guard let i = e.segmentIndex(at: preview.time), e.segments.count > 1 else { NSSound.beep(); return }
+        e.delete(segment: i)
+        apply(e)
+    }
+
+    /// Removes the trimmed-in range [in, out) from the middle of the video.
+    func cutTrimmedRange() {
+        var e = workingEdits
+        e.cut(from: preview.trimStart, to: preview.trimEnd)
+        apply(e)
+    }
+
+    func setClipSpeed(_ speed: Double) {
+        var e = workingEdits
+        guard let i = e.segmentIndex(at: preview.time), !e.segments[i].freeze else { NSSound.beep(); return }
+        e.setSpeed(speed, segment: i)
+        apply(e)
+    }
+
+    var speedAtPlayhead: Double? {
+        guard let e = edits, let i = e.segmentIndex(at: preview.time) else { return edits == nil ? 1 : nil }
+        return e.segments[i].freeze ? nil : e.segments[i].speed
+    }
+
+    func freezeAtPlayhead(seconds: Double) {
+        var e = workingEdits
+        e.freeze(at: preview.time, seconds: seconds)
+        apply(e)
+    }
+
+    func resetEdits() { apply(EditList(duration: sourceDuration)) }
 
     func detectTaps() {
         guard let input, !preview.isStill else { return }
@@ -195,7 +271,8 @@ final class AppModel: ObservableObject {
             return
         }
         var set = touches
-        set.tracks.append(TouchSet.tap(at: preview.time, x: p.x, y: p.y))
+        let sourceTime = edits?.sourceTime(at: preview.time) ?? preview.time
+        set.tracks.append(TouchSet.tap(at: sourceTime, x: p.x, y: p.y))
         set.tracks.sort { $0.begin < $1.begin }
         if set.source == .none { set.source = .manual }
         touches = set
@@ -239,6 +316,13 @@ final class AppModel: ObservableObject {
         panel.allowedContentTypes = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
         panel.message = "Choose a music track"
         if panel.runModal() == .OK, let url = panel.url { audio.music = url }
+    }
+
+    private func updateSummary() {
+        let s = preview.videoSize
+        let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
+        let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
+        videoSummary = length + size + " · " + preview.deviceName
     }
 
     func usePaletteAsGradient() {
@@ -287,7 +371,8 @@ final class AppModel: ObservableObject {
         options.aspect = aspect
         options.codec = codec
         options.tenBit = tenBit
-        options.touches = touches
+        options.touches = editedTouches
+        options.edits = edits
         options.audio = audio
         options.titles = titles
         options.cards = cards

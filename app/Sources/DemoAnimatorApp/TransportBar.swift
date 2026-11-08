@@ -2,8 +2,10 @@ import AnimatorKit
 import SwiftUI
 
 struct TransportBar: View {
+    @EnvironmentObject private var model: AppModel
     @ObservedObject var preview: PreviewController
     var markers: [Double] = []
+    var segments: [(start: Double, duration: Double, label: String?)] = []
 
     var body: some View {
         HStack(spacing: 12) {
@@ -24,7 +26,7 @@ struct TransportBar: View {
                 .frame(width: 58, alignment: .trailing)
                 .accessibilityLabel("Current time")
 
-            TimelineScrubber(preview: preview, markers: markers)
+            TimelineScrubber(preview: preview, markers: markers, segments: segments)
 
             Text(formatTime(preview.duration))
                 .font(.system(size: 12).monospacedDigit())
@@ -34,8 +36,12 @@ struct TransportBar: View {
 
             Divider().frame(height: 20)
 
+            EditControls()
+
+            Divider().frame(height: 20)
+
             HStack(spacing: 4) {
-                Image(systemName: "scissors").foregroundStyle(.secondary).accessibilityHidden(true)
+                Image(systemName: "arrow.left.and.right").foregroundStyle(.secondary).accessibilityHidden(true)
                 Text(formatTime(preview.trimEnd - preview.trimStart))
                     .font(.system(size: 12).monospacedDigit())
             }
@@ -51,9 +57,70 @@ struct TransportBar: View {
 }
 
 /// Filmstrip timeline with a draggable trim region and playhead.
+/// Split, speed, freeze and delete for the clip under the playhead.
+struct EditControls: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Button { model.splitAtPlayhead() } label: { Image(systemName: "scissors") }
+                .help("Split at playhead (⌘B)")
+                .accessibilityLabel("Split at playhead")
+            Menu {
+                ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
+                    Button {
+                        model.setClipSpeed(x)
+                    } label: {
+                        if model.speedAtPlayhead == x {
+                            Label(String(format: "%g×", x), systemImage: "checkmark")
+                        } else {
+                            Text(String(format: "%g×", x))
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: "gauge.with.dots.needle.67percent")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Speed of the clip at the playhead")
+            .accessibilityLabel("Clip speed")
+            Menu {
+                ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                    Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                }
+            } label: {
+                Image(systemName: "snowflake")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Freeze the frame at the playhead")
+            .accessibilityLabel("Freeze frame")
+            Button { model.deleteClipAtPlayhead() } label: { Image(systemName: "trash") }
+                .disabled(!model.canDeleteClip)
+                .help("Delete the clip at the playhead (⌘⌫)")
+                .accessibilityLabel("Delete clip")
+            Menu {
+                Button("Cut Out In–Out Range") { model.cutTrimmedRange() }
+                Button("Reset Edits") { model.resetEdits() }.disabled(!model.hasEdits)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("More edits")
+            .accessibilityLabel("More edits")
+        }
+        .buttonStyle(.borderless)
+        .font(.system(size: 13, weight: .medium))
+        .disabled(!model.canEdit)
+    }
+}
+
 struct TimelineScrubber: View {
     @ObservedObject var preview: PreviewController
     var markers: [Double] = []
+    var segments: [(start: Double, duration: Double, label: String?)] = []
     @State private var dragging: Handle?
     private enum Handle { case start, end }
 
@@ -100,6 +167,28 @@ struct TimelineScrubber: View {
                     .highPriorityGesture(trimDrag(.start, time: time))
                 handle(.end).offset(x: x1 - handleWidth)
                     .highPriorityGesture(trimDrag(.end, time: time))
+
+                // Clip boundaries and badges (speed, freeze).
+                ForEach(Array(segments.enumerated()), id: \.offset) { i, seg in
+                    if i > 0 {
+                        Rectangle()
+                            .fill(.white)
+                            .frame(width: 2, height: height)
+                            .shadow(color: .black.opacity(0.6), radius: 1)
+                            .offset(x: x(seg.start) - 1)
+                            .allowsHitTesting(false)
+                    }
+                    if let label = seg.label {
+                        Text(label)
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(label == "Freeze" ? Color.cyan.opacity(0.9) : Color.orange.opacity(0.9)))
+                            .offset(x: x(seg.start) + 4, y: 3)
+                            .allowsHitTesting(false)
+                    }
+                }
 
                 // Tap markers.
                 ForEach(Array(markers.enumerated()), id: \.offset) { _, t in

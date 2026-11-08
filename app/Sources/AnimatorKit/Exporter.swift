@@ -104,6 +104,9 @@ public struct ExportOptions: Sendable {
     public var audio = AudioSettings()
     public var titles: [Title] = []
     public var cards = CardSettings()
+    /// Cuts, speed changes and freezes (nil: the recording as is). Trim and every other time
+    /// (titles, touches) are on the edited timeline.
+    public var edits: EditList? = nil
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -183,7 +186,7 @@ public final class Exporter: @unchecked Sendable {
         input: URL, output: URL, options: ExportOptions,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ExportStats {
-        let media = try await MediaInput.load(input, stillDuration: options.stillDuration)
+        let media = try await MediaInput.load(input, stillDuration: options.stillDuration, edits: options.edits)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
         let start = max(0, min(options.start, media.duration))
         let end = min(options.end ?? media.duration, media.duration)

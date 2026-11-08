@@ -77,7 +77,7 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil {
-                TransportBar(preview: preview, markers: model.tapTimes)
+                TransportBar(preview: preview, markers: model.tapTimes, segments: model.clipSegments)
             }
         }
     }
