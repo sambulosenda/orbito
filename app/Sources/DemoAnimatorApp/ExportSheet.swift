@@ -14,32 +14,71 @@ struct ExportSheet: View {
 
             Form {
                 Section {
-                    Picker("Format", selection: $model.codec) {
-                        Text("HEVC (H.265)").tag(OutputCodec.hevc)
-                        Text("H.264").tag(OutputCodec.h264)
+                    Picker("Export as", selection: $model.outputKind) {
+                        Text("Video").tag(OutputKind.mp4)
+                        Text("GIF").tag(OutputKind.gif)
+                        Text("Image").tag(OutputKind.png)
                     }
-                    Picker("Resolution", selection: $model.quality) {
-                        Text("4K").tag(OutputPreset.uhd4k)
-                        Text("1080p").tag(OutputPreset.hd1080)
+                    .pickerStyle(.segmented)
+                    switch model.outputKind {
+                    case .mp4:
+                        Picker("Codec", selection: $model.codec) {
+                            Text("HEVC (H.265)").tag(OutputCodec.hevc)
+                            Text("H.264").tag(OutputCodec.h264)
+                        }
+                        Picker("Resolution", selection: $model.quality) {
+                            Text("4K").tag(OutputPreset.uhd4k)
+                            Text("1080p").tag(OutputPreset.hd1080)
+                        }
+                        .disabled(model.aspect.isAppStore)
+                        Picker("Frame rate", selection: $model.fps) {
+                            Text("30 fps").tag(30)
+                            Text("60 fps").tag(60)
+                        }
+                        .disabled(model.aspect.isAppStore)
+                    case .gif:
+                        Picker("Width", selection: $model.gifWidth) {
+                            Text("480 px").tag(480)
+                            Text("640 px").tag(640)
+                            Text("800 px").tag(800)
+                            Text("1080 px").tag(1080)
+                        }
+                        Picker("Frame rate", selection: $model.gifFPS) {
+                            Text("15 fps").tag(15)
+                            Text("20 fps").tag(20)
+                            Text("25 fps").tag(25)
+                            Text("30 fps").tag(30)
+                        }
+                    case .png:
+                        Picker("Resolution", selection: $model.quality) {
+                            Text("4K").tag(OutputPreset.uhd4k)
+                            Text("1080p").tag(OutputPreset.hd1080)
+                        }
+                        .disabled(model.aspect.isAppStore)
+                        Picker("Frame", selection: $model.stillAtPlayhead) {
+                            Text("Final pose").tag(false)
+                            Text("At playhead (\(formatTime(model.preview.time)))").tag(true)
+                        }
                     }
-                    .disabled(model.aspect.isAppStore)
-                    Picker("Frame rate", selection: $model.fps) {
-                        Text("30 fps").tag(30)
-                        Text("60 fps").tag(60)
-                    }
-                    .disabled(model.aspect.isAppStore)
                     Picker("Aspect", selection: $model.aspect) {
                         ForEach(OutputAspect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                 } footer: {
-                    if model.aspect.isAppStore {
+                    if model.outputKind == .mp4 && model.aspect.isAppStore {
                         Text("App Store previews export as H.264 at 30 fps.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if model.outputKind == .gif {
+                        Text("Dithered, looping, and kept under 15 MB by shrinking if needed.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
+                .multilineTextAlignment(.leading)
                 Section {
                     let (w, h) = model.outputSize()
                     LabeledContent("Size", value: "\(w) × \(h)")
-                    LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+                    if model.outputKind != .png {
+                        LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+                    }
                     LabeledContent("Estimated file", value: ByteCountFormatter.string(
                         fromByteCount: Int64(model.estimatedBytes()), countStyle: .file))
                     LabeledContent("Save to") {
@@ -54,7 +93,7 @@ struct ExportSheet: View {
             }
             .formStyle(.grouped)
             .scrollDisabled(true)
-            .frame(height: model.aspect.isAppStore ? 372 : 344)
+            .frame(height: formHeight)
             .disabled(isRunning)
 
             status
@@ -89,6 +128,14 @@ struct ExportSheet: View {
         }
     }
 
+    private var formHeight: CGFloat {
+        switch model.outputKind {
+        case .mp4: return model.aspect.isAppStore ? 410 : 382
+        case .gif: return 382
+        case .png: return 330
+        }
+    }
+
     private var isRunning: Bool { if case .running = model.exportState { return true }; return false }
     private var isDone: Bool { if case .done = model.exportState { return true }; return false }
 
@@ -100,7 +147,7 @@ struct ExportSheet: View {
                 .symbolRenderingMode(.hierarchical)
                 .frame(width: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Export Video").font(.headline)
+                Text(model.outputKind == .png ? "Export Image" : model.outputKind == .gif ? "Export GIF" : "Export Video").font(.headline)
                 Text("\(model.fileName) · \(model.currentPreset.title)")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -1,6 +1,9 @@
 import AVFoundation
 import AnimatorBindings
+import CoreImage
 import CoreVideo
+import ImageIO
+import UniformTypeIdentifiers
 import Foundation
 @_exported import AnimatorBindings
 
@@ -75,6 +78,20 @@ public enum OutputCodec: String, CaseIterable, Sendable {
     case hevc, h264
 }
 
+/// What the export writes. Inferred from the output file extension when not set.
+public enum OutputKind: String, CaseIterable, Sendable {
+    case mp4, gif, png
+
+    public init?(url: URL) {
+        switch url.pathExtension.lowercased() {
+        case "mp4", "m4v", "mov": self = .mp4
+        case "gif": self = .gif
+        case "png": self = .png
+        default: return nil
+        }
+    }
+}
+
 public struct ExportOptions: Sendable {
     public var preset: OutputPreset = .uhd4k
     public var aspect: OutputAspect = .landscape
@@ -88,6 +105,16 @@ public struct ExportOptions: Sendable {
     /// Trim, in seconds of the input. The output (and the motion preset's clock) starts at `start`.
     public var start: Double = 0
     public var end: Double? = nil
+    /// nil: from the output file extension (MP4 otherwise).
+    public var kind: OutputKind? = nil
+    /// PNG: the moment to capture, in seconds of the output; nil is the final pose.
+    public var stillTime: Double? = nil
+    /// GIF settings. The width shrinks until the file fits `gifMaxBytes`.
+    public var gifFPS: Int = 20
+    public var gifWidth: Int = 800
+    public var gifMaxBytes: Int = 15_000_000
+    /// Length of the animation when the input is a still screenshot.
+    public var stillDuration: Double = MediaInput.defaultStillDuration
     public init() {}
 }
 
@@ -126,8 +153,8 @@ public enum ExportError: Error, CustomStringConvertible {
     }
 }
 
-/// Decodes `input` with AVAssetReader, renders each output frame through the Rust core straight
-/// into IOSurface-backed encoder buffers, and encodes with AVAssetWriter. No pixel copies on the CPU.
+/// Renders every output frame through the Rust core straight into IOSurface-backed buffers, from a
+/// video (AVAssetReader, no CPU copies) or a still screenshot, and writes MP4, GIF or PNG.
 public final class Exporter: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -148,52 +175,64 @@ public final class Exporter: @unchecked Sendable {
         input: URL, output: URL, options: ExportOptions,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ExportStats {
-        let asset = AVURLAsset(url: input)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-            throw ExportError.noVideoTrack
-        }
-        let info = try await VideoInfo.load(track)
-        let screenAspect = info.displayAspect
-        let quarterTurns = info.quarterTurns
-        let background = try await BackgroundResolver.resolve(options.background, asset: asset, duration: info.duration)
-        let start = max(0, min(options.start, info.duration))
-        let end = min(options.end ?? info.duration, info.duration)
+        let media = try await MediaInput.load(input, stillDuration: options.stillDuration)
+        let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
+        let start = max(0, min(options.start, media.duration))
+        let end = min(options.end ?? media.duration, media.duration)
         guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
         var seconds = end - start
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
+        let kind = options.kind ?? OutputKind(url: output) ?? .mp4
         return try await Task.detached(priority: .userInitiated) {
-            try self.run(asset: asset, track: track, screenAspect: screenAspect, quarterTurns: quarterTurns, background: background, seconds: seconds,
-                         output: output, options: options, progress: progress)
+            let job = Job(media: media, background: background, start: start, seconds: seconds,
+                          output: output, options: options, progress: progress)
+            switch kind {
+            case .mp4: return try self.writeMovie(job)
+            case .png: return try self.writePNG(job)
+            case .gif: return try self.writeGIF(job)
+            }
         }.value
     }
 
-    private func run(
-        asset: AVAsset, track: AVAssetTrack, screenAspect: Float, quarterTurns: UInt32, background: ResolvedBackground, seconds: Double,
-        output: URL, options: ExportOptions, progress: (@Sendable (Double) -> Void)?
-    ) throws -> ExportStats {
+    private struct Job {
+        let media: MediaInput
+        let background: ResolvedBackground
+        let start: Double
+        let seconds: Double
+        let output: URL
+        let options: ExportOptions
+        let progress: (@Sendable (Double) -> Void)?
+
+        func renderer(width: Int, height: Int) throws -> FrameRenderer {
+            var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
+            settings.inputQuarterTurns = media.quarterTurns
+            settings.preset = options.motion
+            background.apply(to: &settings)
+            settings.style = options.style
+            return try FrameRenderer(settings: settings)
+        }
+    }
+
+    private static func elapsed(_ since: ContinuousClock.Instant) -> Double {
+        let d = ContinuousClock.now - since
+        return Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+    }
+
+    private func checkCancelled() throws {
+        if isCancelled { throw ExportError.cancelled }
+    }
+
+    // MARK: MP4
+
+    private func writeMovie(_ job: Job) throws -> ExportStats {
+        let options = job.options
         let (w, h) = options.aspect.size(options.preset)
-        var settings = defaultRenderSettings(width: UInt32(w), height: UInt32(h), screenAspect: screenAspect)
-        settings.inputQuarterTurns = quarterTurns
-        settings.preset = options.motion
-        background.apply(to: &settings)
-        settings.style = options.style
-        let renderer = try FrameRenderer(settings: settings)
+        let renderer = try job.renderer(width: w, height: h)
+        let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+        defer { source.finish() }
 
-        // Reader: BGRA, IOSurface-backed, Metal-compatible buffers.
-        let reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: max(0, options.start), preferredTimescale: 600),
-                                       duration: CMTime(seconds: seconds + 0.1, preferredTimescale: 600))
-        let readerOutput = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-            kCVPixelBufferMetalCompatibilityKey as String: true,
-        ])
-        readerOutput.alwaysCopiesSampleData = false
-        reader.add(readerOutput)
-
-        // Writer.
-        try? FileManager.default.removeItem(at: output)
-        let writer = try AVAssetWriter(outputURL: output, fileType: .mp4)
+        try? FileManager.default.removeItem(at: job.output)
+        let writer = try AVAssetWriter(outputURL: job.output, fileType: .mp4)
         let isHEVC = options.codec == .hevc
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         let bitsPerPixel = isHEVC ? 0.08 : 0.14
@@ -214,92 +253,172 @@ public final class Exporter: @unchecked Sendable {
             ],
         ])
         writerInput.expectsMediaDataInRealTime = false
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: w,
-            kCVPixelBufferHeightKey as String: h,
-            kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
-            kCVPixelBufferMetalCompatibilityKey as String: true,
-        ])
+        var attrs = ioSurfaceBGRAAttributes
+        attrs[kCVPixelBufferWidthKey as String] = w
+        attrs[kCVPixelBufferHeightKey as String] = h
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: attrs)
         writer.add(writerInput)
-
-        guard reader.startReading() else { throw ExportError.reader(reader.error?.localizedDescription ?? "start failed") }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start failed") }
         writer.startSession(atSourceTime: .zero)
         guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
 
         var stats = ExportStats()
-        let clock = ContinuousClock()
-        let wallStart = clock.now
-        func elapsed(_ since: ContinuousClock.Instant) -> Double {
-            let d = clock.now - since
-            return Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
-        }
-
-        // Sample-and-hold: screen recordings are often variable frame rate, so each output frame
-        // shows the latest input frame at or before its time.
-        var mark = clock.now
-        var current = readerOutput.copyNextSampleBuffer()
-        var next = readerOutput.copyNextSampleBuffer()
-        // Output time 0 is the trim start (or the first frame, if the track starts later).
-        let firstPTS = max(max(0, options.start), current.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? 0)
-        stats.decodeSeconds += elapsed(mark)
-        guard current != nil else { throw ExportError.reader(reader.error?.localizedDescription ?? "no frames") }
-
-        let frameCount = Int((seconds * Double(options.fps)).rounded(.down))
+        let wallStart = ContinuousClock.now
+        let frameCount = Int((job.seconds * Double(options.fps)).rounded(.down))
         for i in 0..<frameCount {
             if isCancelled {
                 writer.cancelWriting()
-                reader.cancelReading()
-                try? FileManager.default.removeItem(at: output)
+                try? FileManager.default.removeItem(at: job.output)
                 throw ExportError.cancelled
             }
             let t = Double(i) / Double(options.fps)
-
-            mark = clock.now
-            while let n = next, CMSampleBufferGetPresentationTimeStamp(n).seconds - firstPTS <= t + 1e-6 {
-                current = n
-                next = readerOutput.copyNextSampleBuffer()
-            }
-            stats.decodeSeconds += elapsed(mark)
-            guard let inputBuffer = current.flatMap(CMSampleBufferGetImageBuffer) else {
-                throw ExportError.reader("sample without image buffer")
-            }
+            var mark = ContinuousClock.now
+            let input = try source.frame(at: t)
+            stats.decodeSeconds += Self.elapsed(mark)
 
             var outBuffer: CVPixelBuffer?
             let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outBuffer)
             guard status == kCVReturnSuccess, let outBuffer else { throw ExportError.pixelBuffer("pool status \(status)") }
 
-            mark = clock.now
-            try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(inputBuffer), outputSurface: ioSurfacePointer(outBuffer))
-            stats.renderSeconds += elapsed(mark)
+            mark = ContinuousClock.now
+            try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))
+            stats.renderSeconds += Self.elapsed(mark)
 
-            mark = clock.now
+            mark = ContinuousClock.now
             while !writerInput.isReadyForMoreMediaData {
                 if writer.status == .failed { throw ExportError.writer(writer.error?.localizedDescription ?? "failed") }
                 Thread.sleep(forTimeInterval: 0.0002)
             }
-            stats.encodeWaitSeconds += elapsed(mark)
+            stats.encodeWaitSeconds += Self.elapsed(mark)
             let pts = CMTime(value: CMTimeValue(i), timescale: CMTimeScale(options.fps))
             guard adaptor.append(outBuffer, withPresentationTime: pts) else {
                 throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
             }
             stats.frames += 1
-            if i % 30 == 0 { progress?(Double(i) / Double(frameCount)) }
+            if i % 30 == 0 { job.progress?(Double(i) / Double(frameCount)) }
         }
-        reader.cancelReading()
 
-        mark = clock.now
+        let mark = ContinuousClock.now
         writerInput.markAsFinished()
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()
-        stats.finishSeconds = elapsed(mark)
+        stats.finishSeconds = Self.elapsed(mark)
         if writer.status != .completed { throw ExportError.writer(writer.error?.localizedDescription ?? "finish failed") }
-
-        stats.wallSeconds = elapsed(wallStart)
+        stats.wallSeconds = Self.elapsed(wallStart)
         stats.outputSeconds = Double(stats.frames) / Double(options.fps)
-        progress?(1)
+        job.progress?(1)
         return stats
+    }
+
+    // MARK: PNG
+
+    private func writePNG(_ job: Job) throws -> ExportStats {
+        let (w, h) = job.options.aspect.size(job.options.preset)
+        let renderer = try job.renderer(width: w, height: h)
+        let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+        defer { source.finish() }
+        let wallStart = ContinuousClock.now
+        // Default: the final pose, one frame before the end.
+        let t = min(max(0, job.options.stillTime ?? job.seconds), max(0, job.seconds - 1.0 / 60))
+        guard let out = makeIOSurfaceBuffer(width: w, height: h) else { throw ExportError.pixelBuffer("no output buffer") }
+        try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+        guard let image = cgImage(out) else { throw ExportError.pixelBuffer("cannot read frame") }
+        try writeImage(image, to: job.output, type: UTType.png)
+        var stats = ExportStats()
+        stats.frames = 1
+        stats.wallSeconds = Self.elapsed(wallStart)
+        job.progress?(1)
+        return stats
+    }
+
+    // MARK: GIF
+
+    private func writeGIF(_ job: Job) throws -> ExportStats {
+        let options = job.options
+        let wallStart = ContinuousClock.now
+        let full = options.aspect.size(.hd1080)
+        let fps = min(max(options.gifFPS, 10), 30)
+        var width = min(options.gifWidth, full.width)
+        var stats = ExportStats()
+        // Shrink until the file fits the size cap (at most four attempts).
+        for attempt in 0..<4 {
+            let height = Int((Double(width) * Double(full.height) / Double(full.width) / 2).rounded()) * 2
+            let renderer = try job.renderer(width: width, height: height)
+            let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+            guard let out = makeIOSurfaceBuffer(width: width, height: height),
+                  let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
+                                                             Int(job.seconds * Double(fps)), nil) else {
+                throw ExportError.writer("cannot create GIF")
+            }
+            CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
+            let frameProps = [kCGImagePropertyGIFDictionary: [
+                kCGImagePropertyGIFDelayTime: 1.0 / Double(fps),
+                kCGImagePropertyGIFUnclampedDelayTime: 1.0 / Double(fps),
+            ]] as CFDictionary
+            let frameCount = Int((job.seconds * Double(fps)).rounded(.down))
+            for i in 0..<frameCount {
+                try checkCancelled()
+                let t = Double(i) / Double(fps)
+                try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+                guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
+                CGImageDestinationAddImage(dest, image, frameProps)
+                job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
+            }
+            source.finish()
+            guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("GIF encoding failed") }
+            stats.frames = frameCount
+            let size = (try? FileManager.default.attributesOfItem(atPath: job.output.path)[.size] as? Int) ?? 0
+            if size <= options.gifMaxBytes || width <= 320 { break }
+            width = max(320, Int(Double(width) * 0.75) / 2 * 2)
+        }
+        stats.outputSeconds = job.seconds
+        stats.wallSeconds = Self.elapsed(wallStart)
+        job.progress?(1)
+        return stats
+    }
+
+    private let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// GIF frames get at most 256 colours, which bands smooth gradients. An 8x8 Bayer offset of
+    /// about +-1.5 palette steps breaks the bands up; being a fixed pattern, it stays still between
+    /// frames and compresses well.
+    private func orderedDither(_ image: CGImage) -> CGImage? {
+        let bayer: [Int] = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
+                            12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22,
+                            3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25,
+                            15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21]
+        let w = image.width, h = image.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let data = ctx.data else { return nil }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let px = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
+        let strength = 12 // total spread in 8-bit levels
+        for y in 0..<h {
+            let row = (y & 7) * 8
+            for x in 0..<w {
+                let o = bayer[row + (x & 7)] * strength / 64 - strength / 2
+                let i = (y * w + x) * 4
+                for c in 0..<3 { px[i + c] = UInt8(clamping: Int(px[i + c]) + o) }
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    private func cgImage(_ pb: CVPixelBuffer) -> CGImage? {
+        ciContext.createCGImage(CIImage(cvPixelBuffer: pb),
+                                from: CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb)),
+                                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+    }
+
+    private func writeImage(_ image: CGImage, to url: URL, type: UTType) throws {
+        try? FileManager.default.removeItem(at: url)
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil) else {
+            throw ExportError.writer("cannot write \(url.lastPathComponent)")
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("cannot write \(url.lastPathComponent)") }
     }
 }

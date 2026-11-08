@@ -96,6 +96,21 @@ enum ShotScript {
         await shot("08-export-done")
         await appearance(true); await shot("09-export-done-dark")
         try? FileManager.default.removeItem(at: model.exportURL!)
+        if let still = env["DEMO_ANIMATOR_STILL"] {
+            model.showExport = false
+            model.resetExport()
+            await appearance(false)
+            model.open(URL(fileURLWithPath: still))
+            while !model.preview.isStill || model.videoSummary.isEmpty { await wait(0.1) }
+            model.motion = .float
+            await wait(2.5)
+            await shot("10-screenshot-input")
+            model.outputKind = .gif
+            model.showExport = true
+            await shot("11-export-gif")
+            model.outputKind = .png
+            await shot("12-export-image")
+        }
         NSApp.terminate(nil)
     }
 

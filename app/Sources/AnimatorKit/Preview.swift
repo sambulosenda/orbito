@@ -35,13 +35,15 @@ public final class PreviewController: ObservableObject {
 
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
-    private var info: VideoInfo?
+    private var media: MediaInput?
+    /// For stills there is no player: playback runs on this clock.
+    private var stillClockStart: CFTimeInterval?
+    private var stillClockOrigin: Double = 0
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
     private var backgroundChoice: BackgroundChoice = .auto
     private var background: ResolvedBackground?
-    private var asset: AVAsset?
     private var outputPool: CVPixelBufferPool?
     private var lastInput: CVPixelBuffer?
     private var endObserver: NSObjectProtocol?
@@ -78,45 +80,50 @@ public final class PreviewController: ObservableObject {
         renderCurrent()
     }
 
+    /// Whether the loaded input is a still screenshot (animated by the presets).
+    public var isStill: Bool { media?.isStill ?? false }
+    /// "Phone" or "Tablet", from the input's aspect ratio.
+    public var deviceName: String { media?.deviceName ?? "Phone" }
+
     public func load(_ url: URL) async {
         pause()
         error = nil
-        let asset = AVURLAsset(url: url)
         do {
-            guard let track = try await asset.loadTracks(withMediaType: .video).first else {
-                error = "no video track"
-                return
-            }
-            let info = try await VideoInfo.load(track)
-            self.asset = asset
-            self.background = try await BackgroundResolver.resolve(backgroundChoice, asset: asset, duration: info.duration)
-            let poster = try await BackgroundResolver.thumbnail(asset, duration: info.duration)
-            self.poster = poster
-            let (top, bottom) = paletteColors(poster)
+            let media = try await MediaInput.load(url)
+            self.media = media
+            self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
+            self.poster = media.poster
+            let (top, bottom) = paletteColors(media.poster)
             self.palette = [top, bottom]
-            if let track = try await asset.loadTracks(withMediaType: .video).first {
+            self.videoSize = CGSize(width: media.poster.width, height: media.poster.height)
+            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+            self.player = nil
+            self.videoOutput = nil
+            switch media.kind {
+            case .still(let image):
+                self.filmstrip = [image]
+                self.lastInput = makeIOSurfaceBuffer(from: image)
+            case .video(let asset, let track):
                 let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
                 let shown = size.applying(transform)
                 self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
+                self.filmstrip = []
+                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration) }
+                let item = AVPlayerItem(asset: asset)
+                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
+                item.add(output)
+                endObserver = NotificationCenter.default.addObserver(
+                    forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.loopToStart() }
+                }
+                self.videoOutput = output
+                self.player = AVPlayer(playerItem: item)
+                self.lastInput = nil
             }
-            self.filmstrip = []
-            Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: info.duration) }
-            let item = AVPlayerItem(asset: asset)
-            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
-            item.add(output)
-            if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
-            endObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.loopToStart() }
-            }
-            self.info = info
-            self.videoOutput = output
-            self.player = AVPlayer(playerItem: item)
-            self.duration = info.duration
+            self.duration = media.duration
             self.trimStart = 0
-            self.trimEnd = info.duration
-            self.lastInput = nil
+            self.trimEnd = media.duration
             self.time = 0
             try makeRenderer()
             play()
@@ -127,9 +134,9 @@ public final class PreviewController: ObservableObject {
 
     public func setBackground(_ choice: BackgroundChoice) async {
         backgroundChoice = choice
-        guard let asset, let info else { return }
+        guard let media else { return }
         do {
-            background = try await BackgroundResolver.resolve(choice, asset: asset, duration: info.duration)
+            background = try BackgroundResolver.resolve(choice, poster: media.poster)
             try makeRenderer()
             renderCurrent()
         } catch {
@@ -151,9 +158,9 @@ public final class PreviewController: ObservableObject {
     }
 
     private func makeRenderer() throws {
-        guard let info else { return }
-        var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: info.displayAspect)
-        settings.inputQuarterTurns = info.quarterTurns
+        guard let media else { return }
+        var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
+        settings.inputQuarterTurns = media.quarterTurns
         settings.preset = motion
         background?.apply(to: &settings)
         settings.style = style
@@ -161,21 +168,28 @@ public final class PreviewController: ObservableObject {
     }
 
     public func play() {
-        guard let player else { return }
+        guard media != nil else { return }
         if time >= trimEnd - 0.05 || time < trimStart { seek(to: trimStart) }
-        player.play()
+        if let player { player.play() } else { startStillClock() }
         isPlaying = true
     }
 
     public func pause() {
         player?.pause()
+        stillClockStart = nil
         isPlaying = false
+    }
+
+    private func startStillClock() {
+        stillClockStart = CACurrentMediaTime()
+        stillClockOrigin = time
     }
 
     public func togglePlay() { isPlaying ? pause() : play() }
 
     public func seek(to seconds: Double) {
         time = max(0, min(seconds, duration))
+        if stillClockStart != nil { startStillClock() }
         player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
@@ -199,20 +213,26 @@ public final class PreviewController: ObservableObject {
 
     /// Called once per display refresh.
     func tick() {
-        guard let player, let item = player.currentItem else { return }
+        guard media != nil else { return }
         if isPlaying {
-            time = item.currentTime().seconds
+            if let item = player?.currentItem {
+                time = item.currentTime().seconds
+            } else if let start = stillClockStart {
+                time = stillClockOrigin + (CACurrentMediaTime() - start)
+            }
             if time >= trimEnd { loopToStart() }
         }
         renderCurrent()
     }
 
     private func renderCurrent() {
-        guard let renderer, let videoOutput, let pool = outputPool, let item = player?.currentItem else { return }
-        let itemTime = item.currentTime()
-        if videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
-           let pb = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
-            lastInput = pb
+        guard let renderer, let pool = outputPool else { return }
+        if let videoOutput, let item = player?.currentItem {
+            let itemTime = item.currentTime()
+            if videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
+               let pb = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
+                lastInput = pb
+            }
         }
         guard let input = lastInput else { return }
         var out: CVPixelBuffer?

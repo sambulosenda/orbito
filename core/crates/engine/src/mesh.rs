@@ -35,19 +35,21 @@ pub struct PhoneDims {
 }
 
 impl PhoneDims {
-    /// Sizes the phone so its screen has exactly `screen_aspect` (width / height), so the video
-    /// fills the screen without cropping.
+    /// Sizes the device so its screen has exactly `screen_aspect` (width / height), so the video
+    /// fills the screen without cropping. Screens near 4:3 get tablet proportions.
     pub fn for_screen_aspect(screen_aspect: f32, corner_r: f32) -> Self {
+        let tablet = is_tablet(screen_aspect);
         let half_h = 1.0;
-        let screen_inset = 0.042;
+        let screen_inset = if tablet { 0.05 } else { 0.042 };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
+        let corner_r = if tablet { corner_r * 0.7 } else { corner_r };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
-            half_depth: 0.042,
-            edge_r: 0.016,
+            half_depth: if tablet { 0.026 } else { 0.042 },
+            edge_r: if tablet { 0.012 } else { 0.016 },
             screen_inset,
         }
     }
@@ -59,6 +61,11 @@ impl PhoneDims {
     pub fn screen_corner_r(&self) -> f32 {
         self.corner_r - self.screen_inset
     }
+}
+
+/// Tablet screens are close to 4:3 (either orientation); phones are 19.5:9 or so.
+pub fn is_tablet(screen_aspect: f32) -> bool {
+    screen_aspect.max(1.0 / screen_aspect) < 1.7
 }
 
 /// Counter-clockwise rounded-rectangle outline: (point, outward normal).

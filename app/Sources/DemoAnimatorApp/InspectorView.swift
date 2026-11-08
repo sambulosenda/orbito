@@ -15,7 +15,7 @@ struct InspectorView: View {
                 }
                 switch model.backgroundMode {
                 case .auto:
-                    LabeledContent("From video") { PaletteSwatches(colors: preview.palette) }
+                    LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
                     if preview.palette.count == 2 {
                         Button("Edit as Gradient") { model.usePaletteAsGradient() }
                             .help("Start a custom gradient from the video's colours")
@@ -24,7 +24,7 @@ struct InspectorView: View {
                     ColorPicker("Top", selection: $model.color1, supportsOpacity: false)
                     ColorPicker("Bottom", selection: $model.color2, supportsOpacity: false)
                     if preview.palette.count == 2 {
-                        LabeledContent("From video") {
+                        LabeledContent(preview.isStill ? "From screenshot" : "From video") {
                             Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
                                 .buttonStyle(.plain)
                                 .help("Use the video's colours")
@@ -47,6 +47,9 @@ struct InspectorView: View {
             }
 
             Section {
+                if model.input != nil {
+                    LabeledContent("Model", value: "\(preview.deviceName) (automatic)")
+                }
                 ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
                 ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
             } header: {

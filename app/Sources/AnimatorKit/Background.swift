@@ -85,7 +85,7 @@ public enum BackgroundResolver {
         return try await gen.image(at: t).image
     }
 
-    public static func resolve(_ choice: BackgroundChoice, asset: AVAsset, duration: Double) async throws -> ResolvedBackground {
+    public static func resolve(_ choice: BackgroundChoice, poster: CGImage) throws -> ResolvedBackground {
         switch choice {
         case .gradient(let top, let bottom):
             return ResolvedBackground(kind: .gradient, top: top, bottom: bottom)
@@ -101,7 +101,7 @@ public enum BackgroundResolver {
             let (top, bottom) = paletteColors(img)
             return ResolvedBackground(kind: .image(rgba: px, width: UInt32(w), height: UInt32(h)), top: top, bottom: bottom)
         case .auto, .blurredVideo:
-            let (top, bottom) = paletteColors(try await thumbnail(asset, duration: duration))
+            let (top, bottom) = paletteColors(poster)
             return ResolvedBackground(kind: choice == .auto ? .gradient : .blurredVideo, top: top, bottom: bottom)
         }
     }

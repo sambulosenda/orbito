@@ -42,7 +42,10 @@ struct CanvasView: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard let url = urls.first(where: { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) ?? false }) else {
+                guard let url = urls.first(where: {
+                    let type = UTType(filenameExtension: $0.pathExtension)
+                    return (type?.conforms(to: .movie) ?? false) || (type?.conforms(to: .image) ?? false)
+                }) else {
                     return false
                 }
                 model.open(url)
@@ -73,14 +76,14 @@ struct EmptyCanvas: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             VStack(spacing: 6) {
-                Text("Drop a Screen Recording")
+                Text("Drop a Screen Recording or Screenshot")
                     .font(.title2.weight(.semibold))
-                Text("A MOV or MP4 from your iPhone, iPad or Simulator becomes\na device demo you can export in seconds.")
+                Text("A video (MOV, MP4) or screenshot (PNG, JPEG, HEIC) from your iPhone,\niPad or Simulator becomes a device demo you can export in seconds.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button("Choose Video…") { model.chooseVideo() }
+            Button("Choose File…") { model.chooseVideo() }
                 .controlSize(.large)
                 .keyboardShortcut("o")
             Text("or press ⌘O").font(.caption).foregroundStyle(.tertiary)

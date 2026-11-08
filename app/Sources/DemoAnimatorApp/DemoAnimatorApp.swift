@@ -26,7 +26,7 @@ struct DemoAnimatorApp: App {
                 }
             }
             CommandGroup(replacing: .newItem) {
-                Button("Open Video…") { model.chooseVideo() }
+                Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .newItem) {

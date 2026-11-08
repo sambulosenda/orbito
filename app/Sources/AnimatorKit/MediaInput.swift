@@ -1,0 +1,144 @@
+import AVFoundation
+import CoreGraphics
+import CoreVideo
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// A loaded input: a screen recording, or a still screenshot that the presets animate.
+public struct MediaInput: @unchecked Sendable {
+    public enum Kind { case video(AVAsset, AVAssetTrack), still(CGImage) }
+
+    public let kind: Kind
+    /// Width / height as displayed.
+    public let displayAspect: Float
+    /// Clockwise display rotation of decoded frames (always 0 for stills, which are pre-rotated).
+    public let quarterTurns: UInt32
+    /// Video length, or the chosen length of an animated still.
+    public let duration: Double
+    /// A representative frame, right way up (palette, thumbnails).
+    public let poster: CGImage
+
+    public var isStill: Bool { if case .still = kind { return true }; return false }
+
+    /// Phone or tablet, guessed from the screen's shape (iPad screens are close to 4:3).
+    public var deviceName: String {
+        let a = max(Double(displayAspect), 1 / Double(displayAspect))
+        return a < 1.7 ? "Tablet" : "Phone"
+    }
+
+    public static let defaultStillDuration = 6.0
+
+    public static func isImage(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) ?? false
+    }
+
+    public static func load(_ url: URL, stillDuration: Double = defaultStillDuration) async throws -> MediaInput {
+        if isImage(url) {
+            let image = try loadImage(url)
+            return MediaInput(kind: .still(image), displayAspect: Float(image.width) / Float(image.height),
+                              quarterTurns: 0, duration: stillDuration, poster: image)
+        }
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
+        let info = try await VideoInfo.load(track)
+        let poster = try await BackgroundResolver.thumbnail(asset, duration: info.duration)
+        return MediaInput(kind: .video(asset, track), displayAspect: info.displayAspect,
+                          quarterTurns: info.quarterTurns, duration: info.duration, poster: poster)
+    }
+
+    /// PNG, JPEG, HEIC... decoded at full size with its EXIF orientation applied.
+    public static func loadImage(_ url: URL) throws -> CGImage {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw ExportError.reader("cannot open \(url.lastPathComponent)") }
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        let w = props?[kCGImagePropertyPixelWidth] as? Int ?? 4096
+        let h = props?[kCGImagePropertyPixelHeight] as? Int ?? 4096
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(w, h),
+        ]
+        guard let img = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else {
+            throw ExportError.reader("cannot decode \(url.lastPathComponent)")
+        }
+        return img
+    }
+
+    /// Frames from `start` (seconds of the input), asked for in increasing output time.
+    func makeSource(start: Double, seconds: Double) throws -> FrameSource {
+        switch kind {
+        case .still(let image):
+            guard let pb = makeIOSurfaceBuffer(from: image) else { throw ExportError.pixelBuffer("cannot upload still") }
+            return StillFrameSource(buffer: pb)
+        case .video(let asset, let track):
+            return try VideoFrameSource(asset: asset, track: track, start: start, seconds: seconds)
+        }
+    }
+}
+
+protocol FrameSource: AnyObject {
+    func frame(at t: Double) throws -> CVPixelBuffer
+    func finish()
+}
+
+final class StillFrameSource: FrameSource {
+    let buffer: CVPixelBuffer
+    init(buffer: CVPixelBuffer) { self.buffer = buffer }
+    func frame(at t: Double) throws -> CVPixelBuffer { buffer }
+    func finish() {}
+}
+
+/// Sample-and-hold over AVAssetReader: screen recordings are often variable frame rate, so each
+/// output time shows the latest input frame at or before it.
+final class VideoFrameSource: FrameSource {
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+    private var current: CMSampleBuffer?
+    private var next: CMSampleBuffer?
+    private let origin: Double
+
+    init(asset: AVAsset, track: AVAssetTrack, start: Double, seconds: Double) throws {
+        reader = try AVAssetReader(asset: asset)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: max(0, start), preferredTimescale: 600),
+                                       duration: CMTime(seconds: seconds + 0.1, preferredTimescale: 600))
+        output = AVAssetReaderTrackOutput(track: track, outputSettings: ioSurfaceBGRAAttributes)
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        guard reader.startReading() else { throw ExportError.reader(reader.error?.localizedDescription ?? "start failed") }
+        current = output.copyNextSampleBuffer()
+        next = output.copyNextSampleBuffer()
+        guard current != nil else { throw ExportError.reader(reader.error?.localizedDescription ?? "no frames") }
+        // Output time 0 is the trim start (or the first frame, if the track starts later).
+        origin = max(max(0, start), current.map { CMSampleBufferGetPresentationTimeStamp($0).seconds } ?? 0)
+    }
+
+    func frame(at t: Double) throws -> CVPixelBuffer {
+        while let n = next, CMSampleBufferGetPresentationTimeStamp(n).seconds - origin <= t + 1e-6 {
+            current = n
+            next = output.copyNextSampleBuffer()
+        }
+        guard let pb = current.flatMap(CMSampleBufferGetImageBuffer) else { throw ExportError.reader("sample without image buffer") }
+        return pb
+    }
+
+    func finish() { reader.cancelReading() }
+}
+
+func makeIOSurfaceBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+    var pb: CVPixelBuffer?
+    CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, ioSurfaceBGRAAttributes as CFDictionary, &pb)
+    return pb
+}
+
+/// Uploads a CGImage into a BGRA IOSurface-backed buffer the core can wrap.
+public func makeIOSurfaceBuffer(from image: CGImage) -> CVPixelBuffer? {
+    guard let pb = makeIOSurfaceBuffer(width: image.width, height: image.height) else { return nil }
+    CVPixelBufferLockBaseAddress(pb, [])
+    defer { CVPixelBufferUnlockBaseAddress(pb, []) }
+    let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: image.width, height: image.height,
+                        bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    ctx?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+    return pb
+}

@@ -20,13 +20,13 @@ public final class ThumbnailRenderer: ObservableObject {
     public init(width: Int = 320, height: Int = 240) {
         self.width = width
         self.height = height
-        output = makeBuffer(width: width, height: height)
+        output = makeIOSurfaceBuffer(width: width, height: height)
     }
 
     /// Sets the image shown on the phone screen (a video frame, or a placeholder) and the look.
     public func configure(poster: CGImage?, palette: [Rgb], style: Style) {
         let screen = poster ?? Self.placeholderScreen()
-        input = pixelBuffer(from: screen)
+        input = makeIOSurfaceBuffer(from: screen)
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height),
                                              screenAspect: Float(screen.width) / Float(screen.height))
         settings.msaa = 4
@@ -54,23 +54,6 @@ public final class ThumbnailRenderer: ObservableObject {
         return img
     }
 
-    private func makeBuffer(width: Int, height: Int) -> CVPixelBuffer? {
-        var pb: CVPixelBuffer?
-        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, ioSurfaceBGRAAttributes as CFDictionary, &pb)
-        return pb
-    }
-
-    private func pixelBuffer(from image: CGImage) -> CVPixelBuffer? {
-        guard let pb = makeBuffer(width: image.width, height: image.height) else { return nil }
-        CVPixelBufferLockBaseAddress(pb, [])
-        defer { CVPixelBufferUnlockBaseAddress(pb, []) }
-        let ctx = CGContext(data: CVPixelBufferGetBaseAddress(pb), width: image.width, height: image.height,
-                            bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(pb),
-                            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-        ctx?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return pb
-    }
 
     /// A neutral, app-like screen used before a video is loaded.
     public static func placeholderScreen() -> CGImage {

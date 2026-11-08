@@ -50,6 +50,11 @@ final class AppModel: ObservableObject {
     @Published var showExport = false
 
     // Export settings.
+    @Published var outputKind: OutputKind = .mp4 { didSet { exportURL = nil } }
+    @Published var gifFPS = 20
+    @Published var gifWidth = 800
+    /// PNG: true captures the frame at the playhead instead of the final pose.
+    @Published var stillAtPlayhead = false
     @Published var codec: OutputCodec = .hevc
     @Published var quality: OutputPreset = .uhd4k
     @Published var fps = 60
@@ -74,13 +79,25 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func outputSize() -> (width: Int, height: Int) { aspect.size(quality) }
+    func outputSize() -> (width: Int, height: Int) {
+        if outputKind == .gif {
+            let full = aspect.size(.hd1080)
+            let w = min(gifWidth, full.width)
+            return (w, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
+        }
+        return aspect.size(quality)
+    }
 
     /// Rough output size from the encoder bitrate.
     func estimatedBytes() -> Double {
         let (w, h) = outputSize()
-        let bpp = codec == .hevc ? 0.08 : 0.14
         let seconds = max(0, preview.trimEnd - preview.trimStart)
+        switch outputKind {
+        case .png: return Double(w * h) * 1.2
+        case .gif: return min(15_000_000, Double(w * h * gifFPS) * seconds * 0.18)
+        case .mp4: break
+        }
+        let bpp = codec == .hevc ? 0.08 : 0.14
         return Double(w * h * fps) * bpp * seconds / 8
     }
 
@@ -88,8 +105,8 @@ final class AppModel: ObservableObject {
 
     func chooseVideo() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
-        panel.message = "Choose a screen recording"
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image]
+        panel.message = "Choose a screen recording or a screenshot"
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
 
@@ -111,7 +128,8 @@ final class AppModel: ObservableObject {
         Task {
             await preview.load(url)
             let s = preview.videoSize
-            videoSummary = formatTime(preview.duration) + (s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))")
+            let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
+            videoSummary = (preview.isStill ? "Screenshot" : formatTime(preview.duration)) + size + " · " + preview.deviceName
             refreshThumbnails()
         }
     }
@@ -143,12 +161,12 @@ final class AppModel: ObservableObject {
     func defaultExportURL() -> URL {
         let base = input?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
         let (w, h) = outputSize()
-        return base.appendingPathComponent("\(fileName) \(w)x\(h).mp4")
+        return base.appendingPathComponent("\(fileName) \(w)x\(h).\(outputKind.rawValue)")
     }
 
     func chooseExportURL() {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.allowedContentTypes = [outputKind == .gif ? .gif : outputKind == .png ? .png : .mpeg4Movie]
         panel.nameFieldStringValue = (exportURL ?? defaultExportURL()).lastPathComponent
         panel.directoryURL = (exportURL ?? defaultExportURL()).deletingLastPathComponent()
         if panel.runModal() == .OK, let url = panel.url { exportURL = url }
@@ -167,6 +185,11 @@ final class AppModel: ObservableObject {
         options.style = style
         options.start = preview.trimStart
         options.end = preview.trimEnd
+        options.kind = outputKind
+        options.gifFPS = gifFPS
+        options.gifWidth = gifWidth
+        if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
+        if preview.isStill { options.stillDuration = preview.duration }
         let exporter = Exporter()
         self.exporter = exporter
         exportState = .running(progress: 0, remaining: nil)
