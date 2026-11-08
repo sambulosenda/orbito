@@ -16,9 +16,48 @@ pub enum MoveKind {
     PullBack,
     /// Looks down from above the device's top and travels to below its bottom.
     Sweep,
+    /// The user's own move: camera keyframes with easing between them.
+    Keyframes,
 }
 
+/// How a keyframe eases into the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ease {
+    Linear,
+    /// CSS `ease`.
+    Ease,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    /// Springs into the next keyframe with a little overshoot.
+    Spring,
+    /// A cubic bezier like CSS `cubic-bezier(x1, y1, x2, y2)`.
+    Bezier([f32; 4]),
+}
+
+/// A camera pose at a moment (output seconds).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraKey {
+    pub t: f64,
+    /// Orbit angles and roll, radians.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    /// 1 = resting distance; 2 = twice as close.
+    pub zoom: f32,
+    /// Where the camera looks, offset from the device's centre in device heights (x right, y down).
+    pub pan: [f32; 2],
+    /// Easing into the next keyframe.
+    pub ease: Ease,
+}
+
+impl CameraKey {
+    fn rest(t: f64) -> Self {
+        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], ease: Ease::EaseInOut }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CameraMove {
     pub kind: MoveKind,
     /// Output seconds.
@@ -28,6 +67,11 @@ pub struct CameraMove {
     pub amount: f32,
     /// ZoomToArea: the rectangle on the screen, 0..1 (x right, y down).
     pub rect: [f32; 4],
+    /// Keyframes: the poses, in time order.
+    pub keys: Vec<CameraKey>,
+    /// Keyframes: stay on the last pose after the move (until the next keyframe move starts)
+    /// instead of easing back to the resting view.
+    pub hold: bool,
 }
 
 /// The combined effect of the moves active at one moment.
@@ -40,6 +84,10 @@ pub struct CameraOffset {
     /// Orbit angles in radians.
     pub yaw: f32,
     pub pitch: f32,
+    /// Camera roll, radians.
+    pub roll: f32,
+    /// Where the camera looks, in device heights from the device's centre (x right, y down).
+    pub pan: [f32; 2],
 }
 
 const EASE: f64 = 0.6;
@@ -56,9 +104,100 @@ fn smooth(p: f64) -> f64 {
     p * p * (3.0 - 2.0 * p)
 }
 
+/// Seconds a keyframe move takes to ease back to the resting view after its last keyframe.
+const KEY_OUT: f64 = 0.8;
+
+/// 0..1 progress through an eased segment.
+fn eased(ease: Ease, u: f64, seconds: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    let bez = |c: [f32; 4]| cubic_bezier(c, u);
+    match ease {
+        Ease::Linear => u,
+        Ease::Ease => bez([0.25, 0.1, 0.25, 1.0]),
+        Ease::EaseIn => bez([0.42, 0.0, 1.0, 1.0]),
+        Ease::EaseOut => bez([0.0, 0.0, 0.58, 1.0]),
+        Ease::EaseInOut => bez([0.42, 0.0, 0.58, 1.0]),
+        Ease::Bezier(c) => bez(c),
+        Ease::Spring => {
+            // Settles within the segment however long it is, overshooting a little.
+            let omega = 2.0 * PI * (1.6 / seconds.max(0.2));
+            if u >= 1.0 { 1.0 } else { spring(u * seconds, omega, 0.6) }
+        }
+    }
+}
+
+/// CSS-style cubic bezier from (0,0) to (1,1): y at x = `x`.
+fn cubic_bezier(c: [f32; 4], x: f64) -> f64 {
+    let (x1, y1, x2, y2) = (c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+    let bx = |s: f64| 3.0 * (1.0 - s) * (1.0 - s) * s * x1 + 3.0 * (1.0 - s) * s * s * x2 + s * s * s;
+    let by = |s: f64| 3.0 * (1.0 - s) * (1.0 - s) * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s * s * s;
+    // Bisection is plenty here: monotonic in s for x1, x2 in 0..1.
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if bx(mid) < x { lo = mid } else { hi = mid }
+    }
+    by(0.5 * (lo + hi))
+}
+
+fn lerp_key(a: &CameraKey, b: &CameraKey, e: f64) -> CameraKey {
+    let l = |x: f32, y: f32| x + (y - x) * e as f32;
+    CameraKey {
+        t: a.t,
+        yaw: l(a.yaw, b.yaw),
+        pitch: l(a.pitch, b.pitch),
+        roll: l(a.roll, b.roll),
+        // Zoom feels even in log space (1x -> 2x -> 4x).
+        zoom: (a.zoom.max(0.05).ln() + (b.zoom.max(0.05).ln() - a.zoom.max(0.05).ln()) * e as f32).exp(),
+        pan: [l(a.pan[0], b.pan[0]), l(a.pan[1], b.pan[1])],
+        ease: a.ease,
+    }
+}
+
+/// A keyframe move's pose at `t`, or None where it rests. `until`: when a holding move lets go.
+fn keyframe_pose(m: &CameraMove, t: f64, until: f64) -> Option<CameraKey> {
+    let keys = &m.keys;
+    let (first, last) = (keys.first()?, keys.last()?);
+    if t < first.t {
+        return None;
+    }
+    if t >= last.t {
+        if m.hold {
+            return (t < until).then_some(*last);
+        }
+        let u = (t - last.t) / KEY_OUT;
+        if u >= 1.0 {
+            return None;
+        }
+        return Some(lerp_key(last, &CameraKey::rest(t), eased(Ease::EaseInOut, u, KEY_OUT)));
+    }
+    let i = keys.windows(2).position(|w| t >= w[0].t && t < w[1].t)?;
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let span = (b.t - a.t).max(1e-6);
+    Some(lerp_key(a, b, eased(a.ease, (t - a.t) / span, span)))
+}
+
 pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
     let mut o = CameraOffset { dist_scale: 1.0, ..Default::default() };
-    for m in moves {
+    for m in moves.iter().filter(|m| m.kind == MoveKind::Keyframes) {
+        let first = m.keys.first().map_or(m.start, |k| k.t);
+        // A held pose lasts until the next keyframe move begins.
+        let until = moves
+            .iter()
+            .filter(|n| n.kind == MoveKind::Keyframes)
+            .filter_map(|n| n.keys.first().map(|k| k.t))
+            .filter(|&s| s > first + 1e-6)
+            .fold(f64::INFINITY, f64::min);
+        if let Some(p) = keyframe_pose(m, t, until) {
+            o.yaw += p.yaw;
+            o.pitch += p.pitch;
+            o.roll += p.roll;
+            o.dist_scale /= p.zoom.max(0.05);
+            o.pan[0] += p.pan[0];
+            o.pan[1] += p.pan[1];
+        }
+    }
+    for m in moves.iter().filter(|m| m.kind != MoveKind::Keyframes) {
         if t < m.start - 0.01 || t > m.end + 1.5 || m.end <= m.start {
             continue;
         }
@@ -85,6 +224,7 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
                 o.pitch += (tilt * k) as f32;
                 o.dist_scale *= (1.0 - 0.2 * a * k) as f32;
             }
+            MoveKind::Keyframes => {}
         }
     }
     o
@@ -95,7 +235,41 @@ mod tests {
     use super::*;
 
     fn mv(kind: MoveKind) -> CameraMove {
-        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3] }
+        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3], keys: vec![], hold: false }
+    }
+
+    fn key(t: f64, yaw: f32, zoom: f32, ease: Ease) -> CameraKey {
+        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], ease }
+    }
+
+    #[test]
+    fn keyframes_interpolate_ease_back_and_hold() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Linear), key(4.0, 0.4, 2.0, Ease::Linear)];
+        let at = |m: &CameraMove, t| offset_at(std::slice::from_ref(m), t);
+        assert_eq!(at(&m, 1.0).yaw, 0.0);
+        assert!((at(&m, 3.0).yaw - 0.2).abs() < 1e-4, "linear halfway");
+        assert!((at(&m, 3.0).dist_scale - 1.0 / 2f32.sqrt()).abs() < 1e-3, "zoom halfway in log space");
+        assert!((at(&m, 4.0).yaw - 0.4).abs() < 1e-4);
+        assert!(at(&m, 4.4).yaw > 0.0 && at(&m, 4.4).yaw < 0.4, "easing back");
+        assert_eq!(at(&m, 5.0).yaw, 0.0, "back at rest");
+        m.hold = true;
+        assert!((at(&m, 9.0).yaw - 0.4).abs() < 1e-4, "held");
+        let mut next = mv(MoveKind::Keyframes);
+        next.keys = vec![key(10.0, 0.0, 1.0, Ease::Linear), key(11.0, -0.2, 1.0, Ease::Linear)];
+        let both = [m.clone(), next];
+        assert!((offset_at(&both, 9.9).yaw - 0.4).abs() < 1e-4);
+        assert!(offset_at(&both, 10.5).yaw < 0.0, "the next move takes over");
+    }
+
+    #[test]
+    fn bezier_matches_endpoints_and_eases() {
+        for c in [[0.42, 0.0, 0.58, 1.0], [0.0, 0.0, 1.0, 1.0], [0.2, 0.9, 0.3, 1.0]] {
+            assert!(cubic_bezier(c, 0.0).abs() < 1e-6 && (cubic_bezier(c, 1.0) - 1.0).abs() < 1e-6);
+        }
+        assert!(cubic_bezier([0.42, 0.0, 0.58, 1.0], 0.25) < 0.25, "ease-in-out starts slow");
+        assert!((cubic_bezier([0.0, 0.0, 1.0, 1.0], 0.5) - 0.5).abs() < 1e-3);
+        assert!(eased(Ease::Spring, 0.6, 1.0) > 0.9);
     }
 
     #[test]

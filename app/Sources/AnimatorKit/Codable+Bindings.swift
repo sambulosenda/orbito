@@ -76,7 +76,7 @@ extension LayerDepth: NamedEnumCodable {
 
 extension CameraMoveKind: NamedEnumCodable {
     public static var names: [(String, CameraMoveKind)] {
-        [("zoom", .zoomToArea), ("orbit", .orbit), ("push-in", .pushIn), ("pull-back", .pullBack), ("sweep", .sweep)]
+        [("zoom", .zoomToArea), ("orbit", .orbit), ("push-in", .pushIn), ("pull-back", .pullBack), ("sweep", .sweep), ("custom", .keyframes)]
     }
 }
 

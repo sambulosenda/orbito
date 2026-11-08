@@ -685,7 +685,9 @@ struct ShotEditor: View {
     var body: some View {
         ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
         ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
-        if shot.kind == .zoomToArea {
+        if shot.kind == .keyframes {
+            KeyframeEditor(shot: $shot)
+        } else if shot.kind == .zoomToArea {
             LabeledContent("Area") {
                 HStack(spacing: 6) {
                     Button("Edit on Canvas") {

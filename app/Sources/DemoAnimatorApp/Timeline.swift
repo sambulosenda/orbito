@@ -330,7 +330,8 @@ struct TimelineLanes: View {
                         onSelect: {
                             model.selectedShot = shot.id
                             model.inspectorTab = .motion
-                        })
+                        },
+                        marks: shot.kind == .keyframes ? shot.keys.map(\.at) : [])
                     .contextMenu {
                         Button("Delete Camera Move", role: .destructive) { model.removeShot(shot.id) }
                     }
@@ -436,6 +437,8 @@ struct LaneBar: View {
     let snap: (Double) -> Double
     let onChange: (Double, Double) -> Void
     let onSelect: () -> Void
+    /// Keyframe positions, 0...1 along the bar (custom camera moves).
+    var marks: [Double] = []
 
     @State private var dragOrigin: (start: Double, end: Double)?
     private let handle: CGFloat = 6
@@ -455,6 +458,19 @@ struct LaneBar: View {
             }
             .overlay(alignment: .leading) { edgeHandle(left: true) }
             .overlay(alignment: .trailing) { edgeHandle(left: false) }
+            .overlay(alignment: .leading) {
+                GeometryReader { g in
+                    ForEach(Array(marks.enumerated()), id: \.offset) { _, m in
+                        Image(systemName: "diamond.fill")
+                            .font(.system(size: 7))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.4), radius: 1)
+                            .position(x: CGFloat(m) * g.size.width, y: g.size.height / 2)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             .frame(width: max(10, b - a), height: TimelinePanel.laneHeight - 2)
             .offset(x: a)
             .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)

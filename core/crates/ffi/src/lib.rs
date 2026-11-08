@@ -65,10 +65,45 @@ pub enum CameraMoveKind {
     PushIn,
     PullBack,
     Sweep,
+    /// Your own move: keyframes with easing.
+    Keyframes,
+}
+
+/// How a camera keyframe eases into the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CameraEase {
+    Linear,
+    Ease,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Spring,
+    /// Uses the key's bezier control points (like CSS cubic-bezier).
+    Custom,
+}
+
+/// A camera pose at a moment (output seconds).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct CameraKey {
+    pub t: f64,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    /// 1 = resting distance; 2 = twice as close.
+    pub zoom: f32,
+    /// Where the camera looks, in device heights from its centre (x right, y down).
+    pub pan_x: f32,
+    pub pan_y: f32,
+    pub ease: CameraEase,
+    /// Bezier control points for `Custom`.
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
 }
 
 /// A camera move on the timeline (output seconds), layered over the motion preset.
-#[derive(Clone, Copy, Debug, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct CameraMove {
     pub kind: CameraMoveKind,
     pub start: f64,
@@ -80,6 +115,10 @@ pub struct CameraMove {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Keyframes: the poses in time order.
+    pub keys: Vec<CameraKey>,
+    /// Keyframes: keep the last pose until the next keyframe move instead of easing back.
+    pub hold: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -443,11 +482,34 @@ impl FrameRenderer {
                     CameraMoveKind::PushIn => engine::MoveKind::PushIn,
                     CameraMoveKind::PullBack => engine::MoveKind::PullBack,
                     CameraMoveKind::Sweep => engine::MoveKind::Sweep,
+                    CameraMoveKind::Keyframes => engine::MoveKind::Keyframes,
                 },
                 start: m.start,
                 end: m.end,
                 amount: m.amount,
                 rect: [m.x, m.y, m.w, m.h],
+                keys: m
+                    .keys
+                    .iter()
+                    .map(|k| engine::CameraKey {
+                        t: k.t,
+                        yaw: k.yaw_deg.to_radians(),
+                        pitch: k.pitch_deg.to_radians(),
+                        roll: k.roll_deg.to_radians(),
+                        zoom: k.zoom,
+                        pan: [k.pan_x, k.pan_y],
+                        ease: match k.ease {
+                            CameraEase::Linear => engine::Ease::Linear,
+                            CameraEase::Ease => engine::Ease::Ease,
+                            CameraEase::EaseIn => engine::Ease::EaseIn,
+                            CameraEase::EaseOut => engine::Ease::EaseOut,
+                            CameraEase::EaseInOut => engine::Ease::EaseInOut,
+                            CameraEase::Spring => engine::Ease::Spring,
+                            CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
+                        },
+                    })
+                    .collect(),
+                hold: m.hold,
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_camera_moves(moves);
