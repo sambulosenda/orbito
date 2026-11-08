@@ -44,6 +44,10 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var showSafeZones = false
+    @Published var inspectorTab: InspectorTab = .style
+    /// Thumbnails for the Looks strip, rendered from the current recording.
+    @Published private(set) var lookImages: [String: CGImage] = [:]
+    private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
     @Published private(set) var activity: (title: String, progress: Double?)?
     private var activityTask: Task<Void, Never>?
@@ -657,6 +661,20 @@ final class AppModel: ObservableObject {
         shots.map { (preview.trimStart + $0.start, preview.trimStart + $0.start + $0.duration, $0.id == selectedShot) }
     }
 
+    private func renderLooks() {
+        lookPoster = preview.poster
+        let r = ThumbnailRenderer(width: 240, height: 160)
+        var images: [String: CGImage] = [:]
+        for look in Look.all {
+            let palette = look.colors.map { [$0.0, $0.1] } ?? preview.palette
+            var s = look.style(from: defaultStyle)
+            s.deviceScale = min(s.deviceScale, 0.8)
+            r.configure(poster: preview.poster, palette: palette, style: s)
+            images[look.name] = r.image(.static, at: 1, cached: false)
+        }
+        lookImages = images
+    }
+
     private func pushTitles() { preview.setTitles(titles, cards: cards) }
 
     /// Adds a title at the playhead and selects it.
@@ -664,7 +682,7 @@ final class AppModel: ObservableObject {
         checkpoint()
         var t = Title()
         // Headlines go above the device: make room the first time.
-        if titles.isEmpty && style.deviceScale > 0.68 { style.deviceScale = 0.68 }
+        if titles.isEmpty && style.deviceScale > 0.64 { style.deviceScale = 0.64 }
         t.y = aspect == .landscape ? 0.09 : 0.1
         t.start = max(0, preview.time - preview.trimStart)
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
@@ -719,6 +737,7 @@ final class AppModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(150)) // coalesce slider drags
             guard !Task.isCancelled else { return }
             thumbnails.configure(poster: preview.poster, palette: preview.palette, style: style)
+            if lookImages.isEmpty || lookPoster !== preview.poster { renderLooks() }
         }
     }
 

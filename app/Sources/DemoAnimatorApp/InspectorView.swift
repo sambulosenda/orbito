@@ -8,117 +8,136 @@ struct InspectorView: View {
     init(preview: PreviewController) { _preview = ObservedObject(wrappedValue: preview) }
 
     var body: some View {
-        Form {
-            Section {
-                Picker("Style", selection: $model.backgroundMode) {
-                    ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
-                }
-                switch model.backgroundMode {
-                case .auto:
-                    LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
-                    if preview.palette.count == 2 {
-                        Button("Edit as Gradient") { model.usePaletteAsGradient() }
-                            .help("Start a custom gradient from the video's colours")
+        VStack(spacing: 0) {
+            Picker("Inspector", selection: $model.inspectorTab) {
+                ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            Divider()
+            Form {
+                switch model.inspectorTab {
+                case .style:
+                    LooksSection(preview: preview)
+                Section {
+                    Picker("Style", selection: $model.backgroundMode) {
+                        ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
                     }
-                case .gradient:
-                    ColorPicker("Top", selection: $model.color1, supportsOpacity: false)
-                    ColorPicker("Bottom", selection: $model.color2, supportsOpacity: false)
-                    if preview.palette.count == 2 {
-                        LabeledContent(preview.isStill ? "From screenshot" : "From video") {
-                            Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
-                                .buttonStyle(.plain)
-                                .help("Use the video's colours")
+                    switch model.backgroundMode {
+                    case .auto:
+                        LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
+                        if preview.palette.count == 2 {
+                            Button("Edit as Gradient") { model.usePaletteAsGradient() }
+                                .help("Start a custom gradient from the video's colours")
                         }
+                    case .gradient:
+                        ColorPicker("Top", selection: $model.color1, supportsOpacity: false)
+                        ColorPicker("Bottom", selection: $model.color2, supportsOpacity: false)
+                        if preview.palette.count == 2 {
+                            LabeledContent(preview.isStill ? "From screenshot" : "From video") {
+                                Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
+                                    .buttonStyle(.plain)
+                                    .help("Use the video's colours")
+                            }
+                        }
+                    case .solid:
+                        ColorPicker("Colour", selection: $model.color1, supportsOpacity: false)
+                    case .image:
+                        LabeledContent("Image") {
+                            Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    case .blur:
+                        Text("The recording itself, blurred and dimmed behind the device.")
+                            .font(.callout).foregroundStyle(.secondary)
                     }
-                case .solid:
-                    ColorPicker("Colour", selection: $model.color1, supportsOpacity: false)
-                case .image:
-                    LabeledContent("Image") {
-                        Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                } header: {
+                    Label("Background", systemImage: "square.fill.on.square.fill")
+                }
+
+                Section {
+                    if model.input != nil {
+                        LabeledContent("Model", value: "\(preview.deviceName) (automatic)")
                     }
-                case .blur:
-                    Text("The recording itself, blurred and dimmed behind the device.")
+                    Picker("Look", selection: $model.style.flat) {
+                        Text("Realistic").tag(false)
+                        Text("Flat").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
+                    ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
+                    ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
+                } header: {
+                    Label("Device", systemImage: "iphone")
+                }
+
+                Section {
+                    ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
+                    ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
+                    ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
+                    Toggle("Reflection", isOn: Binding(
+                        get: { model.style.reflection > 0 },
+                        set: { model.style.reflection = $0 ? 0.6 : 0 }))
+                    if model.style.reflection > 0 {
+                        ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
+                    }
+                } header: {
+                    Label("Shadow & Light", systemImage: "sun.max")
+                }
+
+                    Section {
+                        Button("Reset All Styling") { model.style = defaultStyle }
+                            .frame(maxWidth: .infinity)
+                    }
+                case .motion:
+                Section {
+                    LabeledContent("Preset") {
+                        Label(model.currentPreset.title, systemImage: model.currentPreset.symbol)
+                    }
+                    .help("Choose a preset in the sidebar")
+                    Text(model.currentPreset.summary)
                         .font(.callout).foregroundStyle(.secondary)
-                }
-            } header: {
-                Label("Background", systemImage: "square.fill.on.square.fill")
-            }
-
-            Section {
-                if model.input != nil {
-                    LabeledContent("Model", value: "\(preview.deviceName) (automatic)")
-                }
-                Picker("Look", selection: $model.style.flat) {
-                    Text("Realistic").tag(false)
-                    Text("Flat").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
-                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
-                ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
-            } header: {
-                Label("Device", systemImage: "iphone")
-            }
-
-            Section {
-                ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
-                ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
-                ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
-                Toggle("Reflection", isOn: Binding(
-                    get: { model.style.reflection > 0 },
-                    set: { model.style.reflection = $0 ? 0.6 : 0 }))
-                if model.style.reflection > 0 {
-                    ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
-                }
-            } header: {
-                Label("Shadow & Light", systemImage: "sun.max")
-            }
-
-            if model.input != nil {
-                TapsSection(preview: preview)
-            }
-            if model.input != nil {
-                CameraSection(preview: preview)
-                TextSection(preview: preview)
-                CardsSection()
-            }
-            if model.input != nil {
-                AudioSection(preview: preview)
-            }
-            if model.input != nil {
-                PrivacySection(preview: preview)
-            }
-
-            Section {
-                LabeledContent("Preset") {
-                    Picker("Preset", selection: $model.motion) {
-                        ForEach(motionPresets) { Label($0.title, systemImage: $0.symbol).tag($0.preset) }
+                    ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
+                    ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
+                    if model.input != nil {
+                    LabeledContent("Trim") {
+                        Text("\(formatTime(preview.trimStart)) – \(formatTime(preview.trimEnd))")
+                            .monospacedDigit()
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    }
+                } header: {
+                    Label("Motion", systemImage: "wind")
                 }
-                Text(model.currentPreset.summary)
-                    .font(.callout).foregroundStyle(.secondary)
-                ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
-                ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
-                if model.input != nil {
-                LabeledContent("Trim") {
-                    Text("\(formatTime(preview.trimStart)) – \(formatTime(preview.trimEnd))")
-                        .monospacedDigit()
+                    if model.input != nil {
+                        CameraSection(preview: preview)
+                    }
+                case .overlays:
+                    if model.input != nil {
+                        TextSection(preview: preview)
+                        CardsSection()
+                        TapsSection(preview: preview)
+                    } else {
+                        NeedsVideo(what: "titles, cards and taps")
+                    }
+                case .audio:
+                    if model.input != nil {
+                        AudioSection(preview: preview)
+                    } else {
+                        NeedsVideo(what: "sound and music")
+                    }
+                case .privacy:
+                    if model.input != nil {
+                        PrivacySection(preview: preview)
+                    } else {
+                        NeedsVideo(what: "crop and blur")
+                    }
                 }
-                }
-            } header: {
-                Label("Motion", systemImage: "wind")
             }
-
-            Section {
-                Button("Reset All Styling") { model.style = defaultStyle }
-                    .frame(maxWidth: .infinity)
-            }
+            .formStyle(.grouped)
         }
-        .formStyle(.grouped)
     }
 }
 
@@ -463,14 +482,14 @@ struct TitleEditor: View {
     private var position: Binding<String> {
         Binding(get: {
             switch title.y {
-            case 0.12...0.14: return "top"
+            case 0.07...0.16: return "top"
             case 0.49...0.51: return "middle"
             case 0.86...0.88: return "bottom"
             default: return "custom"
             }
         }, set: {
             switch $0 {
-            case "top": title.y = 0.13
+            case "top": title.y = 0.1
             case "middle": title.y = 0.5
             case "bottom": title.y = 0.87
             default: break
@@ -797,6 +816,84 @@ struct CensorRow: View {
         .contentShape(Rectangle())
         .onTapGesture { model.selectedCensor = selected ? nil : censor.id }
         .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+enum InspectorTab: String, CaseIterable, Identifiable {
+    case style = "Style", motion = "Motion", overlays = "Overlays", audio = "Audio", privacy = "Privacy"
+    var id: String { rawValue }
+}
+
+struct NeedsVideo: View {
+    let what: String
+    var body: some View {
+        Section {
+            Text("Open a recording to add \(what).")
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 12)
+        }
+    }
+}
+
+/// Named looks: background, device and light set together, shown as engine-rendered thumbnails.
+struct LooksSection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+    private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+
+    var body: some View {
+        Section {
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(Look.all) { look in
+                    Button {
+                        model.apply(look)
+                    } label: {
+                        LookTile(look: look, image: model.lookImages[look.name], selected: model.isCurrent(look))
+                    }
+                    .buttonStyle(.plain)
+                    .help(look.summary)
+                }
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Label("Looks", systemImage: "sparkles")
+        } footer: {
+            Text("A starting point. Fine-tune it below.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+struct LookTile: View {
+    let look: Look
+    let image: CGImage?
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Group {
+                if let image {
+                    Image(decorative: image, scale: 2).resizable().aspectRatio(3.0 / 2.0, contentMode: .fill)
+                } else {
+                    Rectangle().fill(.quaternary).aspectRatio(3.0 / 2.0, contentMode: .fit)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(hovering ? 0.3 : 0.1), lineWidth: selected ? 2.5 : 1)
+            }
+            Text(look.name)
+                .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.accentColor : .primary)
+                .lineLimit(1)
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(look.name) look")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

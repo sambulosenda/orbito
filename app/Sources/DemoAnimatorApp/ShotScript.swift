@@ -93,6 +93,9 @@ enum ShotScript {
             model.preview.pause()
             model.findPrivateInfo()
             await wait(1.5)
+            model.inspectorTab = .style
+            model.apply(Look.all[4])
+            await wait(1.5)
             await shot("28-stage-safezones-activity")
             model.cancelActivity()
             await wait(0.5)
@@ -140,7 +143,8 @@ enum ShotScript {
             print("privacy: \(model.privacyStatus), \(model.censors.count) regions")
             model.preview.seek(to: 1.0)
             await wait(1.2)
-            scrollInspectorToBottom()
+            model.inspectorTab = .privacy
+            await wait(0.4)
             await shot("27-privacy")
             NSApp.terminate(nil)
             return
@@ -165,7 +169,8 @@ enum ShotScript {
             }
             model.preview.seek(to: 6.4)
             await wait(1.2)
-            scrollInspector(to: Double(env["DEMO_ANIMATOR_SCROLL"] ?? "0.5") ?? 0.5)
+            model.inspectorTab = .motion
+            await wait(0.4)
             await shot("25-camera")
             NSApp.terminate(nil)
             return
@@ -207,8 +212,9 @@ enum ShotScript {
                 model.titles[i].animIn = .pop
             }
             model.preview.seek(to: 2.0)
+            model.inspectorTab = .overlays
             await wait(1.2)
-            scrollInspector(to: Double(env["DEMO_ANIMATOR_SCROLL"] ?? "0.42") ?? 0.42)
+            scrollInspector(to: 0)
             await shot("22-text")
             model.selectedTitle = nil
             model.titles = []
@@ -219,7 +225,7 @@ enum ShotScript {
             model.preview.seek(to: 1.2)
             await wait(1.2)
             await appearance(true)
-            scrollInspector(to: 0.5)
+            scrollInspector(to: 0)
             await shot("23-intro-card-dark")
             NSApp.terminate(nil)
             return
@@ -231,6 +237,7 @@ enum ShotScript {
             model.motion = .float
             model.audio.music = URL(fileURLWithPath: music)
             await wait(1.5)
+            model.inspectorTab = .audio
             print("preview: recording audio \(model.preview.hasRecordingAudio), music playing \(model.preview.isMusicPlaying), playing \(model.preview.isPlaying)")
             scrollInspectorToBottom()
             await shot("21-audio")

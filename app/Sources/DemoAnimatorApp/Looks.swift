@@ -1,0 +1,66 @@
+import AnimatorKit
+import SwiftUI
+
+/// A named look: background plus device, shadow and light settings, applied together.
+struct Look: Identifiable {
+    let name: String
+    let summary: String
+    let background: BackgroundMode
+    /// Colours for solid/gradient looks (sRGB); nil uses the recording's palette.
+    let colors: (Rgb, Rgb)?
+    let adjust: (inout Style) -> Void
+    var id: String { name }
+
+    func style(from base: Style) -> Style {
+        var s = base
+        // Start every look from the same baseline so looks don't stack.
+        let d = defaultStyle
+        s.cornerRadius = d.cornerRadius
+        s.deviceScale = base.deviceScale
+        s.shadowSoftness = d.shadowSoftness
+        s.shadowOpacity = d.shadowOpacity
+        s.lightAngleDeg = d.lightAngleDeg
+        s.reflection = d.reflection
+        s.flat = d.flat
+        adjust(&s)
+        return s
+    }
+
+    static let all: [Look] = [
+        Look(name: "Studio", summary: "Your recording's colours, a soft key light from the upper left.",
+             background: .auto, colors: nil, adjust: { _ in }),
+        Look(name: "Daylight", summary: "Bright, airy and calm: a pale background with a very soft shadow.",
+             background: .solid, colors: (Rgb(r: 0.95, g: 0.95, b: 0.97), Rgb(r: 0.95, g: 0.95, b: 0.97)),
+             adjust: { s in s.shadowSoftness = 0.95; s.shadowOpacity = 0.4; s.lightAngleDeg = -10 }),
+        Look(name: "Dramatic", summary: "A low, hard light and a deep shadow.",
+             background: .gradient, colors: (Rgb(r: 0.16, g: 0.16, b: 0.22), Rgb(r: 0.02, g: 0.02, b: 0.04)),
+             adjust: { s in s.shadowSoftness = 0.2; s.shadowOpacity = 1; s.lightAngleDeg = -65 }),
+        Look(name: "Floating", summary: "The device hovers over a wide, diffuse shadow.",
+             background: .auto, colors: nil,
+             adjust: { s in s.shadowSoftness = 1; s.shadowOpacity = 0.55; s.deviceScale = min(s.deviceScale, 0.7) }),
+        Look(name: "Mirror", summary: "A dark stage with a glossy floor reflection.",
+             background: .gradient, colors: (Rgb(r: 0.17, g: 0.17, b: 0.18), Rgb(r: 0, g: 0, b: 0)),
+             adjust: { s in s.reflection = 0.7; s.shadowSoftness = 0.6; s.shadowOpacity = 0.8 }),
+        Look(name: "Mockup", summary: "A flat, matte bezel, like a 2D mockup.",
+             background: .solid, colors: (Rgb(r: 1, g: 1, b: 1), Rgb(r: 1, g: 1, b: 1)),
+             adjust: { s in s.flat = true; s.shadowSoftness = 0.7; s.shadowOpacity = 0.35 }),
+    ]
+}
+
+extension AppModel {
+    func apply(_ look: Look) {
+        style = look.style(from: style)
+        if let c = look.colors {
+            color1 = color(c.0)
+            color2 = color(c.1)
+        }
+        backgroundMode = look.background
+    }
+
+    func isCurrent(_ look: Look) -> Bool {
+        guard backgroundMode == look.background, look.style(from: style) == style else { return false }
+        guard let c = look.colors else { return true }
+        func near(_ a: Rgb, _ b: Rgb) -> Bool { abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) < 0.02 }
+        return near(rgbColor(color1), c.0) && (look.background == .solid || near(rgbColor(color2), c.1))
+    }
+}
