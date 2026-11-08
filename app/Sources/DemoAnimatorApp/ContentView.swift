@@ -33,6 +33,21 @@ struct ContentView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: model.mode)
+        .overlay(alignment: .top) {
+            // (The screenshot harness pastes the preview frame on top of everything, so this
+            // can't be checked there; in the app it draws over the canvas like the toolbar.)
+            if model.showCommands {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.18)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.showCommands = false }
+                    CommandPalette()
+                        .padding(.top, 70)
+                }
+                .transition(.opacity)
+            }
+        }
+
         .navigationTitle(model.fileName)
         .navigationSubtitle(subtitle)
         .toolbar {

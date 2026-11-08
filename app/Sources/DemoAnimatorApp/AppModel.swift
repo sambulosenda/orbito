@@ -126,6 +126,8 @@ final class AppModel {
     var canvasDragging = false
     /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
     var dismissedSuggestions: Set<Int> = []
+    /// ⌘K command bar is open.
+    var showCommands = false
     // MARK: Live preview (hovering a preset card)
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.

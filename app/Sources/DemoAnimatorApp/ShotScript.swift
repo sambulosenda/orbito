@@ -116,6 +116,28 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_COMMANDS=<video>: the ⌘K bar open, then running a command from it.
+        if let video = env["DEMO_ANIMATOR_COMMANDS"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.showCommands = true
+            await shot("44-commands")
+            model.showCommands = false
+            let cmds = model.paletteCommands
+            print("commands \(cmds.count), enabled \(cmds.filter(\.enabled).count)")
+            if let c = cmds.first(where: { $0.title == "Format: 9:16 Vertical" }) { c.run() }
+            if let c = cmds.first(where: { $0.title == "Add Title at Playhead" }) { c.run() }
+            await wait(0.8)
+            print("aspect \(model.aspect.rawValue), titles \(model.titles.count)")
+            await appearance(true)
+            model.showCommands = true
+            await shot("45-commands-dark")
+            NSApp.terminate(nil)
+            return
+        }
         // DEMO_ANIMATOR_AUTODIRECT=<video with taps>: suggested zooms, accepting one, Accept All, undo.
         if let video = env["DEMO_ANIMATOR_AUTODIRECT"] {
             await appearance(false)

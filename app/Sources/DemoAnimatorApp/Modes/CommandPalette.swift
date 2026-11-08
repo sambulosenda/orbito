@@ -1,0 +1,171 @@
+import AnimatorKit
+import SwiftUI
+
+/// One thing ⌘K can do.
+struct PaletteCommand: Identifiable {
+    let title: String
+    let group: String
+    let symbol: String
+    var shortcut: String = ""
+    var enabled = true
+    let run: () -> Void
+    var id: String { group + "/" + title }
+}
+
+extension AppModel {
+    /// Everything the command bar offers, in the order shown when the search is empty.
+    var paletteCommands: [PaletteCommand] {
+        let hasVideo = input != nil
+        var c: [PaletteCommand] = []
+        func add(_ title: String, _ group: String, _ symbol: String, _ shortcut: String = "", enabled: Bool = true, _ run: @escaping () -> Void) {
+            c.append(PaletteCommand(title: title, group: group, symbol: symbol, shortcut: shortcut, enabled: enabled, run: run))
+        }
+        let editing = hasVideo
+        add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
+        add("Zoom to Area at Playhead", "Camera", "plus.viewfinder", enabled: editing) { self.switchMode(to: .edit); self.addShot(.zoomToArea) }
+        for choice in CameraMoveKind.choices where choice.kind != .zoomToArea && choice.kind != .keyframes {
+            add("Add \(choice.name) at Playhead", "Camera", choice.symbol, enabled: editing) { self.switchMode(to: .edit); self.addShot(choice.kind) }
+        }
+        add("Blur an Area", "Privacy", "eye.slash", enabled: editing) { self.switchMode(to: .edit); self.drawCensor() }
+        add("Add Taps by Clicking", "Taps", "hand.tap", enabled: editing) { self.switchMode(to: .edit); self.addingTaps = true }
+        let n = zoomSuggestions.count
+        if n > 0 {
+            add("Accept \(n) Suggested Zoom\(n == 1 ? "" : "s")", "Suggestions", "sparkles") { self.switchMode(to: .edit); self.acceptAllSuggestions() }
+            add("Dismiss Suggested Zooms", "Suggestions", "xmark") { self.dismissAllSuggestions() }
+        }
+        add("Split at Playhead", "Edit", "scissors", "⌘B", enabled: canEdit) { self.splitAtPlayhead() }
+        add("Freeze Frame at Playhead", "Edit", "snowflake", "⇧⌘F", enabled: canEdit) { self.freezeAtPlayhead(seconds: 2) }
+        add("Delete Clip at Playhead", "Edit", "trash", "⌘⌫", enabled: canDeleteClip) { self.deleteClipAtPlayhead() }
+        add("Add Music…", "Audio", "music.note", enabled: hasVideo) { self.chooseMusic() }
+        add("Play or Pause", "Playback", "playpause", "Space", enabled: hasVideo) { self.preview.togglePlay() }
+        for mode in AppMode.allCases {
+            add("Go to \(mode.rawValue)", "Mode", mode == .style ? "paintpalette" : mode == .edit ? "timeline.selection" : "square.and.arrow.up",
+                "⌘\(mode.shortcut.character)", enabled: hasVideo) { self.switchMode(to: mode) }
+        }
+        for (aspect, label) in [(OutputAspect.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"),
+                                (.square, "1:1 Square"), (.appStore886, "App Store Preview")] {
+            add("Format: \(label)", "Format", "aspectratio", enabled: hasVideo && self.aspect != aspect) { self.aspect = aspect }
+        }
+        for info in motionPresets {
+            add("Motion: \(info.title)", "Motion", info.symbol, enabled: hasVideo && motion != info.preset) { self.applyMotion(info.preset) }
+        }
+        for look in Look.all {
+            add("Look: \(look.name)", "Look", "sparkles.rectangle.stack", enabled: hasVideo) { self.apply(look) }
+        }
+        add("Export…", "Share", "square.and.arrow.up", "⌘E", enabled: hasVideo) { self.switchMode(to: .share) }
+        add("Zoom Timeline to Fit", "View", "arrow.left.and.right", "⌘0", enabled: hasVideo) { self.timelineZoom = 1 }
+        add(showInspector ? "Hide Inspector" : "Show Inspector", "View", "sidebar.trailing", "⌥⌘I") { self.showInspector.toggle() }
+        add(showSafeZones ? "Hide Social Safe Zones" : "Show Social Safe Zones", "View", "rectangle.dashed", "⌘'") { self.showSafeZones.toggle() }
+        add("Open Recording…", "File", "folder", "⌘O") { self.chooseVideo() }
+        return c
+    }
+}
+
+/// ⌘K: type to find any action; ↑ ↓ to choose, Return to run, Esc to close.
+struct CommandPalette: View {
+    @Environment(AppModel.self) private var model
+    @State private var query = ""
+    @State private var highlighted = 0
+    @FocusState private var fieldFocused: Bool
+
+    private var results: [PaletteCommand] {
+        let all = model.paletteCommands.filter(\.enabled)
+        let words = query.lowercased().split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return all }
+        let scored = all.compactMap { cmd -> (PaletteCommand, Int)? in
+            let hay = (cmd.title + " " + cmd.group).lowercased()
+            guard words.allSatisfy({ hay.contains($0) }) else { return nil }
+            // Titles that start with what you typed come first.
+            return (cmd, cmd.title.lowercased().hasPrefix(words[0]) ? 0 : 1)
+        }
+        return scored.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    var body: some View {
+        let list = results
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search actions", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 16))
+                    .focused($fieldFocused)
+                    .onSubmit { run(list) }
+                    .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(0, list.count - 1)); return .handled }
+                    .onKeyPress(.upArrow) { highlighted = max(highlighted - 1, 0); return .handled }
+                    .onKeyPress(.escape) { close(); return .handled }
+                Text("esc").font(.caption).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            Divider()
+            if list.isEmpty {
+                Text("No actions match “\(query)”")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 2) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { i, cmd in
+                                row(cmd, highlighted: i == highlighted)
+                                    .id(cmd.id)
+                                    .onTapGesture { highlighted = i; run(list) }
+                                    .onHover { if $0 { highlighted = i } }
+                            }
+                        }
+                        .padding(6)
+                    }
+                    .frame(maxHeight: 360)
+                    .onChange(of: highlighted) { _, i in
+                        if list.indices.contains(i) { proxy.scrollTo(list[i].id) }
+                    }
+                }
+            }
+        }
+        .frame(width: 560)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 1))
+        .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+        .onAppear { fieldFocused = true }
+        .onChange(of: query) { _, _ in highlighted = 0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search actions")
+    }
+
+    private func row(_ cmd: PaletteCommand, highlighted: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: cmd.symbol)
+                .frame(width: 20)
+                .foregroundStyle(highlighted ? Color.white : Color.secondary)
+            Text(cmd.title)
+            Text(cmd.group).font(.caption).foregroundStyle(highlighted ? Color.white.opacity(0.75) : Color.secondary)
+            Spacer()
+            if !cmd.shortcut.isEmpty {
+                Text(cmd.shortcut).font(.callout.monospaced())
+                    .foregroundStyle(highlighted ? Color.white.opacity(0.85) : Color.secondary)
+            }
+        }
+        .foregroundStyle(highlighted ? Color.white : Color.primary)
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .background(RoundedRectangle(cornerRadius: 8).fill(highlighted ? Color.accentColor : .clear))
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func run(_ list: [PaletteCommand]) {
+        guard list.indices.contains(highlighted) else { return }
+        let cmd = list[highlighted]
+        close()
+        DispatchQueue.main.async { cmd.run() }
+    }
+
+    private func close() {
+        query = ""
+        model.showCommands = false
+    }
+}
+

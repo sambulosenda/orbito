@@ -114,6 +114,9 @@ struct DemoAnimatorApp: App {
                     .disabled(!model.hasEdits)
             }
             CommandGroup(after: .sidebar) {
+                Button("Search Actions…") { model.showCommands.toggle() }
+                    .keyboardShortcut("k")
+                Divider()
                 ForEach(AppMode.allCases) { mode in
                     Button(mode.rawValue) { model.switchMode(to: mode) }
                         .keyboardShortcut(mode.shortcut, modifiers: [.command])
