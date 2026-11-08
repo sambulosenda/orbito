@@ -15,7 +15,8 @@ struct CanvasView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Color(nsColor: .underPageBackgroundColor)
+                // A dark neutral stage in both appearances, like a viewer in a video editor.
+                Color(white: 0.13)
                 if model.input == nil {
                     EmptyCanvas(targeted: dropTargeted)
                 } else {
@@ -42,7 +43,10 @@ struct CanvasView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
-                        .padding(28)
+                        .overlay {
+                            if model.showSafeZones { SafeZones(aspect: model.aspect) }
+                        }
+                        .padding(20)
                         .accessibilityLabel("Preview")
                         .accessibilityValue("\(model.currentPreset.title), \(formatTime(preview.time))")
                     if let error = preview.error {
@@ -82,6 +86,7 @@ struct CanvasView: View {
                     }
                 }
             }
+            .environment(\.colorScheme, .dark)
             .dropDestination(for: URL.self) { urls, _ in
                 guard let url = urls.first(where: {
                     let type = UTType(filenameExtension: $0.pathExtension)
@@ -127,7 +132,7 @@ struct EmptyCanvas: View {
             Button("Choose File…") { model.chooseVideo() }
                 .controlSize(.large)
                 .keyboardShortcut("o")
-            Text("or press ⌘O").font(.caption).foregroundStyle(.tertiary)
+            Text("or press ⌘O").font(.caption).foregroundStyle(.secondary)
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -181,6 +186,34 @@ struct ZoomAreaDrawer: View {
                 model.drawingZoom = false
                 model.drawingCensor = false
             }
+        }
+    }
+}
+
+/// Where social apps draw their own interface over a vertical video (about the top 10% and
+/// bottom 20%), so titles placed there get covered.
+struct SafeZones: View {
+    let aspect: OutputAspect
+
+    var body: some View {
+        GeometryReader { geo in
+            let h = geo.size.height
+            let vertical = aspect == .portrait || aspect == .social
+            VStack(spacing: 0) {
+                band("Platform UI").frame(height: h * (vertical ? 0.10 : 0.06))
+                Spacer(minLength: 0)
+                band(vertical ? "Captions and buttons" : "Platform UI").frame(height: h * (vertical ? 0.20 : 0.08))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func band(_ label: String) -> some View {
+        ZStack {
+            Rectangle().fill(Color.red.opacity(0.14))
+            Rectangle().strokeBorder(Color.red.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
         }
     }
 }

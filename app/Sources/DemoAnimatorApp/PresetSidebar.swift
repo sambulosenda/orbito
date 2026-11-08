@@ -9,9 +9,13 @@ struct PresetSidebar: View {
             Section("Motion") {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 12) {
                     ForEach(motionPresets) { info in
-                        PresetRow(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.motion = info.preset }
+                        Button {
+                            model.motion = info.preset
+                        } label: {
+                            PresetRow(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                             .accessibilityElement(children: .combine)
                             .accessibilityAddTraits(model.motion == info.preset ? [.isButton, .isSelected] : .isButton)
                             .accessibilityHint(info.summary)
@@ -102,8 +106,12 @@ struct AspectGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, spacing: 8) {
             ForEach(OutputAspect.allCases, id: \.self) { aspect in
-                AspectTile(aspect: aspect, selected: model.aspect == aspect)
-                    .onTapGesture { model.aspect = aspect }
+                Button {
+                    model.aspect = aspect
+                } label: {
+                    AspectTile(aspect: aspect, selected: model.aspect == aspect)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -120,8 +128,8 @@ struct AspectTile: View {
         case .portrait: return ("9:16", "Reels")
         case .social: return ("4:5", "Feed")
         case .square: return ("1:1", "Square")
-        case .appStore886: return ("886×1920", "App Store")
-        case .appStore1080: return ("1080×1920", "App Store")
+        case .appStore886: return ("App Store", "886×1920")
+        case .appStore1080: return ("App Store", "1080×1920")
         }
     }
 

@@ -196,6 +196,7 @@ public enum PrivacyScan {
         var found: [Censor] = []
         var t = 0.0
         while t < duration {
+            try Task.checkCancellation()
             if let image = try? await gen.image(at: CMTime(seconds: t, preferredTimescale: 600)).image {
                 for (label, rect) in try await find(in: image) {
                     // The same text in the previous sample: extend it if it stayed put; if it moved

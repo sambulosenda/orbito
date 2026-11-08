@@ -108,7 +108,7 @@ public enum TouchDetection {
         let scale = min(1, 240 / displayWidth)
         let sw = max(16, Int((natural.width * scale / 2).rounded()) * 2)
         let sh = max(16, Int((natural.height * scale / 2).rounded()) * 2)
-        return try await Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) {
             let reader = try AVAssetReader(asset: asset)
             let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -122,6 +122,7 @@ public enum TouchDetection {
             var lastT = -1.0
             var row = [UInt8](repeating: 0, count: sw * sh * 4)
             while let sample = output.copyNextSampleBuffer() {
+                if Task.isCancelled { reader.cancelReading(); throw CancellationError() }
                 let t = CMSampleBufferGetPresentationTimeStamp(sample).seconds
                 guard t - lastT >= 1.0 / 30 - 1e-4, let pb = CMSampleBufferGetImageBuffer(sample) else { continue }
                 lastT = t
@@ -152,6 +153,7 @@ public enum TouchDetection {
             let radius = turns % 2 == 1 ? found.radius * Float(sh) / Float(sw) : found.radius
             return TouchSet(tracks: found.tracks.map { TouchTrack(points: $0.points.map(display)) },
                             indicatorRadius: radius, source: found.tracks.isEmpty ? .none : .detected)
-        }.value
+        }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 }

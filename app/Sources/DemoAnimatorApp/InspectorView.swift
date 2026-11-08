@@ -171,7 +171,7 @@ struct PaletteSwatches: View {
     var body: some View {
         HStack(spacing: 4) {
             if colors.isEmpty {
-                Text("—").foregroundStyle(.tertiary)
+                Text("—").foregroundStyle(.secondary)
             }
             ForEach(Array(colors.enumerated()), id: \.offset) { _, c in
                 Circle()
@@ -203,7 +203,7 @@ struct TapsSection: View {
         case .detected: return "\(what) found"
         case .imported: return "\(what) imported"
         case .manual: return "\(what) added"
-        case .none: return "No taps yet"
+        case .none: return "No taps"
         }
     }
 
@@ -219,7 +219,7 @@ struct TapsSection: View {
                 }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.detectingTaps ? "Looking for taps…" : sourceText)
-                    if !model.tapStatus.isEmpty && !model.detectingTaps {
+                    if !model.tapStatus.isEmpty && !model.detectingTaps && !model.touches.isEmpty {
                         Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -252,6 +252,8 @@ struct TapsSection: View {
                 }
             }
 
+            // Ripple and zoom settings only matter once there are taps.
+            if !model.touches.isEmpty {
             Toggle("Ripples", isOn: Binding(
                 get: { model.style.rippleSize > 0 },
                 set: { model.style.rippleSize = $0 ? 0.4 : 0 }))
@@ -281,6 +283,7 @@ struct TapsSection: View {
             if model.style.autoZoom > 0 {
                 ValueSlider("Zoom", value: $model.style.autoZoom, in: 0.1...1, format: .percent)
                 ValueSlider("Hold", value: $model.style.zoomHold, in: 0.2...3, format: .seconds)
+            }
             }
         } header: {
             Label("Taps", systemImage: "hand.tap")
@@ -312,7 +315,7 @@ struct TapRow: View {
             Spacer()
             Text("\(Int((track.points[0].x * 100).rounded()))%, \(Int((track.points[0].y * 100).rounded()))%")
                 .font(.caption.monospacedDigit())
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
             Button {
                 model.removeTap(at: index)
             } label: {
@@ -419,7 +422,7 @@ struct TitleRow: View {
                 .lineLimit(1)
                 .fontWeight(selected ? .semibold : .regular)
             Spacer()
-            Text(formatTime(title.start)).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            Text(formatTime(title.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button {
                 model.removeTitle(title.id)
             } label: {
@@ -613,7 +616,7 @@ struct ShotRow: View {
             Text(shot.kind.title).fontWeight(selected ? .semibold : .regular)
             Spacer()
             Text("\(formatTime(shot.start)) – \(formatTime(shot.start + shot.duration))")
-                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button {
                 model.removeShot(shot.id)
             } label: {
@@ -742,7 +745,7 @@ struct FoundRow: View {
                 .foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
             Text(label == "Key" ? "API Keys" : label + "s")
             Spacer()
-            Text(count == 1 ? "1 place" : "\(count) places").font(.caption).foregroundStyle(.tertiary)
+            Text(count == 1 ? "1 place" : "\(count) places").font(.caption).foregroundStyle(.secondary)
             Button {
                 model.censors.removeAll { $0.label == label }
             } label: {
@@ -779,7 +782,7 @@ struct CensorRow: View {
             Text(censor.label == "Area" ? "Blurred Area" : censor.label)
             Spacer()
             Text(censor.wholeVideo ? "Whole video" : "\(formatTime(censor.start)) – \(formatTime(censor.end))")
-                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             Button {
                 model.removeCensor(censor.id)
             } label: {

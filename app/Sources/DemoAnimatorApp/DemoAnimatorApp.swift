@@ -57,15 +57,18 @@ struct DemoAnimatorApp: App {
                     .disabled(model.input == nil)
             }
             CommandMenu("Playback") {
-                Button("Play/Pause") { model.preview.togglePlay() }
-                    .keyboardShortcut(.space, modifiers: [])
+                // Single keys (Space, I, O, J, K, L, arrows) are handled by AppModel's key
+                // handler, so they never fire while typing in a text field.
+                Button("Play/Pause  (Space)") { model.preview.togglePlay() }
+                    .disabled(model.input == nil)
+                Button("Back One Frame  (←)") { model.step(frames: -1) }
+                    .disabled(model.input == nil)
+                Button("Forward One Frame  (→)") { model.step(frames: 1) }
                     .disabled(model.input == nil)
                 Divider()
-                Button("Set In Point") { model.preview.setTrim(start: model.preview.time) }
-                    .keyboardShortcut("i", modifiers: [])
+                Button("Set In Point  (I)") { model.preview.setTrim(start: model.preview.time) }
                     .disabled(model.input == nil)
-                Button("Set Out Point") { model.preview.setTrim(end: model.preview.time) }
-                    .keyboardShortcut("o", modifiers: [])
+                Button("Set Out Point  (O)") { model.preview.setTrim(end: model.preview.time) }
                     .disabled(model.input == nil)
                 Button("Clear Trim") { model.preview.setTrim(start: 0, end: model.preview.duration) }
                     .disabled(model.input == nil)
@@ -86,6 +89,8 @@ struct DemoAnimatorApp: App {
                     .disabled(!model.hasEdits)
             }
             CommandGroup(after: .sidebar) {
+                Toggle("Show Social Safe Zones", isOn: $model.showSafeZones)
+                    .keyboardShortcut("'", modifiers: [.command])
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
             }

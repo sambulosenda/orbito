@@ -30,6 +30,29 @@ struct ContentView: View {
         .navigationTitle(model.fileName)
         .navigationSubtitle(subtitle)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                if let a = model.activity {
+                    HStack(spacing: 8) {
+                        if let p = a.progress {
+                            ProgressView(value: p).frame(width: 90)
+                        } else {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(a.title + "…").font(.callout).foregroundStyle(.secondary)
+                        Button {
+                            model.cancelActivity()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Stop")
+                        .accessibilityLabel("Stop \(a.title)")
+                    }
+                    .padding(.horizontal, 10)
+                    .accessibilityElement(children: .contain)
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.showExport = true
@@ -38,6 +61,7 @@ struct ContentView: View {
                         .labelStyle(.titleAndIcon)
                 }
                 .modifier(ProminentToolbarButton())
+                .tint(.accentColor)
                 .disabled(model.input == nil)
                 .help("Export video (⌘E)")
             }

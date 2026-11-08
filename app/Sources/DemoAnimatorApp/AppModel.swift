@@ -33,7 +33,20 @@ final class AppModel: ObservableObject {
     let thumbnails = ThumbnailRenderer()
 
     @Published private(set) var input: URL?
-    @Published var motion: MotionPreset = .tiltSlide { didSet { preview.setMotion(motion) } }
+    @Published var motion: MotionPreset = .tiltSlide {
+        didSet {
+            preview.setMotion(motion)
+            // Picking a preset plays it from the start, so you see what you chose.
+            if !restoring, input != nil, motion != oldValue {
+                preview.seek(to: preview.trimStart)
+                preview.play()
+            }
+        }
+    }
+    @Published var showSafeZones = false
+    /// A long task in progress (shown in the toolbar with Cancel).
+    @Published private(set) var activity: (title: String, progress: Double?)?
+    private var activityTask: Task<Void, Never>?
     @Published var aspect: OutputAspect = .landscape { didSet { preview.setAspect(aspect) } }
     @Published var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
     @Published var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
@@ -94,6 +107,10 @@ final class AppModel: ObservableObject {
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
+        }
         DispatchQueue.main.async { self.startUndo() }
     }
 
@@ -148,6 +165,78 @@ final class AppModel: ObservableObject {
             backgroundImage = url
             backgroundMode = .image
         }
+    }
+
+    // MARK: Keys
+
+    private var keyMonitor: Any?
+
+    /// Playback keys, but only when no text field, slider, picker or button has keyboard focus
+    /// (so typing and keyboard navigation keep working).
+    private func handleKey(_ e: NSEvent) -> Bool {
+        guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
+              e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
+        if let r = NSApp.keyWindow?.firstResponder, r is NSText || r is NSControl || r is NSTableView { return false }
+        let shift = e.modifierFlags.contains(.shift)
+        switch e.keyCode {
+        case 49: preview.togglePlay()                           // space
+        case 123: step(frames: shift ? -fpsForStepping : -1)    // left
+        case 124: step(frames: shift ? fpsForStepping : 1)      // right
+        case 53:                                                // escape
+            guard drawingZoom || drawingCensor || addingTaps else { return false }
+            drawingZoom = false; drawingCensor = false; addingTaps = false
+        default:
+            switch e.charactersIgnoringModifiers?.lowercased() {
+            case "i": preview.setTrim(start: preview.time)
+            case "o": preview.setTrim(end: preview.time)
+            case "j": preview.pause(); preview.seek(to: max(0, preview.time - 1))
+            case "k": preview.pause()
+            case "l": if !preview.isPlaying { preview.play() }
+            default: return false
+            }
+        }
+        return true
+    }
+
+    private let fpsForStepping = 30
+
+    /// Moves the playhead by whole frames (at 30 fps) and pauses.
+    func step(frames: Int) {
+        preview.pause()
+        preview.seek(to: min(preview.duration, max(0, preview.time + Double(frames) / Double(fpsForStepping))))
+    }
+
+    // MARK: Activity and messages
+
+    func cancelActivity() {
+        activityTask?.cancel()
+        activityTask = nil
+        activity = nil
+        detectingTaps = false
+        scanningPrivacy = false
+    }
+
+    /// A sentence a person can act on, instead of an error code.
+    static func friendly(_ error: Error) -> String {
+        if error is CancellationError { return "Stopped." }
+        let text = "\(error)"
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && (ns.code == NSFileWriteOutOfSpaceError) || text.contains("No space") {
+            return "Your disk is full. Free some space and try again."
+        }
+        if text.contains("e5rt") || text.contains("nilError") || text.contains("unknownError") {
+            return "Couldn't read the screen text. Free a few GB of disk space (macOS needs room for its text model) and try again."
+        }
+        if let e = error as? ExportError {
+            switch e {
+            case .noVideoTrack: return "This file has no video in it."
+            case .cancelled: return "Stopped."
+            case .reader(let m): return "Couldn't read the video (\(m))."
+            case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
+            case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
+            }
+        }
+        return "Something went wrong: \(ns.localizedDescription)"
     }
 
     // MARK: Undo
@@ -383,10 +472,15 @@ final class AppModel: ObservableObject {
     func detectTaps() {
         guard let input, !preview.isStill else { return }
         detectingTaps = true
-        tapStatus = "Looking for taps…"
-        Task {
+        tapStatus = ""
+        activity = ("Looking for taps", 0)
+        activityTask = Task {
+            defer { if detectingTaps { activity = nil }; detectingTaps = false }
             do {
-                let found = try await TouchDetection.detect(input)
+                let found = try await TouchDetection.detect(input) { p in
+                    Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for taps", p) } }
+                }
+                try Task.checkCancellation()
                 guard self.input == input else { return }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
@@ -394,14 +488,13 @@ final class AppModel: ObservableObject {
                     let firstScan = history.count == 1
                     touches = found
                     style.hideIndicators = !found.isEmpty
-                    tapStatus = found.isEmpty ? "No recorded touch indicators found" : ""
+                    tapStatus = found.isEmpty ? "" : "Found \(found.tracks.count) tap\(found.tracks.count == 1 ? "" : "s") in the recording. Ripples added."
                     // Detection on open is part of loading, not a step to undo.
                     if firstScan { resetHistory() }
                 }
             } catch {
-                tapStatus = "Tap detection failed: \(error)"
+                tapStatus = error is CancellationError ? "" : Self.friendly(error)
             }
-            detectingTaps = false
         }
     }
 
@@ -527,19 +620,23 @@ final class AppModel: ObservableObject {
     func findPrivateInfo() {
         guard let input else { return }
         scanningPrivacy = true
-        privacyStatus = "Reading the screen…"
-        Task {
+        privacyStatus = ""
+        activity = ("Finding private info", 0)
+        activityTask = Task {
+            defer { if scanningPrivacy { activity = nil }; scanningPrivacy = false }
             do {
-                let found = try await PrivacyScan.scan(input)
+                let found = try await PrivacyScan.scan(input) { p in
+                    Task { @MainActor in if self.scanningPrivacy { self.activity = ("Finding private info", p) } }
+                }
+                try Task.checkCancellation()
                 guard self.input == input else { return }
                 censors.removeAll { $0.label != "Area" }
                 censors += found
                 let kinds = Set(found.map(\.label)).sorted().joined(separator: ", ")
                 privacyStatus = found.isEmpty ? "Nothing private found" : "Blurred \(kinds.lowercased())"
             } catch {
-                privacyStatus = "Couldn't read the screen: \(error)"
+                privacyStatus = Self.friendly(error)
             }
-            scanningPrivacy = false
         }
     }
 
@@ -566,6 +663,9 @@ final class AppModel: ObservableObject {
     func addTitle() {
         checkpoint()
         var t = Title()
+        // Headlines go above the device: make room the first time.
+        if titles.isEmpty && style.deviceScale > 0.68 { style.deviceScale = 0.68 }
+        t.y = aspect == .landscape ? 0.09 : 0.1
         t.start = max(0, preview.time - preview.trimStart)
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
         titles.append(t)
@@ -684,7 +784,7 @@ final class AppModel: ObservableObject {
             } catch ExportError.cancelled {
                 exportState = .idle
             } catch {
-                exportState = .failed("\(error)")
+                exportState = .failed(Self.friendly(error))
             }
             self.exporter = nil
         }

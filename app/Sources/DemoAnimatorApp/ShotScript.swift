@@ -58,6 +58,50 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_KEYS"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(0.8)
+            model.preview.pause()
+            model.preview.seek(to: 2.0)
+            mainWindow()?.makeFirstResponder(nil)
+            func key(_ code: UInt16, _ chars: String, shift: Bool = false) async {
+                guard let w = mainWindow(),
+                      let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+                                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                               context: nil, characters: chars, charactersIgnoringModifiers: chars,
+                                               isARepeat: false, keyCode: code) else { return }
+                NSApp.postEvent(e, atStart: false)
+                await wait(0.3)
+            }
+            for _ in 0..<3 { await key(124, String(UnicodeScalar(NSRightArrowFunctionKey)!)) }
+            print(String(format: "after 3x right: %.3f (expect 2.100)", model.preview.time))
+            await key(124, String(UnicodeScalar(NSRightArrowFunctionKey)!), shift: true)
+            print(String(format: "after shift-right: %.3f (expect 3.100)", model.preview.time))
+            await key(34, "i")
+            print(String(format: "after I: trim starts %.3f", model.preview.trimStart))
+            await key(49, " ")
+            print("after space: playing \(model.preview.isPlaying)")
+            await key(40, "k")
+            print("after K: playing \(model.preview.isPlaying)")
+            model.preview.setTrim(start: 0, end: model.preview.duration)
+            model.aspect = .portrait
+            model.showSafeZones = true
+            model.motion = .float
+            await wait(2.5)
+            model.preview.pause()
+            model.findPrivateInfo()
+            await wait(1.5)
+            await shot("28-stage-safezones-activity")
+            model.cancelActivity()
+            await wait(0.5)
+            print("after cancel: scanning \(model.scanningPrivacy), activity \(model.activity == nil ? "none" : "shown")")
+            await appearance(true)
+            await shot("29-stage-dark")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_UNDO"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
