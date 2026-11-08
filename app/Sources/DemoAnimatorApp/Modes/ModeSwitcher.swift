@@ -27,7 +27,7 @@ struct ModeSwitcher: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(width: 240)
+        .fixedSize() // natural width: a forced width left the segments off-centre in the capsule
         .disabled(model.input == nil)
         .help("Style the look, edit the timeline, then share (⌘1, ⌘2, ⌘3)")
     }

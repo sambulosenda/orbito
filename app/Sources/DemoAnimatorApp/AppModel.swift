@@ -129,6 +129,8 @@ final class AppModel {
     /// While skimming the filmstrip: where the playhead really is (the preview shows the skimmed frame).
     private(set) var skimAnchor: Double?
     @ObservationIgnored private var skimWasPlaying = false
+    /// The title being typed into on the canvas (double-click a title).
+    var editingTitle: UUID?
     /// ⌘K command bar is open.
     var showCommands = false
     // MARK: Live preview (hovering a preset card)

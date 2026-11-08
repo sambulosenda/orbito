@@ -125,9 +125,8 @@ struct CommandPalette: View {
             }
         }
         .frame(width: 560)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
+        .floatingGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .materialEdge(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onAppear { fieldFocused = true }
         .onChange(of: query) { _, _ in highlighted = 0 }
         .accessibilityElement(children: .contain)

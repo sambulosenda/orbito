@@ -10,11 +10,21 @@ struct InspectorView: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            Picker("Inspector", selection: $model.inspectorTab) {
-                ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
+            HStack(spacing: 8) {
+                Picker("Inspector", selection: $model.inspectorTab) {
+                    ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                // The toolbar no longer has an inspector button; this (or ⌥⌘I) puts it away.
+                Button { model.showInspector = false } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Close (⌥⌘I)")
+                .accessibilityLabel("Close inspector")
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             Divider()
@@ -25,7 +35,6 @@ struct InspectorView: View {
                     switch model.inspectorTab {
                     case .text:
                         TextSection(preview: preview)
-                        CardsSection()
                     case .camera:
                         CameraSection(preview: preview)
                     case .taps:

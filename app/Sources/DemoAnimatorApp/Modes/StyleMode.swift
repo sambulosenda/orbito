@@ -10,15 +10,8 @@ struct StyleMode: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    FormatBar()
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity)
-                        .background(Color(white: 0.13))
-                        .environment(\.colorScheme, .dark)
-                    CanvasView(preview: preview, showsTimeline: false)
-                        .overlay(alignment: .topLeading) { LivePreviewBadge() }
-                }
+                CanvasView(preview: preview, showsTimeline: false)
+                    .overlay(alignment: .topLeading) { LivePreviewBadge() }
                 Divider()
                 FineTunePanel(preview: preview)
                     .frame(width: 300)
@@ -41,7 +34,7 @@ struct LivePreviewBadge: View {
             .font(.callout)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
-            .background(.regularMaterial, in: Capsule())
+            .floatingGlass(in: Capsule())
             .environment(\.colorScheme, .dark)
             .padding(14)
             .allowsHitTesting(false)
@@ -50,58 +43,51 @@ struct LivePreviewBadge: View {
     }
 }
 
-/// Output format as shapes: changing it reshapes the canvas.
-struct FormatBar: View {
+/// The output format, as a toolbar menu: one control in the toolbar, like Preview's zoom or
+/// Keynote's slide size. Choosing reshapes the canvas.
+struct FormatMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let main: [(OutputAspect, String)] = [(.landscape, "16:9"), (.portrait, "9:16"), (.social, "4:5"), (.square, "1:1")]
+
+    private static let video: [(OutputAspect, String)] = [
+        (.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"), (.square, "1:1 Square"),
+    ]
+    private static let appStore: [(OutputAspect, String)] = [
+        (.appStore886, "App Preview 886×1920"), (.appStore1080, "App Preview 1080×1920"),
+    ]
+
+    static func symbol(_ a: OutputAspect) -> String {
+        switch a {
+        case .landscape: return "rectangle"
+        case .square: return "square"
+        default: return "rectangle.portrait"
+        }
+    }
+
+    private var shortName: String { model.aspect.isAppStore ? "App Store" : model.aspect.rawValue }
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(main, id: \.0) { aspect, label in
-                chip(label, aspect: aspect, selected: model.aspect == aspect) { setAspect(aspect) }
+        Menu {
+            Picker("Video", selection: binding) {
+                ForEach(Self.video, id: \.0) { Label($0.1, systemImage: Self.symbol($0.0)).tag($0.0) }
             }
-            Menu {
-                Button("App Preview, 886×1920 (iPhone 6.9″ and 6.5″)") { setAspect(.appStore886) }
-                Button("App Preview, 1080×1920 (iPhone 5.5″)") { setAspect(.appStore1080) }
-            } label: {
-                chipLabel("App Store", aspect: .appStore886, selected: model.aspect.isAppStore)
+            .pickerStyle(.inline)
+            Picker("App Store", selection: binding) {
+                ForEach(Self.appStore, id: \.0) { Label($0.1, systemImage: Self.symbol($0.0)).tag($0.0) }
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .pickerStyle(.inline)
+        } label: {
+            Label(shortName, systemImage: Self.symbol(model.aspect))
+                .labelStyle(.titleAndIcon)
         }
-        .padding(3)
-        .background(Capsule().fill(.white.opacity(0.08)))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Format")
+        .help("Format of the video (the canvas reshapes to match)")
+        .accessibilityLabel("Format, \(shortName)")
     }
 
-    private func setAspect(_ a: OutputAspect) {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
-    }
-
-    private func chip(_ label: String, aspect: OutputAspect, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) { chipLabel(label, aspect: aspect, selected: selected) }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-
-    private func chipLabel(_ label: String, aspect: OutputAspect, selected: Bool) -> some View {
-        let size = aspect.size(.hd1080)
-        let r = CGFloat(size.width) / CGFloat(size.height)
-        return HStack(spacing: 6) {
-            RoundedRectangle(cornerRadius: 2)
-                .strokeBorder(lineWidth: 1.5)
-                .frame(width: r >= 1 ? 16 : 16 * r, height: r >= 1 ? 16 / r : 16)
-                .frame(width: 16, height: 16)
-            Text(label).font(.system(size: 12, weight: .medium))
-        }
-        .foregroundStyle(selected ? .white : .white.opacity(0.65))
-        .padding(.horizontal, 10)
-        .frame(height: 26)
-        .background(Capsule().fill(selected ? .white.opacity(0.18) : .clear))
-        .contentShape(Capsule())
+    private var binding: Binding<OutputAspect> {
+        Binding(get: { model.aspect }, set: { a in
+            withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
+        })
     }
 }
 
@@ -116,6 +102,7 @@ struct FineTunePanel: View {
             BackgroundSection(preview: preview)
             DeviceSection(preview: preview)
             ShadowLightSection()
+            CardsSection()
             ResetStylingSection()
             Section {
                 Button {

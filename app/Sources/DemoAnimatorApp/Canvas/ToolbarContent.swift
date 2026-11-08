@@ -172,6 +172,8 @@ private struct TitleTools: View {
         @Bindable var model = model
         if let i = model.titles.firstIndex(where: { $0.id == id }) {
             let title = $model.titles[i]
+            BarButton(symbol: "character.cursor.ibeam", help: "Edit text (or double-click the title)") { model.editingTitle = id }
+            BarDivider()
             BarMenu(label: title.wrappedValue.font, help: "Font") {
                 Picker("Font", selection: title.font) {
                     ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }

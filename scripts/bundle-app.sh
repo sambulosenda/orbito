@@ -11,6 +11,12 @@ APP="$REPO_ROOT/build/DemoAnimator.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$REPO_ROOT/app/.build/release/DemoAnimatorApp" "$APP/Contents/MacOS/DemoAnimator"
+# SwiftPM records the deployment target (14.0) as the SDK version. macOS uses that number to
+# decide whether an app gets the current design, so without this the app runs in the old look
+# (no Liquid Glass). Record the SDK it was really built with; the minimum stays 14.0.
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
+    -output "$APP/Contents/MacOS/DemoAnimator" "$APP/Contents/MacOS/DemoAnimator"
 # App icon from app/Resources/AppIcon.png (1024 px, rendered by the engine; see ShotScript.renderIcon).
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"

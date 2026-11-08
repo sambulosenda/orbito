@@ -79,6 +79,9 @@ struct ContentView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                if model.input != nil && model.mode != .share { FormatMenu() }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 ExportStatusItem()
             }
             ToolbarItem(placement: .primaryAction) {
@@ -93,16 +96,6 @@ struct ContentView: View {
                 .tint(.accentColor)
                 .disabled(model.input == nil)
                 .help("Choose where it's going and export (⌘E)")
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                if model.mode == .edit || model.input == nil {
-                    Button {
-                        model.showInspector.toggle()
-                    } label: {
-                        Label("Inspector", systemImage: "sidebar.trailing")
-                    }
-                    .help(model.showInspector ? "Hide inspector" : "Show inspector")
                 }
             }
         }
@@ -140,7 +133,7 @@ struct StyleChip: View {
             .font(.callout)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
-            .background(.regularMaterial, in: Capsule())
+            .floatingGlass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
         .environment(\.colorScheme, .dark)

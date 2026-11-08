@@ -28,7 +28,11 @@ struct CanvasTitles: View {
             let frame = CGSize(width: preview.width, height: preview.height)
             ZStack(alignment: .topLeading) {
                 ForEach(onScreen) { title in
-                    handle(title, box: TitleRenderer.box(title, frame: frame), in: size)
+                    if model.editingTitle == title.id {
+                        TitleTextEditor(id: title.id, box: TitleRenderer.box(title, frame: frame), in: size)
+                    } else {
+                        handle(title, box: TitleRenderer.box(title, frame: frame), in: size)
+                    }
                 }
                 if let d = drag {
                     if let x = d.snapX { guide(vertical: true, at: CGFloat(x) * size.width, length: size.height) }
@@ -63,11 +67,13 @@ struct CanvasTitles: View {
                     NSCursor.pop()
                 }
             }
-            .onTapGesture { select(title) }
+            // Double-click types into the title; a single click selects it.
+            .gesture(TapGesture(count: 2).onEnded { select(title); model.editingTitle = title.id }
+                .exclusively(before: TapGesture().onEnded { select(title) }))
             .gesture(DragGesture(minimumDistance: 2)
                 .onChanged { v in model.canvasDragging = true; move(title, by: v.translation, box: box, in: size) }
                 .onEnded { _ in drag = nil; model.canvasDragging = false })
-            .help("Drag to move. Click to edit.")
+            .help("Drag to move. Double-click to change the words.")
             .accessibilityElement()
             .accessibilityLabel("Title: \(title.text)")
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -124,5 +130,45 @@ struct CanvasTitles: View {
         guard let i = model.titles.firstIndex(where: { $0.id == title.id }) else { return }
         model.titles[i].x = min(max(model.titles[i].x + dx, 0), 1)
         model.titles[i].y = min(max(model.titles[i].y + dy, 0), 1)
+    }
+}
+
+/// Typing into a title on the canvas. Return (or clicking away) finishes; Option-Return adds a line.
+private struct TitleTextEditor: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+    let box: CGSize
+    let size: CGSize
+    @FocusState private var focused: Bool
+
+    init(id: UUID, box: CGSize, in size: CGSize) {
+        self.id = id
+        self.box = box
+        self.size = size
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        if let i = model.titles.firstIndex(where: { $0.id == id }) {
+            let t = model.titles[i]
+            TextField("Title", text: $model.titles[i].text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .font(.system(size: max(13, min(28, CGFloat(t.size) * size.height * 0.6)), weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1...4)
+                .focused($focused)
+                .onSubmit { model.editingTitle = nil }
+                .onExitCommand { model.editingTitle = nil }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(width: max(200, box.width * size.width + 40))
+                .background(RoundedRectangle(cornerRadius: 8).fill(.black.opacity(0.55)))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.accentColor, lineWidth: 2))
+                .position(x: CGFloat(t.x) * size.width, y: CGFloat(t.y) * size.height)
+                .onAppear { focused = true }
+                .onChange(of: focused) { _, f in if !f { model.editingTitle = nil } }
+                .accessibilityLabel("Title text")
+        }
     }
 }

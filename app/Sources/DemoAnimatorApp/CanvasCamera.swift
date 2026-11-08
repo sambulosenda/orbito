@@ -45,7 +45,7 @@ struct CanvasCamera: View {
                 .font(.callout)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
-                .background(.regularMaterial, in: Capsule())
+                .floatingGlass(in: Capsule())
                 .padding(.bottom, 12)
                 .allowsHitTesting(false)
         }

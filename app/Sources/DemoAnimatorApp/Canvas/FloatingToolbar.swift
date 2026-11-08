@@ -11,7 +11,7 @@ struct FloatingToolbar: View {
     @State private var barSize = CGSize(width: 320, height: 40)
 
     private var visible: Bool {
-        model.mode == .edit && model.selection != nil && model.input != nil && !model.canvasDragging
+        model.mode == .edit && model.selection != nil && model.input != nil && !model.canvasDragging && model.editingTitle == nil
             && !model.drawingZoom && !model.drawingCensor && !model.addingTaps
             && ToolbarContent.exists(model.selection, in: model)
     }
@@ -22,9 +22,8 @@ struct FloatingToolbar: View {
                 ToolbarContent(preview: preview)
                     .padding(.horizontal, 6)
                     .frame(height: 40)
-                    .background(.regularMaterial, in: Capsule())
-                    .overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1) }
-                    .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                    .floatingGlass(in: Capsule())
+                    .materialEdge(Capsule())
                     .environment(\.colorScheme, .dark)
                     .fixedSize()
                     .background(GeometryReader { g in
