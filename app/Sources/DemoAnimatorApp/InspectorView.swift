@@ -50,6 +50,12 @@ struct InspectorView: View {
                 if model.input != nil {
                     LabeledContent("Model", value: "\(preview.deviceName) (automatic)")
                 }
+                Picker("Look", selection: $model.style.flat) {
+                    Text("Realistic").tag(false)
+                    Text("Flat").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
                 ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
                 ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
             } header: {
@@ -60,6 +66,12 @@ struct InspectorView: View {
                 ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
                 ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
                 ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
+                Toggle("Reflection", isOn: Binding(
+                    get: { model.style.reflection > 0 },
+                    set: { model.style.reflection = $0 ? 0.6 : 0 }))
+                if model.style.reflection > 0 {
+                    ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
+                }
             } header: {
                 Label("Shadow & Light", systemImage: "sun.max")
             }
@@ -74,6 +86,8 @@ struct InspectorView: View {
                 }
                 Text(model.currentPreset.summary)
                     .font(.callout).foregroundStyle(.secondary)
+                ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
+                ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
                 if model.input != nil {
                 LabeledContent("Trim") {
                     Text("\(formatTime(preview.trimStart)) – \(formatTime(preview.trimEnd))")
@@ -93,7 +107,7 @@ struct InspectorView: View {
     }
 }
 
-enum SliderFormat { case percent, degrees }
+enum SliderFormat { case percent, degrees, multiplier, bounce }
 
 struct ValueSlider: View {
     let title: String
@@ -112,6 +126,9 @@ struct ValueSlider: View {
         switch format {
         case .percent: return "\(Int((value * 100).rounded()))%"
         case .degrees: return "\(Int(value.rounded()))°"
+        case .multiplier: return String(format: "%.1f×", value)
+        case .bounce:
+            return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
         }
     }
 
@@ -125,7 +142,7 @@ struct ValueSlider: View {
                 Text(text)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
+                    .frame(width: 46, alignment: .trailing)
                     .accessibilityHidden(true)
             }
         }

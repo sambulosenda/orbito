@@ -80,6 +80,18 @@ enum ShotScript {
         await wait(1.0)
         await shot("05-portrait")
         model.aspect = .landscape
+        model.motion = .float
+        model.style.reflection = 0.6
+        await wait(1.5)
+        await shot("13-reflection")
+        await appearance(true)
+        model.style.flat = true
+        model.motion = .parallaxTilt
+        await wait(1.5)
+        await shot("14-flat-dark")
+        await appearance(false)
+        model.style = defaultStyle
+        model.motion = .tiltSlide
         model.quality = .hd1080
         model.exportURL = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("demo-animator-shot.mp4")
         model.showExport = true

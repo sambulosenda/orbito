@@ -26,6 +26,10 @@ struct ExportSheet: View {
                             Text("HEVC (H.265)").tag(OutputCodec.hevc)
                             Text("H.264").tag(OutputCodec.h264)
                         }
+                        if model.codec == .hevc && !model.aspect.isAppStore {
+                            Toggle("10-bit colour", isOn: $model.tenBit)
+                                .help("HEVC Main 10: smoother gradients, slightly larger file")
+                        }
                         Picker("Resolution", selection: $model.quality) {
                             Text("4K").tag(OutputPreset.uhd4k)
                             Text("1080p").tag(OutputPreset.hd1080)
@@ -130,7 +134,7 @@ struct ExportSheet: View {
 
     private var formHeight: CGFloat {
         switch model.outputKind {
-        case .mp4: return model.aspect.isAppStore ? 410 : 382
+        case .mp4: return model.aspect.isAppStore ? 410 : (model.codec == .hevc ? 420 : 382)
         case .gif: return 382
         case .png: return 330
         }

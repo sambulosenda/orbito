@@ -56,6 +56,7 @@ final class AppModel: ObservableObject {
     /// PNG: true captures the frame at the playhead instead of the final pose.
     @Published var stillAtPlayhead = false
     @Published var codec: OutputCodec = .hevc
+    @Published var tenBit = false
     @Published var quality: OutputPreset = .uhd4k
     @Published var fps = 60
     @Published var exportURL: URL?
@@ -179,6 +180,7 @@ final class AppModel: ObservableObject {
         options.preset = quality
         options.aspect = aspect
         options.codec = codec
+        options.tenBit = tenBit
         options.fps = fps
         options.motion = motion
         options.background = background
