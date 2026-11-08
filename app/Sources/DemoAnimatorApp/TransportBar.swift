@@ -6,6 +6,7 @@ struct TransportBar: View {
     @ObservedObject var preview: PreviewController
     var markers: [Double] = []
     var segments: [(start: Double, duration: Double, label: String?)] = []
+    var shots: [(start: Double, end: Double, selected: Bool)] = []
 
     var body: some View {
         HStack(spacing: 12) {
@@ -26,7 +27,7 @@ struct TransportBar: View {
                 .frame(width: 58, alignment: .trailing)
                 .accessibilityLabel("Current time")
 
-            TimelineScrubber(preview: preview, markers: markers, segments: segments)
+            TimelineScrubber(preview: preview, markers: markers, segments: segments, shots: shots)
 
             Text(formatTime(preview.duration))
                 .font(.system(size: 12).monospacedDigit())
@@ -121,6 +122,7 @@ struct TimelineScrubber: View {
     @ObservedObject var preview: PreviewController
     var markers: [Double] = []
     var segments: [(start: Double, duration: Double, label: String?)] = []
+    var shots: [(start: Double, end: Double, selected: Bool)] = []
     @State private var dragging: Handle?
     private enum Handle { case start, end }
 
@@ -188,6 +190,16 @@ struct TimelineScrubber: View {
                             .offset(x: x(seg.start) + 4, y: 3)
                             .allowsHitTesting(false)
                     }
+                }
+
+                // Camera moves: bars along the bottom of the strip.
+                ForEach(Array(shots.enumerated()), id: \.offset) { _, s in
+                    Capsule()
+                        .fill(Color.purple.opacity(s.selected ? 1 : 0.75))
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.9), lineWidth: s.selected ? 1.5 : 0.5))
+                        .frame(width: max(4, x(s.end) - x(s.start)), height: 6)
+                        .offset(x: x(s.start), y: height - 9)
+                        .allowsHitTesting(false)
                 }
 
                 // Tap markers.

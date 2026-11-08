@@ -22,6 +22,11 @@ struct CanvasView: View {
                     PreviewView(controller: preview)
                         .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
                         .overlay {
+                            if model.drawingZoom {
+                                ZoomAreaDrawer()
+                            }
+                        }
+                        .overlay {
                             if model.addingTaps {
                                 GeometryReader { geo in
                                     Color.clear
@@ -47,6 +52,16 @@ struct CanvasView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 16)
+                    }
+                    if model.drawingZoom {
+                        Label("Drag over the screen to choose the area to zoom to · Esc to cancel", systemImage: "plus.viewfinder")
+                            .font(.callout)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.regularMaterial, in: Capsule())
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 14)
+                            .allowsHitTesting(false)
                     }
                     if model.addingTaps {
                         Label("Click the screen to add a tap at the playhead", systemImage: "hand.tap")
@@ -77,7 +92,7 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil {
-                TransportBar(preview: preview, markers: model.tapTimes, segments: model.clipSegments)
+                TransportBar(preview: preview, markers: model.tapTimes, segments: model.clipSegments, shots: model.shotSpans)
             }
         }
     }
@@ -122,5 +137,45 @@ struct EmptyCanvas: View {
         }
         .animation(.snappy(duration: 0.2), value: targeted)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Drag to draw the rectangle a Zoom to Area move frames.
+struct ZoomAreaDrawer: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var from: CGPoint?
+    @State private var to: CGPoint?
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(0.18)
+                if let a = from, let b = to {
+                    let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+                    Rectangle()
+                        .fill(Color.accentColor.opacity(0.15))
+                        .overlay(Rectangle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                        .frame(width: r.width, height: r.height)
+                        .offset(x: r.minX, y: r.minY)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { v in
+                    if from == nil { from = v.startLocation }
+                    to = v.location
+                }
+                .onEnded { v in
+                    let size = geo.size
+                    model.finishZoomArea(from: CGPoint(x: v.startLocation.x / size.width, y: v.startLocation.y / size.height),
+                                         to: CGPoint(x: v.location.x / size.width, y: v.location.y / size.height))
+                    from = nil
+                    to = nil
+                })
+            .onHover { inside in
+                if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
+            }
+            .onExitCommand { model.drawingZoom = false }
+        }
     }
 }

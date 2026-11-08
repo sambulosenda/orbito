@@ -46,6 +46,7 @@ public final class PreviewController: ObservableObject {
     private var loadedURL: URL?
     private var audio = AudioSettings()
     private var titles: [Title] = []
+    private var shots: [CameraShot] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
@@ -168,6 +169,12 @@ public final class PreviewController: ObservableObject {
         }
     }
 
+    public func setCameraShots(_ shots: [CameraShot]) {
+        self.shots = shots
+        renderer?.setCameraMoves(moves: shots.map(\.move))
+        renderCurrent()
+    }
+
     public func setTitles(_ titles: [Title], cards: CardSettings) {
         let delayChanged = cards.motionDelay != self.cards.motionDelay
         self.titles = titles
@@ -272,6 +279,7 @@ public final class PreviewController: ObservableObject {
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
+        renderer?.setCameraMoves(moves: shots.map(\.move))
     }
 
     public func play() {

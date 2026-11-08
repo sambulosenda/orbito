@@ -58,6 +58,31 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_CAMERA"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .static
+            model.preview.pause()
+            model.preview.seek(to: 1.0)
+            await wait(0.5)
+            model.addShot(.orbit)
+            model.preview.seek(to: 5.0)
+            await wait(0.8)
+            model.addShot(.zoomToArea)
+            print("drawing: \(model.drawingZoom)")
+            await shot("26-zoom-draw")
+            let ok = model.finishZoomArea(from: CGPoint(x: 0.43, y: 0.3), to: CGPoint(x: 0.57, y: 0.45))
+            if let z = model.shots.last {
+                print("zoom added \(ok): rect \(z.rect.map { String(format: "%.2f", $0) }), \(String(format: "%.1f-%.1f s", z.start, z.start + z.duration))")
+            }
+            model.preview.seek(to: 6.4)
+            await wait(1.2)
+            scrollInspector(to: Double(env["DEMO_ANIMATOR_SCROLL"] ?? "0.5") ?? 0.5)
+            await shot("25-camera")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_EDITS"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

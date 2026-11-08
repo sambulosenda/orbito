@@ -80,6 +80,7 @@ struct InspectorView: View {
                 TapsSection(preview: preview)
             }
             if model.input != nil {
+                CameraSection(preview: preview)
                 TextSection(preview: preview)
                 CardsSection()
             }
@@ -559,6 +560,99 @@ struct CardsSection: View {
             }
         } header: {
             Label("Intro & Outro", systemImage: "rectangle.on.rectangle")
+        }
+    }
+}
+
+struct CameraSection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+
+    var body: some View {
+        Section {
+            ForEach(model.shots) { shot in
+                ShotRow(shot: shot, selected: shot.id == model.selectedShot)
+            }
+            Menu {
+                ForEach(CameraMoveKind.choices, id: \.name) { c in
+                    Button {
+                        model.addShot(c.kind)
+                    } label: {
+                        Label(c.kind == .zoomToArea ? "Zoom to Area…" : c.name, systemImage: c.symbol)
+                    }
+                }
+            } label: {
+                Label("Add Camera Move at Playhead", systemImage: "plus")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            if let i = model.shots.firstIndex(where: { $0.id == model.selectedShot }) {
+                ShotEditor(shot: $model.shots[i], length: max(0.5, preview.trimEnd - preview.trimStart))
+            }
+        } header: {
+            Label("Camera", systemImage: "video")
+        }
+    }
+}
+
+struct ShotRow: View {
+    @EnvironmentObject private var model: AppModel
+    let shot: CameraShot
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: shot.kind.symbol)
+                .foregroundStyle(selected ? Color.purple : .secondary)
+                .frame(width: 18)
+                .accessibilityHidden(true)
+            Text(shot.kind.title).fontWeight(selected ? .semibold : .regular)
+            Spacer()
+            Text("\(formatTime(shot.start)) – \(formatTime(shot.start + shot.duration))")
+                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            Button {
+                model.removeShot(shot.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .opacity(hovering || selected ? 1 : 0.35)
+            .help("Delete this move")
+            .accessibilityLabel("Delete \(shot.kind.title)")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectedShot = selected ? nil : shot.id
+            if !selected {
+                model.preview.pause()
+                model.preview.seek(to: model.preview.trimStart + shot.start + shot.duration / 2)
+            }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+struct ShotEditor: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var shot: CameraShot
+    let length: Double
+
+    private func seconds(_ key: WritableKeyPath<CameraShot, Double>) -> Binding<Float> {
+        Binding(get: { Float(shot[keyPath: key]) }, set: { shot[keyPath: key] = Double($0) })
+    }
+
+    var body: some View {
+        ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+        ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
+        if shot.kind == .zoomToArea {
+            LabeledContent("Area") {
+                Button("Redraw…") { model.redrawZoom(shot.id) }
+            }
+        } else {
+            ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)
         }
     }
 }

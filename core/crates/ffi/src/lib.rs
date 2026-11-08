@@ -41,6 +41,30 @@ pub struct Style {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CameraMoveKind {
+    ZoomToArea,
+    Orbit,
+    PushIn,
+    PullBack,
+    Sweep,
+}
+
+/// A camera move on the timeline (output seconds), layered over the motion preset.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct CameraMove {
+    pub kind: CameraMoveKind,
+    pub start: f64,
+    pub end: f64,
+    /// 0..1
+    pub amount: f32,
+    /// ZoomToArea: x, y, width, height on the screen, 0..1 (y down).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum TextAnim {
     None,
     Fade,
@@ -351,6 +375,27 @@ impl FrameRenderer {
     /// normalized video coordinates, or nil when the screen is not there.
     pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
+    }
+
+    /// Replaces the camera moves on the timeline.
+    pub fn set_camera_moves(&self, moves: Vec<CameraMove>) {
+        let moves = moves
+            .into_iter()
+            .map(|m| engine::CameraMove {
+                kind: match m.kind {
+                    CameraMoveKind::ZoomToArea => engine::MoveKind::ZoomToArea,
+                    CameraMoveKind::Orbit => engine::MoveKind::Orbit,
+                    CameraMoveKind::PushIn => engine::MoveKind::PushIn,
+                    CameraMoveKind::PullBack => engine::MoveKind::PullBack,
+                    CameraMoveKind::Sweep => engine::MoveKind::Sweep,
+                },
+                start: m.start,
+                end: m.end,
+                amount: m.amount,
+                rect: [m.x, m.y, m.w, m.h],
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_camera_moves(moves);
     }
 
     /// Replaces the title and card layers.

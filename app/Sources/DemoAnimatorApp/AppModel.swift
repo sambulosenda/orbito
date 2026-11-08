@@ -50,6 +50,12 @@ final class AppModel: ObservableObject {
     @Published var titles: [Title] = [] { didSet { pushTitles() } }
     @Published var cards = CardSettings() { didSet { pushTitles() } }
     @Published var selectedTitle: UUID?
+    @Published var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
+    @Published var selectedShot: UUID?
+    /// While on, dragging on the preview draws the area for a Zoom to Area move.
+    @Published var drawingZoom = false
+    /// When redrawing, the zoom move to update (nil: add a new one).
+    var redrawShot: UUID?
     /// Touches in recording time; shown on the edited timeline via `editedTouches`.
     @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
     /// Cuts, speed changes and freezes (nil: the recording as is).
@@ -288,6 +294,61 @@ final class AppModel: ObservableObject {
 
     func clearTaps() { touches = TouchSet() }
 
+    // MARK: Camera moves
+
+    func addShot(_ kind: CameraMoveKind) {
+        if kind == .zoomToArea {
+            redrawShot = nil
+            drawingZoom = true
+            addingTaps = false
+            return
+        }
+        var s = CameraShot(kind: kind, start: max(0, preview.time - preview.trimStart))
+        s.duration = min(3.5, max(1, preview.trimEnd - preview.trimStart - s.start))
+        shots.append(s)
+        selectedShot = s.id
+    }
+
+    func redrawZoom(_ id: UUID) {
+        redrawShot = id
+        drawingZoom = true
+        addingTaps = false
+    }
+
+    /// Finishes drawing: corners are 0..1 of the preview. Returns false if the drag missed the screen.
+    @discardableResult
+    func finishZoomArea(from a: CGPoint, to b: CGPoint) -> Bool {
+        drawingZoom = false
+        guard abs(a.x - b.x) > 0.01, abs(a.y - b.y) > 0.01,
+              let p = preview.screenPoint(x: min(a.x, b.x), y: min(a.y, b.y)),
+              let q = preview.screenPoint(x: max(a.x, b.x), y: max(a.y, b.y)) else {
+            NSSound.beep()
+            return false
+        }
+        let rect = [min(p.x, q.x), min(p.y, q.y), abs(q.x - p.x), abs(q.y - p.y)]
+        if let id = redrawShot, let i = shots.firstIndex(where: { $0.id == id }) {
+            shots[i].rect = rect
+        } else {
+            var s = CameraShot(kind: .zoomToArea, start: max(0, preview.time - preview.trimStart))
+            s.duration = min(3, max(1, preview.trimEnd - preview.trimStart - s.start))
+            s.rect = rect
+            shots.append(s)
+            selectedShot = s.id
+        }
+        redrawShot = nil
+        return true
+    }
+
+    func removeShot(_ id: UUID) {
+        shots.removeAll { $0.id == id }
+        if selectedShot == id { selectedShot = nil }
+    }
+
+    /// Spans on the timeline (edited time).
+    var shotSpans: [(start: Double, end: Double, selected: Bool)] {
+        shots.map { (preview.trimStart + $0.start, preview.trimStart + $0.start + $0.duration, $0.id == selectedShot) }
+    }
+
     private func pushTitles() { preview.setTitles(titles, cards: cards) }
 
     /// Adds a title at the playhead and selects it.
@@ -375,6 +436,7 @@ final class AppModel: ObservableObject {
         options.edits = edits
         options.audio = audio
         options.titles = titles
+        options.cameraShots = shots
         options.cards = cards
         options.fps = fps
         options.motion = motion

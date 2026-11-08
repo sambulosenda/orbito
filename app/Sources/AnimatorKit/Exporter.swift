@@ -107,6 +107,7 @@ public struct ExportOptions: Sendable {
     /// Cuts, speed changes and freezes (nil: the recording as is). Trim and every other time
     /// (titles, touches) are on the edited timeline.
     public var edits: EditList? = nil
+    public var cameraShots: [CameraShot] = []
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -229,6 +230,7 @@ public final class Exporter: @unchecked Sendable {
             settings.style.motionDelay = options.cards.motionDelay
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
+            renderer.setCameraMoves(moves: options.cameraShots.map(\.move))
             renderer.setOverlays(layers: TitleRenderer.layers(
                 titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
                 length: seconds, palette: (background.top, background.bottom)))

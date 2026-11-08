@@ -3,6 +3,7 @@
 //! The engine never decodes or encodes video. The host hands it an input texture (a video frame)
 //! and an output texture, and a time `t`. Rendering is a pure function of `t` and the input frame.
 
+pub mod camera;
 pub mod mesh;
 pub mod motion;
 pub mod overlay;
@@ -16,6 +17,7 @@ use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
+pub use camera::{CameraMove, MoveKind};
 pub use overlay::{Anim, Depth, OverlayLayer};
 pub use touch::{TouchPoint, TouchTrack};
 pub use wgpu;
@@ -217,6 +219,7 @@ pub struct Engine {
     overlay_flat_pipe: wgpu::RenderPipeline,
     overlay_scene_pipe: wgpu::RenderPipeline,
     overlays: Vec<GpuOverlay>,
+    camera_moves: Vec<CameraMove>,
 }
 
 struct GpuOverlay {
@@ -679,6 +682,7 @@ impl Engine {
             overlay_flat_pipe,
             overlay_scene_pipe,
             overlays: Vec::new(),
+            camera_moves: Vec::new(),
         }
     }
 
@@ -733,6 +737,11 @@ impl Engine {
         let u = (p.x + sh.x) / (2.0 * sh.x);
         let v = 1.0 - (p.y + sh.y) / (2.0 * sh.y);
         ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
+    }
+
+    /// Replaces the camera moves on the timeline (output seconds).
+    pub fn set_camera_moves(&mut self, moves: Vec<CameraMove>) {
+        self.camera_moves = moves;
     }
 
     /// Replaces the overlay layers (titles, cards). Pictures are uploaded once here.
@@ -849,7 +858,23 @@ impl Engine {
                 dist = dist * (1.0 - k) + dist / (1.0 + 1.8 * zoom) * k;
             }
         }
-        let cam = target + Vec3::new(0.0, 0.0, dist);
+        // Timeline camera moves: frame a screen area, orbit, push in or out, sweep.
+        let cm = camera::offset_at(&self.camera_moves, t);
+        if let Some((k, [rx, ry, rw, rh])) = cm.area {
+            let sh = self.dims.screen_half();
+            let (u, v) = (rx + rw * 0.5, ry + rh * 0.5);
+            let focus = model.transform_point3(Vec3::new((u * 2.0 - 1.0) * sh.x, (1.0 - v * 2.0) * sh.y, self.dims.half_depth));
+            // Distance at which the rectangle fills 85% of the frame (whichever side is tighter).
+            let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
+            let need_h = rh.max(0.02) * sh.y / 0.85 / tan_half;
+            let need_w = rw.max(0.02) * sh.x / 0.85 / (tan_half * aspect);
+            let fit = need_h.max(need_w).clamp(dist * 0.15, dist);
+            target = target.lerp(focus, k);
+            dist = dist * (1.0 - k) + fit * k;
+        }
+        dist *= cm.dist_scale;
+        let orbit = Mat4::from_rotation_y(cm.yaw) * Mat4::from_rotation_x(-cm.pitch);
+        let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
         let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
         let view = Mat4::look_at_rh(cam, target, Vec3::Y);
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
