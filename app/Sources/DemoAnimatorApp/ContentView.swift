@@ -55,6 +55,9 @@ struct ContentView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                ExportStatusItem()
+            }
+            ToolbarItem(placement: .primaryAction) {
                 Button {
                     model.showExport = true
                 } label: {

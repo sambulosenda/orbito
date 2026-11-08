@@ -21,12 +21,10 @@ struct ExportSheet: View {
             .labelsHidden()
             .padding(.horizontal, 20)
             .padding(.top, 10)
-            .disabled(isRunning)
 
             if model.exportMode == .batch {
                 BatchForm()
                     .frame(height: 560)
-                    .disabled(isRunning)
             } else {
             Form {
                 Section {
@@ -114,34 +112,29 @@ struct ExportSheet: View {
             .formStyle(.grouped)
             .scrollDisabled(true)
             .frame(height: formHeight)
-            .disabled(isRunning)
             }
 
-            status
-                .padding(.horizontal, 20)
-                .frame(minHeight: 44)
+            if model.isExporting {
+                Label("An export is running. You can start the next one when it finishes.", systemImage: "hourglass")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+            }
 
             HStack {
-                if case .done = model.exportState {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.exportedFiles) }
-                }
+                Text("Keeps exporting while you edit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Spacer()
-                if isRunning {
-                    Button("Stop", role: .cancel) { model.cancelExport() }
-                } else {
-                    Button(isDone ? "Done" : "Cancel", role: .cancel) {
-                        model.resetExport()
-                        dismiss()
-                    }
+                Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    if !isDone {
-                        let count = model.exportMode == .batch ? model.batchPresets.count : 1
-                        Button(count > 1 ? "Export \(count) Files" : "Export") { model.startExport() }
-                            .keyboardShortcut(.defaultAction)
-                            .buttonStyle(.borderedProminent)
-                            .disabled(count == 0)
-                    }
-                }
+                let count = model.exportMode == .batch ? model.batchPresets.count : 1
+                Button(count > 1 ? "Export \(count) Files" : "Export") { model.startExport() }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(count == 0 || model.isExporting)
             }
             .padding(20)
         }
@@ -155,9 +148,6 @@ struct ExportSheet: View {
         case .png: return 330
         }
     }
-
-    private var isRunning: Bool { if case .running = model.exportState { return true }; return false }
-    private var isDone: Bool { if case .done = model.exportState { return true }; return false }
 
     private var header: some View {
         HStack(spacing: 12) {
@@ -174,41 +164,6 @@ struct ExportSheet: View {
                     .lineLimit(1)
             }
             Spacer()
-        }
-    }
-
-    @ViewBuilder
-    private var status: some View {
-        switch model.exportState {
-        case .idle:
-            EmptyView()
-        case .running(let p, let remaining):
-            VStack(alignment: .leading, spacing: 6) {
-                ProgressView(value: p)
-                HStack {
-                    Text(model.exportLabel.map { "Exporting \($0)… \(Int(p * 100))%" } ?? "Exporting… \(Int(p * 100))%")
-                    Spacer()
-                    if let r = remaining { Text("About \(Int(r.rounded(.up))) s left") }
-                }
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        case .done(let url, let seconds):
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.exportedFiles.count > 1
-                         ? "Exported \(model.exportedFiles.count) files in \(String(format: "%.1f", seconds)) s"
-                         : "Exported in \(String(format: "%.1f", seconds)) s").font(.callout.weight(.medium))
-                    Text(model.exportedFiles.count > 1 ? url.deletingLastPathComponent().path(percentEncoded: false) : url.lastPathComponent)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Spacer()
-            }
-        case .failed(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(.red)
         }
     }
 }

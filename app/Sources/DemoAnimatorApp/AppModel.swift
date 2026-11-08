@@ -127,6 +127,9 @@ final class AppModel {
     /// "2 of 4 · Reels" while a batch runs.
     private(set) var exportLabel: String?
     private(set) var exportedFiles: [URL] = []
+    /// The finished (or failed) export's popover in the toolbar.
+    var showExportResult = false
+    var isExporting: Bool { if case .running = exportState { return true }; return false }
     @ObservationIgnored private var exporter: Exporter?
 
     init() {
@@ -162,7 +165,7 @@ final class AppModel {
     func loadProject(_ file: ProjectFile, video: URL, from url: URL) {
         input = video
         exportURL = nil
-        exportState = .idle
+        if !isExporting { exportState = .idle }
         tapStatus = ""
         privacyStatus = ""
         addingTaps = false
@@ -468,7 +471,7 @@ final class AppModel {
         savedSnapshot = nil
         input = url
         exportURL = nil
-        exportState = .idle
+        if !isExporting { exportState = .idle }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         videoSummary = ""
         touches = TouchSet()
@@ -914,9 +917,12 @@ final class AppModel {
             ? batchJobs
             : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
         guard !jobs.isEmpty else { return }
+        // The jobs above hold a copy of every setting, so editing while this runs doesn't change it.
         exportedFiles = []
         exportState = .running(progress: 0, remaining: nil)
-        preview.pause()
+        showExportResult = false
+        showExport = false
+        ExportNotifier.prepare()
         let started = Date()
         Task {
             do {
@@ -937,10 +943,14 @@ final class AppModel {
                 }
                 exportLabel = nil
                 exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
+                showExportResult = true
+                ExportNotifier.finished(files: exportedFiles)
             } catch ExportError.cancelled {
                 exportState = .idle
             } catch {
                 exportState = .failed(Self.friendly(error))
+                showExportResult = true
+                ExportNotifier.failed(Self.friendly(error))
             }
             exportLabel = nil
             self.exporter = nil
@@ -977,7 +987,11 @@ final class AppModel {
     }
 
     func cancelExport() { exporter?.cancel() }
-    func resetExport() { exportState = .idle }
+    func resetExport() {
+        guard !isExporting else { return }
+        exportState = .idle
+        showExportResult = false
+    }
 
     // MARK: Colour helpers
 

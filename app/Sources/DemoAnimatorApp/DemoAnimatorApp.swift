@@ -123,6 +123,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
+            if let model = AppModel.shared, model.isExporting,
+               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+                let alert = NSAlert()
+                alert.messageText = "An export is still running"
+                alert.informativeText = "Quitting now stops it before the file is finished."
+                alert.addButton(withTitle: "Keep Exporting")
+                alert.addButton(withTitle: "Quit")
+                guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+                model.cancelExport()
+            }
             guard let model = AppModel.shared, model.isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else {
                 return .terminateNow
             }
