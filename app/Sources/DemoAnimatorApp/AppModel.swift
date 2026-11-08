@@ -44,6 +44,8 @@ final class AppModel: ObservableObject {
         }
     }
     @Published var showSafeZones = false
+    /// The clip picked in the timeline; edits act on it (else on the clip under the playhead).
+    @Published var selectedClip: Int?
     @Published var inspectorTab: InspectorTab = .style
     /// Thumbnails for the Looks strip, rendered from the current recording.
     @Published private(set) var lookImages: [String: CGImage] = [:]
@@ -424,6 +426,7 @@ final class AppModel: ObservableObject {
         checkpoint()
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
+        if let i = selectedClip, (edits?.segments.count ?? 1) <= i { selectedClip = nil }
         guard let input else { return }
         let target = edits
         Task {
@@ -439,9 +442,16 @@ final class AppModel: ObservableObject {
         if e.split(at: preview.time) { apply(e) } else { NSSound.beep() }
     }
 
+    /// The clip edits act on: the selected one, else the one under the playhead.
+    private func targetClip(in e: EditList) -> Int? {
+        if let i = selectedClip, e.segments.indices.contains(i) { return i }
+        return e.segmentIndex(at: preview.time)
+    }
+
     func deleteClipAtPlayhead() {
+        checkpoint()
         var e = workingEdits
-        guard let i = e.segmentIndex(at: preview.time), e.segments.count > 1 else { NSSound.beep(); return }
+        guard let i = targetClip(in: e), e.segments.count > 1 else { NSSound.beep(); return }
         e.delete(segment: i)
         apply(e)
     }
@@ -454,14 +464,15 @@ final class AppModel: ObservableObject {
     }
 
     func setClipSpeed(_ speed: Double) {
+        checkpoint()
         var e = workingEdits
-        guard let i = e.segmentIndex(at: preview.time), !e.segments[i].freeze else { NSSound.beep(); return }
+        guard let i = targetClip(in: e), !e.segments[i].freeze else { NSSound.beep(); return }
         e.setSpeed(speed, segment: i)
         apply(e)
     }
 
     var speedAtPlayhead: Double? {
-        guard let e = edits, let i = e.segmentIndex(at: preview.time) else { return edits == nil ? 1 : nil }
+        guard let e = edits, let i = targetClip(in: e) else { return edits == nil ? 1 : nil }
         return e.segments[i].freeze ? nil : e.segments[i].speed
     }
 

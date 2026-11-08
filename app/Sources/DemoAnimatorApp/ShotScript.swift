@@ -58,6 +58,50 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_TIMELINE"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .float
+            model.preview.pause()
+            if let music = env["DEMO_ANIMATOR_MUSIC"] { model.audio.music = URL(fileURLWithPath: music) }
+            model.preview.seek(to: 1.0); model.addTitle()
+            if let i = model.titles.indices.last { model.titles[i].text = "Settings, simplified" }
+            model.preview.seek(to: 6.5); model.addShot(.orbit)
+            model.preview.seek(to: 11.0); model.addShot(.pushIn)
+            model.censors.append(Censor(rect: [0.1, 0.2, 0.5, 0.05], start: 3, end: 7, label: "Area"))
+            model.preview.seek(to: 9.0); model.splitAtPlayhead(); await wait(1.2)
+            model.preview.seek(to: 12.0)
+            model.selectedClip = 0
+            model.setClipSpeed(2); await wait(1.5)
+            let speeds = model.edits?.segments.map { String(format: "%g", $0.speed) }.joined(separator: ",") ?? "-"
+            print("clip speeds after selecting clip 1 with playhead in clip 2: \(speeds) (expect 2,1)")
+            model.selectedClip = 0
+            model.preview.seek(to: 3.0)
+            await wait(1.2)
+            await shot("30-timeline")
+            // Drag the title bar 100 pt right with real mouse events.
+            if let w = mainWindow(), let before = model.titles.first?.start {
+                let h = w.contentView?.bounds.height ?? 900
+                func mouse(_ type: NSEvent.EventType, _ x: CGFloat) {
+                    if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: h - 780), modifierFlags: [],
+                                                  timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                                  context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                        NSApp.postEvent(e, atStart: false)
+                    }
+                }
+                mouse(.leftMouseDown, 515)
+                await wait(0.1)
+                for k in 1...10 { mouse(.leftMouseDragged, 515 + CGFloat(k) * 10); await wait(0.03) }
+                mouse(.leftMouseUp, 615)
+                await wait(0.8)
+                print(String(format: "title start %.2f -> %.2f s", before, model.titles.first?.start ?? -1))
+            }
+            await appearance(true)
+            await shot("31-timeline-dark")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_KEYS"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))
