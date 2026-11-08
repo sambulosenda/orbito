@@ -8,3 +8,8 @@ samples/*.mov
 /*.mp4
 /*.mov
 build/
+samples/**/*.mp4
+samples/**/*.mov
+samples/**/*.gif
+samples/**/*.png
+samples/**/*.heic
