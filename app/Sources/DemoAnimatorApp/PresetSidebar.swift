@@ -140,8 +140,8 @@ struct AspectTile: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .fill(selected ? Color.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
-                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous)
-                        .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.6), lineWidth: 1.2))
+                    .overlay { RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(selected ? Color.accentColor : Color.secondary.opacity(0.6), lineWidth: 1.2) }
                     .frame(width: ratio >= 1 ? 30 : 30 * ratio, height: ratio >= 1 ? 30 / ratio : 30)
             }
             .frame(height: 32)
@@ -152,8 +152,8 @@ struct AspectTile: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(selected ? Color.accentColor.opacity(0.1) : (hovering ? Color.primary.opacity(0.05) : .clear)))
+        .background { RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.1) : (hovering ? Color.primary.opacity(0.05) : .clear)) }
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)

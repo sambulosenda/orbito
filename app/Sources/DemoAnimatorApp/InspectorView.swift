@@ -197,14 +197,14 @@ struct PaletteSwatches: View {
                 Circle()
                     .fill(Color(.sRGB, red: Double(c.r), green: Double(c.g), blue: Double(c.b)))
                     .frame(width: 18, height: 18)
-                    .overlay(Circle().strokeBorder(.primary.opacity(0.15)))
+                    .overlay { Circle().strokeBorder(.primary.opacity(0.15)) }
             }
             if colors.count == 2 {
                 LinearGradient(colors: colors.map { Color(.sRGB, red: Double($0.r), green: Double($0.g), blue: Double($0.b)) },
                                startPoint: .top, endPoint: .bottom)
                     .frame(width: 34, height: 18)
                     .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(.primary.opacity(0.15)))
+                    .overlay { Capsule().strokeBorder(.primary.opacity(0.15)) }
             }
         }
         .accessibilityElement()

@@ -428,8 +428,8 @@ struct LaneBar: View {
         let a = x(start), b = x(end)
         RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(color.opacity(selected ? 0.95 : 0.7))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .strokeBorder(.white.opacity(selected ? 0.95 : 0.25), lineWidth: selected ? 1.5 : 0.5))
+            .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .strokeBorder(.white.opacity(selected ? 0.95 : 0.25), lineWidth: selected ? 1.5 : 0.5) }
             .overlay(alignment: .leading) {
                 Text(label)
                     .font(.system(size: 10, weight: .medium))
@@ -622,7 +622,7 @@ struct ClipCell: View {
             // Inset so it shows inside the yellow trim frame.
             RoundedRectangle(cornerRadius: 4)
                 .fill(Color.accentColor.opacity(0.18))
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: 2.5))
+                .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: 2.5) }
                 .padding(4)
         }
     }
@@ -640,7 +640,7 @@ struct ClipCell: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Capsule().fill(label == "Freeze" ? Color.cyan.opacity(0.9) : Color.orange.opacity(0.9)))
+                .background { Capsule().fill(label == "Freeze" ? Color.cyan.opacity(0.9) : Color.orange.opacity(0.9)) }
                 .padding(4)
         }
     }
