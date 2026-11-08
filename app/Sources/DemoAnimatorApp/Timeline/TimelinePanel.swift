@@ -14,7 +14,8 @@ struct TimelinePanel: View {
 
     var body: some View {
         let rows = (EventTrack.events(model, preview: preview).map(\.row).max() ?? -1) + 1
-        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + TimelineMetrics.audioHeight
+        let suggest = model.zoomSuggestions.isEmpty ? 0 : TimelineMetrics.eventRow + TimelineMetrics.eventGap
+        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + TimelineMetrics.audioHeight
             + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 12
         let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.minVideo
         let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.maxVideo
@@ -93,12 +94,17 @@ struct TimelineContent: View {
     var body: some View {
         let gap = TimelineMetrics.trackGap
         let rows = (EventTrack.events(model, preview: preview).map(\.row).max() ?? -1) + 1
-        let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + gap
+        let hasSuggestions = !model.zoomSuggestions.isEmpty
+        let suggest = hasSuggestions ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
+        let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
             + videoHeight + TimelineMetrics.tapOverhang + gap + TimelineMetrics.audioHeight
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: gap) {
                 TimelineRuler(preview: preview, scale: scale)
-                EventTrack(preview: preview, scale: scale)
+                VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
+                    EventTrack(preview: preview, scale: scale)
+                    if hasSuggestions { SuggestionTrack(scale: scale) }
+                }
                 VideoTrack(preview: preview, scale: scale, height: videoHeight)
                 AudioTrack(preview: preview, scale: scale)
             }
@@ -265,6 +271,8 @@ struct ZoomControls: View {
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 6) {
+            SuggestionChip()
+                .padding(.trailing, 6)
             Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")

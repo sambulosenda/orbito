@@ -124,6 +124,8 @@ final class AppModel {
     var selection: Selection?
     /// True while a title or area is being dragged on the canvas, so the toolbar steps aside.
     var canvasDragging = false
+    /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
+    var dismissedSuggestions: Set<Int> = []
     // MARK: Live preview (hovering a preset card)
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
@@ -598,6 +600,7 @@ final class AppModel {
         projectURL = nil
         savedSnapshot = nil
         mode = .style // a new recording starts by picking its look
+        dismissedSuggestions = []
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }

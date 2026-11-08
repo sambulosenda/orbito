@@ -79,16 +79,22 @@ extension AppModel {
         selection = nil
     }
 
-    /// Adds a Zoom to Area move framing the tap at `editedTime`, about 2 s around it.
-    func zoomToTap(atEdited editedTime: Double) {
-        guard let i = tapIndex(atEdited: editedTime), let p = touches.tracks[i].points.first else { return }
+    /// Adds a Zoom to Area move framing the tap at `time` (edited timeline), about 2 s around it.
+    func zoomToTap(atEdited time: Double) {
         checkpoint()
+        if let id = addTapZoom(atEdited: time) { selection = .shot(id) }
+    }
+
+    /// The move itself, without an undo step (Accept All adds several as one).
+    @discardableResult
+    func addTapZoom(atEdited time: Double) -> UUID? {
+        guard let i = tapIndex(atEdited: time), let p = touches.tracks[i].points.first else { return nil }
         let w: Float = 0.5, h: Float = 0.3
         let x = min(max(p.x - w / 2, 0), 1 - w), y = min(max(p.y - h / 2, 0), 1 - h)
-        var shot = CameraShot(kind: .zoomToArea, start: max(0, editedTime - 0.6 - preview.trimStart))
+        var shot = CameraShot(kind: .zoomToArea, start: max(0, time - 0.6 - preview.trimStart))
         shot.duration = 2.2
         shot.rect = [x, y, w, h]
         shots.append(shot)
-        selection = .shot(shot.id)
+        return shot.id
     }
 }

@@ -116,6 +116,39 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_AUTODIRECT=<video with taps>: suggested zooms, accepting one, Accept All, undo.
+        if let video = env["DEMO_ANIMATOR_AUTODIRECT"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.preview.seek(to: 1)
+            await wait(1.0)
+            print("taps \(model.touches.tracks.count), suggestions \(model.zoomSuggestions.map { String(format: "%.2f", $0) })")
+            await shot("40-autodirect-suggestions")
+            if let first = model.zoomSuggestions.first {
+                model.acceptSuggestion(first)
+                await wait(0.6)
+                print("after accept: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+                await shot("41-autodirect-accepted")
+            }
+            if model.zoomSuggestions.count > 1 {
+                model.dismissSuggestion(model.zoomSuggestions[0])
+                print("after dismiss: suggestions \(model.zoomSuggestions.count)")
+            }
+            model.acceptAllSuggestions()
+            await wait(0.6)
+            print("after accept all: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+            await shot("42-autodirect-all")
+            model.undo()
+            await wait(0.6)
+            print("after undo: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+            await appearance(true)
+            await shot("43-autodirect-dark")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_TIMELINE"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))
