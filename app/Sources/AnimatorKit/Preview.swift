@@ -210,6 +210,34 @@ public final class PreviewController: ObservableObject {
         time = max(0, min(seconds, duration))
         if stillClockStart != nil { startStillClock() }
         player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if !isPlaying { fetchPausedFrame() }
+    }
+
+    private var frameGenerator: AVAssetImageGenerator?
+    private var pausedFetch = 0
+
+    /// The player's video output does not hand over frames for seeks made while paused, so when
+    /// scrubbing decode the frame at the playhead directly. Only the latest request is applied.
+    private func fetchPausedFrame() {
+        guard case .video(let asset, _)? = media?.kind else { return }
+        if frameGenerator?.asset !== asset {
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = false // the renderer applies the rotation itself
+            gen.requestedTimeToleranceBefore = .zero
+            gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+            frameGenerator = gen
+        }
+        guard let gen = frameGenerator else { return }
+        pausedFetch += 1
+        let request = pausedFetch
+        let t = CMTime(seconds: time, preferredTimescale: 600)
+        Task {
+            guard let image = try? await gen.image(at: t).image,
+                  request == self.pausedFetch, !self.isPlaying,
+                  let pb = makeIOSurfaceBuffer(from: image) else { return }
+            self.lastInput = pb
+            self.renderCurrent()
+        }
     }
 
     /// Sets the trim; nil leaves that end unchanged. Returns the applied (start, end).
@@ -249,7 +277,7 @@ public final class PreviewController: ObservableObject {
         guard let renderer, let pool = outputPool else { return }
         if let videoOutput, let item = player?.currentItem {
             let itemTime = item.currentTime()
-            if videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
+            if isPlaying, videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
                let pb = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
                 lastInput = pb
             }

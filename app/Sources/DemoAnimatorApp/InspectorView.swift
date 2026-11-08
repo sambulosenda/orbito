@@ -111,7 +111,7 @@ struct InspectorView: View {
     }
 }
 
-enum SliderFormat { case percent, degrees, multiplier, bounce }
+enum SliderFormat { case percent, degrees, multiplier, bounce, seconds }
 
 struct ValueSlider: View {
     let title: String
@@ -131,6 +131,7 @@ struct ValueSlider: View {
         case .percent: return "\(Int((value * 100).rounded()))%"
         case .degrees: return "\(Int(value.rounded()))°"
         case .multiplier: return String(format: "%.1f×", value)
+        case .seconds: return String(format: "%.1f s", value)
         case .bounce:
             return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
         }
@@ -258,6 +259,17 @@ struct TapsSection: View {
             if model.touches.source == .detected {
                 Toggle("Remove Recorded Touch Dots", isOn: $model.style.hideIndicators)
                     .help("Paints over the grey touch indicators that were recorded into the video")
+            }
+            Toggle(isOn: Binding(
+                get: { model.style.autoZoom > 0 },
+                set: { model.style.autoZoom = $0 ? 0.5 : 0 })) {
+                Label("Auto-Zoom to Taps", systemImage: "plus.magnifyingglass")
+            }
+            .disabled(model.touches.isEmpty)
+            .help("The camera pushes in on each tap, holds, then springs back. Works best with calmer presets like Float or Still.")
+            if model.style.autoZoom > 0 {
+                ValueSlider("Zoom", value: $model.style.autoZoom, in: 0.1...1, format: .percent)
+                ValueSlider("Hold", value: $model.style.zoomHold, in: 0.2...3, format: .seconds)
             }
         } header: {
             Label("Taps", systemImage: "hand.tap")

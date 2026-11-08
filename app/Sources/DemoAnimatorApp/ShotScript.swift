@@ -85,6 +85,12 @@ enum ShotScript {
             await wait(0.8)
             await appearance(true)
             await shot("17-taps-add-dark")
+            model.addingTaps = false
+            await appearance(false)
+            model.style.autoZoom = 0.5
+            model.preview.seek(to: 2.35)
+            await wait(1.0)
+            await shot("19-auto-zoom")
             NSApp.terminate(nil)
             return
         }
