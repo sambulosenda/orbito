@@ -5,6 +5,7 @@
 
 pub mod mesh;
 pub mod motion;
+pub mod overlay;
 pub mod palette;
 pub mod touch;
 pub mod touch_detect;
@@ -15,6 +16,7 @@ use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
+pub use overlay::{Anim, Depth, OverlayLayer};
 pub use touch::{TouchPoint, TouchTrack};
 pub use wgpu;
 
@@ -79,6 +81,8 @@ pub struct Style {
     pub auto_zoom: f32,
     /// Seconds to stay zoomed in after the last tap of a cluster.
     pub zoom_hold: f32,
+    /// Seconds before the motion preset starts (an intro card covers the start).
+    pub motion_delay: f32,
 }
 
 impl Default for Style {
@@ -99,6 +103,7 @@ impl Default for Style {
             hide_indicators: false,
             auto_zoom: 0.0,
             zoom_hold: 1.0,
+            motion_delay: 0.0,
         }
     }
 }
@@ -208,6 +213,29 @@ pub struct Engine {
     bg_aspect: f32,
     /// Small blurred copy of the video, for `Background::BlurredVideo`.
     blur: Option<(wgpu::TextureView, wgpu::RenderPipeline)>,
+    overlay_layout: wgpu::BindGroupLayout,
+    overlay_flat_pipe: wgpu::RenderPipeline,
+    overlay_scene_pipe: wgpu::RenderPipeline,
+    overlays: Vec<GpuOverlay>,
+}
+
+struct GpuOverlay {
+    layer: OverlayLayer,
+    params: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct OverlayParams {
+    /// Flat: NDC centre; scene: world centre. w: 1 for scene layers.
+    center: [f32; 4],
+    /// Half size: NDC (flat) or world (scene).
+    half: [f32; 4],
+    /// opacity, blur (texels), reveal, unused
+    fx: [f32; 4],
+    /// 1/width, 1/height of the picture
+    texel: [f32; 4],
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -443,6 +471,63 @@ impl Engine {
             Some(wgpu::Face::Front),
         );
 
+        let overlay_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("overlay"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let layout_overlay = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("globals + overlay"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&overlay_layout)],
+            immediate_size: 0,
+        });
+        let overlay_flat_pipe = pipeline_with(
+            "overlay flat",
+            &layout_overlay,
+            "vs_overlay",
+            "fs_overlay",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
+        );
+        let overlay_scene_pipe = pipeline_with(
+            "overlay scene",
+            &layout_overlay,
+            "vs_overlay",
+            "fs_overlay",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::LessEqual),
+            None,
+        );
+
         let body = upload_mesh(&device, mesh::phone_body(&dims), "body");
         let screen = upload_mesh(&device, mesh::phone_screen(&dims), "screen");
 
@@ -590,6 +675,10 @@ impl Engine {
             bg_view,
             bg_aspect,
             blur,
+            overlay_layout,
+            overlay_flat_pipe,
+            overlay_scene_pipe,
+            overlays: Vec::new(),
         }
     }
 
@@ -646,6 +735,80 @@ impl Engine {
         ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
     }
 
+    /// Replaces the overlay layers (titles, cards). Pictures are uploaded once here.
+    pub fn set_overlays(&mut self, layers: Vec<OverlayLayer>) {
+        self.overlays = layers
+            .into_iter()
+            .filter(|l| l.width > 0 && l.height > 0 && l.rgba.len() >= (l.width * l.height * 4) as usize)
+            .map(|layer| {
+                let view = rgba_texture(&self.device, &self.queue, layer.width, layer.height, &layer.rgba)
+                    .create_view(&Default::default());
+                let params = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("overlay params"),
+                    size: std::mem::size_of::<OverlayParams>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("overlay"),
+                    layout: &self.overlay_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
+                    ],
+                });
+                GpuOverlay { layer: OverlayLayer { rgba: Vec::new(), ..layer }, params, group }
+            })
+            .collect();
+    }
+
+    /// Resting camera distance and vertical lift (no zoom), shared by the scene and scene layers.
+    fn rest_framing(&self) -> (f32, f32) {
+        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
+        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95) * if with_reflection { 0.8 } else { 1.0 };
+        let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
+        let dist_h = self.dims.half_h / fill / tan_half;
+        let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
+        let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
+        (dist_h.max(dist_w), lift)
+    }
+
+    /// Writes this frame's placement for each visible overlay; returns which are visible.
+    fn update_overlays(&self, t: f64) -> Vec<bool> {
+        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        let (dist, lift) = self.rest_framing();
+        let half_h_world = dist * (FOV_Y_DEG.to_radians() * 0.5).tan();
+        self.overlays
+            .iter()
+            .map(|o| {
+                let Some(st) = o.layer.state_at(t) else { return false };
+                let l = &o.layer;
+                let pic_aspect = l.width as f32 / l.height as f32;
+                let (cx, cy) = (l.x + st.dx, l.y + st.dy);
+                let hy = l.size * st.scale;
+                let p = if l.depth == Depth::Scene {
+                    OverlayParams {
+                        center: [(cx - 0.5) * 2.0 * half_h_world * aspect, (0.5 - cy) * 2.0 * half_h_world - lift, 0.0, 1.0],
+                        half: [hy * half_h_world * pic_aspect, hy * half_h_world, 0.0, 0.0],
+                        fx: [st.opacity, st.blur, st.reveal, 0.0],
+                        texel: [1.0 / l.width as f32, 1.0 / l.height as f32, 0.0, 0.0],
+                    }
+                } else {
+                    OverlayParams {
+                        center: [cx * 2.0 - 1.0, 1.0 - cy * 2.0, 0.0, 0.0],
+                        half: [hy * pic_aspect / aspect, hy, 0.0, 0.0],
+                        fx: [st.opacity, st.blur, st.reveal, 0.0],
+                        texel: [1.0 / l.width as f32, 1.0 / l.height as f32, 0.0, 0.0],
+                    }
+                };
+                self.queue.write_buffer(&o.params, 0, bytemuck::bytes_of(&p));
+                true
+            })
+            .collect()
+    }
+
     /// Changes the motion preset (cheap: it only affects the per-frame uniforms).
     pub fn set_preset(&mut self, preset: Preset) {
         self.cfg.preset = preset;
@@ -664,7 +827,7 @@ impl Engine {
         let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
         let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
         let pose = self.cfg.preset.pose_tuned(
-            t,
+            (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
             self.cfg.style.motion_speed as f64,
             self.cfg.style.motion_bounce as f64,
         );
@@ -739,6 +902,7 @@ impl Engine {
     /// `cfg.output_format` with RENDER_ATTACHMENT usage. Returns the submission to wait on.
     pub fn render(&self, t: f64, input: &wgpu::TextureView, output: &wgpu::TextureView) -> wgpu::SubmissionIndex {
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
+        let visible = self.update_overlays(t);
         let video_group = |bg: &wgpu::TextureView| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("video"),
@@ -820,6 +984,18 @@ impl Engine {
             pass.set_pipeline(&self.bg_pipe);
             pass.draw(0..3, 0..1);
 
+            let draw_overlays = |pass: &mut wgpu::RenderPass, depth: Depth| {
+                for (o, on) in self.overlays.iter().zip(&visible) {
+                    if *on && o.layer.depth == depth {
+                        pass.set_pipeline(if depth == Depth::Scene { &self.overlay_scene_pipe } else { &self.overlay_flat_pipe });
+                        pass.set_bind_group(1, &o.group, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+            };
+            draw_overlays(&mut pass, Depth::Back);
+            pass.set_bind_group(1, &video_bg, &[]);
+
             pass.set_pipeline(&self.shadow_pipe);
             pass.draw(0..6, 0..1);
 
@@ -843,6 +1019,9 @@ impl Engine {
             pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
             pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.screen.count, 0, 0..1);
+
+            draw_overlays(&mut pass, Depth::Scene);
+            draw_overlays(&mut pass, Depth::Front);
         }
         if let Some((linear, pipe)) = &self.encode {
             let group = video_group_for(linear);

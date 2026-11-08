@@ -58,6 +58,37 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_TITLES"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .float
+            model.preview.pause()
+            model.preview.seek(to: 0)
+            model.addTitle()
+            if let i = model.titles.indices.last {
+                model.titles[i].text = "Settings, simplified"
+                model.titles[i].background = .pill
+                model.titles[i].animIn = .pop
+            }
+            model.preview.seek(to: 2.0)
+            await wait(1.2)
+            scrollInspector(to: Double(env["DEMO_ANIMATOR_SCROLL"] ?? "0.42") ?? 0.42)
+            await shot("22-text")
+            model.selectedTitle = nil
+            model.titles = []
+            model.cards.intro = true
+            model.cards.name = "Demo Animator"
+            model.cards.tagline = "Screen recordings, made beautiful"
+            if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
+            model.preview.seek(to: 1.2)
+            await wait(1.2)
+            await appearance(true)
+            scrollInspector(to: 0.5)
+            await shot("23-intro-card-dark")
+            NSApp.terminate(nil)
+            return
+        }
         if let audioVideo = env["DEMO_ANIMATOR_AUDIO"], let music = env["DEMO_ANIMATOR_MUSIC"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: audioVideo))
@@ -175,8 +206,10 @@ enum ShotScript {
         NSApp.terminate(nil)
     }
 
-    /// Scrolls the inspector (the right-hand scroll view) to its end.
-    static func scrollInspectorToBottom() {
+    static func scrollInspectorToBottom() { scrollInspector(to: 1) }
+
+    /// Scrolls the inspector (the right-hand scroll view) to a fraction of its length.
+    static func scrollInspector(to fraction: Double) {
         guard let window = mainWindow(), let root = window.contentView else { return }
         var views: [NSScrollView] = []
         func collect(_ v: NSView) {
@@ -186,7 +219,8 @@ enum ShotScript {
         collect(root)
         guard let inspector = views.max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }),
               let doc = inspector.documentView else { return }
-        let y = doc.isFlipped ? max(0, doc.bounds.height - inspector.contentView.bounds.height) : 0
+        let range = max(0, doc.bounds.height - inspector.contentView.bounds.height)
+        let y = doc.isFlipped ? range * fraction : range * (1 - fraction)
         inspector.contentView.scroll(to: NSPoint(x: 0, y: y))
         inspector.reflectScrolledClipView(inspector.contentView)
     }

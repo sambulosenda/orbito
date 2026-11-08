@@ -47,6 +47,9 @@ final class AppModel: ObservableObject {
     /// "0:15.00 · 1206×2622", set once the video has loaded.
     @Published private(set) var videoSummary = ""
     @Published var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
+    @Published var titles: [Title] = [] { didSet { pushTitles() } }
+    @Published var cards = CardSettings() { didSet { pushTitles() } }
+    @Published var selectedTitle: UUID?
     @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(touches) } }
     @Published private(set) var detectingTaps = false
     @Published private(set) var tapStatus = ""
@@ -208,6 +211,29 @@ final class AppModel: ObservableObject {
 
     func clearTaps() { touches = TouchSet() }
 
+    private func pushTitles() { preview.setTitles(titles, cards: cards) }
+
+    /// Adds a title at the playhead and selects it.
+    func addTitle() {
+        var t = Title()
+        t.start = max(0, preview.time - preview.trimStart)
+        t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
+        titles.append(t)
+        selectedTitle = t.id
+    }
+
+    func removeTitle(_ id: UUID) {
+        titles.removeAll { $0.id == id }
+        if selectedTitle == id { selectedTitle = nil }
+    }
+
+    func chooseLogo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a logo or app icon"
+        if panel.runModal() == .OK, let url = panel.url { cards.logo = url }
+    }
+
     func chooseMusic() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
@@ -263,6 +289,8 @@ final class AppModel: ObservableObject {
         options.tenBit = tenBit
         options.touches = touches
         options.audio = audio
+        options.titles = titles
+        options.cards = cards
         options.fps = fps
         options.motion = motion
         options.background = background

@@ -102,6 +102,8 @@ public struct ExportOptions: Sendable {
     /// Touches drawn as ripples and used by auto-zoom.
     public var touches = TouchSet()
     public var audio = AudioSettings()
+    public var titles: [Title] = []
+    public var cards = CardSettings()
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -221,8 +223,12 @@ public final class Exporter: @unchecked Sendable {
             settings.preset = options.motion
             background.apply(to: &settings)
             settings.style = options.style
+            settings.style.motionDelay = options.cards.motionDelay
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
+            renderer.setOverlays(layers: TitleRenderer.layers(
+                titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
+                length: seconds, palette: (background.top, background.bottom)))
             renderer.setTouches(tracks: options.touches.tracks, offset: start, indicatorRadius: options.touches.indicatorRadius)
             return renderer
         }

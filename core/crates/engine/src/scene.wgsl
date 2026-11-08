@@ -364,3 +364,55 @@ fn screen_color(in: VOut) -> vec3<f32> {
     c += vec3<f32>(sheen);
     return c;
 }
+
+// ---------- overlay layers (titles, cards) ----------
+
+struct OverlayParams {
+    center: vec4<f32>, // flat: NDC centre; scene: world centre; w = 1 for scene layers
+    half: vec4<f32>,   // half size, NDC or world
+    fx: vec4<f32>,     // opacity, blur (texels), reveal (visible share of width), unused
+    texel: vec4<f32>,  // 1/width, 1/height
+};
+@group(1) @binding(0) var ov_tex: texture_2d<f32>;
+@group(1) @binding(1) var ov_samp: sampler;
+@group(1) @binding(2) var<uniform> ov: OverlayParams;
+
+struct OvOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_overlay(@builtin(vertex_index) i: u32) -> OvOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let c = corners[i];
+    var o: OvOut;
+    if (ov.center.w > 0.5) {
+        let wp = ov.center.xyz + vec3<f32>(c.x * ov.half.x, c.y * ov.half.y, 0.0);
+        o.pos = g.view_proj * vec4<f32>(wp, 1.0);
+    } else {
+        o.pos = vec4<f32>(ov.center.xy + c * ov.half.xy, 0.0, 1.0);
+    }
+    o.uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+    return o;
+}
+
+@fragment
+fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
+    // Pictures are premultiplied; blur is a 13-tap disc around the pixel.
+    let b = ov.fx.y;
+    var c = textureSampleLevel(ov_tex, ov_samp, in.uv, 0.0);
+    if (b > 0.5) {
+        var acc = c;
+        for (var k = 0; k < 12; k++) {
+            let a = f32(k) * 0.5235988;
+            let r = select(0.5, 1.0, k % 2 == 0) * b;
+            acc += textureSampleLevel(ov_tex, ov_samp, in.uv + vec2<f32>(cos(a), sin(a)) * r * ov.texel.xy, 0.0);
+        }
+        c = acc / 13.0;
+    }
+    let reveal = 1.0 - smoothstep(ov.fx.z - 0.06, ov.fx.z, in.uv.x);
+    return c * (ov.fx.x * reveal);
+}

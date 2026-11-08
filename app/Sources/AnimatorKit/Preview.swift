@@ -44,6 +44,8 @@ public final class PreviewController: ObservableObject {
     private var style: Style = defaultStyle
     private var touches = TouchSet()
     private var audio = AudioSettings()
+    private var titles: [Title] = []
+    private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
     /// The loaded video has a sound track.
@@ -157,6 +159,27 @@ public final class PreviewController: ObservableObject {
         }
     }
 
+    public func setTitles(_ titles: [Title], cards: CardSettings) {
+        let delayChanged = cards.motionDelay != self.cards.motionDelay
+        self.titles = titles
+        self.cards = cards
+        if delayChanged {
+            var s = style
+            s.motionDelay = cards.motionDelay
+            renderer?.setStyle(style: s)
+        }
+        pushOverlays()
+        renderCurrent()
+    }
+
+    private func pushOverlays() {
+        guard let renderer else { return }
+        let palette = background.map { ($0.top, $0.bottom) }
+        renderer.setOverlays(layers: TitleRenderer.layers(
+            titles: titles, cards: cards, frame: CGSize(width: width, height: height),
+            length: max(0.1, trimEnd - trimStart), palette: palette))
+    }
+
     public func setAudio(_ settings: AudioSettings) {
         let musicChanged = settings != audio
         audio = settings
@@ -223,7 +246,9 @@ public final class PreviewController: ObservableObject {
     /// Live style change: no renderer rebuild, so sliders stay smooth.
     public func setStyle(_ newStyle: Style) {
         style = newStyle
-        renderer?.setStyle(style: newStyle)
+        var s = newStyle
+        s.motionDelay = cards.motionDelay
+        renderer?.setStyle(style: s)
         renderCurrent()
     }
 
@@ -234,8 +259,10 @@ public final class PreviewController: ObservableObject {
         settings.preset = motion
         background?.apply(to: &settings)
         settings.style = style
+        settings.style.motionDelay = cards.motionDelay
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
+        pushOverlays()
     }
 
     public func play() {
@@ -305,6 +332,7 @@ public final class PreviewController: ObservableObject {
         trimStart = s
         trimEnd = e
         pushTouches()
+        if cards.outro { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
         if time < s || time > e { seek(to: s) }
         return (s, e)

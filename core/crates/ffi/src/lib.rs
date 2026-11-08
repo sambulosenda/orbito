@@ -36,6 +36,59 @@ pub struct Style {
     pub auto_zoom: f32,
     /// Seconds to stay zoomed after the last tap of a cluster.
     pub zoom_hold: f32,
+    /// Seconds before the motion preset starts (an intro card covers the start).
+    pub motion_delay: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum TextAnim {
+    None,
+    Fade,
+    Rise,
+    Pop,
+    Slide,
+    Focus,
+    Reveal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LayerDepth {
+    Front,
+    Back,
+    Scene,
+}
+
+/// A picture placed over (or in) the scene for a span of output time, with entry/exit animations.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct OverlayLayer {
+    /// Premultiplied RGBA8 (sRGB), width x height.
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Centre, 0..1 of the frame.
+    pub x: f32,
+    pub y: f32,
+    /// On-screen height as a fraction of the frame height.
+    pub size: f32,
+    pub start: f64,
+    pub end: f64,
+    pub anim_in: TextAnim,
+    pub anim_out: TextAnim,
+    pub dur_in: f64,
+    pub dur_out: f64,
+    pub depth: LayerDepth,
+}
+
+fn map_anim(a: TextAnim) -> engine::Anim {
+    match a {
+        TextAnim::None => engine::Anim::None,
+        TextAnim::Fade => engine::Anim::Fade,
+        TextAnim::Rise => engine::Anim::Rise,
+        TextAnim::Pop => engine::Anim::Pop,
+        TextAnim::Slide => engine::Anim::Slide,
+        TextAnim::Focus => engine::Anim::Focus,
+        TextAnim::Reveal => engine::Anim::Reveal,
+    }
 }
 
 /// One finger position. `t` is seconds of the input video; x, y are 0..1 of the displayed video
@@ -126,6 +179,7 @@ impl From<Style> for engine::Style {
             hide_indicators: s.hide_indicators,
             auto_zoom: s.auto_zoom,
             zoom_hold: s.zoom_hold,
+            motion_delay: s.motion_delay,
         }
     }
 }
@@ -238,6 +292,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 hide_indicators: d.hide_indicators,
                 auto_zoom: d.auto_zoom,
                 zoom_hold: d.zoom_hold,
+                motion_delay: d.motion_delay,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -296,6 +351,33 @@ impl FrameRenderer {
     /// normalized video coordinates, or nil when the screen is not there.
     pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
+    }
+
+    /// Replaces the title and card layers.
+    pub fn set_overlays(&self, layers: Vec<OverlayLayer>) {
+        let layers = layers
+            .into_iter()
+            .map(|l| engine::OverlayLayer {
+                rgba: l.rgba,
+                width: l.width,
+                height: l.height,
+                x: l.x,
+                y: l.y,
+                size: l.size,
+                start: l.start,
+                end: l.end,
+                anim_in: map_anim(l.anim_in),
+                anim_out: map_anim(l.anim_out),
+                dur_in: l.dur_in,
+                dur_out: l.dur_out,
+                depth: match l.depth {
+                    LayerDepth::Front => engine::Depth::Front,
+                    LayerDepth::Back => engine::Depth::Back,
+                    LayerDepth::Scene => engine::Depth::Scene,
+                },
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_overlays(layers);
     }
 
     /// Changes the motion preset for subsequent frames.

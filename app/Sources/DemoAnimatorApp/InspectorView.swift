@@ -80,6 +80,10 @@ struct InspectorView: View {
                 TapsSection(preview: preview)
             }
             if model.input != nil {
+                TextSection(preview: preview)
+                CardsSection()
+            }
+            if model.input != nil {
                 AudioSection(preview: preview)
             }
 
@@ -367,6 +371,194 @@ struct AudioSection: View {
             }
         } header: {
             Label("Audio", systemImage: "speaker.wave.2")
+        }
+    }
+}
+
+struct TextSection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+
+    private var selectedIndex: Int? { model.titles.firstIndex { $0.id == model.selectedTitle } }
+
+    var body: some View {
+        Section {
+            ForEach(model.titles) { title in
+                TitleRow(title: title, selected: title.id == model.selectedTitle)
+            }
+            Button {
+                model.addTitle()
+            } label: {
+                Label("Add Title at Playhead", systemImage: "plus")
+            }
+            .buttonStyle(.borderless)
+            if let i = selectedIndex {
+                TitleEditor(title: $model.titles[i], length: max(0.5, preview.trimEnd - preview.trimStart))
+            }
+        } header: {
+            Label("Text", systemImage: "textformat")
+        }
+    }
+}
+
+struct TitleRow: View {
+    @EnvironmentObject private var model: AppModel
+    let title: Title
+    let selected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "textformat").foregroundStyle(selected ? Color.accentColor : .secondary)
+                .accessibilityHidden(true)
+            Text(title.text.split(separator: "\n").first.map(String.init) ?? "")
+                .lineLimit(1)
+                .fontWeight(selected ? .semibold : .regular)
+            Spacer()
+            Text(formatTime(title.start)).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            Button {
+                model.removeTitle(title.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .opacity(hovering || selected ? 1 : 0.35)
+            .help("Delete this title")
+            .accessibilityLabel("Delete title")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            model.selectedTitle = selected ? nil : title.id
+            if !selected {
+                model.preview.pause()
+                model.preview.seek(to: model.preview.trimStart + title.start + 0.8)
+            }
+        }
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+struct TitleEditor: View {
+    @EnvironmentObject private var model: AppModel
+    @Binding var title: Title
+    let length: Double
+
+    private func color(_ key: WritableKeyPath<Title, Rgb>) -> Binding<Color> {
+        Binding(get: { model.color(title[keyPath: key]) }, set: { title[keyPath: key] = model.rgbColor($0) })
+    }
+
+    private func seconds(_ key: WritableKeyPath<Title, Double>) -> Binding<Float> {
+        Binding(get: { Float(title[keyPath: key]) }, set: { title[keyPath: key] = Double($0) })
+    }
+
+    private var position: Binding<String> {
+        Binding(get: {
+            switch title.y {
+            case 0.12...0.14: return "top"
+            case 0.49...0.51: return "middle"
+            case 0.86...0.88: return "bottom"
+            default: return "custom"
+            }
+        }, set: {
+            switch $0 {
+            case "top": title.y = 0.13
+            case "middle": title.y = 0.5
+            case "bottom": title.y = 0.87
+            default: break
+            }
+            if $0 != "custom" { title.x = 0.5 }
+        })
+    }
+
+    var body: some View {
+        TextField("Text", text: $title.text, axis: .vertical)
+            .lineLimit(1...4)
+            .textFieldStyle(.roundedBorder)
+        Picker("Font", selection: $title.font) {
+            ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
+        }
+        Picker("Weight", selection: $title.weight) {
+            ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+        }
+        ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .percent)
+        ColorPicker("Colour", selection: color(\.color), supportsOpacity: false)
+        Picker("Background", selection: $title.background) {
+            Text("None").tag(TitleBackground.none)
+            Text("Pill").tag(TitleBackground.pill)
+            Text("Box").tag(TitleBackground.box)
+        }
+        .pickerStyle(.segmented)
+        if title.background != .none {
+            ColorPicker("Background colour", selection: color(\.backgroundColor), supportsOpacity: false)
+        }
+        Toggle("Outline", isOn: $title.stroke)
+        if title.stroke {
+            ColorPicker("Outline colour", selection: color(\.strokeColor), supportsOpacity: false)
+        }
+        Toggle("Shadow", isOn: $title.shadow)
+        Picker("Position", selection: position) {
+            Text("Top").tag("top")
+            Text("Middle").tag("middle")
+            Text("Bottom").tag("bottom")
+            Text("Custom").tag("custom")
+        }
+        ValueSlider("Across", value: $title.x, in: 0...1, format: .percent)
+        ValueSlider("Down", value: $title.y, in: 0...1, format: .percent)
+        Picker("Layer", selection: $title.depth) {
+            Text("In Front").tag(LayerDepth.front)
+            Text("Behind Device").tag(LayerDepth.back)
+            Text("In 3D Scene").tag(LayerDepth.scene)
+        }
+        .help("In 3D Scene: the title sits beside the device and moves with the camera")
+        ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+        ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
+        Picker("Enters", selection: $title.animIn) {
+            ForEach(TextAnim.choices, id: \.0) { Text($0.0).tag($0.1) }
+        }
+        Picker("Leaves", selection: $title.animOut) {
+            ForEach(TextAnim.choices, id: \.0) { Text($0.0).tag($0.1) }
+        }
+    }
+}
+
+struct CardsSection: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Section {
+            Toggle("Intro Card", isOn: $model.cards.intro)
+                .help("A title card that opens the video, then fades to the device")
+            Toggle("Outro Card", isOn: $model.cards.outro)
+                .help("A closing card that fades in over the end")
+            if model.cards.intro || model.cards.outro {
+                TextField("Name", text: $model.cards.name).textFieldStyle(.roundedBorder)
+                TextField("Tagline", text: $model.cards.tagline, prompt: Text("Optional"))
+                    .textFieldStyle(.roundedBorder)
+                LabeledContent("Logo") {
+                    if let logo = model.cards.logo {
+                        HStack(spacing: 6) {
+                            Text(logo.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Button {
+                                model.cards.logo = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Remove logo")
+                        }
+                    } else {
+                        Button("Choose…") { model.chooseLogo() }
+                    }
+                }
+                ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },
+                                                    set: { model.cards.duration = Double($0) }),
+                            in: 1.5...5, format: .seconds)
+            }
+        } header: {
+            Label("Intro & Outro", systemImage: "rectangle.on.rectangle")
         }
     }
 }
