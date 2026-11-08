@@ -15,6 +15,10 @@ struct Globals {
     style: vec4<f32>,       // shadow blur scale, unused x3
     mirror: mat4x4<f32>,    // model mirrored about the floor
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
+    // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
+    touches: array<vec4<f32>, 16>,
+    touch_params: vec4<f32>, // ripple radius, recorded-indicator radius, count, unused
+    ripple_color: vec4<f32>, // linear
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -293,6 +297,46 @@ fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(screen_color(in), 1.0);
 }
 
+// Ripples for touches, and (optionally) paint over the touch indicators recorded in the video by
+// filling each with colours sampled just outside it. `aa` is one pixel in screen heights.
+fn touch_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
+    var c = base;
+    let n = u32(g.touch_params.z + 0.5);
+    let aspect = g.bg_params.z;
+    for (var i = 0u; i < 8u; i++) {
+        if (i >= n) { break; }
+        let a = g.touches[2u * i];
+        let b = g.touches[2u * i + 1u];
+        let p = (d - a.xy) * vec2<f32>(aspect, 1.0);
+        let dist = length(p);
+        if (b.w > 0.5) {
+            let r = g.touch_params.y;
+            let cover = 1.0 - smoothstep(r * 1.05, r * 1.25, dist);
+            if (cover > 0.0) {
+                var acc = vec3<f32>(0.0);
+                var wsum = 0.0;
+                for (var k = 0; k < 12; k++) {
+                    let ang = f32(k) * 0.5235988;
+                    let off = vec2<f32>(cos(ang), sin(ang)) * r * 1.4;
+                    let s = textureSampleLevel(video_tex, video_samp, video_uv(a.xy + off / vec2<f32>(aspect, 1.0)), 0.0).rgb;
+                    let w = 1.0 / (dot(p - off, p - off) + 1e-5);
+                    acc += s * w;
+                    wsum += w;
+                }
+                c = mix(c, acc / wsum, cover);
+            }
+        }
+        let col = g.ripple_color.rgb;
+        // Fill: soft-edged dot.
+        let fill = (1.0 - smoothstep(a.z - aa, a.z + aa, dist)) * a.w;
+        c = mix(c, col, fill);
+        // Ring: anti-aliased band.
+        let band = 1.0 - smoothstep(b.z * 0.5 - aa, b.z * 0.5 + aa, abs(dist - b.x));
+        c = mix(c, col, band * b.y);
+    }
+    return c;
+}
+
 fn screen_color(in: VOut) -> vec3<f32> {
     let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
     // The video has no mipmaps, so when the screen is drawn smaller than the video (most
@@ -309,6 +353,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         }
     }
     c /= 9.0;
+    c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     if (g.refl.z > 0.5) { return c; }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);

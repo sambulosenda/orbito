@@ -46,6 +46,11 @@ final class AppModel: ObservableObject {
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
     @Published private(set) var videoSummary = ""
+    @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(touches) } }
+    @Published private(set) var detectingTaps = false
+    @Published private(set) var tapStatus = ""
+    /// While on, clicking the preview adds a tap at the playhead.
+    @Published var addingTaps = false
     @Published var showInspector = true
     @Published var showExport = false
 
@@ -126,14 +131,81 @@ final class AppModel: ObservableObject {
         exportState = .idle
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         videoSummary = ""
+        touches = TouchSet()
+        tapStatus = ""
+        addingTaps = false
         Task {
             await preview.load(url)
+            if !preview.isStill { detectTaps() }
             let s = preview.videoSize
             let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
             videoSummary = (preview.isStill ? "Screenshot" : formatTime(preview.duration)) + size + " · " + preview.deviceName
             refreshThumbnails()
         }
     }
+
+    // MARK: Taps
+
+    var tapTimes: [Double] { touches.tracks.map(\.begin) }
+
+    func detectTaps() {
+        guard let input, !preview.isStill else { return }
+        detectingTaps = true
+        tapStatus = "Looking for taps…"
+        Task {
+            do {
+                let found = try await TouchDetection.detect(input)
+                guard self.input == input else { return }
+                if touches.source == .manual || touches.source == .imported, found.isEmpty {
+                    tapStatus = "No recorded touch indicators found"
+                } else {
+                    touches = found
+                    style.hideIndicators = !found.isEmpty
+                    tapStatus = found.isEmpty ? "No recorded touch indicators found" : ""
+                }
+            } catch {
+                tapStatus = "Tap detection failed: \(error)"
+            }
+            detectingTaps = false
+        }
+    }
+
+    func importTapLog() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.message = "Choose a JSON tap log: [{\"t\": 1.2, \"x\": 0.5, \"y\": 0.4, \"phase\": \"began\"}, …]"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            touches = try TouchImport.load(url, videoSize: preview.videoSize)
+            style.hideIndicators = false
+            tapStatus = ""
+        } catch {
+            tapStatus = "\(error)"
+        }
+    }
+
+    /// Adds a tap where the preview was clicked (x, y in 0..1 of the preview), at the playhead.
+    func addTap(previewX: Double, previewY: Double) {
+        guard let p = preview.screenPoint(x: previewX, y: previewY) else {
+            NSSound.beep()
+            return
+        }
+        var set = touches
+        set.tracks.append(TouchSet.tap(at: preview.time, x: p.x, y: p.y))
+        set.tracks.sort { $0.begin < $1.begin }
+        if set.source == .none { set.source = .manual }
+        touches = set
+    }
+
+    func removeTap(at index: Int) {
+        var set = touches
+        guard set.tracks.indices.contains(index) else { return }
+        set.tracks.remove(at: index)
+        if set.tracks.isEmpty { set = TouchSet() }
+        touches = set
+    }
+
+    func clearTaps() { touches = TouchSet() }
 
     func usePaletteAsGradient() {
         guard preview.palette.count == 2 else { return }
@@ -181,6 +253,7 @@ final class AppModel: ObservableObject {
         options.aspect = aspect
         options.codec = codec
         options.tenBit = tenBit
+        options.touches = touches
         options.fps = fps
         options.motion = motion
         options.background = background
@@ -221,6 +294,8 @@ final class AppModel: ObservableObject {
     func resetExport() { exportState = .idle }
 
     // MARK: Colour helpers
+
+    func rgbColor(_ c: Color) -> Rgb { rgb(c) }
 
     private func rgb(_ c: Color) -> Rgb {
         let n = NSColor(c).usingColorSpace(.sRGB) ?? .white

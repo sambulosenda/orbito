@@ -3,6 +3,7 @@ import SwiftUI
 
 struct TransportBar: View {
     @ObservedObject var preview: PreviewController
+    var markers: [Double] = []
 
     var body: some View {
         HStack(spacing: 12) {
@@ -23,7 +24,7 @@ struct TransportBar: View {
                 .frame(width: 58, alignment: .trailing)
                 .accessibilityLabel("Current time")
 
-            TimelineScrubber(preview: preview)
+            TimelineScrubber(preview: preview, markers: markers)
 
             Text(formatTime(preview.duration))
                 .font(.system(size: 12).monospacedDigit())
@@ -52,6 +53,7 @@ struct TransportBar: View {
 /// Filmstrip timeline with a draggable trim region and playhead.
 struct TimelineScrubber: View {
     @ObservedObject var preview: PreviewController
+    var markers: [Double] = []
     @State private var dragging: Handle?
     private enum Handle { case start, end }
 
@@ -98,6 +100,16 @@ struct TimelineScrubber: View {
                     .highPriorityGesture(trimDrag(.start, time: time))
                 handle(.end).offset(x: x1 - handleWidth)
                     .highPriorityGesture(trimDrag(.end, time: time))
+
+                // Tap markers.
+                ForEach(Array(markers.enumerated()), id: \.offset) { _, t in
+                    Circle()
+                        .fill(Color.accentColor)
+                        .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+                        .frame(width: 9, height: 9)
+                        .offset(x: x(t) - 4.5, y: height - 4.5)
+                        .allowsHitTesting(false)
+                }
 
                 // Playhead.
                 Capsule().fill(.white)

@@ -58,6 +58,36 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let tapsVideo = env["DEMO_ANIMATOR_TAPS"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: tapsVideo))
+            while model.preview.duration == 0 { await wait(0.1) }
+            while model.detectingTaps || model.touches.isEmpty { await wait(0.1) }
+            print("taps detected: \(model.touches.tracks.count)")
+            model.motion = .float
+            model.preview.pause()
+            model.preview.seek(to: 5.06)
+            await wait(1.0)
+            await shot("16-taps")
+            // Picking: a click at the preview centre should land near the screen centre.
+            let before = model.touches.tracks.count
+            model.preview.seek(to: 7.0)
+            await wait(0.5)
+            model.addTap(previewX: 0.5, previewY: 0.5)
+            if let added = model.touches.tracks.first(where: { abs($0.begin - 7.0) < 0.01 }) {
+                print(String(format: "manual tap added at (%.2f, %.2f), count %d -> %d",
+                             added.points[0].x, added.points[0].y, before, model.touches.tracks.count))
+            } else {
+                print("manual tap NOT added")
+            }
+            model.addingTaps = true
+            model.preview.seek(to: 7.12)
+            await wait(0.8)
+            await appearance(true)
+            await shot("17-taps-add-dark")
+            NSApp.terminate(nil)
+            return
+        }
         await appearance(false); await shot("01-empty-light")
         await appearance(true); await shot("02-empty-dark")
         guard let input = env["DEMO_ANIMATOR_INPUT"] else { NSApp.terminate(nil); return }

@@ -21,6 +21,20 @@ struct CanvasView: View {
                 } else {
                     PreviewView(controller: preview)
                         .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
+                        .overlay {
+                            if model.addingTaps {
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture(coordinateSpace: .local) { p in
+                                            model.addTap(previewX: p.x / geo.size.width, previewY: p.y / geo.size.height)
+                                        }
+                                        .onHover { inside in
+                                            if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
+                                        }
+                                }
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
                         .padding(28)
@@ -33,6 +47,16 @@ struct CanvasView: View {
                             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 16)
+                    }
+                    if model.addingTaps {
+                        Label("Click the screen to add a tap at the playhead", systemImage: "hand.tap")
+                            .font(.callout)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.regularMaterial, in: Capsule())
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 14)
+                            .allowsHitTesting(false)
                     }
                     if dropTargeted {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -53,7 +77,7 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil {
-                TransportBar(preview: preview)
+                TransportBar(preview: preview, markers: model.tapTimes)
             }
         }
     }

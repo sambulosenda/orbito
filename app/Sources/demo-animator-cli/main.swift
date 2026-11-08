@@ -30,6 +30,13 @@ if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remov
 if let v = float("--reflection") { options.style.reflection = v }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
+if let v = float("--ripple-size") { options.style.rippleSize = v }
+if let v = float("--auto-zoom") { options.style.autoZoom = v }
+if let v = float("--zoom-hold") { options.style.zoomHold = v }
+if let i = args.firstIndex(of: "--hide-dots") { options.style.hideIndicators = true; args.remove(at: i) }
+let tapsLog = take("--taps")
+var detectTaps = false
+if let i = args.firstIndex(of: "--detect-taps") { detectTaps = true; args.remove(at: i) }
 if let v = float("--corner") { options.style.cornerRadius = v }
 if let v = float("--scale") { options.style.deviceScale = v }
 if let v = float("--shadow-soft") { options.style.shadowSoftness = v }
@@ -73,7 +80,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -84,6 +91,21 @@ guard FileManager.default.fileExists(atPath: input.path) else {
 }
 print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.aspect.size(options.preset).width)x\(options.aspect.size(options.preset).height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name), background \(options.background.name)")
 do {
+    if let log = tapsLog {
+        let media = try await MediaInput.load(input)
+        options.touches = try TouchImport.load(URL(fileURLWithPath: log),
+                                               videoSize: CGSize(width: media.poster.width, height: media.poster.height))
+        print("taps: \(options.touches.tracks.count) from \(log)")
+    } else if detectTaps {
+        let start = Date()
+        options.touches = try await TouchDetection.detect(input)
+        let drags = options.touches.tracks.filter(\.isDrag).count
+        print(String(format: "taps: detected %d (%d drags) in %.1f s, indicator radius %.3f",
+                     options.touches.tracks.count, drags, Date().timeIntervalSince(start), options.touches.indicatorRadius))
+        for tr in options.touches.tracks {
+            print(String(format: "  %.2f-%.2f s  (%.2f, %.2f)%@", tr.begin, tr.end, tr.points[0].x, tr.points[0].y, tr.isDrag ? " drag" : ""))
+        }
+    }
     let stats = try await Exporter().export(input: input, output: output, options: options)
     print(stats)
 } catch {

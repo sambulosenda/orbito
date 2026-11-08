@@ -6,6 +6,8 @@
 pub mod mesh;
 pub mod motion;
 pub mod palette;
+pub mod touch;
+pub mod touch_detect;
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -13,6 +15,7 @@ use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
+pub use touch::{TouchPoint, TouchTrack};
 pub use wgpu;
 
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +67,18 @@ pub struct Style {
     pub motion_speed: f32,
     /// Spring bounciness 0..1 (0.5 = as designed).
     pub motion_bounce: f32,
+    /// Tap ripple size 0 (off) ..1.
+    pub ripple_size: f32,
+    /// sRGB ripple colour, used unless `ripple_auto_color`.
+    pub ripple_color: [f32; 3],
+    /// Tint ripples from the background palette.
+    pub ripple_auto_color: bool,
+    /// Paint over touch indicators that were recorded into the video.
+    pub hide_indicators: bool,
+    /// Auto-zoom towards taps, 0 (off) ..1.
+    pub auto_zoom: f32,
+    /// Seconds to stay zoomed in after the last tap of a cluster.
+    pub zoom_hold: f32,
 }
 
 impl Default for Style {
@@ -78,6 +93,12 @@ impl Default for Style {
             flat: false,
             motion_speed: 1.0,
             motion_bounce: 0.5,
+            ripple_size: 0.4,
+            ripple_color: [1.0, 1.0, 1.0],
+            ripple_auto_color: true,
+            hide_indicators: false,
+            auto_zoom: 0.0,
+            zoom_hold: 1.0,
         }
     }
 }
@@ -144,6 +165,10 @@ struct Globals {
     style: [f32; 4],
     mirror: [[f32; 4]; 4],
     refl: [f32; 4],
+    touches: [[f32; 4]; 2 * touch::MAX_VISIBLE],
+    /// ripple base radius, indicator radius, count, unused
+    touch_params: [f32; 4],
+    ripple_color: [f32; 4],
 }
 
 struct GpuMesh {
@@ -169,6 +194,11 @@ pub struct Engine {
     reflect_screen_pipe: wgpu::RenderPipeline,
     /// Linear float scene texture and encode pass, for float (10-bit) outputs.
     encode: Option<(wgpu::TextureView, wgpu::RenderPipeline)>,
+    touches: Vec<TouchTrack>,
+    /// Added to output time to get input-video time (the trim start).
+    touch_offset: f64,
+    /// Radius of recorded touch indicators, in screen heights (for hiding them).
+    indicator_radius: f32,
     body: GpuMesh,
     screen: GpuMesh,
     msaa_view: Option<wgpu::TextureView>,
@@ -541,6 +571,9 @@ impl Engine {
             reflect_body_pipe,
             reflect_screen_pipe,
             encode,
+            touches: Vec::new(),
+            touch_offset: 0.0,
+            indicator_radius: 0.03,
             dims,
             globals,
             globals_bg,
@@ -583,6 +616,36 @@ impl Engine {
         self.cfg.style = style;
     }
 
+    /// Sets the touches to draw ripples for (and zoom towards). Track times are seconds of the
+    /// input video; `offset` is the input time at output time 0 (the trim start).
+    pub fn set_touches(&mut self, tracks: Vec<TouchTrack>, offset: f64, indicator_radius: f32) {
+        self.touches = tracks.into_iter().filter(|t| !t.points.is_empty()).collect();
+        self.touch_offset = offset;
+        self.indicator_radius = indicator_radius;
+    }
+
+    /// Where an output pixel lands on the device screen at time `t`: normalized video coordinates
+    /// (x right, y down), or None if the point is off the screen. `x`, `y` are 0..1 of the output.
+    pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
+        let g = self.globals_at(t);
+        let inv = (Mat4::from_cols_array_2d(&g.view_proj)).inverse();
+        let ndc = glam::Vec2::new(x * 2.0 - 1.0, 1.0 - y * 2.0);
+        let near = inv.project_point3(Vec3::new(ndc.x, ndc.y, 0.0));
+        let far = inv.project_point3(Vec3::new(ndc.x, ndc.y, 1.0));
+        let to_local = Mat4::from_cols_array_2d(&g.model).inverse();
+        let (a, b) = (to_local.transform_point3(near), to_local.transform_point3(far));
+        let z = self.dims.half_depth + 0.0008;
+        if (b.z - a.z).abs() < 1e-6 {
+            return None;
+        }
+        let s = (z - a.z) / (b.z - a.z);
+        let p = a + (b - a) * s;
+        let sh = self.dims.screen_half();
+        let u = (p.x + sh.x) / (2.0 * sh.x);
+        let v = 1.0 - (p.y + sh.y) / (2.0 * sh.y);
+        ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
+    }
+
     /// Changes the motion preset (cheap: it only affects the per-frame uniforms).
     pub fn set_preset(&mut self, preset: Preset) {
         self.cfg.preset = preset;
@@ -600,9 +663,6 @@ impl Engine {
         let dist_h = self.dims.half_h / fill / tan_half;
         let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
         let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
-        let cam = Vec3::new(0.0, -lift, dist_h.max(dist_w));
-        let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
-        let view = Mat4::look_at_rh(cam, Vec3::new(0.0, -lift, 0.0), Vec3::Y);
         let pose = self.cfg.preset.pose_tuned(
             t,
             self.cfg.style.motion_speed as f64,
@@ -612,6 +672,36 @@ impl Engine {
             * Mat4::from_rotation_y(pose.yaw)
             * Mat4::from_rotation_x(pose.pitch)
             * Mat4::from_rotation_z(pose.roll);
+        let video_t = t + self.touch_offset;
+        // Auto-zoom: glide the camera towards the tapped point and closer, then back.
+        let mut target = Vec3::new(0.0, -lift, 0.0);
+        let mut dist = dist_h.max(dist_w);
+        let zoom = self.cfg.style.auto_zoom.clamp(0.0, 1.0);
+        if zoom > 0.0 && !self.touches.is_empty() {
+            let (k, [u, v]) = touch::zoom_at(&self.touches, video_t, self.cfg.style.zoom_hold.max(0.0) as f64);
+            if k > 0.0 {
+                let sh = self.dims.screen_half();
+                let focus = model.transform_point3(Vec3::new((u * 2.0 - 1.0) * sh.x, (1.0 - v * 2.0) * sh.y, self.dims.half_depth));
+                target = target.lerp(focus, k);
+                dist = dist * (1.0 - k) + dist / (1.0 + 1.8 * zoom) * k;
+            }
+        }
+        let cam = target + Vec3::new(0.0, 0.0, dist);
+        let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
+        let view = Mat4::look_at_rh(cam, target, Vec3::Y);
+        let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
+        let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
+        let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators);
+        for (i, pair) in visible.iter().enumerate() {
+            touches[2 * i] = pair[0];
+            touches[2 * i + 1] = pair[1];
+        }
+        let ripple_rgb = if self.cfg.style.ripple_auto_color {
+            // The palette's accent as is: saturated enough to read on white and on dark screens.
+            self.cfg.bg_top
+        } else {
+            self.cfg.style.ripple_color
+        };
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
@@ -639,6 +729,9 @@ impl Engine {
                 * model)
                 .to_cols_array_2d(),
             refl: [reflection, floor_y, if self.cfg.style.flat { 1.0 } else { 0.0 }, 0.0],
+            touches,
+            touch_params: [r0, self.indicator_radius, visible.len() as f32, 0.0],
+            ripple_color: lin4(ripple_rgb),
         }
     }
 

@@ -25,6 +25,87 @@ pub struct Style {
     pub motion_speed: f32,
     /// Spring bounciness 0..1 (0.5 = as designed).
     pub motion_bounce: f32,
+    /// Tap ripple size 0 (off) ..1.
+    pub ripple_size: f32,
+    pub ripple_color: Rgb,
+    /// Tint ripples from the background palette instead of `ripple_color`.
+    pub ripple_auto_color: bool,
+    /// Paint over touch indicators recorded in the video.
+    pub hide_indicators: bool,
+    /// Zoom towards taps, 0 (off) ..1.
+    pub auto_zoom: f32,
+    /// Seconds to stay zoomed after the last tap of a cluster.
+    pub zoom_hold: f32,
+}
+
+/// One finger position. `t` is seconds of the input video; x, y are 0..1 of the displayed video
+/// (x right, y down).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct TouchPoint {
+    pub t: f32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// One finger down..up: a tap (one or two points) or a drag.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct TouchTrack {
+    pub points: Vec<TouchPoint>,
+}
+
+fn to_engine_tracks(tracks: Vec<TouchTrack>) -> Vec<engine::TouchTrack> {
+    tracks
+        .into_iter()
+        .map(|t| engine::TouchTrack {
+            points: t.points.into_iter().map(|p| engine::TouchPoint { t: p.t, x: p.x, y: p.y }).collect(),
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DetectedTouches {
+    pub tracks: Vec<TouchTrack>,
+    /// Indicator radius as a fraction of the frame height.
+    pub radius: f32,
+}
+
+/// Finds recorded touch indicators frame by frame. Feed small frames (about 200-300 px wide).
+#[derive(uniffi::Object)]
+pub struct TouchDetector {
+    inner: Mutex<Option<engine::touch_detect::TouchDetector>>,
+}
+
+#[uniffi::export]
+impl TouchDetector {
+    #[uniffi::constructor]
+    pub fn new(width: u32, height: u32) -> Arc<Self> {
+        Arc::new(TouchDetector { inner: Mutex::new(Some(engine::touch_detect::TouchDetector::new(width, height))) })
+    }
+
+    /// `pixels`: width x height x 4 bytes (RGBA or BGRA). `t`: seconds of the input video.
+    pub fn push_frame(&self, t: f32, pixels: Vec<u8>) {
+        if let Some(d) = self.inner.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+            d.push_frame(t, &pixels);
+        }
+    }
+
+    /// Ends detection and returns the tracks. Later calls return nothing.
+    pub fn finish(&self) -> DetectedTouches {
+        match self.inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            Some(d) => {
+                let r = d.finish();
+                DetectedTouches {
+                    tracks: r
+                        .tracks
+                        .into_iter()
+                        .map(|t| TouchTrack { points: t.points.into_iter().map(|p| TouchPoint { t: p.t, x: p.x, y: p.y }).collect() })
+                        .collect(),
+                    radius: r.radius,
+                }
+            }
+            None => DetectedTouches { tracks: Vec::new(), radius: 0.0 },
+        }
+    }
 }
 
 impl From<Style> for engine::Style {
@@ -39,6 +120,12 @@ impl From<Style> for engine::Style {
             flat: s.flat,
             motion_speed: s.motion_speed,
             motion_bounce: s.motion_bounce,
+            ripple_size: s.ripple_size,
+            ripple_color: [s.ripple_color.r, s.ripple_color.g, s.ripple_color.b],
+            ripple_auto_color: s.ripple_auto_color,
+            hide_indicators: s.hide_indicators,
+            auto_zoom: s.auto_zoom,
+            zoom_hold: s.zoom_hold,
         }
     }
 }
@@ -145,6 +232,12 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 flat: d.flat,
                 motion_speed: d.motion_speed,
                 motion_bounce: d.motion_bounce,
+                ripple_size: d.ripple_size,
+                ripple_color: Rgb { r: d.ripple_color[0], g: d.ripple_color[1], b: d.ripple_color[2] },
+                ripple_auto_color: d.ripple_auto_color,
+                hide_indicators: d.hide_indicators,
+                auto_zoom: d.auto_zoom,
+                zoom_hold: d.zoom_hold,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -190,6 +283,19 @@ impl FrameRenderer {
     /// Changes the look for subsequent frames without recreating the renderer.
     pub fn set_style(&self, style: Style) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_style(style.into());
+    }
+
+    /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
+    /// `offset` is the input time at output time 0 (the trim start). `indicator_radius` is the
+    /// radius of recorded indicators in screen heights (from `TouchDetector`), used to hide them.
+    pub fn set_touches(&self, tracks: Vec<TouchTrack>, offset: f64, indicator_radius: f32) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_touches(to_engine_tracks(tracks), offset, indicator_radius);
+    }
+
+    /// The point on the device screen under output position (x, y) (0..1) at time `t`, as
+    /// normalized video coordinates, or nil when the screen is not there.
+    pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
     }
 
     /// Changes the motion preset for subsequent frames.

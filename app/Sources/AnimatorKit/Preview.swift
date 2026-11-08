@@ -42,6 +42,7 @@ public final class PreviewController: ObservableObject {
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
+    private var touches = TouchSet()
     private var backgroundChoice: BackgroundChoice = .auto
     private var background: ResolvedBackground?
     private var outputPool: CVPixelBufferPool?
@@ -144,6 +145,23 @@ public final class PreviewController: ObservableObject {
         }
     }
 
+    public func setTouches(_ set: TouchSet) {
+        touches = set
+        pushTouches()
+        renderCurrent()
+    }
+
+    private func pushTouches() {
+        renderer?.setTouches(tracks: touches.tracks, offset: trimStart, indicatorRadius: touches.indicatorRadius)
+    }
+
+    /// The point on the device screen under a point of the preview (x, y in 0..1), as normalized
+    /// video coordinates, at the current time.
+    public func screenPoint(x: Double, y: Double) -> (x: Float, y: Float)? {
+        guard let p = renderer?.screenPoint(t: max(0, time - trimStart), x: Float(x), y: Float(y)), p.count == 2 else { return nil }
+        return (p[0], p[1])
+    }
+
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
         renderer?.setPreset(preset: preset)
@@ -165,6 +183,7 @@ public final class PreviewController: ObservableObject {
         background?.apply(to: &settings)
         settings.style = style
         renderer = try FrameRenderer(settings: settings)
+        pushTouches()
     }
 
     public func play() {
@@ -202,6 +221,7 @@ public final class PreviewController: ObservableObject {
         if e < s + 0.1 { if start != nil { s = max(0, e - 0.1) } else { e = min(duration, s + 0.1) } }
         trimStart = s
         trimEnd = e
+        pushTouches()
         if time < s || time > e { seek(to: s) }
         return (s, e)
     }

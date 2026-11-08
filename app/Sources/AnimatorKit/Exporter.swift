@@ -99,6 +99,8 @@ public struct ExportOptions: Sendable {
     public var codec: OutputCodec = .hevc
     /// HEVC Main 10. Rendered into half-float buffers so gradients don't band.
     public var tenBit = false
+    /// Touches drawn as ripples and used by auto-zoom.
+    public var touches = TouchSet()
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -213,7 +215,9 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             settings.style = options.style
             settings.tenBit = tenBit
-            return try FrameRenderer(settings: settings)
+            let renderer = try FrameRenderer(settings: settings)
+            renderer.setTouches(tracks: options.touches.tracks, offset: start, indicatorRadius: options.touches.indicatorRadius)
+            return renderer
         }
     }
 

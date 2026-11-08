@@ -76,6 +76,10 @@ struct InspectorView: View {
                 Label("Shadow & Light", systemImage: "sun.max")
             }
 
+            if model.input != nil {
+                TapsSection(preview: preview)
+            }
+
             Section {
                 LabeledContent("Preset") {
                     Picker("Preset", selection: $model.motion) {
@@ -173,5 +177,131 @@ struct PaletteSwatches: View {
         }
         .accessibilityElement()
         .accessibilityLabel("Colours picked from the video")
+    }
+}
+
+struct TapsSection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+
+    private var sourceText: String {
+        let n = model.touches.tracks.count
+        let what = n == 1 ? "1 tap" : "\(n) taps"
+        switch model.touches.source {
+        case .detected: return "\(what) found"
+        case .imported: return "\(what) imported"
+        case .manual: return "\(what) added"
+        case .none: return "No taps yet"
+        }
+    }
+
+    var body: some View {
+        Section {
+            HStack(spacing: 8) {
+                if model.detectingTaps {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: model.touches.isEmpty ? "hand.tap" : "hand.tap.fill")
+                        .foregroundStyle(model.touches.isEmpty ? Color.secondary : Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(model.detectingTaps ? "Looking for taps…" : sourceText)
+                    if !model.tapStatus.isEmpty && !model.detectingTaps {
+                        Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Menu {
+                    if !preview.isStill {
+                        Button("Find Taps in Recording") { model.detectTaps() }
+                    }
+                    Button("Import Tap Log…") { model.importTapLog() }
+                    Divider()
+                    Button("Remove All Taps", role: .destructive) { model.clearTaps() }
+                        .disabled(model.touches.isEmpty)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("Find, import or clear taps")
+                .accessibilityLabel("Tap options")
+            }
+
+            Toggle(isOn: $model.addingTaps) {
+                Label("Click Preview to Add Taps", systemImage: "cursorarrow.click.2")
+            }
+            .help("Pause where the finger lands, then click that spot on the device")
+
+            if !model.touches.isEmpty {
+                ForEach(Array(model.touches.tracks.enumerated()), id: \.offset) { i, track in
+                    TapRow(index: i, track: track)
+                }
+            }
+
+            Toggle("Ripples", isOn: Binding(
+                get: { model.style.rippleSize > 0 },
+                set: { model.style.rippleSize = $0 ? 0.4 : 0 }))
+            if model.style.rippleSize > 0 {
+                ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)
+                Picker("Colour", selection: $model.style.rippleAutoColor) {
+                    Text("From Background").tag(true)
+                    Text("Custom").tag(false)
+                }
+                if !model.style.rippleAutoColor {
+                    ColorPicker("Custom colour", selection: Binding(
+                        get: { model.color(model.style.rippleColor) },
+                        set: { model.style.rippleColor = model.rgbColor($0) }), supportsOpacity: false)
+                }
+            }
+            if model.touches.source == .detected {
+                Toggle("Remove Recorded Touch Dots", isOn: $model.style.hideIndicators)
+                    .help("Paints over the grey touch indicators that were recorded into the video")
+            }
+        } header: {
+            Label("Taps", systemImage: "hand.tap")
+        }
+    }
+}
+
+struct TapRow: View {
+    @EnvironmentObject private var model: AppModel
+    let index: Int
+    let track: TouchTrack
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: track.isDrag ? "hand.draw" : "hand.point.up.left")
+                .foregroundStyle(.secondary)
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            Button {
+                model.preview.pause()
+                model.preview.seek(to: max(0, track.begin - 0.3))
+            } label: {
+                Text(formatTime(track.begin)).monospacedDigit()
+            }
+            .buttonStyle(.plain)
+            .help("Jump to this tap")
+            Text(track.isDrag ? "Drag" : "Tap").foregroundStyle(.secondary)
+            Spacer()
+            Text("\(Int((track.points[0].x * 100).rounded()))%, \(Int((track.points[0].y * 100).rounded()))%")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Button {
+                model.removeTap(at: index)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .opacity(hovering ? 1 : 0.35)
+            .help("Remove this tap")
+            .accessibilityLabel("Remove tap at \(formatTime(track.begin))")
+        }
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
     }
 }
