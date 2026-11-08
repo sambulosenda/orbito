@@ -87,6 +87,9 @@ struct InspectorView: View {
             if model.input != nil {
                 AudioSection(preview: preview)
             }
+            if model.input != nil {
+                PrivacySection(preview: preview)
+            }
 
             Section {
                 LabeledContent("Preset") {
@@ -654,5 +657,143 @@ struct ShotEditor: View {
         } else {
             ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)
         }
+    }
+}
+
+struct PrivacySection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+
+    private func edge(_ key: WritableKeyPath<CropSettings, Float>) -> Binding<Float> {
+        Binding(get: { model.crop[keyPath: key] }, set: { model.crop[keyPath: key] = $0 })
+    }
+
+    var body: some View {
+        Section {
+            Toggle("Hide Status Bar", isOn: Binding(
+                get: { model.crop.top >= CropSettings.statusBar - 0.001 },
+                set: { model.crop.top = $0 ? CropSettings.statusBar : 0 }))
+                .help("Crops the clock, signal and battery off the top of the recording")
+            Toggle("Hide Home Indicator", isOn: Binding(
+                get: { model.crop.bottom >= CropSettings.homeIndicator - 0.001 },
+                set: { model.crop.bottom = $0 ? CropSettings.homeIndicator : 0 }))
+            DisclosureGroup("Crop Edges") {
+                ValueSlider("Top", value: edge(\.top), in: 0...0.4, format: .percent)
+                ValueSlider("Bottom", value: edge(\.bottom), in: 0...0.4, format: .percent)
+                ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent)
+                ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    model.findPrivateInfo()
+                } label: {
+                    Label("Find Private Info", systemImage: "text.viewfinder")
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.scanningPrivacy)
+                .help("Reads the recording on this Mac and blurs emails, phone numbers and API keys")
+                Spacer()
+                if model.scanningPrivacy { ProgressView().controlSize(.small) }
+            }
+            Button {
+                model.drawCensor()
+            } label: {
+                Label("Blur an Area…", systemImage: "eye.slash")
+            }
+            .buttonStyle(.borderless)
+            .help("Drag over anything else to hide")
+            if !model.privacyStatus.isEmpty {
+                Text(model.privacyStatus).font(.caption).foregroundStyle(.secondary)
+            }
+            let found = Dictionary(grouping: model.censors.filter { $0.label != "Area" }, by: \.label)
+            ForEach(found.keys.sorted(), id: \.self) { label in
+                FoundRow(label: label, count: found[label]?.count ?? 0)
+            }
+            ForEach(model.censors.filter { $0.label == "Area" }) { c in
+                CensorRow(censor: c, selected: c.id == model.selectedCensor)
+            }
+            if let i = model.censors.firstIndex(where: { $0.id == model.selectedCensor }), !preview.isStill {
+                Toggle("Whole Video", isOn: $model.censors[i].wholeVideo)
+                if !model.censors[i].wholeVideo {
+                    ValueSlider("Starts", value: Binding(get: { Float(model.censors[i].start) },
+                                                         set: { model.censors[i].start = Double($0) }),
+                                in: 0...Float(max(1, preview.duration)), format: .seconds)
+                    ValueSlider("Lasts", value: Binding(get: { Float(model.censors[i].end - model.censors[i].start) },
+                                                        set: { model.censors[i].end = model.censors[i].start + Double($0) }),
+                                in: 0.2...Float(max(1, preview.duration)), format: .seconds)
+                }
+            }
+        } header: {
+            Label("Privacy", systemImage: "hand.raised")
+        }
+    }
+}
+
+/// Everything of one kind the scan found (an email seen in many frames is many regions).
+struct FoundRow: View {
+    @EnvironmentObject private var model: AppModel
+    let label: String
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: label == "Email" ? "envelope" : label == "Phone" ? "phone" : "key")
+                .foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
+            Text(label == "Key" ? "API Keys" : label + "s")
+            Spacer()
+            Text(count == 1 ? "1 place" : "\(count) places").font(.caption).foregroundStyle(.tertiary)
+            Button {
+                model.censors.removeAll { $0.label == label }
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .help("Stop blurring these")
+            .accessibilityLabel("Stop blurring \(label)")
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct CensorRow: View {
+    @EnvironmentObject private var model: AppModel
+    let censor: Censor
+    let selected: Bool
+    @State private var hovering = false
+
+    private var symbol: String {
+        switch censor.label {
+        case "Email": return "envelope"
+        case "Phone": return "phone"
+        case "Key": return "key"
+        default: return "eye.slash"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol).foregroundStyle(selected ? Color.accentColor : .secondary).frame(width: 18)
+                .accessibilityHidden(true)
+            Text(censor.label == "Area" ? "Blurred Area" : censor.label)
+            Spacer()
+            Text(censor.wholeVideo ? "Whole video" : "\(formatTime(censor.start)) – \(formatTime(censor.end))")
+                .font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            Button {
+                model.removeCensor(censor.id)
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .opacity(hovering || selected ? 1 : 0.35)
+            .help("Stop blurring this")
+            .accessibilityLabel("Remove blur")
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { model.selectedCensor = selected ? nil : censor.id }
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }

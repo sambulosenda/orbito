@@ -22,7 +22,7 @@ struct CanvasView: View {
                     PreviewView(controller: preview)
                         .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
                         .overlay {
-                            if model.drawingZoom {
+                            if model.drawingZoom || model.drawingCensor {
                                 ZoomAreaDrawer()
                             }
                         }
@@ -53,8 +53,10 @@ struct CanvasView: View {
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 16)
                     }
-                    if model.drawingZoom {
-                        Label("Drag over the screen to choose the area to zoom to · Esc to cancel", systemImage: "plus.viewfinder")
+                    if model.drawingZoom || model.drawingCensor {
+                        Label(model.drawingCensor ? "Drag over what to blur · Esc to cancel"
+                                                  : "Drag over the screen to choose the area to zoom to · Esc to cancel",
+                              systemImage: model.drawingCensor ? "eye.slash" : "plus.viewfinder")
                             .font(.callout)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
@@ -175,7 +177,10 @@ struct ZoomAreaDrawer: View {
             .onHover { inside in
                 if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
             }
-            .onExitCommand { model.drawingZoom = false }
+            .onExitCommand {
+                model.drawingZoom = false
+                model.drawingCensor = false
+            }
         }
     }
 }

@@ -40,6 +40,17 @@ pub struct Style {
     pub motion_delay: f32,
 }
 
+/// A rectangle blurred out between two video times (the same clock as touches).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct CensorRegion {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub start: f64,
+    pub end: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum CameraMoveKind {
     ZoomToArea,
@@ -277,6 +288,12 @@ pub struct RenderSettings {
     pub preset: MotionPreset,
     pub background: BackgroundKind,
     pub style: Style,
+    /// Part of the displayed video shown on the screen: x, y, width, height (0..1, y down).
+    /// `screen_aspect` must be this part's aspect.
+    pub crop_x: f32,
+    pub crop_y: f32,
+    pub crop_w: f32,
+    pub crop_h: f32,
     /// Output surfaces are 64RGBAHalf ('RGhA') holding sRGB-encoded values, for 10-bit encodes.
     /// Otherwise they are 32BGRA.
     pub ten_bit: bool,
@@ -298,6 +315,10 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
         preset: MotionPreset::TiltSlide,
         background: BackgroundKind::Gradient,
         ten_bit: false,
+        crop_x: 0.0,
+        crop_y: 0.0,
+        crop_w: 1.0,
+        crop_h: 1.0,
         style: {
             let d = engine::Style::default();
             Style {
@@ -355,6 +376,8 @@ impl FrameRenderer {
         cfg.output_format =
             if settings.ten_bit { wgpu::TextureFormat::Rgba16Float } else { wgpu::TextureFormat::Bgra8UnormSrgb };
         cfg.input_quarter_turns = settings.input_quarter_turns % 4;
+        let (cw, ch) = (settings.crop_w.clamp(0.05, 1.0), settings.crop_h.clamp(0.05, 1.0));
+        cfg.crop = [settings.crop_x.clamp(0.0, 1.0 - cw), settings.crop_y.clamp(0.0, 1.0 - ch), cw, ch];
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
         Ok(Arc::new(FrameRenderer { engine: Mutex::new(engine) }))
     }
@@ -375,6 +398,15 @@ impl FrameRenderer {
     /// normalized video coordinates, or nil when the screen is not there.
     pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
+    }
+
+    /// Replaces the blurred-out regions.
+    pub fn set_censors(&self, regions: Vec<CensorRegion>) {
+        let censors = regions
+            .into_iter()
+            .map(|r| engine::Censor { rect: [r.x, r.y, r.w, r.h], start: r.start, end: r.end })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_censors(censors);
     }
 
     /// Replaces the camera moves on the timeline.

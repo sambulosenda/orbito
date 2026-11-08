@@ -17,6 +17,8 @@ struct Globals {
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
     touches: array<vec4<f32>, 16>,
+    censor: array<vec4<f32>, 8>,   // x, y, w, h in displayed-video coordinates
+    censor_params: vec4<f32>,      // count, blur radius (screen heights)
     touch_params: vec4<f32>, // ripple radius, recorded-indicator radius, count, unused
     ripple_color: vec4<f32>, // linear
 };
@@ -297,6 +299,33 @@ fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(screen_color(in), 1.0);
 }
 
+// Blurs the censored rectangles: a wide 24-tap frosted blur, slightly flattened, so nothing
+// underneath can be read.
+fn censor_layer(d: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
+    var c = base;
+    let n = u32(g.censor_params.x + 0.5);
+    let aspect = g.bg_params.z;
+    let r = g.censor_params.y;
+    for (var i = 0u; i < 8u; i++) {
+        if (i >= n) { break; }
+        let rc = g.censor[i];
+        let q = (d - rc.xy) / max(rc.zw, vec2<f32>(1e-4));
+        if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) {
+            var acc = vec3<f32>(0.0);
+            for (var k = 0; k < 24; k++) {
+                let a = f32(k) * 0.2617994;
+                let rad = r * (0.35 + 0.65 * f32(k % 3) / 2.0);
+                let off = vec2<f32>(cos(a) / aspect, sin(a)) * rad;
+                acc += textureSampleLevel(video_tex, video_samp, video_uv(d + off), 0.0).rgb;
+            }
+            let blurred = acc / 24.0;
+            let luma = dot(blurred, vec3<f32>(0.2126, 0.7152, 0.0722));
+            c = mix(blurred, vec3<f32>(luma), 0.25);
+        }
+    }
+    return c;
+}
+
 // Ripples for touches, and (optionally) paint over the touch indicators recorded in the video by
 // filling each with colours sampled just outside it. `aa` is one pixel in screen heights.
 fn touch_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
@@ -353,6 +382,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         }
     }
     c /= 9.0;
+    c = censor_layer(d, c);
     c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     if (g.refl.z > 0.5) { return c; }
     let n = normalize(in.normal);

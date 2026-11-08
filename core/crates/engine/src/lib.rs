@@ -46,6 +46,9 @@ pub struct EngineConfig {
     pub msaa: u32,
     /// Clockwise quarter turns to apply to the input frame for display (track preferredTransform).
     pub input_quarter_turns: u32,
+    /// Part of the displayed video shown on the screen: x, y, width, height (0..1, y down).
+    /// `screen_aspect` must be the aspect of this part.
+    pub crop: [f32; 4],
     /// Must be an *_srgb format; the shaders output linear colour.
     pub output_format: wgpu::TextureFormat,
 }
@@ -150,6 +153,7 @@ impl EngineConfig {
             preset: Preset::TiltSlide,
             msaa: 4,
             input_quarter_turns: 0,
+            crop: [0.0, 0.0, 1.0, 1.0],
             output_format: wgpu::TextureFormat::Bgra8UnormSrgb,
         }
     }
@@ -173,6 +177,9 @@ struct Globals {
     mirror: [[f32; 4]; 4],
     refl: [f32; 4],
     touches: [[f32; 4]; 2 * touch::MAX_VISIBLE],
+    censor: [[f32; 4]; MAX_CENSORS],
+    /// count, blur radius (screen heights), unused x2
+    censor_params: [f32; 4],
     /// ripple base radius, indicator radius, count, unused
     touch_params: [f32; 4],
     ripple_color: [f32; 4],
@@ -220,6 +227,7 @@ pub struct Engine {
     overlay_scene_pipe: wgpu::RenderPipeline,
     overlays: Vec<GpuOverlay>,
     camera_moves: Vec<CameraMove>,
+    censors: Vec<Censor>,
 }
 
 struct GpuOverlay {
@@ -256,6 +264,17 @@ fn lin4(c: [f32; 3]) -> [f32; 4] {
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_PLANE_Z: f32 = -0.75;
 const FOV_Y_DEG: f32 = 30.0;
+const MAX_CENSORS: usize = 8;
+
+/// A rectangle of the video blurred out for a span of video time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Censor {
+    /// x, y, width, height in displayed-video coordinates (0..1, y down).
+    pub rect: [f32; 4],
+    /// Video seconds (the same clock as touches).
+    pub start: f64,
+    pub end: f64,
+}
 /// Gap between the resting device's bottom edge and the reflective floor.
 const FLOOR_GAP: f32 = 0.05;
 
@@ -683,6 +702,7 @@ impl Engine {
             overlay_scene_pipe,
             overlays: Vec::new(),
             camera_moves: Vec::new(),
+            censors: Vec::new(),
         }
     }
 
@@ -736,7 +756,19 @@ impl Engine {
         let sh = self.dims.screen_half();
         let u = (p.x + sh.x) / (2.0 * sh.x);
         let v = 1.0 - (p.y + sh.y) / (2.0 * sh.y);
-        ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([u, v])
+        let [cx, cy, cw, ch] = self.cfg.crop;
+        ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([cx + u * cw, cy + v * ch])
+    }
+
+    /// Displayed-video coordinates to screen coordinates (they differ when cropped).
+    fn display_to_screen(&self, [x, y]: [f32; 2]) -> [f32; 2] {
+        let [cx, cy, cw, ch] = self.cfg.crop;
+        [(x - cx) / cw.max(1e-3), (y - cy) / ch.max(1e-3)]
+    }
+
+    /// Replaces the blurred-out regions (video seconds, like touches).
+    pub fn set_censors(&mut self, censors: Vec<Censor>) {
+        self.censors = censors;
     }
 
     /// Replaces the camera moves on the timeline (output seconds).
@@ -850,7 +882,8 @@ impl Engine {
         let mut dist = dist_h.max(dist_w);
         let zoom = self.cfg.style.auto_zoom.clamp(0.0, 1.0);
         if zoom > 0.0 && !self.touches.is_empty() {
-            let (k, [u, v]) = touch::zoom_at(&self.touches, video_t, self.cfg.style.zoom_hold.max(0.0) as f64);
+            let (k, [du, dv]) = touch::zoom_at(&self.touches, video_t, self.cfg.style.zoom_hold.max(0.0) as f64);
+            let [u, v] = self.display_to_screen([du, dv]);
             if k > 0.0 {
                 let sh = self.dims.screen_half();
                 let focus = model.transform_point3(Vec3::new((u * 2.0 - 1.0) * sh.x, (1.0 - v * 2.0) * sh.y, self.dims.half_depth));
@@ -860,7 +893,9 @@ impl Engine {
         }
         // Timeline camera moves: frame a screen area, orbit, push in or out, sweep.
         let cm = camera::offset_at(&self.camera_moves, t);
-        if let Some((k, [rx, ry, rw, rh])) = cm.area {
+        if let Some((k, [drx, dry, drw, drh])) = cm.area {
+            let [rx, ry] = self.display_to_screen([drx, dry]);
+            let (rw, rh) = (drw / self.cfg.crop[2].max(1e-3), drh / self.cfg.crop[3].max(1e-3));
             let sh = self.dims.screen_half();
             let (u, v) = (rx + rw * 0.5, ry + rh * 0.5);
             let focus = model.transform_point3(Vec3::new((u * 2.0 - 1.0) * sh.x, (1.0 - v * 2.0) * sh.y, self.dims.half_depth));
@@ -884,6 +919,12 @@ impl Engine {
             touches[2 * i] = pair[0];
             touches[2 * i + 1] = pair[1];
         }
+        let mut censor = [[0.0f32; 4]; MAX_CENSORS];
+        let mut censor_count = 0;
+        for c in self.censors.iter().filter(|c| video_t >= c.start && video_t < c.end).take(MAX_CENSORS) {
+            censor[censor_count] = c.rect;
+            censor_count += 1;
+        }
         let ripple_rgb = if self.cfg.style.ripple_auto_color {
             // The palette's accent as is: saturated enough to read on white and on dark screens.
             self.cfg.bg_top
@@ -900,7 +941,10 @@ impl Engine {
             light_dir: [light.x, light.y, light.z, 0.0],
             bg_top: lin4(self.cfg.bg_top),
             bg_bottom: lin4(self.cfg.bg_bottom),
-            screen_uv: [1.0, 1.0, 0.0, 0.0],
+            screen_uv: {
+                let [cx, cy, cw, ch] = self.cfg.crop;
+                [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5]
+            },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
             shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0), (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
             resolution: [
@@ -918,6 +962,8 @@ impl Engine {
                 .to_cols_array_2d(),
             refl: [reflection, floor_y, if self.cfg.style.flat { 1.0 } else { 0.0 }, 0.0],
             touches,
+            censor,
+            censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
             touch_params: [r0, self.indicator_radius, visible.len() as f32, 0.0],
             ripple_color: lin4(ripple_rgb),
         }

@@ -58,6 +58,24 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_PRIVACY"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .static
+            model.aspect = .portrait
+            model.preview.pause()
+            model.crop.top = CropSettings.statusBar
+            model.findPrivateInfo()
+            while model.scanningPrivacy { await wait(0.2) }
+            print("privacy: \(model.privacyStatus), \(model.censors.count) regions")
+            model.preview.seek(to: 1.0)
+            await wait(1.2)
+            scrollInspectorToBottom()
+            await shot("27-privacy")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_CAMERA"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

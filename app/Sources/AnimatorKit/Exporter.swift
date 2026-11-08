@@ -108,6 +108,9 @@ public struct ExportOptions: Sendable {
     /// (titles, touches) are on the edited timeline.
     public var edits: EditList? = nil
     public var cameraShots: [CameraShot] = []
+    public var crop = CropSettings()
+    /// Blurred regions on the edited timeline (see `censorRegions`).
+    public var censors: [CensorRegion] = []
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -224,6 +227,7 @@ public final class Exporter: @unchecked Sendable {
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
             settings.inputQuarterTurns = media.quarterTurns
+            settings.apply(crop: options.crop, displayAspect: media.displayAspect)
             settings.preset = options.motion
             background.apply(to: &settings)
             settings.style = options.style
@@ -231,6 +235,7 @@ public final class Exporter: @unchecked Sendable {
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
             renderer.setCameraMoves(moves: options.cameraShots.map(\.move))
+            renderer.setCensors(regions: options.censors)
             renderer.setOverlays(layers: TitleRenderer.layers(
                 titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
                 length: seconds, palette: (background.top, background.bottom)))

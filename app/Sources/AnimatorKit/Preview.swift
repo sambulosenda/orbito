@@ -47,6 +47,8 @@ public final class PreviewController: ObservableObject {
     private var audio = AudioSettings()
     private var titles: [Title] = []
     private var shots: [CameraShot] = []
+    private var crop = CropSettings()
+    private var censors: [CensorRegion] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
@@ -169,6 +171,19 @@ public final class PreviewController: ObservableObject {
         }
     }
 
+    public func setCrop(_ crop: CropSettings) {
+        guard crop != self.crop else { return }
+        self.crop = crop
+        try? makeRenderer()
+        renderCurrent()
+    }
+
+    public func setCensors(_ regions: [CensorRegion]) {
+        censors = regions
+        renderer?.setCensors(regions: regions)
+        renderCurrent()
+    }
+
     public func setCameraShots(_ shots: [CameraShot]) {
         self.shots = shots
         renderer?.setCameraMoves(moves: shots.map(\.move))
@@ -272,6 +287,7 @@ public final class PreviewController: ObservableObject {
         guard let media else { return }
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
         settings.inputQuarterTurns = media.quarterTurns
+        settings.apply(crop: crop, displayAspect: media.displayAspect)
         settings.preset = motion
         background?.apply(to: &settings)
         settings.style = style
@@ -280,6 +296,7 @@ public final class PreviewController: ObservableObject {
         pushTouches()
         pushOverlays()
         renderer?.setCameraMoves(moves: shots.map(\.move))
+        renderer?.setCensors(regions: censors)
     }
 
     public func play() {

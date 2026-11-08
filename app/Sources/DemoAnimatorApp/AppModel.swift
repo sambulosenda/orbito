@@ -54,6 +54,14 @@ final class AppModel: ObservableObject {
     @Published var selectedShot: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
     @Published var drawingZoom = false
+    /// While on, dragging on the preview draws an area to blur.
+    @Published var drawingCensor = false
+    @Published var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    /// Blurred areas, in recording time.
+    @Published var censors: [Censor] = [] { didSet { pushCensors() } }
+    @Published var selectedCensor: UUID?
+    @Published private(set) var scanningPrivacy = false
+    @Published private(set) var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
     var redrawShot: UUID?
     /// Touches in recording time; shown on the edited timeline via `editedTouches`.
@@ -148,7 +156,8 @@ final class AppModel: ObservableObject {
         videoSummary = ""
         touches = TouchSet()
         edits = nil
-        tapStatus = ""
+        censors = []
+        privacyStatus = ""
         addingTaps = false
         Task {
             await preview.load(url)
@@ -191,6 +200,7 @@ final class AppModel: ObservableObject {
         Task {
             await preview.load(input, edits: target)
             preview.setTouches(editedTouches)
+            pushCensors()
             updateSummary()
         }
     }
@@ -318,6 +328,7 @@ final class AppModel: ObservableObject {
     /// Finishes drawing: corners are 0..1 of the preview. Returns false if the drag missed the screen.
     @discardableResult
     func finishZoomArea(from a: CGPoint, to b: CGPoint) -> Bool {
+        if drawingCensor { return finishCensorArea(from: a, to: b) }
         drawingZoom = false
         guard abs(a.x - b.x) > 0.01, abs(a.y - b.y) > 0.01,
               let p = preview.screenPoint(x: min(a.x, b.x), y: min(a.y, b.y)),
@@ -337,6 +348,57 @@ final class AppModel: ObservableObject {
         }
         redrawShot = nil
         return true
+    }
+
+    // MARK: Privacy
+
+    private func pushCensors() { preview.setCensors(censorRegions(censors, edits: edits)) }
+
+    func drawCensor() {
+        drawingCensor = true
+        drawingZoom = false
+        addingTaps = false
+    }
+
+    @discardableResult
+    func finishCensorArea(from a: CGPoint, to b: CGPoint) -> Bool {
+        drawingCensor = false
+        guard abs(a.x - b.x) > 0.005, abs(a.y - b.y) > 0.005,
+              let p = preview.screenPoint(x: min(a.x, b.x), y: min(a.y, b.y)),
+              let q = preview.screenPoint(x: max(a.x, b.x), y: max(a.y, b.y)) else {
+            NSSound.beep()
+            return false
+        }
+        let rect = [min(p.x, q.x), min(p.y, q.y), abs(q.x - p.x), abs(q.y - p.y)]
+        let t = edits?.sourceTime(at: preview.time) ?? preview.time
+        let c = Censor(rect: rect, start: t, end: t + 3, label: "Area", wholeVideo: true)
+        censors.append(c)
+        selectedCensor = c.id
+        return true
+    }
+
+    func findPrivateInfo() {
+        guard let input else { return }
+        scanningPrivacy = true
+        privacyStatus = "Reading the screen…"
+        Task {
+            do {
+                let found = try await PrivacyScan.scan(input)
+                guard self.input == input else { return }
+                censors.removeAll { $0.label != "Area" }
+                censors += found
+                let kinds = Set(found.map(\.label)).sorted().joined(separator: ", ")
+                privacyStatus = found.isEmpty ? "Nothing private found" : "Blurred \(kinds.lowercased())"
+            } catch {
+                privacyStatus = "Couldn't read the screen: \(error)"
+            }
+            scanningPrivacy = false
+        }
+    }
+
+    func removeCensor(_ id: UUID) {
+        censors.removeAll { $0.id == id }
+        if selectedCensor == id { selectedCensor = nil }
     }
 
     func removeShot(_ id: UUID) {
@@ -437,6 +499,8 @@ final class AppModel: ObservableObject {
         options.audio = audio
         options.titles = titles
         options.cameraShots = shots
+        options.crop = crop
+        options.censors = censorRegions(censors, edits: edits)
         options.cards = cards
         options.fps = fps
         options.motion = motion

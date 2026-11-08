@@ -52,6 +52,22 @@ while let spec = take("--camera") {
     }
     options.cameraShots.append(shot)
 }
+if let c = take("--crop") {
+    let v = c.split(separator: ",").compactMap { Float($0) }
+    guard v.count == 4 else { print("--crop needs TOP,BOTTOM,LEFT,RIGHT fractions"); exit(2) }
+    options.crop.top = v[0]; options.crop.bottom = v[1]; options.crop.left = v[2]; options.crop.right = v[3]
+}
+if let i = args.firstIndex(of: "--hide-status-bar") { options.crop.top = CropSettings.statusBar; args.remove(at: i) }
+var manualCensors: [Censor] = []
+while let spec = take("--censor") {
+    let parts = spec.split(separator: "@").map(String.init)
+    let r = parts[0].split(separator: ",").compactMap { Float($0) }
+    let span = parts.count > 1 ? parts[1].split(separator: "-").compactMap { Double($0) } : []
+    guard r.count == 4 else { print("--censor needs X,Y,W,H[@A-B]"); exit(2) }
+    manualCensors.append(Censor(rect: r, start: span.first ?? 0, end: span.last ?? 0, label: "Area", wholeVideo: span.count != 2))
+}
+var findPrivate = false
+if let i = args.firstIndex(of: "--find-private") { findPrivate = true; args.remove(at: i) }
 if let text = take("--title") {
     var t = Title()
     t.text = text.replacingOccurrences(of: "\\n", with: "\n")
@@ -131,7 +147,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME | --outro NAME] [--tagline TEXT] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME | --outro NAME] [--tagline TEXT] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -173,6 +189,16 @@ do {
         options.edits = edits
         print(String(format: "edits: %d segments, %.2f s -> %.2f s", edits.segments.count, sourceDuration, edits.duration))
     }
+    if findPrivate {
+        let start = Date()
+        let found = try await PrivacyScan.scan(input)
+        manualCensors += found
+        print(String(format: "private info: %d regions in %.1f s", found.count, Date().timeIntervalSince(start)))
+        for c in found {
+            print(String(format: "  %@ %.2f-%.2f s  (%.2f, %.2f, %.2f, %.2f)", c.label, c.start, c.end, c.rect[0], c.rect[1], c.rect[2], c.rect[3]))
+        }
+    }
+    options.censors = censorRegions(manualCensors, edits: options.edits)
     if let log = tapsLog {
         let media = try await MediaInput.load(input)
         options.touches = try TouchImport.load(URL(fileURLWithPath: log),
