@@ -123,3 +123,22 @@ The engine is the strongest part of the product: 60 fps preview, 4K export faste
 | Tap visualisation | **detected, auto-zoom** | from scripted takes | from cursor / clicks | no |
 
 The motion and the privacy and tap features are differentiated and good. The editor shell is what holds the experience back.
+
+## Progress since this review (8 Nov 2026)
+
+| Area | Before | Now | What changed |
+|---|---|---|---|
+| First run / onboarding | 6 | 6.5 | Picking a preset replays it; empty sections collapse; tabs say what needs a recording. |
+| Layout and hierarchy | 5.5 | 7 | Tabbed inspector (Style, Motion, Overlays, Audio, Privacy); duplicate preset picker removed. |
+| Visual polish | 6.5 | 7.5 | Dark stage, Looks thumbnails, consistent clip actions, clearer format labels. |
+| Inspector | 5 | 7 | Named Looks first, sliders as refinement; compact empty states. |
+| Timeline | 4.5 | 7.5 | Lanes for text, camera, taps, audio and blurs; drag, resize, snap, zoom; selectable clips. |
+| Presets / motion feel | 7 | 7.5 | Presets replay on selection. |
+| Editing tools | 5.5 | 8 | Undo/redo everywhere; clip selection with labelled actions and context menus; project files. |
+| Export flow | 7.5 | 8.5 | Presets and multi-format batch export; remembered settings. |
+| Accessibility / keyboard | 4.5 | 6.5 | Focusable tiles, J/K/L, frame stepping, keys never fire while typing, better contrast. |
+| Performance feel | 8 | 8 | Long scans now show progress and can be cancelled. |
+
+**Overall: about 7.6 / 10** (from 6).
+
+Still open: autosave and Versions, reordering clips, keyframe and easing curves for camera moves, a device catalog (laptop, watch, Android), captions from speech, and a VoiceOver pass over the new timeline.
