@@ -43,6 +43,11 @@ public final class PreviewController: ObservableObject {
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
     private var touches = TouchSet()
+    private var audio = AudioSettings()
+    private var musicPlayer: AVPlayer?
+    private var musicRebuild: Task<Void, Never>?
+    /// The loaded video has a sound track.
+    @Published public private(set) var hasRecordingAudio = false
     private var backgroundChoice: BackgroundChoice = .auto
     private var background: ResolvedBackground?
     private var outputPool: CVPixelBufferPool?
@@ -122,11 +127,18 @@ public final class PreviewController: ObservableObject {
                 self.player = AVPlayer(playerItem: item)
                 self.lastInput = nil
             }
+            if case .video(let asset, _) = media.kind {
+                self.hasRecordingAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+            } else {
+                self.hasRecordingAudio = false
+            }
+            self.player?.volume = audio.recordingVolume
             self.duration = media.duration
             self.trimStart = 0
             self.trimEnd = media.duration
             self.time = 0
             try makeRenderer()
+            scheduleMusicRebuild(delay: 0)
             play()
         } catch {
             self.error = "\(error)"
@@ -143,6 +155,46 @@ public final class PreviewController: ObservableObject {
         } catch {
             self.error = "\(error)"
         }
+    }
+
+    public func setAudio(_ settings: AudioSettings) {
+        let musicChanged = settings != audio
+        audio = settings
+        player?.volume = settings.recordingVolume
+        if musicChanged { scheduleMusicRebuild(delay: 0.25) }
+    }
+
+    /// Rebuilds the preview's music (the same mix as the export, minus the recording, which the
+    /// main player already plays). Debounced, since trim and sliders change it continuously.
+    private func scheduleMusicRebuild(delay: Double) {
+        musicRebuild?.cancel()
+        musicRebuild = Task {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled else { return }
+            musicPlayer?.pause()
+            musicPlayer = nil
+            guard audio.music != nil, let media else { return }
+            var recording: AVAsset?
+            if case .video(let asset, _) = media.kind { recording = asset }
+            guard let mix = try? await AudioMixBuilder.build(recording: recording, start: trimStart,
+                                                             seconds: max(0.1, trimEnd - trimStart),
+                                                             settings: audio, includeRecording: false),
+                  !Task.isCancelled else { return }
+            let item = AVPlayerItem(asset: mix.composition)
+            item.audioMix = mix.mix
+            musicPlayer = AVPlayer(playerItem: item)
+            syncMusic()
+        }
+    }
+
+    /// Debug: whether the preview's music player is running.
+    public var isMusicPlaying: Bool { (musicPlayer?.rate ?? 0) > 0 }
+
+    private func syncMusic() {
+        guard let musicPlayer else { return }
+        musicPlayer.seek(to: CMTime(seconds: max(0, time - trimStart), preferredTimescale: 600),
+                         toleranceBefore: .zero, toleranceAfter: .zero)
+        if isPlaying { musicPlayer.play() } else { musicPlayer.pause() }
     }
 
     public func setTouches(_ set: TouchSet) {
@@ -191,12 +243,14 @@ public final class PreviewController: ObservableObject {
         if time >= trimEnd - 0.05 || time < trimStart { seek(to: trimStart) }
         if let player { player.play() } else { startStillClock() }
         isPlaying = true
+        syncMusic()
     }
 
     public func pause() {
         player?.pause()
         stillClockStart = nil
         isPlaying = false
+        musicPlayer?.pause()
     }
 
     private func startStillClock() {
@@ -211,6 +265,7 @@ public final class PreviewController: ObservableObject {
         if stillClockStart != nil { startStillClock() }
         player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         if !isPlaying { fetchPausedFrame() }
+        syncMusic()
     }
 
     private var frameGenerator: AVAssetImageGenerator?
@@ -250,6 +305,7 @@ public final class PreviewController: ObservableObject {
         trimStart = s
         trimEnd = e
         pushTouches()
+        scheduleMusicRebuild(delay: 0.3)
         if time < s || time > e { seek(to: s) }
         return (s, e)
     }

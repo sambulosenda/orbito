@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
     @Published private(set) var videoSummary = ""
+    @Published var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
     @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(touches) } }
     @Published private(set) var detectingTaps = false
     @Published private(set) var tapStatus = ""
@@ -207,6 +208,13 @@ final class AppModel: ObservableObject {
 
     func clearTaps() { touches = TouchSet() }
 
+    func chooseMusic() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
+        panel.message = "Choose a music track"
+        if panel.runModal() == .OK, let url = panel.url { audio.music = url }
+    }
+
     func usePaletteAsGradient() {
         guard preview.palette.count == 2 else { return }
         color1 = color(preview.palette[0])
@@ -254,6 +262,7 @@ final class AppModel: ObservableObject {
         options.codec = codec
         options.tenBit = tenBit
         options.touches = touches
+        options.audio = audio
         options.fps = fps
         options.motion = motion
         options.background = background

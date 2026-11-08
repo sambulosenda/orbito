@@ -101,6 +101,7 @@ public struct ExportOptions: Sendable {
     public var tenBit = false
     /// Touches drawn as ripples and used by auto-zoom.
     public var touches = TouchSet()
+    public var audio = AudioSettings()
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -188,9 +189,14 @@ public final class Exporter: @unchecked Sendable {
         var seconds = end - start
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         let kind = options.kind ?? OutputKind(url: output) ?? .mp4
+        var recording: AVAsset?
+        if case .video(let asset, _) = media.kind { recording = asset }
+        let audio = kind == .mp4
+            ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio)
+            : nil
         return try await Task.detached(priority: .userInitiated) {
             let job = Job(media: media, background: background, start: start, seconds: seconds,
-                          output: output, options: options, progress: progress)
+                          output: output, options: options, progress: progress, audio: audio)
             switch kind {
             case .mp4: return try self.writeMovie(job)
             case .png: return try self.writePNG(job)
@@ -207,6 +213,7 @@ public final class Exporter: @unchecked Sendable {
         let output: URL
         let options: ExportOptions
         let progress: (@Sendable (Double) -> Void)?
+        let audio: AudioMix?
 
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
@@ -272,8 +279,11 @@ public final class Exporter: @unchecked Sendable {
         attrs[kCVPixelBufferHeightKey as String] = h
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: attrs)
         writer.add(writerInput)
+        let audioWriter = try job.audio.map { try AudioWriter(mix: $0) }
+        if let audioWriter { writer.add(audioWriter.input) }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start failed") }
         writer.startSession(atSourceTime: .zero)
+        try audioWriter?.start()
         guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
 
         var stats = ExportStats()
@@ -281,6 +291,7 @@ public final class Exporter: @unchecked Sendable {
         let frameCount = Int((job.seconds * Double(options.fps)).rounded(.down))
         for i in 0..<frameCount {
             if isCancelled {
+                audioWriter?.cancel()
                 writer.cancelWriting()
                 try? FileManager.default.removeItem(at: job.output)
                 throw ExportError.cancelled
@@ -319,6 +330,7 @@ public final class Exporter: @unchecked Sendable {
 
         let mark = ContinuousClock.now
         writerInput.markAsFinished()
+        audioWriter?.wait()
         let done = DispatchSemaphore(value: 0)
         writer.finishWriting { done.signal() }
         done.wait()

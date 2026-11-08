@@ -58,6 +58,19 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let audioVideo = env["DEMO_ANIMATOR_AUDIO"], let music = env["DEMO_ANIMATOR_MUSIC"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: audioVideo))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .float
+            model.audio.music = URL(fileURLWithPath: music)
+            await wait(1.5)
+            print("preview: recording audio \(model.preview.hasRecordingAudio), music playing \(model.preview.isMusicPlaying), playing \(model.preview.isPlaying)")
+            scrollInspectorToBottom()
+            await shot("21-audio")
+            NSApp.terminate(nil)
+            return
+        }
         if let tapsVideo = env["DEMO_ANIMATOR_TAPS"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: tapsVideo))
@@ -160,6 +173,22 @@ enum ShotScript {
             await shot("12-export-image")
         }
         NSApp.terminate(nil)
+    }
+
+    /// Scrolls the inspector (the right-hand scroll view) to its end.
+    static func scrollInspectorToBottom() {
+        guard let window = mainWindow(), let root = window.contentView else { return }
+        var views: [NSScrollView] = []
+        func collect(_ v: NSView) {
+            if let s = v as? NSScrollView { views.append(s) }
+            v.subviews.forEach(collect)
+        }
+        collect(root)
+        guard let inspector = views.max(by: { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }),
+              let doc = inspector.documentView else { return }
+        let y = doc.isFlipped ? max(0, doc.bounds.height - inspector.contentView.bounds.height) : 0
+        inspector.contentView.scroll(to: NSPoint(x: 0, y: y))
+        inspector.reflectScrolledClipView(inspector.contentView)
     }
 
     static func mainWindow() -> NSWindow? {

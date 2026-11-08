@@ -79,6 +79,9 @@ struct InspectorView: View {
             if model.input != nil {
                 TapsSection(preview: preview)
             }
+            if model.input != nil {
+                AudioSection(preview: preview)
+            }
 
             Section {
                 LabeledContent("Preset") {
@@ -315,5 +318,55 @@ struct TapRow: View {
         }
         .onHover { hovering = $0 }
         .accessibilityElement(children: .contain)
+    }
+}
+
+struct AudioSection: View {
+    @EnvironmentObject private var model: AppModel
+    @ObservedObject var preview: PreviewController
+
+    private func seconds(_ key: WritableKeyPath<AudioSettings, Double>) -> Binding<Float> {
+        Binding(get: { Float(model.audio[keyPath: key]) }, set: { model.audio[keyPath: key] = Double($0) })
+    }
+
+    var body: some View {
+        Section {
+            if preview.hasRecordingAudio {
+                ValueSlider("Recording", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
+                    .help("The recording's own sound. 0% mutes it.")
+            }
+            LabeledContent("Music") {
+                if let url = model.audio.music {
+                    HStack(spacing: 6) {
+                        Image(systemName: "music.note").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(url.deletingPathExtension().lastPathComponent)
+                            .lineLimit(1).truncationMode(.middle)
+                        Button {
+                            model.audio.music = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Remove music")
+                        .accessibilityLabel("Remove music")
+                    }
+                } else {
+                    Button("Choose…") { model.chooseMusic() }
+                }
+            }
+            if model.audio.music != nil {
+                ValueSlider("Volume", value: $model.audio.musicVolume, in: 0...1, format: .percent)
+                ValueSlider("Fade in", value: seconds(\.musicFadeIn), in: 0...4, format: .seconds)
+                ValueSlider("Fade out", value: seconds(\.musicFadeOut), in: 0...6, format: .seconds)
+                ValueSlider("Start at", value: seconds(\.musicOffset), in: 0...90, format: .seconds)
+                    .help("Skip into the song")
+                if preview.hasRecordingAudio && model.audio.recordingVolume > 0 {
+                    Toggle("Lower Music Under Recording Sound", isOn: $model.audio.duck)
+                }
+            }
+        } header: {
+            Label("Audio", systemImage: "speaker.wave.2")
+        }
     }
 }
