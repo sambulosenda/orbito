@@ -41,10 +41,15 @@ final class AppModel {
     var motion: MotionPreset = .tiltSlide {
         didSet {
             preview.setMotion(motion)
-            // Picking a preset plays it from the start, so you see what you chose.
+            // Picking a preset plays it from the start, so you see what you chose
+            // (with Reduce Motion: shows where it settles instead).
             if !restoring, input != nil, motion != oldValue {
-                preview.seek(to: preview.trimStart)
-                preview.play()
+                if preview.reduceMotion {
+                    preview.showSettled()
+                } else {
+                    preview.seek(to: preview.trimStart)
+                    preview.play()
+                }
             }
         }
     }
@@ -135,6 +140,13 @@ final class AppModel {
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
         Self.shared = self
+        preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            }
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
@@ -190,7 +202,7 @@ final class AppModel {
             savedSnapshot = snapshot
             updateSummary()
             refreshThumbnails()
-            preview.play()
+            if preview.reduceMotion { preview.showSettled() } else { preview.play() }
         }
     }
     var currentPreset: MotionPresetInfo { motionPresets.first { $0.preset == motion } ?? motionPresets[0] }
@@ -254,7 +266,9 @@ final class AppModel {
     private func handleKey(_ e: NSEvent) -> Bool {
         guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
               e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        if let r = NSApp.keyWindow?.firstResponder, r is NSText || r is NSControl || r is NSTableView { return false }
+        // Typing, or a control focused with Full Keyboard Access, keeps its keys. A list (the
+        // sidebar takes focus when a tile is clicked) doesn't, so Space still plays after picking a preset.
+        if let r = NSApp.keyWindow?.firstResponder, r is NSText || (r is NSControl && !(r is NSTableView)) { return false }
         let shift = e.modifierFlags.contains(.shift)
         switch e.keyCode {
         case 49: preview.togglePlay()                           // space
@@ -348,6 +362,7 @@ final class AppModel {
     private(set) var historyIndex = 0
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var checkpointTask: Task<Void, Never>?
+    @ObservationIgnored private var reduceMotionWatch: NSObjectProtocol?
 
     /// Starts tracking changes; called once the model exists.
     func startUndo() {

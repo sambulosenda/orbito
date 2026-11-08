@@ -39,6 +39,7 @@ struct PresetRow: View {
     let info: MotionPresetInfo
     let selected: Bool
     @State private var hoverStart: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(info: MotionPresetInfo, selected: Bool, thumbs: ThumbnailRenderer) {
         self.info = info
@@ -49,7 +50,7 @@ struct PresetRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ZStack {
-                if let start = hoverStart {
+                if let start = hoverStart, !reduceMotion {
                     TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                         let t = ctx.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 4.5)
                         thumbnail(thumbs.image(info.preset, at: t, cached: false))
@@ -66,7 +67,7 @@ struct PresetRow: View {
                     .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: selected ? 2.5 : 1)
             }
             .shadow(color: .black.opacity(hoverStart != nil ? 0.18 : 0.08), radius: hoverStart != nil ? 6 : 2, y: 1)
-            .scaleEffect(hoverStart != nil ? 1.015 : 1)
+            .scaleEffect(hoverStart != nil && !reduceMotion ? 1.015 : 1)
             .animation(.snappy(duration: 0.2), value: hoverStart != nil)
 
             HStack(spacing: 6) {

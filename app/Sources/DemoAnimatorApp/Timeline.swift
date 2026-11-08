@@ -78,13 +78,16 @@ struct TimelinePanel: View {
                 Button { setZoom(zoom / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
                     .disabled(zoom <= 1.01)
                     .help("Zoom out")
+                    .accessibilityLabel("Zoom timeline out")
                 Button { setZoom(zoom * 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(zoom >= 12)
                     .help("Zoom in (or pinch)")
+                    .accessibilityLabel("Zoom timeline in")
                 Button { expanded.toggle() } label: {
                     Image(systemName: expanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical")
                 }
                 .help(expanded ? "Hide lanes" : "Show lanes for text, camera, taps, audio and blurs")
+                .accessibilityLabel(expanded ? "Hide timeline lanes" : "Show timeline lanes")
             }
             .buttonStyle(.borderless)
         }
@@ -341,16 +344,23 @@ struct TimelineLanes: View {
                     .fill(Lane.taps.color)
                     .frame(width: max(8, b - a), height: 8)
                     .offset(x: a - 4)
-                    .onTapGesture {
-                        preview.pause()
-                        preview.seek(to: max(0, track.begin - 0.3))
-                        model.inspectorTab = .overlays
-                    }
+                    .onTapGesture { jump(to: track) }
                     .help(track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))")
+                    .accessibilityElement()
+                    .accessibilityLabel(track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Jumps to it and opens the tap settings")
+                    .accessibilityAction { jump(to: track) }
             }
         }
         .frame(width: width, height: TimelinePanel.laneHeight, alignment: .leading)
         .clipped()
+    }
+
+    private func jump(to track: TouchTrack) {
+        preview.pause()
+        preview.seek(to: max(0, track.begin - 0.3))
+        model.inspectorTab = .overlays
     }
 
     private var audioLane: some View {
@@ -458,8 +468,13 @@ struct LaneBar: View {
             .onTapGesture(perform: onSelect)
             .accessibilityElement()
             .accessibilityLabel("\(label), \(formatTime(start)) to \(formatTime(end))")
-            .accessibilityAddTraits(.isButton)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { onSelect() }
+            // Without a mouse: move and resize in quarter seconds.
+            .accessibilityAction(named: "Move Earlier") { onChange(max(0, start - 0.25), max(0, start - 0.25) + (end - start)) }
+            .accessibilityAction(named: "Move Later") { onChange(start + 0.25, end + 0.25) }
+            .accessibilityAction(named: "Make Longer") { onChange(start, end + 0.25) }
+            .accessibilityAction(named: "Make Shorter") { onChange(start, max(start + 0.3, end - 0.25)) }
     }
 
     private func edgeHandle(left: Bool) -> some View {

@@ -153,6 +153,8 @@ public final class PreviewController {
             scheduleMusicRebuild(delay: 0)
             if let resume {
                 seek(to: resume)
+            } else if reduceMotion {
+                showSettled()
             } else {
                 play()
             }
@@ -329,6 +331,16 @@ public final class PreviewController {
     }
 
     public func togglePlay() { isPlaying ? pause() : play() }
+
+    /// The system's Reduce Motion setting. When on, nothing starts playing by itself: a fresh
+    /// load or a new preset shows the settled pose instead.
+    public var reduceMotion = false
+
+    /// Pauses on a frame after the entrance has settled (and after any intro card).
+    public func showSettled() {
+        pause()
+        seek(to: min(trimEnd, trimStart + Double(style.motionDelay) + 2.5))
+    }
 
     public func seek(to seconds: Double) {
         time = max(0, min(seconds, duration))

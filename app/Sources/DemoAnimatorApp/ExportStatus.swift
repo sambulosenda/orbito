@@ -177,7 +177,8 @@ struct FilePreview: NSViewRepresentable {
             context.coordinator.looper = AVPlayerLooper(player: player, templateItem: AVPlayerItem(url: url))
             context.coordinator.player = player
             view.player = player
-            player.play()
+            // With Reduce Motion the preview stays on its first frame.
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { player.play() }
             return view
         }
         let view = NSImageView()
