@@ -236,6 +236,7 @@ struct BatchForm: View {
                 }
             } footer: {
                 Text("App Store previews use H.264 at 30 fps, as App Store Connect requires.")
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             Section {
