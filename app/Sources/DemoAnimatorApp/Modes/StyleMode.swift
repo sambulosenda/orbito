@@ -53,6 +53,7 @@ struct LivePreviewBadge: View {
 /// Output format as shapes: changing it reshapes the canvas.
 struct FormatBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let main: [(OutputAspect, String)] = [(.landscape, "16:9"), (.portrait, "9:16"), (.social, "4:5"), (.square, "1:1")]
 
     var body: some View {
@@ -77,7 +78,7 @@ struct FormatBar: View {
     }
 
     private func setAspect(_ a: OutputAspect) {
-        withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
     }
 
     private func chip(_ label: String, aspect: OutputAspect, selected: Bool, action: @escaping () -> Void) -> some View {

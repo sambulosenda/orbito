@@ -8,6 +8,7 @@ struct CanvasView: View {
     /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
     private let showsTimeline: Bool
     @State private var dropTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
     init(preview: PreviewController, showsTimeline: Bool = true) {
@@ -65,7 +66,7 @@ struct CanvasView: View {
                         }
                         .padding(20)
                         // Changing format reshapes the canvas rather than jumping.
-                        .animation(.spring(response: 0.45, dampingFraction: 0.86), value: model.aspect)
+                        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86), value: model.aspect)
                         .accessibilityLabel("Preview")
                         .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                     if let error = preview.error {

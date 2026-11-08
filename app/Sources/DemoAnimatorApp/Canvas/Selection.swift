@@ -82,7 +82,13 @@ extension AppModel {
     /// Adds a Zoom to Area move framing the tap at `time` (edited timeline), about 2 s around it.
     func zoomToTap(atEdited time: Double) {
         checkpoint()
-        if let id = addTapZoom(atEdited: time) { selection = .shot(id) }
+        guard let id = addTapZoom(atEdited: time) else { return }
+        selection = .shot(id)
+        // Play the new zoom once, from just before it, so you see what you added.
+        if !preview.reduceMotion {
+            preview.seek(to: max(preview.trimStart, time - 1.2))
+            preview.play()
+        }
     }
 
     /// The move itself, without an undo step (Accept All adds several as one).

@@ -39,6 +39,7 @@ struct TimelineEvent: Identifiable {
 /// Titles, camera moves and blurs on as few rows as they need: a new row only where bars overlap.
 struct EventTrack: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let preview: PreviewController
     let scale: TimelineScale
 
@@ -103,10 +104,12 @@ struct EventTrack: View {
                           onSelect: { select(event) })
                     .offset(y: CGFloat(event.row) * (TimelineMetrics.eventRow + TimelineMetrics.eventGap))
                     .contextMenu { menu(for: event) }
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
             }
         }
         .frame(width: scale.width, height: Self.height(rows: rows), alignment: .topLeading)
-        .animation(.snappy(duration: 0.2), value: rows)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: events.map(\.id))
     }
 
     private func isSelected(_ e: TimelineEvent) -> Bool {
@@ -187,7 +190,16 @@ struct EventPill: View {
     let onSelect: () -> Void
 
     @State private var dragOrigin: (start: Double, end: Double)?
+    /// Whether the last drag step landed on a snap target, so the tick plays once per snap.
+    @State private var snapped = false
     private let handle: CGFloat = 6
+
+    /// A light tick as an edge snaps to something, like titles snapping on the canvas.
+    private func noteSnap(_ raw: Double, _ result: Double) {
+        let now = abs(raw - result) > 1e-6
+        if now && !snapped { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
+        snapped = now
+    }
 
     var body: some View {
         let a = scale.x(event.start), b = scale.x(event.end)
@@ -245,13 +257,15 @@ struct EventPill: View {
                 let o = dragOrigin ?? (event.start, event.end)
                 dragOrigin = o
                 let length = o.end - o.start
-                var s = snap(o.start + scale.seconds(v.translation.width))
+                let raw = o.start + scale.seconds(v.translation.width)
+                var s = snap(raw)
                 let e = snap(s + length)
                 if abs(e - (s + length)) > 1e-6 { s = e - length }
+                noteSnap(raw, s)
                 s = min(max(0, s), scale.duration - length)
                 onChange(s, s + length)
             }
-            .onEnded { _ in dragOrigin = nil }
+            .onEnded { _ in dragOrigin = nil; snapped = false }
     }
 
     private func edgeHandle(left: Bool) -> some View {
@@ -268,11 +282,15 @@ struct EventPill: View {
                     dragOrigin = o
                     let dt = scale.seconds(v.translation.width)
                     if left {
-                        onChange(max(0, min(snap(o.start + dt), o.end - 0.3)), o.end)
+                        let raw = o.start + dt, s = snap(raw)
+                        noteSnap(raw, s)
+                        onChange(max(0, min(s, o.end - 0.3)), o.end)
                     } else {
-                        onChange(o.start, min(scale.duration, max(snap(o.end + dt), o.start + 0.3)))
+                        let raw = o.end + dt, e = snap(raw)
+                        noteSnap(raw, e)
+                        onChange(o.start, min(scale.duration, max(e, o.start + 0.3)))
                     }
                 }
-                .onEnded { _ in dragOrigin = nil })
+                .onEnded { _ in dragOrigin = nil; snapped = false })
     }
 }

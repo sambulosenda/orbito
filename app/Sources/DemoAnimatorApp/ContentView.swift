@@ -14,6 +14,7 @@ struct ProminentToolbarButton: ViewModifier {
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         @Bindable var model = model
@@ -32,7 +33,7 @@ struct ContentView: View {
                     }
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: model.mode)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.mode)
         .overlay(alignment: .top) {
             // (The screenshot harness pastes the preview frame on top of everything, so this
             // can't be checked there; in the app it draws over the canvas like the toolbar.)

@@ -226,6 +226,7 @@ private struct DestinationCard: View {
             ProgressView(value: p).controlSize(.small)
         case .saved:
             Label("Saved", systemImage: "checkmark.circle.fill").font(.system(size: 11, weight: .medium)).foregroundStyle(.green)
+                .symbolEffect(.bounce, options: .nonRepeating, value: model.exportJobIndex)
         case .failed:
             Label("Not exported", systemImage: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(.orange)
         }
