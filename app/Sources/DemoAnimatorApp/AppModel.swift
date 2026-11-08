@@ -411,7 +411,7 @@ final class AppModel {
         historyIndex = 0
     }
 
-    private func checkpoint() {
+    func checkpoint() {
         guard !restoring, !history.isEmpty else { return }
         let now = snapshot
         guard now != history[historyIndex] else { return }

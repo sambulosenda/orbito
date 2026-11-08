@@ -54,6 +54,17 @@ struct DemoAnimatorApp: App {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!model.canRedo)
             }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button(model.styleTargetIsTitle ? "Copy Title Style" : "Copy Look") { model.copyStyle() }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(model.input == nil)
+                Button(model.styleTargetIsTitle ? "Paste Title Style" : "Paste Style or Look") { model.pasteStyle() }
+                    .keyboardShortcut("v", modifiers: [.command, .option])
+                    .disabled(model.input == nil)
+                Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
+                    .disabled(model.titles.isEmpty)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")

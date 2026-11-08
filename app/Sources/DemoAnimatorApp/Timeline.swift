@@ -303,6 +303,10 @@ struct TimelineLanes: View {
                             model.inspectorTab = .overlays
                         })
                     .contextMenu {
+                        Button("Copy Style") { model.selectedTitle = title.id; model.copyStyle() }
+                        Button("Paste Style") { model.selectedTitle = title.id; model.pasteStyle() }
+                        Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
+                        Divider()
                         Button("Delete Title", role: .destructive) { model.removeTitle(title.id) }
                     }
             }

@@ -467,6 +467,11 @@ struct TitleRow: View {
             }
         }
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Copy Style") { model.selectedTitle = title.id; model.copyStyle() }
+            Button("Paste Style") { model.selectedTitle = title.id; model.pasteStyle() }
+            Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
+        }
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
