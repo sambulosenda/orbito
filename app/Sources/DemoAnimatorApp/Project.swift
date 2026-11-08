@@ -40,6 +40,8 @@ struct ClipRef: Codable {
     var path: String
     var relative: String?
     var duration: Double
+    /// Seconds into the file where the clip starts (a recording split into clips).
+    var sourceIn: Double?
 }
 
 enum ProjectError: Error, CustomStringConvertible {
@@ -70,7 +72,8 @@ extension AppModel {
         let dir = url.deletingLastPathComponent()
         let file = ProjectFile(
             video: input.path, videoRelative: relativePath(from: dir, to: input),
-            clips: footage.clips.map { ClipRef(path: $0.url.path, relative: relativePath(from: dir, to: $0.url), duration: $0.duration) },
+            clips: footage.clips.map { ClipRef(path: $0.url.path, relative: relativePath(from: dir, to: $0.url), duration: $0.duration,
+                                                sourceIn: $0.sourceIn > 0 ? $0.sourceIn : nil) },
             motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
             backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
@@ -95,7 +98,7 @@ extension AppModel {
                     video = URL(fileURLWithPath: rel, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
                 }
                 guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
-                return FootageClip(url: video, duration: ref.duration)
+                return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
             }
             loadProject(file, footage: Footage(clips), from: url)
         } catch {

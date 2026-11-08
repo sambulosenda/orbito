@@ -592,6 +592,146 @@ final class AppModel {
         }
     }
 
+    /// Number of clips (recordings, or stretches of them) in the project.
+    var clipCount: Int { footage?.clips.count ?? 0 }
+
+    /// The clip (recording) under the playhead.
+    var recordingAtPlayhead: Int? { recordingIndex(atSource: workingEdits.sourceTime(at: preview.time)) }
+
+    /// The recording a timeline clip (edit segment) belongs to.
+    func recording(ofSegment i: Int) -> Int? {
+        let e = workingEdits
+        guard e.segments.indices.contains(i) else { return nil }
+        return recordingIndex(atSource: e.segments[i].sourceStart + 1e-4)
+    }
+
+    func recordingName(_ k: Int) -> String {
+        guard let clips = footage?.clips, clips.indices.contains(k) else { return "" }
+        return clips[k].url.deletingPathExtension().lastPathComponent
+    }
+
+    private func recordingIndex(atSource t: Double) -> Int? {
+        guard let f = footage else { return nil }
+        let starts = f.starts
+        return starts.indices.last { starts[$0] <= t + 1e-6 }
+    }
+
+    /// Rebuilds the clip list as `clips` (`sources[i]`: the old clip new clip i came from, nil if
+    /// new) and moves edits, taps and blurs to match. One undo step unless `checkpointFirst` is off.
+    private func rearrange(_ clips: [FootageClip], sources: [Int?], checkpointFirst: Bool = true) {
+        guard let old = footage else { return }
+        let new = Footage(clips)
+        let remap = FootageRemap(old: old, new: new, sources: sources)
+        if checkpointFirst { checkpoint() }
+        let e = remap.edits(workingEdits)
+        touches = remap.touches(touches)
+        censors = remap.censors(censors)
+        footage = new
+        sourceDuration = new.duration
+        pauses = nil
+        selectedClip = nil
+        reload(edits: e)
+    }
+
+    func moveRecording(_ k: Int, by delta: Int) {
+        guard let clips = footage?.clips, clips.indices.contains(k), clips.indices.contains(k + delta) else { return }
+        var order = Array(clips.indices)
+        order.swapAt(k, k + delta)
+        rearrange(order.map { clips[$0] }, sources: order)
+    }
+
+    func removeRecording(_ k: Int) {
+        guard let clips = footage?.clips, clips.count > 1, clips.indices.contains(k) else { return }
+        let order = clips.indices.filter { $0 != k }
+        rearrange(order.map { clips[$0] }, sources: order)
+    }
+
+    /// Asks for recordings to put at the playhead (splitting the clip there if it's mid-clip).
+    func chooseClipsToInsert() {
+        guard footage != nil, !preview.isStill else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose recordings to insert at the playhead"
+        if panel.runModal() == .OK { insertClips(panel.urls) }
+    }
+
+    func insertClips(_ urls: [URL]) {
+        guard let current = footage, let first = current.first, !urls.isEmpty else { return }
+        let source = workingEdits.sourceTime(at: preview.time)
+        Task {
+            do {
+                let added = try await checkedClips(urls, matching: first)
+                guard sameFootage(current), var clips = footage?.clips, let k = recordingIndex(atSource: source) else { return }
+                checkpoint()
+                let local = source - Footage(clips).starts[k]
+                var at = k
+                if local > 0.1 && local < clips[k].duration - 0.1 {
+                    // Split the clip at the playhead; recording time doesn't move, so nothing else changes.
+                    let c = clips[k]
+                    clips.replaceSubrange(k...k, with: [
+                        FootageClip(url: c.url, duration: local, sourceIn: c.sourceIn),
+                        FootageClip(url: c.url, duration: c.duration - local, sourceIn: c.sourceIn + local),
+                    ])
+                    footage = Footage(clips)
+                    at = k + 1
+                } else if local >= clips[k].duration - 0.1 {
+                    at = k + 1
+                }
+                let sources: [Int?] = Array(clips.indices[..<at]).map { $0 } + added.map { _ in nil } + Array(clips.indices[at...]).map { $0 }
+                let newClips = Array(clips[..<at]) + added + Array(clips[at...])
+                rearrange(newClips, sources: sources, checkpointFirst: false)
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                showClipProblem(error, count: urls.count)
+            }
+        }
+    }
+
+    /// Swaps in another recording for clip `k` (a new take, say): edits, taps and blurs keep their
+    /// times where they still fit.
+    func chooseReplacement(for k: Int) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie]
+        panel.message = "Choose the recording to use instead of “\(recordingName(k))”"
+        if panel.runModal() == .OK, let url = panel.url { replaceRecording(k, with: url) }
+    }
+
+    func replaceRecording(_ k: Int, with url: URL) {
+        guard let current = footage, current.clips.indices.contains(k) else { return }
+        Task {
+            do {
+                let reference = current.clips[k == 0 && current.clips.count > 1 ? 1 : 0].url
+                let new = try await checkedClips([url], matching: current.clips.count > 1 ? reference : url)
+                guard sameFootage(current), var clips = footage?.clips else { return }
+                clips[k] = new[0]
+                rearrange(clips, sources: Array(clips.indices))
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                showClipProblem(error, count: 1)
+            }
+        }
+    }
+
+    /// Reads each file and checks it can share the device with `reference`.
+    private func checkedClips(_ urls: [URL], matching reference: URL) async throws -> [FootageClip] {
+        let ref = try await ClipCheck.info(reference)
+        var out: [FootageClip] = []
+        for url in urls {
+            let info = try await ClipCheck.info(url)
+            try ClipCheck.check(info, against: ref)
+            out.append(FootageClip(url: url, duration: info.duration))
+        }
+        return out
+    }
+
+    private func showClipProblem(_ error: Error, count: Int) {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Couldn't use that recording" : "Couldn't use those recordings"
+        alert.informativeText = (error as? ClipCheck.Problem)?.description ?? Self.friendly(error)
+        alert.runModal()
+    }
+
     // MARK: Pauses
 
     /// Still stretches of the recording (recording seconds), once found.

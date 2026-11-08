@@ -181,8 +181,17 @@ struct ClipActions: View {
                 .disabled(!model.canDeleteClip)
                 .help("Delete the selected clip (⌘⌫)")
             TrimPausesButton()
-            Button { model.chooseClipsToAdd() } label: { Label("Add Clip", systemImage: "plus.rectangle.on.rectangle") }
-                .help("Add recordings after the last clip (⇧⌘O)")
+            Menu {
+                Button("Add at End…") { model.chooseClipsToAdd() }
+                Button("Insert at Playhead…") { model.chooseClipsToInsert() }
+            } label: {
+                Label("Add Clip", systemImage: "plus.rectangle.on.rectangle")
+            } primaryAction: {
+                model.chooseClipsToAdd()
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("Add recordings after the last clip (⇧⌘O). The arrow inserts at the playhead (⌥⇧⌘O).")
         }
         .labelStyle(.titleAndIcon)
         .buttonStyle(.borderless)
@@ -631,6 +640,18 @@ struct ClipCell: View {
                     model.deleteClipAtPlayhead()
                 }
                 .disabled(!model.canDeleteClip)
+                if let k = model.recording(ofSegment: index) {
+                    Divider()
+                    Section("Recording: \(model.recordingName(k))") {
+                        Button("Move Recording Earlier") { model.moveRecording(k, by: -1) }
+                            .disabled(k == 0)
+                        Button("Move Recording Later") { model.moveRecording(k, by: 1) }
+                            .disabled(k >= model.clipCount - 1)
+                        Button("Replace Recording…") { model.chooseReplacement(for: k) }
+                        Button("Remove Recording", role: .destructive) { model.removeRecording(k) }
+                            .disabled(model.clipCount < 2)
+                    }
+                }
             }
             .accessibilityElement()
             .accessibilityLabel("Clip \(index + 1)\(label.map { ", " + $0 } ?? "")")

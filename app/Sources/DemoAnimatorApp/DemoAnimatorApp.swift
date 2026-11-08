@@ -62,6 +62,9 @@ struct DemoAnimatorApp: App {
                 Button("Add Clip…") { model.chooseClipsToAdd() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(!model.canEdit)
+                Button("Insert Clip at Playhead…") { model.chooseClipsToInsert() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift, .option])
+                    .disabled(!model.canEdit)
                 Divider()
                 Button("Export…") { model.showExport = true }
                     .keyboardShortcut("e")
