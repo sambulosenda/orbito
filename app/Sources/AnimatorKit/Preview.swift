@@ -107,7 +107,13 @@ public final class PreviewController {
 
     /// Loads the project's clips, joined back to back (as edited, when `edits` is given).
     public func load(_ footage: Footage, edits: EditList? = nil) async {
-        let resume = footage == loadedFootage ? min(time, edits?.duration ?? time) : nil
+        // Same files from the same points = a reload after an edit: keep the playhead and the trim.
+        // Durations are left out because a file is first loaded before its duration is known.
+        let sameSource = loadedFootage.map { old in
+            old.clips.map(\.url) == footage.clips.map(\.url) && old.clips.map(\.sourceIn) == footage.clips.map(\.sourceIn)
+        } ?? false
+        let resume = sameSource ? min(time, edits?.duration ?? time) : nil
+        let oldTrim = (start: trimStart, end: trimEnd, duration: duration)
         pause()
         error = nil
         do {
@@ -130,7 +136,8 @@ public final class PreviewController {
                 let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
                 let shown = size.applying(transform)
                 self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
-                self.filmstrip = []
+                // After an edit, keep the old frames on screen until the new ones are ready.
+                if resume == nil { self.filmstrip = [] }
                 Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration) }
                 let item = AVPlayerItem(asset: asset)
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
@@ -153,6 +160,12 @@ public final class PreviewController {
             self.duration = media.duration
             self.trimStart = 0
             self.trimEnd = media.duration
+            if resume != nil {
+                // An end trimmed to the very end stays at the (new) end.
+                let start = min(oldTrim.start, media.duration)
+                let end = oldTrim.end >= oldTrim.duration - 0.01 ? media.duration : min(oldTrim.end, media.duration)
+                if end - start > 0.1 { trimStart = start; trimEnd = end }
+            }
             self.time = 0
             try makeRenderer()
             scheduleMusicRebuild(delay: 0)
@@ -447,18 +460,22 @@ public final class PreviewController {
 }
 
 extension PreviewController {
-    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int = 14) async -> [CGImage] {
+    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int? = nil) async -> [CGImage] {
+        // About two frames a second, so a zoomed timeline still shows distinct frames.
+        let count = count ?? min(60, max(14, Int(duration * 2)))
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 120, height: 120)
         gen.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
-        var out: [CGImage] = []
-        for i in 0..<count {
-            let t = CMTime(seconds: duration * (Double(i) + 0.5) / Double(count), preferredTimescale: 600)
-            if let img = try? await gen.image(at: t).image { out.append(img) }
+        let times = (0..<count).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
+        // One batch request: the generator decodes in order instead of seeking per frame.
+        func key(_ t: CMTime) -> Int { Int((t.seconds * 1000).rounded()) }
+        var byTime: [Int: CGImage] = [:]
+        for await result in gen.images(for: times) {
+            if let img = try? result.image { byTime[key(result.requestedTime)] = img }
         }
-        return out
+        return times.compactMap { byTime[key($0)] }
     }
 
     /// The most recent preview frame as an image (debug snapshots).

@@ -118,6 +118,16 @@ struct DemoAnimatorApp: App {
                     .keyboardShortcut("'", modifiers: [.command])
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+                Button("Zoom In Timeline") { model.zoomTimeline(by: 1.5) }
+                    .keyboardShortcut("=", modifiers: [.command])
+                    .disabled(model.input == nil || model.timelineZoom >= 12)
+                Button("Zoom Out Timeline") { model.zoomTimeline(by: 1 / 1.5) }
+                    .keyboardShortcut("-", modifiers: [.command])
+                    .disabled(model.input == nil || model.timelineZoom <= 1.01)
+                Button("Fit Timeline") { model.timelineZoom = 1 }
+                    .keyboardShortcut("0", modifiers: [.command])
+                    .disabled(model.input == nil)
             }
         }
     }

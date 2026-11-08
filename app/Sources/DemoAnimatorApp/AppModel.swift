@@ -116,6 +116,9 @@ final class AppModel {
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
     var showInspector = true
+    /// Timeline zoom, 1 = whole video fits. Shared so the View menu can zoom too.
+    var timelineZoom: CGFloat = 1
+    func zoomTimeline(by factor: CGFloat) { timelineZoom = min(12, max(1, timelineZoom * factor)) }
     var showExport = false
 
     // Export settings.
