@@ -58,11 +58,30 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
     /// Where the camera looks, in device heights from its centre (x right, y down).
     public var panX: Float = 0
     public var panY: Float = 0
+    /// Focal length in mm (50 = neutral). Longer is flatter; the framing stays the same.
+    public var lens: Float = 50
     /// Easing into the next keyframe; `curve` is used when it's `.custom`.
     public var easing: CameraEasing = .smooth
     public var curve: [Float] = [0.42, 0, 0.58, 1]
 
     public init(at: Double) { self.at = at }
+
+    enum CodingKeys: String, CodingKey { case id, at, yaw, pitch, roll, zoom, panX, panY, lens, easing, curve }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        at = try c.decode(Double.self, forKey: .at)
+        yaw = try c.decodeIfPresent(Float.self, forKey: .yaw) ?? 0
+        pitch = try c.decodeIfPresent(Float.self, forKey: .pitch) ?? 0
+        roll = try c.decodeIfPresent(Float.self, forKey: .roll) ?? 0
+        zoom = try c.decodeIfPresent(Float.self, forKey: .zoom) ?? 1
+        panX = try c.decodeIfPresent(Float.self, forKey: .panX) ?? 0
+        panY = try c.decodeIfPresent(Float.self, forKey: .panY) ?? 0
+        lens = try c.decodeIfPresent(Float.self, forKey: .lens) ?? 50
+        easing = try c.decodeIfPresent(CameraEasing.self, forKey: .easing) ?? .smooth
+        curve = try c.decodeIfPresent([Float].self, forKey: .curve) ?? [0.42, 0, 0.58, 1]
+    }
 
     /// The same pose part way to `other` (for a keyframe added between two).
     public func blended(to other: CameraKeyframe, _ e: Float) -> CameraKeyframe {
@@ -71,6 +90,7 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
         k.yaw = l(yaw, other.yaw); k.pitch = l(pitch, other.pitch); k.roll = l(roll, other.roll)
         k.zoom = exp(l(log(max(zoom, 0.05)), log(max(other.zoom, 0.05))))
         k.panX = l(panX, other.panX); k.panY = l(panY, other.panY)
+        k.lens = exp(l(log(max(lens, 1)), log(max(other.lens, 1))))
         return k
     }
 }
@@ -88,6 +108,9 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
     public var keys: [CameraKeyframe] = []
     /// Custom move: stay on the last keyframe's framing until the next custom move.
     public var hold = false
+    /// Custom move: seconds to blend from the resting view into the first keyframe, and from the
+    /// last keyframe back (or out of a hold into the next custom move).
+    public var blend: Double = 0.8
 
     public init(kind: CameraMoveKind, start: Double, duration: Double = 3) {
         self.kind = kind
@@ -105,7 +128,7 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case id, kind, start, duration, amount, rect, keys, hold }
+    enum CodingKeys: String, CodingKey { case id, kind, start, duration, amount, rect, keys, hold, blend }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -117,6 +140,7 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         rect = try c.decodeIfPresent([Float].self, forKey: .rect) ?? [0.25, 0.3, 0.5, 0.3]
         keys = try c.decodeIfPresent([CameraKeyframe].self, forKey: .keys) ?? []
         hold = try c.decodeIfPresent(Bool.self, forKey: .hold) ?? false
+        blend = try c.decodeIfPresent(Double.self, forKey: .blend) ?? 0.8
     }
 
     public var move: CameraMove {
@@ -125,10 +149,10 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
                    keys: keys.sorted { $0.at < $1.at }.map { k in
                        let c = k.curve.count == 4 ? k.curve : [0.42, 0, 0.58, 1]
                        return CameraKey(t: start + k.at * duration, yawDeg: k.yaw, pitchDeg: k.pitch, rollDeg: k.roll,
-                                        zoom: k.zoom, panX: k.panX, panY: k.panY, ease: k.easing.ffi,
+                                        zoom: k.zoom, panX: k.panX, panY: k.panY, lensMm: k.lens, ease: k.easing.ffi,
                                         x1: c[0], y1: c[1], x2: c[2], y2: c[3])
                    },
-                   hold: hold)
+                   hold: hold, blend: blend)
     }
 }
 
@@ -150,6 +174,26 @@ public extension CameraShot {
     /// Preset moves that can become a custom move with the same shape. (Zoom to Area frames a
     /// screen area, which keyframes don't describe; it has its own canvas handles.)
     var canEditAsKeyframes: Bool { [.orbit, .pushIn, .pullBack, .sweep].contains(kind) }
+
+    /// The keyframe at `local` (0...1 through the move): an existing one within `snap`, else a new
+    /// one there with the pose the move has at that moment. Returns its index.
+    mutating func keyframe(at local: Double, snap: Double) -> Int {
+        if let i = keys.indices.min(by: { abs(keys[$0].at - local) < abs(keys[$1].at - local) }),
+           abs(keys[i].at - local) <= snap {
+            return i
+        }
+        let ordered = keys.sorted { $0.at < $1.at }
+        var key: CameraKeyframe
+        if let before = ordered.last(where: { $0.at <= local }), let after = ordered.first(where: { $0.at > local }) {
+            key = before.blended(to: after, Float((local - before.at) / max(after.at - before.at, 1e-6)))
+        } else {
+            key = (ordered.last(where: { $0.at <= local }) ?? ordered.first) ?? CameraKeyframe(at: local)
+        }
+        key.id = UUID()
+        key.at = local
+        keys.append(key)
+        return keys.count - 1
+    }
 
     /// The camera's pose from this move at `t` (output seconds): turn and tilt in degrees, zoom.
     func pose(at t: Double) -> (yaw: Float, pitch: Float, zoom: Float) {

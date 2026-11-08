@@ -96,6 +96,8 @@ pub struct CameraKey {
     /// Where the camera looks, in device heights from its centre (x right, y down).
     pub pan_x: f32,
     pub pan_y: f32,
+    /// Focal length in mm (50 = neutral; longer is flatter, framing kept).
+    pub lens_mm: f32,
     pub ease: CameraEase,
     /// Bezier control points for `Custom`.
     pub x1: f32,
@@ -120,7 +122,8 @@ pub struct CameraMove {
     /// Keyframes: the poses in time order.
     pub keys: Vec<CameraKey>,
     /// Keyframes: keep the last pose until the next keyframe move instead of easing back.
-    pub hold: bool,
+    pub hold: bool,    /// Keyframes: seconds to blend in from rest before the first keyframe and out after the last.
+    pub blend: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -310,6 +313,7 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
                 roll: k.roll_deg.to_radians(),
                 zoom: k.zoom,
                 pan: [k.pan_x, k.pan_y],
+                lens: k.lens_mm,
                 ease: match k.ease {
                     CameraEase::Linear => engine::Ease::Linear,
                     CameraEase::Ease => engine::Ease::Ease,
@@ -323,6 +327,7 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
             })
             .collect(),
         hold: m.hold,
+        blend: m.blend,
     }
 }
 

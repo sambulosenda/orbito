@@ -91,6 +91,8 @@ final class AppModel {
     var selectedTitle: UUID?
     var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
     var selectedShot: UUID?
+    /// The keyframe being edited in the selected custom move (nil: its first).
+    var selectedKeyframe: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
     var drawingZoom = false
     /// While on, dragging on the preview draws an area to blur.

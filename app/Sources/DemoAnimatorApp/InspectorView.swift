@@ -143,7 +143,7 @@ struct InspectorView: View {
     }
 }
 
-enum SliderFormat { case percent, degrees, multiplier, bounce, seconds }
+enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimetres }
 
 struct ValueSlider: View {
     let title: String
@@ -164,6 +164,7 @@ struct ValueSlider: View {
         case .degrees: return "\(Int(value.rounded()))°"
         case .multiplier: return String(format: "%.1f×", value)
         case .seconds: return String(format: "%.1f s", value)
+        case .millimetres: return "\(Int(value.rounded())) mm"
         case .bounce:
             return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
         }

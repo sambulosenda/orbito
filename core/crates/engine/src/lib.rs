@@ -949,13 +949,17 @@ impl Engine {
         dist *= cm.dist_scale;
         // Keyframed camera: look at another part of the device.
         target += Vec3::new(cm.pan[0], -cm.pan[1], 0.0) * (2.0 * self.dims.half_h);
+        // Lens: a narrower view from further away keeps the framing and flattens perspective.
+        let lens = cm.lens.clamp(0.3, 5.0);
+        let fov_y = 2.0 * ((FOV_Y_DEG.to_radians() * 0.5).tan() / lens).atan();
+        dist *= lens;
+        let far = (dist * 4.0).max(50.0);
         let orbit = Mat4::from_rotation_y(cm.yaw) * Mat4::from_rotation_x(-cm.pitch);
         let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
         // Lens shift: moves the whole rendered scene in the frame without changing its perspective.
         let shift = 1.0 - focus_k;
         let (sx, sy) = (st.device_x.clamp(-0.5, 0.5) * 2.0 * shift, -st.device_y.clamp(-0.5, 0.5) * 2.0 * shift);
-        let proj = Mat4::from_translation(Vec3::new(sx, sy, 0.0))
-            * Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
+        let proj = Mat4::from_translation(Vec3::new(sx, sy, 0.0)) * Mat4::perspective_rh(fov_y, aspect, 0.1, far);
         let up = if cm.roll.abs() > 1e-6 { Mat4::from_axis_angle((target - cam).normalize(), -cm.roll).transform_vector3(Vec3::Y) } else { Vec3::Y };
         let view = Mat4::look_at_rh(cam, target, up);
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };

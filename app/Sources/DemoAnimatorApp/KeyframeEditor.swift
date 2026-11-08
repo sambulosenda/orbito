@@ -6,10 +6,13 @@ import SwiftUI
 struct KeyframeEditor: View {
     @Environment(AppModel.self) private var model
     @Binding var shot: CameraShot
-    @State private var selected: UUID?
+    /// The keyframe being edited: the chosen one if it's in this move, else the first.
+    private var selected: UUID? {
+        shot.keys.contains { $0.id == model.selectedKeyframe } ? model.selectedKeyframe : shot.keys.first?.id
+    }
 
     private var sortedIndices: [Int] { shot.keys.indices.sorted { shot.keys[$0].at < shot.keys[$1].at } }
-    private var selectedIndex: Int? { shot.keys.firstIndex { $0.id == (selected ?? shot.keys.first?.id) } }
+    private var selectedIndex: Int? { shot.keys.firstIndex { $0.id == selected } }
 
     var body: some View {
         LabeledContent("Keyframes") {
@@ -22,7 +25,7 @@ struct KeyframeEditor: View {
         }
         ForEach(Array(sortedIndices.enumerated()), id: \.element) { n, i in
             KeyframeRow(number: n + 1, time: shot.start + shot.keys[i].at * shot.duration,
-                        selected: shot.keys[i].id == (selected ?? shot.keys.first?.id),
+                        selected: shot.keys[i].id == selected,
                         canDelete: shot.keys.count > 2,
                         select: { select(shot.keys[i].id) },
                         delete: { delete(shot.keys[i].id) })
@@ -38,6 +41,8 @@ struct KeyframeEditor: View {
             ValueSlider("Zoom", value: key.zoom, in: 0.5...4, format: .multiplier)
             ValueSlider("Look across", value: key.panX, in: -0.5...0.5, format: .percent)
             ValueSlider("Look down", value: key.panY, in: -0.5...0.5, format: .percent)
+            ValueSlider("Lens", value: key.lens, in: 18...200, format: .millimetres)
+                .help("Focal length. Longer lenses look flatter, shorter ones more dramatic; the device stays the same size")
             if isLast(i) {
                 Text(shot.hold ? "The camera stays on this framing until the next custom move."
                                : "After this keyframe the camera eases back to its resting view.")
@@ -55,6 +60,9 @@ struct KeyframeEditor: View {
         }
         Toggle("Hold Framing After the Move", isOn: $shot.hold)
             .help("Keep the last keyframe's framing until the next custom move, instead of easing back")
+        ValueSlider("Blend", value: Binding(get: { Float(shot.blend) }, set: { shot.blend = Double($0) }),
+                    in: 0...2, format: .seconds)
+            .help("How long the camera takes to move from its resting view into the first keyframe, and back after the last. 0 cuts straight to it")
     }
 
     private func isLast(_ i: Int) -> Bool { sortedIndices.last == i }
@@ -75,7 +83,7 @@ struct KeyframeEditor: View {
     }
 
     private func select(_ id: UUID) {
-        selected = id
+        model.selectedKeyframe = id
         seekToSelected()
     }
 
@@ -89,23 +97,14 @@ struct KeyframeEditor: View {
     private func delete(_ id: UUID) {
         guard shot.keys.count > 2 else { return }
         shot.keys.removeAll { $0.id == id }
-        if selected == id { selected = nil }
+        if selected == id { model.selectedKeyframe = nil }
     }
 
     private func addAtPlayhead() {
         let local = (model.preview.time - model.preview.trimStart - shot.start) / max(shot.duration, 0.01)
         guard local >= 0, local <= 1 else { NSSound.beep(); return }
-        let ordered = shot.keys.sorted { $0.at < $1.at }
-        var key: CameraKeyframe
-        if let before = ordered.last(where: { $0.at <= local }), let after = ordered.first(where: { $0.at > local }) {
-            key = before.blended(to: after, Float((local - before.at) / max(after.at - before.at, 1e-6)))
-        } else {
-            key = (ordered.last(where: { $0.at <= local }) ?? ordered.first) ?? CameraKeyframe(at: local)
-        }
-        key.id = UUID()
-        key.at = local
-        shot.keys.append(key)
-        selected = key.id
+        let i = shot.keyframe(at: local, snap: 0)
+        model.selectedKeyframe = shot.keys[i].id
     }
 }
 
