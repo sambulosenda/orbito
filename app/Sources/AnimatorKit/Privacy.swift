@@ -5,7 +5,7 @@ import Vision
 
 /// A blurred-out rectangle. Times are recording seconds (like touches); positions are 0..1 of the
 /// displayed video, y down.
-public struct Censor: Identifiable, Equatable, Sendable {
+public struct Censor: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var rect: [Float]
     public var start: Double
@@ -29,7 +29,7 @@ public struct Censor: Identifiable, Equatable, Sendable {
 }
 
 /// Edges trimmed off the recording before it goes on the screen (fractions of each side).
-public struct CropSettings: Equatable, Sendable {
+public struct CropSettings: Equatable, Sendable, Codable {
     public var top: Float = 0
     public var bottom: Float = 0
     public var left: Float = 0

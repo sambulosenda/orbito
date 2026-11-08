@@ -5,7 +5,7 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum BackgroundMode: String, CaseIterable, Identifiable {
+enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
     case auto, gradient, solid, image, blur
     var id: String { rawValue }
     var title: String {
@@ -33,6 +33,11 @@ final class AppModel: ObservableObject {
     let thumbnails = ThumbnailRenderer()
 
     @Published private(set) var input: URL?
+    /// The saved project file, once saved or opened.
+    @Published private(set) var projectURL: URL?
+    private var savedSnapshot: Snapshot?
+    /// The live model, for the app delegate (Finder opens, quitting).
+    nonisolated(unsafe) static weak var shared: AppModel?
     @Published var motion: MotionPreset = .tiltSlide {
         didSet {
             preview.setMotion(motion)
@@ -87,8 +92,8 @@ final class AppModel: ObservableObject {
     /// Touches in recording time; shown on the edited timeline via `editedTouches`.
     @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
     /// Cuts, speed changes and freezes (nil: the recording as is).
-    @Published private(set) var edits: EditList?
-    private var sourceDuration: Double = 0
+    @Published var edits: EditList?
+    var sourceDuration: Double = 0
     var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
     @Published private(set) var detectingTaps = false
     @Published private(set) var tapStatus = ""
@@ -108,7 +113,7 @@ final class AppModel: ObservableObject {
     @Published var quality: OutputPreset = .uhd4k
     @Published var fps = 60
     @Published var exportURL: URL?
-    @Published private(set) var exportState: ExportState = .idle
+    @Published var exportState: ExportState = .idle
     enum ExportMode { case single, batch }
     @Published var exportMode: ExportMode = .single
     @Published var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
@@ -120,6 +125,7 @@ final class AppModel: ObservableObject {
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
+        Self.shared = self
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
@@ -130,7 +136,54 @@ final class AppModel: ObservableObject {
         }
     }
 
-    var fileName: String { input?.deletingPathExtension().lastPathComponent ?? "Demo Animator" }
+    var fileName: String {
+        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Demo Animator"
+    }
+
+    /// Changes since the last save (or since opening, for a project).
+    var isEdited: Bool {
+        guard input != nil else { return false }
+        return savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)
+    }
+
+    func didSave(to url: URL) {
+        projectURL = url
+        savedSnapshot = snapshot
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        updateSummary()
+    }
+
+    func loadProject(_ file: ProjectFile, video: URL, from url: URL) {
+        input = video
+        exportURL = nil
+        exportState = .idle
+        tapStatus = ""
+        privacyStatus = ""
+        addingTaps = false
+        selectedClip = nil
+        videoSummary = ""
+        edits = file.edits
+        Task {
+            await preview.load(video, edits: file.edits)
+            sourceDuration = (try? await AVURLAsset(url: video).load(.duration).seconds) ?? preview.duration
+            restore(Snapshot(motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
+                             color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
+                             style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
+                             shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
+                             edits: file.edits))
+            preview.setTouches(editedTouches)
+            preview.setTrim(start: file.trimStart, end: file.trimEnd)
+            preview.seek(to: file.trimStart)
+            projectURL = url
+            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            try? await Task.sleep(for: .milliseconds(700))
+            resetHistory()
+            savedSnapshot = snapshot
+            updateSummary()
+            refreshThumbnails()
+            preview.play()
+        }
+    }
     var currentPreset: MotionPresetInfo { motionPresets.first { $0.preset == motion } ?? motionPresets[0] }
 
     var background: BackgroundChoice {
@@ -169,8 +222,8 @@ final class AppModel: ObservableObject {
 
     func chooseVideo() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image]
-        panel.message = "Choose a screen recording or a screenshot"
+        panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image, .demoProject]
+        panel.message = "Choose a screen recording, a screenshot or a project"
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
 
@@ -276,14 +329,14 @@ final class AppModel: ObservableObject {
         var edits: EditList?
     }
 
-    private var snapshot: Snapshot {
+    var snapshot: Snapshot {
         Snapshot(motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards,
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
     }
 
     private var history: [Snapshot] = []
-    private var historyIndex = 0
+    private(set) var historyIndex = 0
     private var restoring = false
     private var checkpointWatch: AnyCancellable?
 
@@ -297,7 +350,7 @@ final class AppModel: ObservableObject {
             .sink { [weak self] in self?.checkpoint() }
     }
 
-    private func resetHistory() {
+    func resetHistory() {
         history = [snapshot]
         historyIndex = 0
         objectWillChange.send()
@@ -366,7 +419,7 @@ final class AppModel: ObservableObject {
         restore(history[historyIndex])
     }
 
-    private func restore(_ s: Snapshot) {
+    func restore(_ s: Snapshot) {
         restoring = true
         motion = s.motion
         aspect = s.aspect
@@ -388,6 +441,12 @@ final class AppModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        if url.pathExtension.lowercased() == "demoanimator" {
+            openProject(url)
+            return
+        }
+        projectURL = nil
+        savedSnapshot = nil
         input = url
         exportURL = nil
         exportState = .idle
@@ -731,11 +790,11 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { audio.music = url }
     }
 
-    private func updateSummary() {
+    func updateSummary() {
         let s = preview.videoSize
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
-        videoSummary = length + size + " · " + preview.deviceName
+        videoSummary = length + size + " · " + preview.deviceName + (projectURL != nil && isEdited ? " · Edited" : "")
     }
 
     func usePaletteAsGradient() {
@@ -752,7 +811,7 @@ final class AppModel: ObservableObject {
     }
 
     private var thumbnailTask: Task<Void, Never>?
-    private func refreshThumbnails() {
+    func refreshThumbnails() {
         thumbnailTask?.cancel()
         thumbnailTask = Task {
             try? await Task.sleep(for: .milliseconds(150)) // coalesce slider drags

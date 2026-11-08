@@ -2,7 +2,7 @@ import AnimatorBindings
 import Foundation
 
 /// A camera move placed on the timeline (output seconds, from the trim start).
-public struct CameraShot: Identifiable, Equatable, Sendable {
+public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var kind: CameraMoveKind
     public var start: Double

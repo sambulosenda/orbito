@@ -25,6 +25,14 @@ struct DemoAnimatorApp: App {
                     ])
                 }
             }
+            CommandGroup(replacing: .saveItem) {
+                Button("Save") { model.save() }
+                    .keyboardShortcut("s")
+                    .disabled(model.input == nil)
+                Button("Save As…") { model.saveAs() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
+                    .disabled(model.input == nil)
+            }
             CommandGroup(replacing: .undoRedo) {
                 Button(model.undoTitle) {
                     // Text fields keep their own typing undo.
@@ -106,4 +114,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Projects and videos opened from Finder (or dropped on the Dock icon).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first else { return }
+        MainActor.assumeIsolated { AppModel.shared?.open(url) }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard let model = AppModel.shared, model.isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else {
+                return .terminateNow
+            }
+            let alert = NSAlert()
+            alert.messageText = "Save changes to “\(model.fileName)”?"
+            alert.informativeText = "Your edits will be lost if you don't save them."
+            alert.addButton(withTitle: "Save…")
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Don't Save")
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                model.save()
+                return model.isEdited ? .terminateCancel : .terminateNow
+            case .alertThirdButtonReturn:
+                return .terminateNow
+            default:
+                return .terminateCancel
+            }
+        }
+    }
 }

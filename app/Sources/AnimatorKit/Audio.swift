@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 
 /// Sound for an export: the recording's own audio plus an optional music track.
-public struct AudioSettings: Equatable, Sendable {
+public struct AudioSettings: Equatable, Sendable, Codable {
     /// 0 mutes the recording; 1 is as recorded.
     public var recordingVolume: Float = 1
     public var music: URL? = nil

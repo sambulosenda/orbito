@@ -4,13 +4,13 @@ import CoreVideo
 import Foundation
 
 /// Where a recording's touches came from.
-public enum TouchSource: String, Sendable {
+public enum TouchSource: String, Sendable, Codable {
     case none, detected, imported, manual
 }
 
 /// The touches drawn as ripples (and zoomed towards). Times are seconds of the input video;
 /// positions are 0..1 of the displayed video, x right, y down.
-public struct TouchSet: Equatable, @unchecked Sendable {
+public struct TouchSet: Equatable, @unchecked Sendable, Codable {
     public var tracks: [TouchTrack] = []
     /// Radius of indicators recorded into the video, in screen heights (0 if none).
     public var indicatorRadius: Float = 0

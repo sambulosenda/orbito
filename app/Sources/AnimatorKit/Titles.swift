@@ -4,7 +4,7 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-public enum TitleWeight: String, CaseIterable, Sendable {
+public enum TitleWeight: String, CaseIterable, Sendable, Codable {
     case regular, medium, semibold, bold, heavy
 
     var nsWeight: NSFont.Weight {
@@ -18,12 +18,12 @@ public enum TitleWeight: String, CaseIterable, Sendable {
     }
 }
 
-public enum TitleBackground: String, CaseIterable, Sendable {
+public enum TitleBackground: String, CaseIterable, Sendable, Codable {
     case none, pill, box
 }
 
 /// A line (or a few) of text on the video.
-public struct Title: Identifiable, Equatable, @unchecked Sendable {
+public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var id = UUID()
     public var text = "Your headline"
     /// "SF Pro", "SF Pro Rounded", "New York", "SF Mono", or an installed family name.
@@ -51,7 +51,7 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable {
 }
 
 /// Intro and outro cards: a full-frame background with an optional logo, a name and a tagline.
-public struct CardSettings: Equatable, @unchecked Sendable {
+public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var intro = false
     public var outro = false
     public var name = "App Name"
@@ -66,6 +66,33 @@ public struct CardSettings: Equatable, @unchecked Sendable {
     public static func == (a: CardSettings, b: CardSettings) -> Bool {
         a.intro == b.intro && a.outro == b.outro && a.name == b.name && a.tagline == b.tagline && a.logo == b.logo
             && a.duration == b.duration && a.colors?.top == b.colors?.top && a.colors?.bottom == b.colors?.bottom
+    }
+
+    private enum CodingKeys: String, CodingKey { case intro, outro, name, tagline, logo, duration, top, bottom }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        intro = try c.decode(Bool.self, forKey: .intro)
+        outro = try c.decode(Bool.self, forKey: .outro)
+        name = try c.decode(String.self, forKey: .name)
+        tagline = try c.decode(String.self, forKey: .tagline)
+        logo = try c.decodeIfPresent(URL.self, forKey: .logo)
+        duration = try c.decode(Double.self, forKey: .duration)
+        if let top = try c.decodeIfPresent(Rgb.self, forKey: .top), let bottom = try c.decodeIfPresent(Rgb.self, forKey: .bottom) {
+            colors = (top, bottom)
+        }
+    }
+
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(intro, forKey: .intro)
+        try c.encode(outro, forKey: .outro)
+        try c.encode(name, forKey: .name)
+        try c.encode(tagline, forKey: .tagline)
+        try c.encodeIfPresent(logo, forKey: .logo)
+        try c.encode(duration, forKey: .duration)
+        try c.encodeIfPresent(colors?.top, forKey: .top)
+        try c.encodeIfPresent(colors?.bottom, forKey: .bottom)
     }
 
     /// How long the motion preset waits: it starts as the intro card leaves.

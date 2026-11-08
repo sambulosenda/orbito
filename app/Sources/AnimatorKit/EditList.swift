@@ -3,7 +3,7 @@ import AnimatorBindings
 import Foundation
 
 /// One stretch of the edited video: a range of the recording at some speed, or a held frame.
-public struct EditSegment: Equatable, Sendable, Identifiable {
+public struct EditSegment: Equatable, Sendable, Identifiable, Codable {
     public var id = UUID()
     /// Recording seconds. A freeze holds the frame at `sourceStart`.
     public var sourceStart: Double
@@ -18,7 +18,7 @@ public struct EditSegment: Equatable, Sendable, Identifiable {
 
 /// The recording as edited: segments in recording order (so recording time only moves forward),
 /// played back to back. Times called "edited" are on the resulting timeline.
-public struct EditList: Equatable, Sendable {
+public struct EditList: Equatable, Sendable, Codable {
     public var segments: [EditSegment]
 
     public init(duration: Double) {

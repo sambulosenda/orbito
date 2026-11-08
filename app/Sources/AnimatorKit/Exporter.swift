@@ -9,7 +9,7 @@ import Foundation
 @_exported import AnimatorBindings
 
 /// Output quality tier. For the social aspects, the short edge is 2160 (4k) or 1080 (1080p).
-public enum OutputPreset: String, CaseIterable, Sendable {
+public enum OutputPreset: String, CaseIterable, Sendable, Codable {
     case uhd4k = "4k"
     case hd1080 = "1080p"
 
@@ -17,7 +17,7 @@ public enum OutputPreset: String, CaseIterable, Sendable {
 }
 
 /// Output shape. App Store preview sizes are fixed and ignore the quality tier.
-public enum OutputAspect: String, CaseIterable, Sendable {
+public enum OutputAspect: String, CaseIterable, Sendable, Codable {
     case landscape = "16:9"
     case portrait = "9:16"
     case social = "4:5"
@@ -75,12 +75,12 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .static, heroTime: 1.0, symbol: "iphone"),
 ]
 
-public enum OutputCodec: String, CaseIterable, Sendable {
+public enum OutputCodec: String, CaseIterable, Sendable, Codable {
     case hevc, h264
 }
 
 /// What the export writes. Inferred from the output file extension when not set.
-public enum OutputKind: String, CaseIterable, Sendable {
+public enum OutputKind: String, CaseIterable, Sendable, Codable {
     case mp4, gif, png
 
     public init?(url: URL) {

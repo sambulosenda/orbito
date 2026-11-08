@@ -58,6 +58,40 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .spinReveal
+            model.apply(Look.all[4])
+            model.preview.seek(to: 2); model.addTitle()
+            if let i = model.titles.indices.last { model.titles[i].text = "Saved title" }
+            model.preview.seek(to: 6); model.addShot(.orbit)
+            model.censors.append(Censor(rect: [0.1, 0.2, 0.4, 0.05], start: 1, end: 4, label: "Area"))
+            model.audio.musicVolume = 0.42
+            model.preview.seek(to: 8); model.splitAtPlayhead(); await wait(1.2)
+            model.preview.setTrim(start: 1.5, end: 12)
+            await wait(1.0)
+            let before = model.snapshot
+            let url = URL(fileURLWithPath: path)
+            model.write(to: url)
+            print("saved: edited=\(model.isEdited), title '\(model.fileName)'")
+            model.style.shadowSoftness = 0.1
+            await wait(0.6)
+            print("after a change: edited=\(model.isEdited)")
+            // Open something else, then the project again.
+            model.open(URL(fileURLWithPath: env["DEMO_ANIMATOR_INPUT"] ?? video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(0.8)
+            model.open(url)
+            await wait(3.0)
+            let after = model.snapshot
+            print("reopened equal: \(before == after), trim \(String(format: "%.2f-%.2f", model.preview.trimStart, model.preview.trimEnd)), clips \(model.clipSegments.count), title '\(model.titles.first?.text ?? "-")', edited=\(model.isEdited), undo '\(model.undoTitle)'")
+            if before != after {
+                print("diff: motion \(before.motion == after.motion) style \(before.style == after.style) bg \(before.backgroundMode == after.backgroundMode) c1 \(before.color1 == after.color1) titles \(before.titles == after.titles) shots \(before.shots == after.shots) censors \(before.censors == after.censors) audio \(before.audio == after.audio) edits \(before.edits == after.edits) touches \(before.touches == after.touches) cards \(before.cards == after.cards)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_BATCH"], let folder = env["DEMO_ANIMATOR_OUT"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

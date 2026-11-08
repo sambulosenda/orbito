@@ -1,0 +1,100 @@
+import AVFoundation
+import AnimatorKit
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+extension UTType {
+    static let demoProject = UTType(exportedAs: "com.sambulosenda.demoanimator.project", conformingTo: .json)
+}
+
+/// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
+struct ProjectFile: Codable {
+    var version = 1
+    /// Absolute path, and the path relative to the project file (used if the absolute one moved).
+    var video: String
+    var videoRelative: String?
+    var motion: MotionPreset
+    var aspect: OutputAspect
+    var backgroundMode: BackgroundMode
+    var color1: Rgb
+    var color2: Rgb
+    var backgroundImage: URL?
+    var style: Style
+    var audio: AudioSettings
+    var titles: [Title]
+    var cards: CardSettings
+    var shots: [CameraShot]
+    var crop: CropSettings
+    var censors: [Censor]
+    var touches: TouchSet
+    var edits: EditList?
+    var trimStart: Double
+    var trimEnd: Double
+}
+
+enum ProjectError: Error, CustomStringConvertible {
+    case missingVideo(String)
+    var description: String {
+        switch self {
+        case .missingVideo(let path): return "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
+        }
+    }
+}
+
+extension AppModel {
+    func save() {
+        if let url = projectURL { write(to: url) } else { saveAs() }
+    }
+
+    func saveAs() {
+        guard input != nil else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.demoProject]
+        panel.nameFieldStringValue = fileName + ".demoanimator"
+        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? input?.deletingLastPathComponent()
+        if panel.runModal() == .OK, let url = panel.url { write(to: url) }
+    }
+
+    func write(to url: URL) {
+        guard let input else { return }
+        let file = ProjectFile(
+            video: input.path, videoRelative: relativePath(from: url.deletingLastPathComponent(), to: input),
+            motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
+            backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
+            crop: crop, censors: censors, touches: touches, edits: edits,
+            trimStart: preview.trimStart, trimEnd: preview.trimEnd)
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(file).write(to: url, options: .atomic)
+            didSave(to: url)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    func openProject(_ url: URL) {
+        do {
+            let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
+            var video = URL(fileURLWithPath: file.video)
+            if !FileManager.default.fileExists(atPath: video.path), let rel = file.videoRelative {
+                video = URL(fileURLWithPath: rel, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
+            }
+            guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(file.video) }
+            loadProject(file, video: video, from: url)
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"
+            alert.informativeText = (error as? ProjectError)?.description ?? "The project file couldn't be read."
+            alert.runModal()
+        }
+    }
+
+    private func relativePath(from dir: URL, to file: URL) -> String {
+        let a = dir.standardizedFileURL.pathComponents, b = file.standardizedFileURL.pathComponents
+        var i = 0
+        while i < min(a.count, b.count), a[i] == b[i] { i += 1 }
+        return (Array(repeating: "..", count: a.count - i) + b[i...]).joined(separator: "/")
+    }
+}
