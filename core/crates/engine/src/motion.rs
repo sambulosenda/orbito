@@ -93,6 +93,15 @@ fn lerp(a: f64, b: f64, s: f64) -> f64 {
 
 impl Preset {
     pub fn pose(self, t: f64) -> Pose {
+        self.pose_tuned(t, 1.0, 0.5)
+    }
+
+    /// `speed` scales the clock (2 = twice as fast). `bounce` 0..1 scales every spring's
+    /// damping: 0.5 is the preset as designed, 0 removes overshoot, 1 is very bouncy.
+    pub fn pose_tuned(self, t: f64, speed: f64, bounce: f64) -> Pose {
+        let t = t * speed.clamp(0.25, 4.0);
+        let damp = 2f64.powf((0.5 - bounce.clamp(0.0, 1.0)) * 2.0);
+        let spring = |t: f64, omega: f64, zeta: f64| spring(t, omega, (zeta * damp).clamp(0.15, 2.0));
         match self {
             Preset::Static => Pose { x: 0.0, y: 0.0, z: 0.0, pitch: 0.0, yaw: 0.0, roll: 0.0 },
             Preset::TiltSlide => {

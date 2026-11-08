@@ -4,6 +4,7 @@ import CoreImage
 import CoreVideo
 import ImageIO
 import UniformTypeIdentifiers
+import VideoToolbox
 import Foundation
 @_exported import AnimatorBindings
 
@@ -96,6 +97,8 @@ public struct ExportOptions: Sendable {
     public var preset: OutputPreset = .uhd4k
     public var aspect: OutputAspect = .landscape
     public var codec: OutputCodec = .hevc
+    /// HEVC Main 10. Rendered into half-float buffers so gradients don't band.
+    public var tenBit = false
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -203,12 +206,13 @@ public final class Exporter: @unchecked Sendable {
         let options: ExportOptions
         let progress: (@Sendable (Double) -> Void)?
 
-        func renderer(width: Int, height: Int) throws -> FrameRenderer {
+        func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
             settings.inputQuarterTurns = media.quarterTurns
             settings.preset = options.motion
             background.apply(to: &settings)
             settings.style = options.style
+            settings.tenBit = tenBit
             return try FrameRenderer(settings: settings)
         }
     }
@@ -227,13 +231,14 @@ public final class Exporter: @unchecked Sendable {
     private func writeMovie(_ job: Job) throws -> ExportStats {
         let options = job.options
         let (w, h) = options.aspect.size(options.preset)
-        let renderer = try job.renderer(width: w, height: h)
+        let isHEVC = options.codec == .hevc
+        let tenBit = isHEVC && options.tenBit
+        let renderer = try job.renderer(width: w, height: h, tenBit: tenBit)
         let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
         defer { source.finish() }
 
         try? FileManager.default.removeItem(at: job.output)
         let writer = try AVAssetWriter(outputURL: job.output, fileType: .mp4)
-        let isHEVC = options.codec == .hevc
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         let bitsPerPixel = isHEVC ? 0.08 : 0.14
         let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
@@ -246,14 +251,19 @@ public final class Exporter: @unchecked Sendable {
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: bitrate,
-                AVVideoExpectedSourceFrameRateKey: options.fps,
-                AVVideoMaxKeyFrameIntervalKey: options.fps * 2,
-            ],
+            AVVideoCompressionPropertiesKey: {
+                var p: [String: Any] = [
+                    AVVideoAverageBitRateKey: bitrate,
+                    AVVideoExpectedSourceFrameRateKey: options.fps,
+                    AVVideoMaxKeyFrameIntervalKey: options.fps * 2,
+                ]
+                if tenBit { p[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
+                return p
+            }(),
         ])
         writerInput.expectsMediaDataInRealTime = false
         var attrs = ioSurfaceBGRAAttributes
+        if tenBit { attrs[kCVPixelBufferPixelFormatTypeKey as String] = kCVPixelFormatType_64RGBAHalf }
         attrs[kCVPixelBufferWidthKey as String] = w
         attrs[kCVPixelBufferHeightKey as String] = h
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: attrs)
@@ -279,6 +289,11 @@ public final class Exporter: @unchecked Sendable {
             var outBuffer: CVPixelBuffer?
             let status = CVPixelBufferPoolCreatePixelBuffer(nil, pool, &outBuffer)
             guard status == kCVReturnSuccess, let outBuffer else { throw ExportError.pixelBuffer("pool status \(status)") }
+            // The renderer writes sRGB-encoded Rec. 709-primaries values; say so, so the encoder's
+            // RGB-to-YCbCr conversion doesn't guess.
+            CVBufferSetAttachment(outBuffer, kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2, .shouldPropagate)
+            CVBufferSetAttachment(outBuffer, kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_ITU_R_709_2, .shouldPropagate)
+            CVBufferSetAttachment(outBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
 
             mark = ContinuousClock.now
             try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))

@@ -17,6 +17,14 @@ pub struct Style {
     pub shadow_opacity: f32,
     /// Where the light comes from, degrees clockwise from straight up.
     pub light_angle_deg: f32,
+    /// Floor reflection, 0 (off) ..1.
+    pub reflection: f32,
+    /// Thin matte 2D-style bezel instead of the 3D phone.
+    pub flat: bool,
+    /// Motion clock multiplier (1 = as designed).
+    pub motion_speed: f32,
+    /// Spring bounciness 0..1 (0.5 = as designed).
+    pub motion_bounce: f32,
 }
 
 impl From<Style> for engine::Style {
@@ -27,6 +35,10 @@ impl From<Style> for engine::Style {
             shadow_softness: s.shadow_softness,
             shadow_opacity: s.shadow_opacity,
             light_angle_deg: s.light_angle_deg,
+            reflection: s.reflection,
+            flat: s.flat,
+            motion_speed: s.motion_speed,
+            motion_bounce: s.motion_bounce,
         }
     }
 }
@@ -100,6 +112,9 @@ pub struct RenderSettings {
     pub preset: MotionPreset,
     pub background: BackgroundKind,
     pub style: Style,
+    /// Output surfaces are 64RGBAHalf ('RGhA') holding sRGB-encoded values, for 10-bit encodes.
+    /// Otherwise they are 32BGRA.
+    pub ten_bit: bool,
     /// sRGB, 0..1. Gradient stops (Solid uses bg_top); also tint reflections and shadow.
     pub bg_top: Rgb,
     pub bg_bottom: Rgb,
@@ -117,6 +132,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
         msaa: c.msaa,
         preset: MotionPreset::TiltSlide,
         background: BackgroundKind::Gradient,
+        ten_bit: false,
         style: {
             let d = engine::Style::default();
             Style {
@@ -125,6 +141,10 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 shadow_softness: d.shadow_softness,
                 shadow_opacity: d.shadow_opacity,
                 light_angle_deg: d.light_angle_deg,
+                reflection: d.reflection,
+                flat: d.flat,
+                motion_speed: d.motion_speed,
+                motion_bounce: d.motion_bounce,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -160,7 +180,8 @@ impl FrameRenderer {
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];
-        cfg.output_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        cfg.output_format =
+            if settings.ten_bit { wgpu::TextureFormat::Rgba16Float } else { wgpu::TextureFormat::Bgra8UnormSrgb };
         cfg.input_quarter_turns = settings.input_quarter_turns % 4;
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
         Ok(Arc::new(FrameRenderer { engine: Mutex::new(engine) }))
@@ -210,6 +231,7 @@ mod apple {
     use objc2_metal::{MTLDevice, MTLPixelFormat, MTLStorageMode, MTLTextureDescriptor, MTLTextureType, MTLTextureUsage};
 
     const BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+    const RGBA_HALF: u32 = u32::from_be_bytes(*b"RGhA");
 
     /// Wraps an IOSurface as a wgpu texture sharing its memory.
     ///
@@ -221,8 +243,13 @@ mod apple {
             return Err(invalid("null IOSurface"));
         }
         let surface: &IOSurfaceRef = unsafe { &*(ptr as usize as *const IOSurfaceRef) };
-        if surface.pixel_format() != BGRA {
-            return Err(invalid(&format!("pixel format {:#x}, expected BGRA", surface.pixel_format())));
+        let (mtl_format, wgpu_format) = match surface.pixel_format() {
+            BGRA => (MTLPixelFormat::BGRA8Unorm_sRGB, wgpu::TextureFormat::Bgra8UnormSrgb),
+            RGBA_HALF if render_target => (MTLPixelFormat::RGBA16Float, wgpu::TextureFormat::Rgba16Float),
+            other => return Err(invalid(&format!("pixel format {other:#x}, expected BGRA (or RGhA output)"))),
+        };
+        if render_target && wgpu_format != engine.config().output_format {
+            return Err(invalid("output surface format does not match the renderer's ten_bit setting"));
         }
         let (w, h) = (surface.width(), surface.height());
 
@@ -230,7 +257,7 @@ mod apple {
             .ok_or_else(|| RenderError::Gpu { message: "not a Metal device".into() })?;
         let desc = unsafe {
             MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(
-                MTLPixelFormat::BGRA8Unorm_sRGB,
+                mtl_format,
                 w,
                 h,
                 false,
@@ -252,7 +279,7 @@ mod apple {
         let hal_texture = unsafe {
             wgpu::hal::metal::Device::texture_from_raw(
                 raw,
-                wgpu::TextureFormat::Bgra8UnormSrgb,
+                wgpu_format,
                 MTLTextureType::Type2D,
                 1,
                 1,
@@ -274,7 +301,7 @@ mod apple {
                     mip_level_count: 1,
                     sample_count: 1,
                     dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Bgra8UnormSrgb,
+                    format: wgpu_format,
                     usage,
                     view_formats: &[],
                 },

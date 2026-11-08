@@ -56,11 +56,29 @@ pub struct Style {
     pub shadow_opacity: f32,
     /// Where the light comes from, in degrees clockwise from straight up (shadow falls opposite).
     pub light_angle_deg: f32,
+    /// Floor reflection under the device, 0 (off) ..1.
+    pub reflection: f32,
+    /// Flat device: a thin, matte 2D-style bezel instead of the 3D metal-and-glass phone.
+    pub flat: bool,
+    /// Motion clock multiplier (1 = as designed).
+    pub motion_speed: f32,
+    /// Spring bounciness 0..1 (0.5 = as designed).
+    pub motion_bounce: f32,
 }
 
 impl Default for Style {
     fn default() -> Self {
-        Style { corner_radius: 0.42, device_scale: 0.78, shadow_softness: 0.5, shadow_opacity: 0.75, light_angle_deg: -35.0 }
+        Style {
+            corner_radius: 0.42,
+            device_scale: 0.78,
+            shadow_softness: 0.5,
+            shadow_opacity: 0.75,
+            light_angle_deg: -35.0,
+            reflection: 0.0,
+            flat: false,
+            motion_speed: 1.0,
+            motion_bounce: 0.5,
+        }
     }
 }
 
@@ -124,6 +142,8 @@ struct Globals {
     resolution: [f32; 4],
     bg_params: [f32; 4],
     style: [f32; 4],
+    mirror: [[f32; 4]; 4],
+    refl: [f32; 4],
 }
 
 struct GpuMesh {
@@ -145,6 +165,10 @@ pub struct Engine {
     shadow_pipe: wgpu::RenderPipeline,
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
+    reflect_body_pipe: wgpu::RenderPipeline,
+    reflect_screen_pipe: wgpu::RenderPipeline,
+    /// Linear float scene texture and encode pass, for float (10-bit) outputs.
+    encode: Option<(wgpu::TextureView, wgpu::RenderPipeline)>,
     body: GpuMesh,
     screen: GpuMesh,
     msaa_view: Option<wgpu::TextureView>,
@@ -171,6 +195,8 @@ fn lin4(c: [f32; 3]) -> [f32; 4] {
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_PLANE_Z: f32 = -0.75;
 const FOV_Y_DEG: f32 = 30.0;
+/// Gap between the resting device's bottom edge and the reflective floor.
+const FLOOR_GAP: f32 = 0.05;
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
@@ -196,7 +222,11 @@ impl Engine {
     }
 
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, cfg: EngineConfig) -> Self {
-        let dims = mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect, cfg.style.corner_r());
+        let dims = mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect, cfg.style.corner_r(), cfg.style.flat);
+        // Float outputs (10-bit export) render linear into a float target, then an encode pass
+        // writes sRGB-encoded values; 8-bit sRGB outputs let the hardware encode.
+        let encoded_output = cfg.output_format == wgpu::TextureFormat::Rgba16Float;
+        let scene_format = cfg.output_format;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
             source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
@@ -290,13 +320,14 @@ impl Engine {
             stencil: Default::default(),
             bias: Default::default(),
         };
-        let pipeline = |label: &str,
-                        layout: &wgpu::PipelineLayout,
-                        vs: &str,
-                        fs: &str,
-                        buffers: &[Option<wgpu::VertexBufferLayout>],
-                        blend: Option<wgpu::BlendState>,
-                        depth: wgpu::DepthStencilState| {
+        let pipeline_with = |label: &str,
+                             layout: &wgpu::PipelineLayout,
+                             vs: &str,
+                             fs: &str,
+                             buffers: &[Option<wgpu::VertexBufferLayout>],
+                             blend: Option<wgpu::BlendState>,
+                             depth: wgpu::DepthStencilState,
+                             cull: Option<wgpu::Face>| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(layout),
@@ -306,7 +337,7 @@ impl Engine {
                     compilation_options: Default::default(),
                     buffers,
                 },
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState { cull_mode: cull, ..Default::default() },
                 depth_stencil: Some(depth),
                 multisample,
                 fragment: Some(wgpu::FragmentState {
@@ -314,7 +345,7 @@ impl Engine {
                     entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: cfg.output_format,
+                        format: scene_format,
                         blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -322,6 +353,15 @@ impl Engine {
                 multiview_mask: None,
                 cache: None,
             })
+        };
+        let pipeline = |label: &str,
+                        layout: &wgpu::PipelineLayout,
+                        vs: &str,
+                        fs: &str,
+                        buffers: &[Option<wgpu::VertexBufferLayout>],
+                        blend: Option<wgpu::BlendState>,
+                        depth: wgpu::DepthStencilState| {
+            pipeline_with(label, layout, vs, fs, buffers, blend, depth, None)
         };
         let bg_pipe = pipeline("bg", &layout1, "vs_bg", "fs_bg", &[], None, depth_state(false, wgpu::CompareFunction::Always));
         let shadow_pipe = pipeline(
@@ -347,9 +387,30 @@ impl Engine {
             &layout1,
             "vs_phone",
             "fs_screen",
-            &[Some(vertex_layout)],
+            &[Some(vertex_layout.clone())],
             None,
             depth_state(true, wgpu::CompareFunction::LessEqual),
+        );
+        // Mirrored geometry flips winding, so culling front faces keeps the visible side.
+        let reflect_body_pipe = pipeline_with(
+            "reflection body",
+            &layout1,
+            "vs_reflect",
+            "fs_reflect_phone",
+            &[Some(vertex_layout.clone())],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            Some(wgpu::Face::Front),
+        );
+        let reflect_screen_pipe = pipeline_with(
+            "reflection screen",
+            &layout1,
+            "vs_reflect",
+            "fs_reflect_screen",
+            &[Some(vertex_layout)],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            Some(wgpu::Face::Front),
         );
 
         let body = upload_mesh(&device, mesh::phone_body(&dims), "body");
@@ -364,7 +425,7 @@ impl Engine {
                     mip_level_count: 1,
                     sample_count: cfg.msaa,
                     dimension: wgpu::TextureDimension::D2,
-                    format: cfg.output_format,
+                    format: scene_format,
                     usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                     view_formats: &[],
                 })
@@ -432,10 +493,54 @@ impl Engine {
             (view, pipe)
         });
 
+        let encode = encoded_output.then(|| {
+            let view = device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("linear scene"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default());
+            let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("encode"),
+                layout: Some(&layout1),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_bg"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_encode"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: wgpu::TextureFormat::Rgba16Float,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            });
+            (view, pipe)
+        });
+
         Engine {
             device,
             queue,
             cfg,
+            reflect_body_pipe,
+            reflect_screen_pipe,
+            encode,
             dims,
             globals,
             globals_bg,
@@ -470,8 +575,8 @@ impl Engine {
     /// Changes the look without rebuilding pipelines; the phone mesh is rebuilt only when the
     /// corner radius changes.
     pub fn set_style(&mut self, style: Style) {
-        if style.corner_r() != self.cfg.style.corner_r() {
-            self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r());
+        if style.corner_r() != self.cfg.style.corner_r() || style.flat != self.cfg.style.flat {
+            self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r(), style.flat);
             self.body = upload_mesh(&self.device, mesh::phone_body(&self.dims), "body");
             self.screen = upload_mesh(&self.device, mesh::phone_screen(&self.dims), "screen");
         }
@@ -487,18 +592,27 @@ impl Engine {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
         // width on narrow outputs.
-        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95);
+        // A reflection needs room below the device: shrink it a little and look lower.
+        let reflection = self.cfg.style.reflection.clamp(0.0, 1.0);
+        let with_reflection = reflection > 0.0;
+        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let dist_h = self.dims.half_h / fill / tan_half;
         let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
-        let cam = Vec3::new(0.0, 0.0, dist_h.max(dist_w));
+        let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
+        let cam = Vec3::new(0.0, -lift, dist_h.max(dist_w));
         let proj = Mat4::perspective_rh(FOV_Y_DEG.to_radians(), aspect, 0.1, 50.0);
-        let view = Mat4::look_at_rh(cam, Vec3::ZERO, Vec3::Y);
-        let pose = self.cfg.preset.pose(t);
+        let view = Mat4::look_at_rh(cam, Vec3::new(0.0, -lift, 0.0), Vec3::Y);
+        let pose = self.cfg.preset.pose_tuned(
+            t,
+            self.cfg.style.motion_speed as f64,
+            self.cfg.style.motion_bounce as f64,
+        );
         let model = Mat4::from_translation(Vec3::new(pose.x, pose.y, pose.z))
             * Mat4::from_rotation_y(pose.yaw)
             * Mat4::from_rotation_x(pose.pitch)
             * Mat4::from_rotation_z(pose.roll);
+        let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
         Globals {
@@ -520,6 +634,11 @@ impl Engine {
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
             // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse).
             style: [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            mirror: (Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0))
+                * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
+                * model)
+                .to_cols_array_2d(),
+            refl: [reflection, floor_y, if self.cfg.style.flat { 1.0 } else { 0.0 }, 0.0],
         }
     }
 
@@ -539,6 +658,17 @@ impl Engine {
             })
         };
 
+        let video_group_for = |tex: &wgpu::TextureView| {
+            self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("encode"),
+                layout: &self.video_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(tex) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.bg_view) },
+                ],
+            })
+        };
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
         let video_bg = if let Some((blur_view, blur_pipe)) = &self.blur {
             // Average the video into a tiny texture first; the background then upsamples it smoothly.
@@ -566,9 +696,10 @@ impl Engine {
             video_group(&self.bg_view)
         };
         {
+            let target = self.encode.as_ref().map(|(v, _)| v).unwrap_or(output);
             let (view, resolve) = match &self.msaa_view {
-                Some(m) => (m, Some(output)),
-                None => (output, None),
+                Some(m) => (m, Some(target)),
+                None => (target, None),
             };
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
@@ -599,6 +730,17 @@ impl Engine {
             pass.set_pipeline(&self.shadow_pipe);
             pass.draw(0..6, 0..1);
 
+            if self.cfg.style.reflection > 0.0 {
+                pass.set_pipeline(&self.reflect_body_pipe);
+                pass.set_vertex_buffer(0, self.body.vertices.slice(..));
+                pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.body.count, 0, 0..1);
+                pass.set_pipeline(&self.reflect_screen_pipe);
+                pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
+                pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.screen.count, 0, 0..1);
+            }
+
             pass.set_pipeline(&self.phone_pipe);
             pass.set_vertex_buffer(0, self.body.vertices.slice(..));
             pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -608,6 +750,26 @@ impl Engine {
             pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
             pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.screen.count, 0, 0..1);
+        }
+        if let Some((linear, pipe)) = &self.encode {
+            let group = video_group_for(linear);
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("encode"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: output,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(pipe);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_bind_group(1, &group, &[]);
+            pass.draw(0..3, 0..1);
         }
         self.queue.submit([enc.finish()])
     }

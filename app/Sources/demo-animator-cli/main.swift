@@ -25,6 +25,11 @@ if let v = float("--duration") { options.stillDuration = Double(v) }
 if let v = float("--still-time") { options.stillTime = Double(v) }
 if let v = float("--gif-fps") { options.gifFPS = Int(v) }
 if let v = float("--gif-width") { options.gifWidth = Int(v) }
+if let i = args.firstIndex(of: "--ten-bit") { options.tenBit = true; args.remove(at: i) }
+if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remove(at: i) }
+if let v = float("--reflection") { options.style.reflection = v }
+if let v = float("--speed") { options.style.motionSpeed = v }
+if let v = float("--bounce") { options.style.motionBounce = v }
 if let v = float("--corner") { options.style.cornerRadius = v }
 if let v = float("--scale") { options.style.deviceScale = v }
 if let v = float("--shadow-soft") { options.style.shadowSoftness = v }
@@ -68,7 +73,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)]\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])

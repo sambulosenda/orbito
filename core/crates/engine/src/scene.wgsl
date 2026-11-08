@@ -13,6 +13,8 @@ struct Globals {
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
     style: vec4<f32>,       // shadow blur scale, unused x3
+    mirror: mat4x4<f32>,    // model mirrored about the floor
+    refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -207,8 +209,52 @@ fn fresnel(cos_t: f32, f0: f32) -> f32 {
     return f0 + (1.0 - f0) * pow(1.0 - cos_t, 5.0);
 }
 
+@vertex
+fn vs_reflect(in: VIn) -> VOut {
+    let world = g.mirror * vec4<f32>(in.pos, 1.0);
+    var o: VOut;
+    o.pos = g.view_proj * world;
+    o.world = world.xyz;
+    o.normal = (g.mirror * vec4<f32>(in.normal, 0.0)).xyz;
+    o.uv = in.uv;
+    o.material = in.material;
+    return o;
+}
+
+// Reflection opacity at a mirrored point: fades with depth below the floor.
+fn reflection_alpha(world_y: f32) -> f32 {
+    let depth = g.refl.y - world_y;
+    return g.refl.x * 0.42 * exp(-depth * 1.6) * step(0.0, depth);
+}
+
+@fragment
+fn fs_reflect_phone(in: VOut) -> @location(0) vec4<f32> {
+    let a = reflection_alpha(in.world.y);
+    if (a <= 0.0) { discard; }
+    return vec4<f32>(phone_color(in) * a, a);
+}
+
+@fragment
+fn fs_reflect_screen(in: VOut) -> @location(0) vec4<f32> {
+    let c = screen_color(in);
+    let a = reflection_alpha(in.world.y);
+    if (a <= 0.0) { discard; }
+    return vec4<f32>(c * a, a);
+}
+
+// Float outputs: encode the linear scene to sRGB values, one texel per pixel.
+@fragment
+fn fs_encode(in: BgOut) -> @location(0) vec4<f32> {
+    let c = textureLoad(video_tex, vec2<i32>(in.pos.xy), 0).rgb;
+    return vec4<f32>(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+}
+
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(phone_color(in), 1.0);
+}
+
+fn phone_color(in: VOut) -> vec3<f32> {
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     let l = g.light_dir.xyz;
@@ -218,7 +264,11 @@ fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
     let ndv = max(dot(n, v), 0.0);
 
     var c: vec3<f32>;
-    if (in.material < 0.5) {
+    if (g.refl.z > 0.5) {
+        // Flat device: matte near-black bezel with a faint rim so it reads on dark backgrounds.
+        let rim = pow(1.0 - ndv, 3.0) * 0.06;
+        c = select(vec3<f32>(0.006), vec3<f32>(0.03), in.material < 0.5) + vec3<f32>(rim) * 0.2 + vec3<f32>(0.004) * ndl;
+    } else if (in.material < 0.5) {
         // Brushed metal frame.
         let albedo = vec3<f32>(0.42, 0.43, 0.45);
         c = albedo * (0.12 + 0.55 * ndl) + albedo * env(r) * 0.8
@@ -233,16 +283,33 @@ fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
         c = albedo * (0.3 + ndl) + env(r) * fresnel(ndv, 0.04) * 0.6
             + vec3<f32>(pow(max(dot(n, h), 0.0), 24.0) * 0.15);
     }
-    return vec4<f32>(c, 1.0);
+    return c;
 }
 
 // ---------- screen ----------
 
 @fragment
 fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(screen_color(in), 1.0);
+}
+
+fn screen_color(in: VOut) -> vec3<f32> {
     let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
-    let uv = video_uv(d);
-    var c = textureSample(video_tex, video_samp, uv).rgb;
+    // The video has no mipmaps, so when the screen is drawn smaller than the video (most
+    // exports) plain bilinear sampling skips texels and fine text shimmers. Average a 3x3 grid
+    // across this pixel's footprint instead (a box filter); when magnified the taps collapse
+    // onto one bilinear sample.
+    let dx = dpdx(d);
+    let dy = dpdy(d);
+    var c = vec3<f32>(0.0);
+    for (var j = 0; j < 3; j++) {
+        for (var i = 0; i < 3; i++) {
+            let o = vec2<f32>(f32(i), f32(j)) / 3.0 - 1.0 / 3.0;
+            c += textureSampleLevel(video_tex, video_samp, video_uv(d + dx * o.x + dy * o.y), 0.0).rgb;
+        }
+    }
+    c /= 9.0;
+    if (g.refl.z > 0.5) { return c; }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     let r = reflect(-v, n);
@@ -250,5 +317,5 @@ fn fs_screen(in: VOut) -> @location(0) vec4<f32> {
     c += env(r) * fresnel(max(dot(n, v), 0.0), 0.02) * 0.5;
     let sheen = smoothstep(0.35, 0.0, abs(in.uv.x * 0.6 - in.uv.y + 0.25)) * 0.025;
     c += vec3<f32>(sheen);
-    return vec4<f32>(c, 1.0);
+    return c;
 }

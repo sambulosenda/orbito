@@ -37,7 +37,7 @@ pub struct PhoneDims {
 impl PhoneDims {
     /// Sizes the device so its screen has exactly `screen_aspect` (width / height), so the video
     /// fills the screen without cropping. Screens near 4:3 get tablet proportions.
-    pub fn for_screen_aspect(screen_aspect: f32, corner_r: f32) -> Self {
+    pub fn for_screen_aspect(screen_aspect: f32, corner_r: f32, flat: bool) -> Self {
         let tablet = is_tablet(screen_aspect);
         let half_h = 1.0;
         let screen_inset = if tablet { 0.05 } else { 0.042 };
@@ -48,8 +48,8 @@ impl PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
-            half_depth: if tablet { 0.026 } else { 0.042 },
-            edge_r: if tablet { 0.012 } else { 0.016 },
+            half_depth: if flat { 0.008 } else if tablet { 0.026 } else { 0.042 },
+            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.016 },
             screen_inset,
         }
     }
