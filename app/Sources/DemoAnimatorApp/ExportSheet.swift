@@ -12,6 +12,21 @@ struct ExportSheet: View {
                 .padding(.top, 20)
                 .padding(.bottom, 4)
 
+            Picker("Mode", selection: $model.exportMode) {
+                Text("One File").tag(AppModel.ExportMode.single)
+                Text("Several Formats").tag(AppModel.ExportMode.batch)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .disabled(isRunning)
+
+            if model.exportMode == .batch {
+                BatchForm()
+                    .frame(height: 560)
+                    .disabled(isRunning)
+            } else {
             Form {
                 Section {
                     Picker("Export as", selection: $model.outputKind) {
@@ -99,14 +114,15 @@ struct ExportSheet: View {
             .scrollDisabled(true)
             .frame(height: formHeight)
             .disabled(isRunning)
+            }
 
             status
                 .padding(.horizontal, 20)
                 .frame(minHeight: 44)
 
             HStack {
-                if case .done(let url, _) = model.exportState {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                if case .done = model.exportState {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.exportedFiles) }
                 }
                 Spacer()
                 if isRunning {
@@ -118,9 +134,11 @@ struct ExportSheet: View {
                     }
                     .keyboardShortcut(.cancelAction)
                     if !isDone {
-                        Button("Export") { model.startExport() }
+                        let count = model.exportMode == .batch ? model.batchPresets.count : 1
+                        Button(count > 1 ? "Export \(count) Files" : "Export") { model.startExport() }
                             .keyboardShortcut(.defaultAction)
                             .buttonStyle(.borderedProminent)
+                            .disabled(count == 0)
                     }
                 }
             }
@@ -151,7 +169,8 @@ struct ExportSheet: View {
                 .symbolRenderingMode(.hierarchical)
                 .frame(width: 40)
             VStack(alignment: .leading, spacing: 2) {
-                Text(model.outputKind == .png ? "Export Image" : model.outputKind == .gif ? "Export GIF" : "Export Video").font(.headline)
+                Text(model.exportMode == .batch ? "Export Several Formats"
+                     : model.outputKind == .png ? "Export Image" : model.outputKind == .gif ? "Export GIF" : "Export Video").font(.headline)
                 Text("\(model.fileName) · \(model.currentPreset.title)")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -169,7 +188,7 @@ struct ExportSheet: View {
             VStack(alignment: .leading, spacing: 6) {
                 ProgressView(value: p)
                 HStack {
-                    Text("Exporting… \(Int(p * 100))%")
+                    Text(model.exportLabel.map { "Exporting \($0)… \(Int(p * 100))%" } ?? "Exporting… \(Int(p * 100))%")
                     Spacer()
                     if let r = remaining { Text("About \(Int(r.rounded(.up))) s left") }
                 }
@@ -180,8 +199,11 @@ struct ExportSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Exported in \(String(format: "%.1f", seconds)) s").font(.callout.weight(.medium))
-                    Text(url.lastPathComponent).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(model.exportedFiles.count > 1
+                         ? "Exported \(model.exportedFiles.count) files in \(String(format: "%.1f", seconds)) s"
+                         : "Exported in \(String(format: "%.1f", seconds)) s").font(.callout.weight(.medium))
+                    Text(model.exportedFiles.count > 1 ? url.deletingLastPathComponent().path(percentEncoded: false) : url.lastPathComponent)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
             }
@@ -190,5 +212,44 @@ struct ExportSheet: View {
                 .font(.callout)
                 .foregroundStyle(.red)
         }
+    }
+}
+
+/// Pick several ready-made formats; they export one after another into a folder.
+struct BatchForm: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(ExportPresetSpec.all) { spec in
+                    Toggle(isOn: Binding(
+                        get: { model.batchPresets.contains(spec.id) },
+                        set: { on in
+                            if on { model.batchPresets.insert(spec.id) } else { model.batchPresets.remove(spec.id) }
+                        })) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(spec.name)
+                            Text(spec.detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } footer: {
+                Text("App Store previews use H.264 at 30 fps, as App Store Connect requires.")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Section {
+                LabeledContent("Save to") {
+                    HStack(spacing: 6) {
+                        Text((model.exportFolder ?? model.defaultExportURL().deletingLastPathComponent()).lastPathComponent)
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                        Button("Change…") { model.chooseExportFolder() }
+                    }
+                }
+                LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+            }
+        }
+        .formStyle(.grouped)
     }
 }

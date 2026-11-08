@@ -58,6 +58,30 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        if let video = env["DEMO_ANIMATOR_BATCH"], let folder = env["DEMO_ANIMATOR_OUT"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.motion = .float
+            model.preview.setTrim(start: 1, end: 4)
+            model.exportMode = .batch
+            model.batchPresets = ["web-1080", "reels", "gif", "poster"]
+            model.exportFolder = URL(fileURLWithPath: folder)
+            model.showExport = true
+            await wait(0.8)
+            model.startExport()
+            while true {
+                if case .running(let p, _) = model.exportState, p > 0.4 { break }
+                if case .done = model.exportState { break }
+                await wait(0.02)
+            }
+            await shot("32-export-batch-progress")
+            while case .running = model.exportState { await wait(0.1) }
+            await shot("33-export-batch-done")
+            print("exported: \(model.exportedFiles.map(\.lastPathComponent))")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_TIMELINE"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

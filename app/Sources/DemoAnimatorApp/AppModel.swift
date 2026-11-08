@@ -109,6 +109,13 @@ final class AppModel: ObservableObject {
     @Published var fps = 60
     @Published var exportURL: URL?
     @Published private(set) var exportState: ExportState = .idle
+    enum ExportMode { case single, batch }
+    @Published var exportMode: ExportMode = .single
+    @Published var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
+    @Published var exportFolder: URL?
+    /// "2 of 4 · Reels" while a batch runs.
+    @Published private(set) var exportLabel: String?
+    @Published private(set) var exportedFiles: [URL] = []
     private var exporter: Exporter?
 
     init() {
@@ -117,7 +124,10 @@ final class AppModel: ObservableObject {
             guard let self else { return event }
             return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
         }
-        DispatchQueue.main.async { self.startUndo() }
+        DispatchQueue.main.async {
+            self.startUndo()
+            self.loadExportSettings()
+        }
     }
 
     var fileName: String { input?.deletingPathExtension().lastPathComponent ?? "Demo Animator" }
@@ -768,9 +778,8 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { exportURL = url }
     }
 
-    func startExport() {
-        guard let input else { return }
-        let out = exportURL ?? defaultExportURL()
+    /// Options for the current project, before any per-format overrides.
+    private func baseOptions() -> ExportOptions {
         var options = ExportOptions()
         options.preset = quality
         options.aspect = aspect
@@ -795,29 +804,95 @@ final class AppModel: ObservableObject {
         options.gifWidth = gifWidth
         if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
         if preview.isStill { options.stillDuration = preview.duration }
-        let exporter = Exporter()
-        self.exporter = exporter
+        return options
+    }
+
+    /// The files a batch export writes: one per checked preset, into `exportFolder`.
+    var batchJobs: [(url: URL, options: ExportOptions, name: String)] {
+        let folder = exportFolder ?? defaultExportURL().deletingLastPathComponent()
+        return ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map { spec in
+            var o = baseOptions()
+            spec.apply(to: &o)
+            let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : "mp4"
+            return (folder.appendingPathComponent("\(fileName) – \(spec.name).\(ext)"), o, spec.name)
+        }
+    }
+
+    func chooseExportFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.directoryURL = exportFolder ?? defaultExportURL().deletingLastPathComponent()
+        if panel.runModal() == .OK { exportFolder = panel.url }
+    }
+
+    func startExport() {
+        guard let input else { return }
+        saveExportSettings()
+        let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
+            ? batchJobs
+            : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
+        guard !jobs.isEmpty else { return }
+        exportedFiles = []
         exportState = .running(progress: 0, remaining: nil)
         preview.pause()
         let started = Date()
         Task {
             do {
-                let stats = try await exporter.export(input: input, output: out, options: options) { p in
-                    Task { @MainActor in
-                        guard case .running = self.exportState else { return }
-                        let elapsed = Date().timeIntervalSince(started)
-                        let remaining = p > 0.05 ? elapsed / p * (1 - p) : nil
-                        self.exportState = .running(progress: p, remaining: remaining)
+                for (i, job) in jobs.enumerated() {
+                    let exporter = Exporter()
+                    self.exporter = exporter
+                    exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
+                    _ = try await exporter.export(input: input, output: job.url, options: job.options) { p in
+                        Task { @MainActor in
+                            guard case .running = self.exportState else { return }
+                            let overall = (Double(i) + p) / Double(jobs.count)
+                            let elapsed = Date().timeIntervalSince(started)
+                            let remaining = overall > 0.05 ? elapsed / overall * (1 - overall) : nil
+                            self.exportState = .running(progress: overall, remaining: remaining)
+                        }
                     }
+                    exportedFiles.append(job.url)
                 }
-                exportState = .done(out, seconds: stats.wallSeconds)
+                exportLabel = nil
+                exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
             } catch ExportError.cancelled {
                 exportState = .idle
             } catch {
                 exportState = .failed(Self.friendly(error))
             }
+            exportLabel = nil
             self.exporter = nil
         }
+    }
+
+    // MARK: Remembered export settings
+
+    private func saveExportSettings() {
+        let d = UserDefaults.standard
+        d.set(codec.rawValue, forKey: "export.codec")
+        d.set(quality.rawValue, forKey: "export.quality")
+        d.set(fps, forKey: "export.fps")
+        d.set(outputKind.rawValue, forKey: "export.kind")
+        d.set(tenBit, forKey: "export.tenBit")
+        d.set(gifFPS, forKey: "export.gifFPS")
+        d.set(gifWidth, forKey: "export.gifWidth")
+        d.set(Array(batchPresets), forKey: "export.batch")
+        d.set(exportMode == .batch, forKey: "export.batchMode")
+    }
+
+    func loadExportSettings() {
+        let d = UserDefaults.standard
+        if let c = d.string(forKey: "export.codec").flatMap(OutputCodec.init(rawValue:)) { codec = c }
+        if let q = d.string(forKey: "export.quality").flatMap(OutputPreset.init(rawValue:)) { quality = q }
+        if d.object(forKey: "export.fps") != nil { fps = d.integer(forKey: "export.fps") }
+        if let k = d.string(forKey: "export.kind").flatMap(OutputKind.init(rawValue:)) { outputKind = k }
+        tenBit = d.bool(forKey: "export.tenBit")
+        if d.object(forKey: "export.gifFPS") != nil { gifFPS = d.integer(forKey: "export.gifFPS") }
+        if d.object(forKey: "export.gifWidth") != nil { gifWidth = d.integer(forKey: "export.gifWidth") }
+        if let b = d.array(forKey: "export.batch") as? [String], !b.isEmpty { batchPresets = Set(b) }
+        exportMode = d.bool(forKey: "export.batchMode") ? .batch : .single
     }
 
     func cancelExport() { exporter?.cancel() }
