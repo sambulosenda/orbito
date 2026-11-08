@@ -126,6 +126,9 @@ final class AppModel {
     var canvasDragging = false
     /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
     var dismissedSuggestions: Set<Int> = []
+    /// While skimming the filmstrip: where the playhead really is (the preview shows the skimmed frame).
+    private(set) var skimAnchor: Double?
+    @ObservationIgnored private var skimWasPlaying = false
     /// ⌘K command bar is open.
     var showCommands = false
     // MARK: Live preview (hovering a preset card)
@@ -176,6 +179,30 @@ final class AppModel {
         hoverResume = nil
         preview.seek(to: r.time)
         if r.playing { preview.play() } else { preview.pause() }
+    }
+
+    // MARK: Skimming
+
+    /// Shows the frame at `t` without moving the playhead; nil goes back to the playhead.
+    func skim(to t: Double?) {
+        if let t {
+            if skimAnchor == nil {
+                skimAnchor = preview.time
+                skimWasPlaying = preview.isPlaying
+                preview.pause()
+            }
+            preview.seek(to: t)
+        } else if let anchor = skimAnchor {
+            skimAnchor = nil
+            preview.seek(to: anchor)
+            if skimWasPlaying { preview.play() }
+        }
+    }
+
+    /// A click while skimming: the skimmed frame becomes the playhead.
+    func commitSkim() {
+        skimAnchor = nil
+        skimWasPlaying = false
     }
 
     /// Timeline zoom, 1 = whole video fits. Shared so the View menu can zoom too.

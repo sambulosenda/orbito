@@ -55,10 +55,23 @@ struct VideoTrack: View {
             }
 
             TapMarks(preview: preview, scale: scale, height: height)
+
+            if model.skimAnchor != nil {
+                SkimLine(preview: preview, scale: scale, height: height)
+            }
         }
         .frame(width: scale.width, height: height + TimelineMetrics.tapOverhang, alignment: .topLeading)
         .coordinateSpace(.named("videoTrack"))
         .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
+        // Skim: the preview follows the pointer; the playhead stays until you click.
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let p) where trimming == nil && !model.canvasDragging:
+                model.skim(to: scale.t(p.x))
+            default:
+                model.skim(to: nil)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Video")
     }
@@ -99,6 +112,32 @@ struct VideoTrack: View {
                 .onEnded { _ in trimming = nil })
             .help(start ? "Trim start (I at the playhead)" : "Trim end (O at the playhead)")
             .accessibilityLabel(start ? "Trim start" : "Trim end")
+    }
+}
+
+/// The skimmer: a thin line and the time under the pointer.
+private struct SkimLine: View {
+    let preview: PreviewController
+    let scale: TimelineScale
+    let height: CGFloat
+
+    var body: some View {
+        let x = scale.x(preview.time)
+        ZStack(alignment: .top) {
+            Rectangle().fill(Color.orange).frame(width: 1.5, height: height)
+            Text(formatTime(preview.time))
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.orange))
+                .fixedSize()
+                .offset(y: -16)
+        }
+        .frame(width: 60, height: height, alignment: .top)
+        .offset(x: x - 30)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -162,6 +201,7 @@ struct TapMarks: View {
     }
 
     private func jump(to track: TouchTrack) {
+        model.commitSkim() // or leaving the filmstrip would undo the jump
         preview.pause()
         preview.seek(to: max(0, track.begin - 0.3))
         model.select(.tap(track.begin))
@@ -197,7 +237,10 @@ struct ClipCell: View {
                 }
             }
             .overlay(alignment: .topLeading) { badges }
-            .onTapGesture { model.selectedClip = model.selectedClip == index ? nil : index }
+            .onTapGesture {
+                model.commitSkim() // the clicked frame becomes the playhead
+                model.selectedClip = model.selectedClip == index ? nil : index
+            }
             .contextMenu {
                 Menu("Speed") {
                     ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in

@@ -60,7 +60,8 @@ struct TimelinePlayhead: View {
     @State private var showingAdd = false
 
     var body: some View {
-        let x = scale.x(preview.time)
+        // While skimming, the playhead stays where it was; the preview shows the skimmed frame.
+        let x = scale.x(model.skimAnchor ?? preview.time)
         let head = TimelineMetrics.headSize
         let headTop = TimelineMetrics.rulerHeight - head
         ZStack(alignment: .top) {

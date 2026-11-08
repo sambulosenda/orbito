@@ -116,6 +116,30 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_SKIM=<video>: skim the filmstrip, leave (back to the playhead), skim and commit.
+        if let video = env["DEMO_ANIMATOR_SKIM"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.preview.seek(to: 2)
+            await wait(0.5)
+            model.skim(to: 9)
+            await wait(0.6)
+            print(String(format: "skimming: preview %.2f anchor %.2f", model.preview.time, model.skimAnchor ?? -1))
+            await shot("46-skim")
+            model.skim(to: nil)
+            await wait(0.3)
+            print(String(format: "left: preview %.2f anchor %@", model.preview.time, model.skimAnchor == nil ? "nil" : "set"))
+            model.skim(to: 11)
+            model.commitSkim()
+            model.skim(to: nil)
+            await wait(0.3)
+            print(String(format: "committed: preview %.2f", model.preview.time))
+            NSApp.terminate(nil)
+            return
+        }
         // DEMO_ANIMATOR_COMMANDS=<video>: the ⌘K bar open, then running a command from it.
         if let video = env["DEMO_ANIMATOR_COMMANDS"] {
             await appearance(false)
