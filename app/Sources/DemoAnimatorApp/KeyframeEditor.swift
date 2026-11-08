@@ -46,7 +46,7 @@ struct KeyframeEditor: View {
                 Picker("Easing to next", selection: easing(i)) {
                     ForEach(CameraEasing.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-                if shot.keys[i].easing != .spring {
+                if shot.keys[i].easing.bezier != nil || shot.keys[i].easing == .custom {
                     CurveEditor(curve: curve(i))
                         .frame(height: 150)
                         .padding(.vertical, 4)

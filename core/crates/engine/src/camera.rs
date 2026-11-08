@@ -31,6 +31,9 @@ pub enum Ease {
     EaseInOut,
     /// Springs into the next keyframe with a little overshoot.
     Spring,
+    /// A curve through the neighbouring keyframes, so speed carries smoothly across keyframes
+    /// (Catmull-Rom; it starts and ends at rest at the first and last keyframe).
+    Smooth,
     /// A cubic bezier like CSS `cubic-bezier(x1, y1, x2, y2)`.
     Bezier([f32; 4]),
 }
@@ -118,6 +121,8 @@ fn eased(ease: Ease, u: f64, seconds: f64) -> f64 {
         Ease::EaseOut => bez([0.0, 0.0, 0.58, 1.0]),
         Ease::EaseInOut => bez([0.42, 0.0, 0.58, 1.0]),
         Ease::Bezier(c) => bez(c),
+        // Smooth isn't a time remap: keyframe_pose handles it with the neighbouring keyframes.
+        Ease::Smooth => u,
         Ease::Spring => {
             // Settles within the segment however long it is, overshooting a little.
             let omega = 2.0 * PI * (1.6 / seconds.max(0.2));
@@ -174,7 +179,32 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64) -> Option<CameraKey> {
     let i = keys.windows(2).position(|w| t >= w[0].t && t < w[1].t)?;
     let (a, b) = (&keys[i], &keys[i + 1]);
     let span = (b.t - a.t).max(1e-6);
+    if a.ease == Ease::Smooth {
+        return Some(smooth_between(keys, i, (t - a.t) / span));
+    }
     Some(lerp_key(a, b, eased(a.ease, (t - a.t) / span, span)))
+}
+
+/// Cubic Hermite between keys `i` and `i + 1` with Catmull-Rom slopes from the neighbours
+/// (zero at the first and last keyframe), so motion carries through keyframes without corners.
+fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
+    let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1]];
+    let slope = |j: usize| -> [f32; 6] {
+        if j == 0 || j + 1 >= keys.len() {
+            return [0.0; 6];
+        }
+        let (p, n) = (ch(&keys[j - 1]), ch(&keys[j + 1]));
+        let dt = (keys[j + 1].t - keys[j - 1].t).max(1e-6) as f32;
+        std::array::from_fn(|c| (n[c] - p[c]) / dt)
+    };
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let span = (b.t - a.t).max(1e-6) as f32;
+    let (pa, pb, ma, mb) = (ch(a), ch(b), slope(i), slope(i + 1));
+    let u = u.clamp(0.0, 1.0) as f32;
+    let (u2, u3) = (u * u, u * u * u);
+    let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
+    let v: [f32; 6] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
+    CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], ease: a.ease }
 }
 
 pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
@@ -270,6 +300,17 @@ mod tests {
         assert!(cubic_bezier([0.42, 0.0, 0.58, 1.0], 0.25) < 0.25, "ease-in-out starts slow");
         assert!((cubic_bezier([0.0, 0.0, 1.0, 1.0], 0.5) - 0.5).abs() < 1e-3);
         assert!(eased(Ease::Spring, 0.6, 1.0) > 0.9);
+    }
+
+    #[test]
+    fn smooth_passes_through_keys_without_corners() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Smooth), key(3.0, 0.3, 1.0, Ease::Smooth), key(4.0, 0.5, 1.0, Ease::Smooth)];
+        let yaw = |t: f64| offset_at(std::slice::from_ref(&m), t).yaw;
+        assert!((yaw(3.0) - 0.3).abs() < 1e-4, "passes through the middle key");
+        // Speed just before and after the middle key matches (no corner).
+        let (before, after) = ((yaw(3.0) - yaw(2.99)) / 0.01, (yaw(3.01) - yaw(3.0)) / 0.01);
+        assert!((before - after).abs() < 0.02, "{before} vs {after}");
     }
 
     #[test]

@@ -970,6 +970,15 @@ final class AppModel {
 
     // MARK: Camera moves
 
+    /// Turns a preset camera move into a custom move with the same shape (one undo step).
+    func editAsKeyframes(_ id: UUID) {
+        guard let i = shots.firstIndex(where: { $0.id == id }), shots[i].canEditAsKeyframes else { return }
+        checkpoint()
+        shots[i] = shots[i].asKeyframes()
+        selectedShot = id
+        inspectorTab = .motion
+    }
+
     func addShot(_ kind: CameraMoveKind) {
         checkpoint()
         if kind == .zoomToArea {

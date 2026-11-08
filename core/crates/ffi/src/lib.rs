@@ -78,6 +78,8 @@ pub enum CameraEase {
     EaseOut,
     EaseInOut,
     Spring,
+    /// A curve through the neighbouring keyframes (speed carries across keyframes).
+    Smooth,
     /// Uses the key's bezier control points (like CSS cubic-bezier).
     Custom,
 }
@@ -284,6 +286,54 @@ fn map_preset(p: MotionPreset) -> Preset {
 
 uniffi::setup_scaffolding!();
 
+fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
+    engine::CameraMove {
+        kind: match m.kind {
+            CameraMoveKind::ZoomToArea => engine::MoveKind::ZoomToArea,
+            CameraMoveKind::Orbit => engine::MoveKind::Orbit,
+            CameraMoveKind::PushIn => engine::MoveKind::PushIn,
+            CameraMoveKind::PullBack => engine::MoveKind::PullBack,
+            CameraMoveKind::Sweep => engine::MoveKind::Sweep,
+            CameraMoveKind::Keyframes => engine::MoveKind::Keyframes,
+        },
+        start: m.start,
+        end: m.end,
+        amount: m.amount,
+        rect: [m.x, m.y, m.w, m.h],
+        keys: m
+            .keys
+            .iter()
+            .map(|k| engine::CameraKey {
+                t: k.t,
+                yaw: k.yaw_deg.to_radians(),
+                pitch: k.pitch_deg.to_radians(),
+                roll: k.roll_deg.to_radians(),
+                zoom: k.zoom,
+                pan: [k.pan_x, k.pan_y],
+                ease: match k.ease {
+                    CameraEase::Linear => engine::Ease::Linear,
+                    CameraEase::Ease => engine::Ease::Ease,
+                    CameraEase::EaseIn => engine::Ease::EaseIn,
+                    CameraEase::EaseOut => engine::Ease::EaseOut,
+                    CameraEase::EaseInOut => engine::Ease::EaseInOut,
+                    CameraEase::Spring => engine::Ease::Spring,
+                    CameraEase::Smooth => engine::Ease::Smooth,
+                    CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
+                },
+            })
+            .collect(),
+        hold: m.hold,
+    }
+}
+
+/// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting)].
+/// Used to turn a preset move into editable keyframes with the same shape.
+#[uniffi::export]
+pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
+    let o = engine::camera::offset_at(&[to_engine_move(&mv)], t);
+    vec![o.yaw.to_degrees(), o.pitch.to_degrees(), 1.0 / o.dist_scale.max(0.05)]
+}
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum RenderError {
     #[error("GPU error: {message}")]
@@ -475,42 +525,7 @@ impl FrameRenderer {
     pub fn set_camera_moves(&self, moves: Vec<CameraMove>) {
         let moves = moves
             .into_iter()
-            .map(|m| engine::CameraMove {
-                kind: match m.kind {
-                    CameraMoveKind::ZoomToArea => engine::MoveKind::ZoomToArea,
-                    CameraMoveKind::Orbit => engine::MoveKind::Orbit,
-                    CameraMoveKind::PushIn => engine::MoveKind::PushIn,
-                    CameraMoveKind::PullBack => engine::MoveKind::PullBack,
-                    CameraMoveKind::Sweep => engine::MoveKind::Sweep,
-                    CameraMoveKind::Keyframes => engine::MoveKind::Keyframes,
-                },
-                start: m.start,
-                end: m.end,
-                amount: m.amount,
-                rect: [m.x, m.y, m.w, m.h],
-                keys: m
-                    .keys
-                    .iter()
-                    .map(|k| engine::CameraKey {
-                        t: k.t,
-                        yaw: k.yaw_deg.to_radians(),
-                        pitch: k.pitch_deg.to_radians(),
-                        roll: k.roll_deg.to_radians(),
-                        zoom: k.zoom,
-                        pan: [k.pan_x, k.pan_y],
-                        ease: match k.ease {
-                            CameraEase::Linear => engine::Ease::Linear,
-                            CameraEase::Ease => engine::Ease::Ease,
-                            CameraEase::EaseIn => engine::Ease::EaseIn,
-                            CameraEase::EaseOut => engine::Ease::EaseOut,
-                            CameraEase::EaseInOut => engine::Ease::EaseInOut,
-                            CameraEase::Spring => engine::Ease::Spring,
-                            CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
-                        },
-                    })
-                    .collect(),
-                hold: m.hold,
-            })
+            .map(|m| to_engine_move(&m))
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_camera_moves(moves);
     }

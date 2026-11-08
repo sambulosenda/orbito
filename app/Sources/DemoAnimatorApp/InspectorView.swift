@@ -701,6 +701,12 @@ struct ShotEditor: View {
             }
         } else {
             ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)
+            if shot.canEditAsKeyframes {
+                LabeledContent("Shape") {
+                    Button("Edit as Keyframes") { model.editAsKeyframes(shot.id) }
+                        .help("Turns this move into a custom move with the same shape, so you can reshape it")
+                }
+            }
         }
     }
 }

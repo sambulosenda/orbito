@@ -333,6 +333,9 @@ struct TimelineLanes: View {
                         },
                         marks: shot.kind == .keyframes ? shot.keys.map(\.at) : [])
                     .contextMenu {
+                        if shot.canEditAsKeyframes {
+                            Button("Edit as Keyframes") { model.editAsKeyframes(shot.id) }
+                        }
                         Button("Delete Camera Move", role: .destructive) { model.removeShot(shot.id) }
                     }
             }

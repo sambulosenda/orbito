@@ -3,7 +3,7 @@ import Foundation
 
 /// How a camera keyframe eases into the next one.
 public enum CameraEasing: String, CaseIterable, Sendable, Codable {
-    case linear, ease, easeIn, easeOut, easeInOut, spring, custom
+    case linear, ease, easeIn, easeOut, easeInOut, smooth, spring, custom
 
     public var title: String {
         switch self {
@@ -12,6 +12,7 @@ public enum CameraEasing: String, CaseIterable, Sendable, Codable {
         case .easeIn: return "Ease In"
         case .easeOut: return "Ease Out"
         case .easeInOut: return "Ease In-Out"
+        case .smooth: return "Smooth"
         case .spring: return "Spring"
         case .custom: return "Custom"
         }
@@ -25,7 +26,7 @@ public enum CameraEasing: String, CaseIterable, Sendable, Codable {
         case .easeIn: return [0.42, 0, 1, 1]
         case .easeOut: return [0, 0, 0.58, 1]
         case .easeInOut: return [0.42, 0, 0.58, 1]
-        case .spring, .custom: return nil
+        case .smooth, .spring, .custom: return nil
         }
     }
 
@@ -36,6 +37,7 @@ public enum CameraEasing: String, CaseIterable, Sendable, Codable {
         case .easeIn: return .easeIn
         case .easeOut: return .easeOut
         case .easeInOut: return .easeInOut
+        case .smooth: return .smooth
         case .spring: return .spring
         case .custom: return .custom
         }
@@ -57,7 +59,7 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
     public var panX: Float = 0
     public var panY: Float = 0
     /// Easing into the next keyframe; `curve` is used when it's `.custom`.
-    public var easing: CameraEasing = .easeInOut
+    public var easing: CameraEasing = .smooth
     public var curve: [Float] = [0.42, 0, 0.58, 1]
 
     public init(at: Double) { self.at = at }
@@ -93,10 +95,13 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         self.duration = duration
         if kind == .keyframes {
             // A starting point: from the resting view, round to the right and a little closer.
+            var first = CameraKeyframe(at: 0)
+            first.easing = .smooth
             var end = CameraKeyframe(at: 1)
             end.yaw = 18
             end.zoom = 1.3
-            keys = [CameraKeyframe(at: 0), end]
+            end.easing = .smooth
+            keys = [first, end]
         }
     }
 
@@ -139,4 +144,57 @@ public extension CameraMoveKind {
 
     var title: String { Self.choices.first { $0.kind == self }?.name ?? "Move" }
     var symbol: String { Self.choices.first { $0.kind == self }?.symbol ?? "video" }
+}
+
+public extension CameraShot {
+    /// Preset moves that can become a custom move with the same shape. (Zoom to Area frames a
+    /// screen area, which keyframes don't describe; it has its own canvas handles.)
+    var canEditAsKeyframes: Bool { [.orbit, .pushIn, .pullBack, .sweep].contains(kind) }
+
+    /// The camera's pose from this move at `t` (output seconds): turn and tilt in degrees, zoom.
+    func pose(at t: Double) -> (yaw: Float, pitch: Float, zoom: Float) {
+        let v = sampleCameraMove(mv: move, t: t)
+        return (v[0], v[1], v[2])
+    }
+
+    /// The same move as editable Smooth keyframes. Keyframes are added one at a time where the
+    /// converted move strays furthest from the original, until it's within `tolerance` of the
+    /// move's size or has `maxKeys` (so a preset stays easy to edit).
+    func asKeyframes(tolerance: Float = 0.05, maxKeys: Int = 8) -> CameraShot {
+        let n = 60
+        let fractions = (0...n).map { Double($0) / Double(n) }
+        let original = fractions.map { pose(at: start + $0 * duration) }
+        // One scale for every channel: degrees, and zoom as if 0.1x were 3 degrees.
+        func v(_ p: (yaw: Float, pitch: Float, zoom: Float)) -> [Float] { [p.yaw, p.pitch, (p.zoom - 1) * 30] }
+        let size = max(1, original.map { v($0).map(abs).max() ?? 0 }.max() ?? 1)
+
+        var picked = [0, n]
+        var shot = self
+        shot.kind = .keyframes
+        shot.hold = false
+        func build() {
+            shot.keys = picked.sorted().map { i in
+                let p = original[i]
+                var k = CameraKeyframe(at: fractions[i])
+                k.yaw = (p.yaw * 10).rounded() / 10
+                k.pitch = (p.pitch * 10).rounded() / 10
+                k.zoom = (p.zoom * 100).rounded() / 100
+                k.easing = .smooth
+                return k
+            }
+        }
+        build()
+        while picked.count < maxKeys {
+            var worst: Float = 0, at = -1
+            for (i, f) in fractions.enumerated() where !picked.contains(i) {
+                let a = v(original[i]), b = v(shot.pose(at: start + f * duration))
+                let gap = zip(a, b).map { abs($0 - $1) }.max() ?? 0
+                if gap > worst { worst = gap; at = i }
+            }
+            guard at >= 0, worst / size > tolerance else { break }
+            picked.append(at)
+            build()
+        }
+        return shot
+    }
 }
