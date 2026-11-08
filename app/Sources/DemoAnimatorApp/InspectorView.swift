@@ -2,12 +2,13 @@ import AnimatorKit
 import SwiftUI
 
 struct InspectorView: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    private let preview: PreviewController
 
-    init(preview: PreviewController) { _preview = ObservedObject(wrappedValue: preview) }
+    init(preview: PreviewController) { self.preview = preview }
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             Picker("Inspector", selection: $model.inspectorTab) {
                 ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
@@ -212,8 +213,8 @@ struct PaletteSwatches: View {
 }
 
 struct TapsSection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
 
     private var sourceText: String {
         let n = model.touches.tracks.count
@@ -227,6 +228,7 @@ struct TapsSection: View {
     }
 
     var body: some View {
+        @Bindable var model = model
         Section {
             HStack(spacing: 8) {
                 if model.detectingTaps {
@@ -311,7 +313,7 @@ struct TapsSection: View {
 }
 
 struct TapRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let index: Int
     let track: TouchTrack
     @State private var hovering = false
@@ -352,14 +354,15 @@ struct TapRow: View {
 }
 
 struct AudioSection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
 
     private func seconds(_ key: WritableKeyPath<AudioSettings, Double>) -> Binding<Float> {
         Binding(get: { Float(model.audio[keyPath: key]) }, set: { model.audio[keyPath: key] = Double($0) })
     }
 
     var body: some View {
+        @Bindable var model = model
         Section {
             if preview.hasRecordingAudio {
                 ValueSlider("Recording", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
@@ -402,12 +405,13 @@ struct AudioSection: View {
 }
 
 struct TextSection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
 
     private var selectedIndex: Int? { model.titles.firstIndex { $0.id == model.selectedTitle } }
 
     var body: some View {
+        @Bindable var model = model
         Section {
             ForEach(model.titles) { title in
                 TitleRow(title: title, selected: title.id == model.selectedTitle)
@@ -428,7 +432,7 @@ struct TextSection: View {
 }
 
 struct TitleRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let title: Title
     let selected: Bool
     @State private var hovering = false
@@ -467,7 +471,7 @@ struct TitleRow: View {
 }
 
 struct TitleEditor: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Binding var title: Title
     let length: Double
 
@@ -550,9 +554,10 @@ struct TitleEditor: View {
 }
 
 struct CardsSection: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         Section {
             Toggle("Intro Card", isOn: $model.cards.intro)
                 .help("A title card that opens the video, then fades to the device")
@@ -590,10 +595,11 @@ struct CardsSection: View {
 }
 
 struct CameraSection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
 
     var body: some View {
+        @Bindable var model = model
         Section {
             ForEach(model.shots) { shot in
                 ShotRow(shot: shot, selected: shot.id == model.selectedShot)
@@ -621,7 +627,7 @@ struct CameraSection: View {
 }
 
 struct ShotRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let shot: CameraShot
     let selected: Bool
     @State private var hovering = false
@@ -661,7 +667,7 @@ struct ShotRow: View {
 }
 
 struct ShotEditor: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Binding var shot: CameraShot
     let length: Double
 
@@ -683,14 +689,15 @@ struct ShotEditor: View {
 }
 
 struct PrivacySection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
 
     private func edge(_ key: WritableKeyPath<CropSettings, Float>) -> Binding<Float> {
         Binding(get: { model.crop[keyPath: key] }, set: { model.crop[keyPath: key] = $0 })
     }
 
     var body: some View {
+        @Bindable var model = model
         Section {
             Toggle("Hide Status Bar", isOn: Binding(
                 get: { model.crop.top >= CropSettings.statusBar - 0.001 },
@@ -754,7 +761,7 @@ struct PrivacySection: View {
 
 /// Everything of one kind the scan found (an email seen in many frames is many regions).
 struct FoundRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let label: String
     let count: Int
 
@@ -780,7 +787,7 @@ struct FoundRow: View {
 }
 
 struct CensorRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let censor: Censor
     let selected: Bool
     @State private var hovering = false
@@ -839,8 +846,8 @@ struct NeedsVideo: View {
 
 /// Named looks: background, device and light set together, shown as engine-rendered thumbnails.
 struct LooksSection: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {

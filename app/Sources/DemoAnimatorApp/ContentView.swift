@@ -13,10 +13,11 @@ struct ProminentToolbarButton: ViewModifier {
 }
 
 struct ContentView: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var columns = NavigationSplitViewVisibility.all
 
     var body: some View {
+        @Bindable var model = model
         NavigationSplitView(columnVisibility: $columns) {
             PresetSidebar()
                 .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
@@ -75,7 +76,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $model.showExport) {
-            ExportSheet().environmentObject(model)
+            ExportSheet().environment(model)
         }
         .task {
             if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),

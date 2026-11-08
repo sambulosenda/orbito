@@ -2,10 +2,11 @@ import AnimatorKit
 import SwiftUI
 
 struct ExportSheet: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        @Bindable var model = model
         VStack(spacing: 0) {
             header
                 .padding(.horizontal, 20)
@@ -217,7 +218,7 @@ struct ExportSheet: View {
 
 /// Pick several ready-made formats; they export one after another into a folder.
 struct BatchForm: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         Form {

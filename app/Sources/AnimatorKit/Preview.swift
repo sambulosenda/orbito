@@ -8,37 +8,39 @@ import SwiftUI
 /// Live preview: AVPlayer supplies frames, the Rust core renders them with the same
 /// `renderFrame(t:)` the exporter uses, and the result (an IOSurface) is shown in a CALayer.
 @MainActor
-public final class PreviewController: ObservableObject {
-    @Published public private(set) var duration: Double = 0
-    @Published public private(set) var isPlaying = false
+@Observable
+public final class PreviewController {
+    public private(set) var duration: Double = 0
+    public private(set) var isPlaying = false
     /// Current preview time in seconds. Updated every frame while playing.
-    @Published public var time: Double = 0
+    public var time: Double = 0
     /// Trim in and out points (seconds of the input). Playback loops between them.
-    @Published public private(set) var trimStart: Double = 0
-    @Published public private(set) var trimEnd: Double = 0
-    @Published public private(set) var renderMs: Double = 0
-    @Published public private(set) var error: String?
+    public private(set) var trimStart: Double = 0
+    public private(set) var trimEnd: Double = 0
+    /// Smoothed render time. Not observed: it changes every frame and nothing on screen reads it.
+    @ObservationIgnored public private(set) var renderMs: Double = 0
+    public private(set) var error: String?
     /// Gradient colours picked from the video (shown as swatches; used by the auto background).
-    @Published public private(set) var palette: [Rgb] = []
+    public private(set) var palette: [Rgb] = []
     /// Evenly spaced frames for the timeline.
-    @Published public private(set) var filmstrip: [CGImage] = []
+    public private(set) var filmstrip: [CGImage] = []
     /// A frame from the video, right way up, for preset thumbnails.
-    @Published public private(set) var poster: CGImage?
+    public private(set) var poster: CGImage?
     /// Display size of the input video.
-    @Published public private(set) var videoSize: CGSize = .zero
-    public private(set) var framesRendered = 0
-    private var lastOutput: CVPixelBuffer?
+    public private(set) var videoSize: CGSize = .zero
+    @ObservationIgnored public private(set) var framesRendered = 0
+    @ObservationIgnored private var lastOutput: CVPixelBuffer?
 
-    @Published public private(set) var width: Int
-    @Published public private(set) var height: Int
+    public private(set) var width: Int
+    public private(set) var height: Int
     let layer = CALayer()
 
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var media: MediaInput?
     /// For stills there is no player: playback runs on this clock.
-    private var stillClockStart: CFTimeInterval?
-    private var stillClockOrigin: Double = 0
+    @ObservationIgnored private var stillClockStart: CFTimeInterval?
+    @ObservationIgnored private var stillClockOrigin: Double = 0
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
@@ -53,11 +55,11 @@ public final class PreviewController: ObservableObject {
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
     /// The loaded video has a sound track.
-    @Published public private(set) var hasRecordingAudio = false
+    public private(set) var hasRecordingAudio = false
     private var backgroundChoice: BackgroundChoice = .auto
     private var background: ResolvedBackground?
     private var outputPool: CVPixelBufferPool?
-    private var lastInput: CVPixelBuffer?
+    @ObservationIgnored private var lastInput: CVPixelBuffer?
     private var endObserver: NSObjectProtocol?
 
     public init(width: Int = 1280, height: Int = 720) {
@@ -478,7 +480,7 @@ final class PreviewNSView: NSView {
 }
 
 public struct PreviewView: NSViewRepresentable {
-    @ObservedObject var controller: PreviewController
+    let controller: PreviewController
 
     public init(controller: PreviewController) { self.controller = controller }
 

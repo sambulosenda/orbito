@@ -1,7 +1,6 @@
 import AVFoundation
 import AnimatorKit
 import AppKit
-import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -28,17 +27,18 @@ enum ExportState: Equatable {
 
 /// Everything the window shows and edits. Changes push straight into the live preview.
 @MainActor
-final class AppModel: ObservableObject {
+@Observable
+final class AppModel {
     let preview = PreviewController()
     let thumbnails = ThumbnailRenderer()
 
-    @Published private(set) var input: URL?
+    private(set) var input: URL?
     /// The saved project file, once saved or opened.
-    @Published private(set) var projectURL: URL?
+    private(set) var projectURL: URL?
     private var savedSnapshot: Snapshot?
     /// The live model, for the app delegate (Finder opens, quitting).
     nonisolated(unsafe) static weak var shared: AppModel?
-    @Published var motion: MotionPreset = .tiltSlide {
+    var motion: MotionPreset = .tiltSlide {
         didSet {
             preview.setMotion(motion)
             // Picking a preset plays it from the start, so you see what you chose.
@@ -48,80 +48,80 @@ final class AppModel: ObservableObject {
             }
         }
     }
-    @Published var showSafeZones = false
+    var showSafeZones = false
     /// The clip picked in the timeline; edits act on it (else on the clip under the playhead).
-    @Published var selectedClip: Int?
-    @Published var inspectorTab: InspectorTab = .style
+    var selectedClip: Int?
+    var inspectorTab: InspectorTab = .style
     /// Thumbnails for the Looks strip, rendered from the current recording.
-    @Published private(set) var lookImages: [String: CGImage] = [:]
-    private var lookPoster: CGImage?
+    private(set) var lookImages: [String: CGImage] = [:]
+    @ObservationIgnored private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
-    @Published private(set) var activity: (title: String, progress: Double?)?
-    private var activityTask: Task<Void, Never>?
-    @Published var aspect: OutputAspect = .landscape { didSet { preview.setAspect(aspect) } }
-    @Published var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
-    @Published var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
-    @Published var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
-    @Published var backgroundImage: URL? { didSet { pushBackground() } }
-    @Published var style: Style = defaultStyle {
+    private(set) var activity: (title: String, progress: Double?)?
+    @ObservationIgnored private var activityTask: Task<Void, Never>?
+    var aspect: OutputAspect = .landscape { didSet { preview.setAspect(aspect) } }
+    var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
+    var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
+    var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
+    var backgroundImage: URL? { didSet { pushBackground() } }
+    var style: Style = defaultStyle {
         didSet {
             preview.setStyle(style)
             refreshThumbnails()
         }
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
-    @Published private(set) var videoSummary = ""
-    @Published var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
-    @Published var titles: [Title] = [] { didSet { pushTitles() } }
-    @Published var cards = CardSettings() { didSet { pushTitles() } }
-    @Published var selectedTitle: UUID?
-    @Published var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
-    @Published var selectedShot: UUID?
+    private(set) var videoSummary = ""
+    var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
+    var titles: [Title] = [] { didSet { pushTitles() } }
+    var cards = CardSettings() { didSet { pushTitles() } }
+    var selectedTitle: UUID?
+    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
+    var selectedShot: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
-    @Published var drawingZoom = false
+    var drawingZoom = false
     /// While on, dragging on the preview draws an area to blur.
-    @Published var drawingCensor = false
-    @Published var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    var drawingCensor = false
+    var crop = CropSettings() { didSet { preview.setCrop(crop) } }
     /// Blurred areas, in recording time.
-    @Published var censors: [Censor] = [] { didSet { pushCensors() } }
-    @Published var selectedCensor: UUID?
-    @Published private(set) var scanningPrivacy = false
-    @Published private(set) var privacyStatus = ""
+    var censors: [Censor] = [] { didSet { pushCensors() } }
+    var selectedCensor: UUID?
+    private(set) var scanningPrivacy = false
+    private(set) var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
-    var redrawShot: UUID?
+    @ObservationIgnored var redrawShot: UUID?
     /// Touches in recording time; shown on the edited timeline via `editedTouches`.
-    @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
+    private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
     /// Cuts, speed changes and freezes (nil: the recording as is).
-    @Published var edits: EditList?
+    var edits: EditList?
     var sourceDuration: Double = 0
     var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
-    @Published private(set) var detectingTaps = false
-    @Published private(set) var tapStatus = ""
+    private(set) var detectingTaps = false
+    private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
-    @Published var addingTaps = false
-    @Published var showInspector = true
-    @Published var showExport = false
+    var addingTaps = false
+    var showInspector = true
+    var showExport = false
 
     // Export settings.
-    @Published var outputKind: OutputKind = .mp4 { didSet { exportURL = nil } }
-    @Published var gifFPS = 20
-    @Published var gifWidth = 800
+    var outputKind: OutputKind = .mp4 { didSet { exportURL = nil } }
+    var gifFPS = 20
+    var gifWidth = 800
     /// PNG: true captures the frame at the playhead instead of the final pose.
-    @Published var stillAtPlayhead = false
-    @Published var codec: OutputCodec = .hevc
-    @Published var tenBit = false
-    @Published var quality: OutputPreset = .uhd4k
-    @Published var fps = 60
-    @Published var exportURL: URL?
-    @Published var exportState: ExportState = .idle
+    var stillAtPlayhead = false
+    var codec: OutputCodec = .hevc
+    var tenBit = false
+    var quality: OutputPreset = .uhd4k
+    var fps = 60
+    var exportURL: URL?
+    var exportState: ExportState = .idle
     enum ExportMode { case single, batch }
-    @Published var exportMode: ExportMode = .single
-    @Published var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
-    @Published var exportFolder: URL?
+    var exportMode: ExportMode = .single
+    var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
+    var exportFolder: URL?
     /// "2 of 4 · Reels" while a batch runs.
-    @Published private(set) var exportLabel: String?
-    @Published private(set) var exportedFiles: [URL] = []
-    private var exporter: Exporter?
+    private(set) var exportLabel: String?
+    private(set) var exportedFiles: [URL] = []
+    @ObservationIgnored private var exporter: Exporter?
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
@@ -337,23 +337,36 @@ final class AppModel: ObservableObject {
 
     private var history: [Snapshot] = []
     private(set) var historyIndex = 0
-    private var restoring = false
-    private var checkpointWatch: AnyCancellable?
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var checkpointTask: Task<Void, Never>?
 
     /// Starts tracking changes; called once the model exists.
     func startUndo() {
         history = [snapshot]
         historyIndex = 0
-        // Changes settle for a moment before they become a step, so a slider drag is one undo.
-        checkpointWatch = objectWillChange
-            .debounce(for: .milliseconds(450), scheduler: RunLoop.main)
-            .sink { [weak self] in self?.checkpoint() }
+        watchSnapshot()
+    }
+
+    /// Re-arms on every change to anything in the snapshot. Changes settle for a moment
+    /// before they become a step, so a slider drag is one undo.
+    private func watchSnapshot() {
+        withObservationTracking { _ = snapshot } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                checkpointTask?.cancel()
+                checkpointTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard !Task.isCancelled else { return }
+                    self?.checkpoint()
+                }
+                watchSnapshot()
+            }
+        }
     }
 
     func resetHistory() {
         history = [snapshot]
         historyIndex = 0
-        objectWillChange.send()
     }
 
     private func checkpoint() {

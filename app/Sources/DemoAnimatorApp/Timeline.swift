@@ -4,8 +4,8 @@ import SwiftUI
 /// The bottom panel: transport and clip actions on top, then the video lane and one lane each
 /// for text, camera moves, taps, audio and blurs. Bars drag, resize and snap.
 struct TimelinePanel: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
     @State private var zoom: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
     @AppStorage("timelineExpanded") private var expanded = true
@@ -61,9 +61,7 @@ struct TimelinePanel: View {
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
 
-            Text("\(formatTime(preview.time)) / \(formatTime(preview.duration))")
-                .font(.system(size: 12, weight: .medium).monospacedDigit())
-                .accessibilityLabel("Time \(formatTime(preview.time)) of \(formatTime(preview.duration))")
+            TimeReadout(preview: preview)
 
             Divider().frame(height: 18)
             ClipActions()
@@ -142,7 +140,7 @@ enum Lane: String, CaseIterable, Identifiable {
 
 /// Split, speed, freeze and delete, applied to the selected clip (or the one under the playhead).
 struct ClipActions: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         HStack(spacing: 10) {
@@ -188,10 +186,47 @@ struct ClipActions: View {
     }
 }
 
+// The playhead time changes every frame while playing. Only these small views read it,
+// so a frame tick redraws them and not the panels around them.
+
+struct TimeReadout: View {
+    let preview: PreviewController
+
+    var body: some View {
+        Text("\(formatTime(preview.time)) / \(formatTime(preview.duration))")
+            .font(.system(size: 12, weight: .medium).monospacedDigit())
+            .accessibilityLabel("Time \(formatTime(preview.time)) of \(formatTime(preview.duration))")
+    }
+}
+
+struct Playhead: View {
+    let preview: PreviewController
+    let x: (Double) -> CGFloat
+
+    var body: some View {
+        Capsule().fill(.white)
+            .frame(width: 2)
+            .shadow(color: .black.opacity(0.6), radius: 1)
+            .offset(x: x(preview.time) - 1)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Accessibility value with the playhead time, read in its own modifier so only it tracks `time`.
+struct PlayheadAccessibilityValue: ViewModifier {
+    let preview: PreviewController
+    var prefix: String?
+
+    func body(content: Content) -> some View {
+        let time = formatTime(preview.time)
+        content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.duration))")
+    }
+}
+
 /// Everything that sits on the time axis. `width` is the full (zoomed) width in points.
 struct TimelineLanes: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
     let width: CGFloat
     let expanded: Bool
 
@@ -234,11 +269,7 @@ struct TimelineLanes: View {
                 }
             }
             // Playhead across every lane.
-            Capsule().fill(.white)
-                .frame(width: 2)
-                .shadow(color: .black.opacity(0.6), radius: 1)
-                .offset(x: x(preview.time) - 1)
-                .allowsHitTesting(false)
+            Playhead(preview: preview, x: x)
         }
         .frame(width: width, alignment: .leading)
         .padding(.top, 7)
@@ -253,7 +284,7 @@ struct TimelineLanes: View {
     private var textLane: some View {
         ZStack(alignment: .leading) {
             laneBackground(.text)
-            ForEach($model.titles) { $title in
+            ForEach(Bindable(model).titles) { $title in
                 LaneBar(start: preview.trimStart + title.start, end: preview.trimStart + title.start + title.duration,
                         label: title.text.split(separator: "\n").first.map(String.init) ?? "", color: Lane.text.color,
                         selected: model.selectedTitle == title.id, x: x, t: t,
@@ -278,7 +309,7 @@ struct TimelineLanes: View {
     private var cameraLane: some View {
         ZStack(alignment: .leading) {
             laneBackground(.camera)
-            ForEach($model.shots) { $shot in
+            ForEach(Bindable(model).shots) { $shot in
                 LaneBar(start: preview.trimStart + shot.start, end: preview.trimStart + shot.start + shot.duration,
                         label: shot.kind.title, color: Lane.camera.color,
                         selected: model.selectedShot == shot.id, x: x, t: t,
@@ -455,8 +486,8 @@ struct LaneBar: View {
 
 /// The video lane: filmstrip, clips (selectable), badges, trim handles; drag to scrub.
 struct VideoLane: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
     let width: CGFloat
     let x: (Double) -> CGFloat
     let t: (CGFloat) -> Double
@@ -514,7 +545,7 @@ struct VideoLane: View {
         })
         .accessibilityElement()
         .accessibilityLabel("Video timeline")
-        .accessibilityValue("\(formatTime(preview.time)) of \(formatTime(preview.duration))")
+        .modifier(PlayheadAccessibilityValue(preview: preview))
         .accessibilityAdjustableAction { dir in
             model.step(frames: dir == .increment ? 30 : -30)
         }
@@ -553,7 +584,7 @@ struct VideoLane: View {
 
 /// One clip of the edited video in the video lane: click to select; right-click for actions.
 struct ClipCell: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let index: Int
     let label: String?
     let height: CGFloat

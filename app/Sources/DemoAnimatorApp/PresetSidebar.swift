@@ -2,7 +2,7 @@ import AnimatorKit
 import SwiftUI
 
 struct PresetSidebar: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         List {
@@ -34,7 +34,7 @@ struct PresetSidebar: View {
 
 /// A preset tile: an engine-rendered still that plays the motion on hover.
 struct PresetRow: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @ObservedObject private var thumbs: ThumbnailRenderer
     let info: MotionPresetInfo
     let selected: Bool
@@ -100,7 +100,7 @@ struct PresetRow: View {
 }
 
 struct AspectGrid: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     private let columns = [GridItem(.adaptive(minimum: 64), spacing: 8)]
 
     var body: some View {

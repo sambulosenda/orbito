@@ -5,12 +5,12 @@ import SwiftUI
 @main
 struct DemoAnimatorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
 
     var body: some Scene {
         Window("Demo Animator", id: "main") {
             ContentView()
-                .environmentObject(model)
+                .environment(model)
                 .frame(minWidth: 1100, minHeight: 680)
         }
         .defaultSize(width: 1440, height: 900)

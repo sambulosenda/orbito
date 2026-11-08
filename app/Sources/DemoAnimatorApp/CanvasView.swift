@@ -3,13 +3,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CanvasView: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    private let preview: PreviewController
     @State private var dropTargeted = false
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
     init(preview: PreviewController) {
-        _preview = ObservedObject(wrappedValue: preview)
+        self.preview = preview
     }
 
     var body: some View {
@@ -48,7 +48,7 @@ struct CanvasView: View {
                         }
                         .padding(20)
                         .accessibilityLabel("Preview")
-                        .accessibilityValue("\(model.currentPreset.title), \(formatTime(preview.time))")
+                        .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                     if let error = preview.error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
@@ -106,7 +106,7 @@ struct CanvasView: View {
 }
 
 struct EmptyCanvas: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let targeted: Bool
 
     var body: some View {
@@ -149,7 +149,7 @@ struct EmptyCanvas: View {
 
 /// Drag to draw the rectangle a Zoom to Area move frames.
 struct ZoomAreaDrawer: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var from: CGPoint?
     @State private var to: CGPoint?
 
