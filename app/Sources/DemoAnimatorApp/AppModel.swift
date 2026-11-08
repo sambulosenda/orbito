@@ -94,9 +94,7 @@ final class AppModel {
     var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
     var titles: [Title] = [] { didSet { pushTitles() } }
     var cards = CardSettings() { didSet { pushTitles() } }
-    var selectedTitle: UUID?
     var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
-    var selectedShot: UUID?
     /// The keyframe being edited in the selected custom move (nil: its first).
     var selectedKeyframe: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
@@ -106,7 +104,6 @@ final class AppModel {
     var crop = CropSettings() { didSet { preview.setCrop(crop) } }
     /// Blurred areas, in recording time.
     var censors: [Censor] = [] { didSet { pushCensors() } }
-    var selectedCensor: UUID?
     private(set) var scanningPrivacy = false
     private(set) var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
@@ -121,7 +118,12 @@ final class AppModel {
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
-    var showInspector = true
+    /// Edit mode's inspector starts hidden: the floating toolbar covers everyday edits.
+    var showInspector = false
+    /// The one thing selected on the canvas or timeline (see Selection.swift).
+    var selection: Selection?
+    /// True while a title or area is being dragged on the canvas, so the toolbar steps aside.
+    var canvasDragging = false
     // MARK: Live preview (hovering a preset card)
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.

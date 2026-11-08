@@ -65,9 +65,9 @@ struct CanvasTitles: View {
             }
             .onTapGesture { select(title) }
             .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { v in move(title, by: v.translation, box: box, in: size) }
-                .onEnded { _ in drag = nil })
-            .help("Drag to move. Click to edit in the inspector.")
+                .onChanged { v in model.canvasDragging = true; move(title, by: v.translation, box: box, in: size) }
+                .onEnded { _ in drag = nil; model.canvasDragging = false })
+            .help("Drag to move. Click to edit.")
             .accessibilityElement()
             .accessibilityLabel("Title: \(title.text)")
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

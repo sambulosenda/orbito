@@ -23,6 +23,7 @@ struct ContentView: View {
             } else {
                 CanvasView(preview: model.preview)
                     .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
+                    .modifier(SelectionKeys())
                     .inspector(isPresented: $model.showInspector) {
                         InspectorView(preview: model.preview)
                             .inspectorColumnWidth(min: 280, ideal: 300, max: 380)

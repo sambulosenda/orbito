@@ -82,7 +82,7 @@ struct TimelinePlayhead: View {
                         preview.pause()
                         preview.seek(to: scale.t(v.location.x))
                     })
-                .onTapGesture { showingAdd.toggle() }
+                .onTapGesture { showingAdd = true } // not toggle: a menu closed some other way leaves it stale
                 .popover(isPresented: $showingAdd, arrowEdge: .top) {
                     AddAtPlayheadMenu(time: preview.time) { showingAdd = false }
                         .environment(model)

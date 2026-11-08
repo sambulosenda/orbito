@@ -20,6 +20,8 @@ struct CanvasView: View {
             ZStack {
                 // A dark neutral stage in both appearances, like a viewer in a video editor.
                 Color(white: 0.13)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.select(nil) } // click empty stage: deselect
                 if model.input == nil {
                     EmptyCanvas(targeted: dropTargeted)
                 } else {
@@ -56,6 +58,8 @@ struct CanvasView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+                        // Outside the clip, so a wide bar can overhang a narrow (vertical) frame.
+                        .overlay { FloatingToolbar(preview: preview) }
                         .overlay {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }
                         }

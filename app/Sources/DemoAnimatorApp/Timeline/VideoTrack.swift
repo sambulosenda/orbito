@@ -144,9 +144,10 @@ struct TapMarks: View {
         ForEach(Array(model.editedTouches.tracks.enumerated()), id: \.offset) { _, track in
             let a = scale.x(track.begin), b = scale.x(track.end)
             let label = track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))"
+            let selected = model.selection == .tap(track.begin)
             Capsule()
                 .fill(Color.orange)
-                .overlay { Capsule().strokeBorder(.black.opacity(0.35), lineWidth: 1) }
+                .overlay { Capsule().strokeBorder(selected ? .white : .black.opacity(0.35), lineWidth: selected ? 2 : 1) }
                 .frame(width: max(10, b - a), height: 10)
                 .contentShape(Capsule().inset(by: -4))
                 .offset(x: a - 5, y: height - 5)
@@ -163,6 +164,7 @@ struct TapMarks: View {
     private func jump(to track: TouchTrack) {
         preview.pause()
         preview.seek(to: max(0, track.begin - 0.3))
+        model.select(.tap(track.begin))
         model.inspectorTab = .taps
     }
 }
@@ -293,11 +295,12 @@ struct AudioTrack: View {
                     }
                     .frame(width: w, height: h)
                     .offset(x: scale.x(preview.trimStart))
-                    .onTapGesture { model.inspectorTab = .audio }
+                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white, lineWidth: model.selection == .music ? 2 : 0) }
+                    .onTapGesture { model.select(.music); model.inspectorTab = .audio }
                     .help("Music. Volume and fades are in the Audio tab.")
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { model.inspectorTab = .audio }
+                    .accessibilityAction { model.select(.music); model.inspectorTab = .audio }
             } else {
                 HStack(spacing: 10) {
                     Button { model.chooseMusic() } label: {

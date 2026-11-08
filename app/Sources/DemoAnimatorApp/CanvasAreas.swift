@@ -36,8 +36,8 @@ struct CanvasAreas: View {
                         .overlay { outline.stroke(area.color, style: StrokeStyle(lineWidth: 1.5, dash: [6, 4])) }
                         .contentShape(outline)
                         .gesture(DragGesture(minimumDistance: 1)
-                            .onChanged { v in update(area, corner: nil, v, in: geo.size) }
-                            .onEnded { _ in drag = nil })
+                            .onChanged { v in model.canvasDragging = true; update(area, corner: nil, v, in: geo.size) }
+                            .onEnded { _ in drag = nil; model.canvasDragging = false })
                         .onHover { inside in
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
@@ -50,8 +50,8 @@ struct CanvasAreas: View {
                             .contentShape(Circle().inset(by: -6))
                             .position(pts[k])
                             .gesture(DragGesture(minimumDistance: 0)
-                                .onChanged { v in update(area, corner: k, v, in: geo.size) }
-                                .onEnded { _ in drag = nil })
+                                .onChanged { v in model.canvasDragging = true; update(area, corner: k, v, in: geo.size) }
+                                .onEnded { _ in drag = nil; model.canvasDragging = false })
                             .onHover { inside in
                                 if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
                             }
