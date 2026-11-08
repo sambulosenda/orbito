@@ -475,6 +475,7 @@ final class AppModel {
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         videoSummary = ""
         touches = TouchSet()
+        pauses = nil
         edits = nil
         censors = []
         privacyStatus = ""
@@ -499,6 +500,56 @@ final class AppModel {
     // MARK: Edits
 
     private var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
+
+    // MARK: Pauses
+
+    /// Still stretches of the recording (recording seconds), once found.
+    private(set) var pauses: [Pause]?
+    private(set) var findingPauses = false
+    /// While the Trim Pauses popover is open: how long each pause would keep (the timeline
+    /// highlights what would go).
+    var pausePreviewKeep: Double?
+
+    func findPauses() {
+        guard let input, !preview.isStill, !findingPauses else { return }
+        findingPauses = true
+        let taps = touches.tracks.map(\.begin)
+        Task {
+            defer { findingPauses = false }
+            let found = (try? await IdleDetection.find(input, breaks: taps)) ?? []
+            guard self.input == input else { return }
+            pauses = found
+        }
+    }
+
+    /// The recording time trimming would remove, keeping `keep` seconds of each pause.
+    func pauseCuts(keep: Double) -> [Pause] {
+        IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration)
+    }
+
+    /// The edited video's length after trimming.
+    func durationAfterTrimmingPauses(keep: Double) -> Double {
+        var e = workingEdits
+        e.removeSource(pauseCuts(keep: keep))
+        return e.duration
+    }
+
+    /// The edited timeline ranges trimming would remove (for highlighting).
+    func pauseHighlights(keep: Double) -> [ClosedRange<Double>] {
+        let e = workingEdits
+        return pauseCuts(keep: keep).compactMap { p in
+            guard let a = e.editedTime(ofSource: p.start), let b = e.editedTime(ofSource: max(p.start, p.end - 0.001)), b > a else { return nil }
+            return a...b
+        }
+    }
+
+    func trimPauses(keep: Double) {
+        let cuts = pauseCuts(keep: keep)
+        guard !cuts.isEmpty else { return }
+        var e = workingEdits
+        e.removeSource(cuts)
+        apply(e)
+    }
 
     /// Segments for the timeline: start, length and a badge ("2×", "Freeze").
     var clipSegments: [(start: Double, duration: Double, label: String?)] {
@@ -645,6 +696,7 @@ final class AppModel {
     func clearTaps() {
         checkpoint()
         touches = TouchSet()
+        pauses = nil
     }
 
     // MARK: Camera moves

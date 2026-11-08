@@ -114,6 +114,34 @@ public struct EditList: Equatable, Sendable, Codable {
         segments.insert(EditSegment(sourceStart: src, sourceEnd: src, freeze: true, hold: max(0.1, seconds)), at: insertAt)
     }
 
+    /// Removes stretches of recording time (pauses, say) wherever they're still in the edit,
+    /// keeping each segment's speed. Freezes stay. Each removal leaves a cut in the timeline.
+    public mutating func removeSource(_ ranges: [Pause]) {
+        let sorted = ranges.sorted { $0.start < $1.start }
+        var out: [EditSegment] = []
+        for s in segments {
+            if s.freeze { out.append(s); continue }
+            var pieces = [(s.sourceStart, s.sourceEnd)]
+            for r in sorted {
+                pieces = pieces.flatMap { a, b -> [(Double, Double)] in
+                    guard r.end > a, r.start < b else { return [(a, b)] }
+                    var kept: [(Double, Double)] = []
+                    if r.start > a { kept.append((a, r.start)) }
+                    if r.end < b { kept.append((r.end, b)) }
+                    return kept
+                }
+            }
+            for (i, (a, b)) in pieces.enumerated() where b - a > 0.02 {
+                var n = s
+                if i > 0 { n.id = UUID() }
+                n.sourceStart = a
+                n.sourceEnd = b
+                out.append(n)
+            }
+        }
+        if !out.isEmpty { segments = out }
+    }
+
     /// Video and sound of the recording laid out as edited. Freezes hold one frame (and are silent).
     public func composition(of asset: AVAsset) async throws -> AVMutableComposition {
         let comp = AVMutableComposition()

@@ -177,6 +177,7 @@ struct ClipActions: View {
             Button { model.deleteClipAtPlayhead() } label: { Label("Delete", systemImage: "trash") }
                 .disabled(!model.canDeleteClip)
                 .help("Delete the selected clip (⌘⌫)")
+            TrimPausesButton()
         }
         .labelStyle(.titleAndIcon)
         .buttonStyle(.borderless)
@@ -526,6 +527,8 @@ struct VideoLane: View {
                     .frame(width: max(2, x(seg.start + seg.duration) - x(seg.start)), height: height)
                     .offset(x: x(seg.start))
             }
+
+            PauseHighlights(x: x, height: height)
 
             // Trim frame and handles.
             RoundedRectangle(cornerRadius: 6, style: .continuous)
