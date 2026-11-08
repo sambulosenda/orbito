@@ -162,3 +162,25 @@ ADA winners feel inevitable. Here the core feels inevitable, but the shell aroun
 7. **Icon and name.**
 
 After 1–5 I'd expect about UX 8.5 and UI 8. Steps 6–7 are what make it an award candidate.
+
+## Editing gap vs Matte (8 Nov 2026)
+
+Source: Matte 2.0.9 (build 239), installed at `/Applications/Matte.app`. Read from its interface strings and its built-in guide (`CraftGuide.md`); its interface wasn't driven and its code wasn't decompiled. So this lists which commands exist, not how well they work.
+
+| Area | Matte | Demo Animator |
+|---|---|---|
+| Clips and tracks | Insert Clip, Move Clip to Track / New Track, separate video, text, audio and caption tracks, Split All Tracks, Blade tool, Trim to Playhead | One recording, fixed lanes, Split at Playhead |
+| Timing tools | Slip and slide, Ripple Delete, Delete Gap, Duplicate, speed slider, Freeze Frame Here | Speed menu, freeze, cut, delete; Trim Pauses |
+| Linked clips | Link Clips into groups that act as one device, move clips into and out of a group, Replace Clip Media (new take, edits kept) | None |
+| Keyframes | Camera keyframes and targets, curve editor for easing, Select All Keyframes, nudge | 5 fixed camera moves with an Amount slider |
+| Clipboard | Copy and Paste Properties, Text Style and Caption Style | None |
+| Markers | Take markers, Rotation markers (portrait/landscape mid-clip) | None |
+| Recording | Simulator (Device Hub), live iOS device, Mac screen and window, webcam overlay, screenshots | Import only |
+| Mac-recording extras | Keystroke overlay and timeline, cursor designs and smoothing | Tap ripples |
+| Built-in AI | "Ask Matte to edit": Claude Code or Codex chat inside the app | None |
+| Presets | Save any clip as a preset, camera presets, transition in/out presets | Fixed presets |
+| Devices | About 60 frames (iPhone 17 and 18, Air, Duo, iPad Pro, MacBook Pro, iMac, Watch, Galaxy, Pixel), 5 studio lighting setups | Generic phone and iPad |
+
+Where we're ahead: automatic on-device privacy detection, taps detected from recorded indicators, Looks taken from the recording's palette, a preview that matches the export exactly, batch export, and pause trimming.
+
+Worth building, in order: several clips on one timeline (with Insert, Move to Track and Ripple Delete), camera keyframes with a curve editor, Replace Clip Media, Copy and Paste Properties and Text Style, and real device frames. Probably skip: keystrokes, cursor designs, webcam and Mac recording, code clips, and the built-in AI chat.
