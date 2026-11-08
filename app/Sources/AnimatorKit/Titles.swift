@@ -213,22 +213,38 @@ public enum TitleRenderer {
     public static let fontChoices = ["SF Pro", "SF Pro Rounded", "New York", "SF Mono", "Helvetica Neue",
                                      "Avenir Next", "Futura", "Gill Sans", "Georgia", "Didot"]
 
-    /// A title drawn at its final pixel size, trimmed to its box (plus room for shadow).
-    static func picture(_ t: Title, shortSide: CGFloat, maxWidth: CGFloat) -> (data: Data, width: Int, height: Int)? {
+    /// Text attributes and box geometry shared by `picture` (drawing) and `box` (hit testing).
+    private static func metrics(_ t: Title, shortSide: CGFloat, maxWidth: CGFloat)
+        -> (px: CGFloat, attrs: [NSAttributedString.Key: Any], textW: CGFloat, textH: CGFloat,
+            padX: CGFloat, padY: CGFloat, margin: CGFloat) {
         let px = CGFloat(t.size) * shortSide
-        let font = font(t.font, size: px, weight: t.weight)
         let para = NSMutableParagraphStyle()
         para.alignment = .center
         para.lineHeightMultiple = 0.95
-        var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: nsColor(t.color), .paragraphStyle: para,
+        let attrs: [NSAttributedString.Key: Any] = [.font: font(t.font, size: px, weight: t.weight),
+                                                    .foregroundColor: nsColor(t.color), .paragraphStyle: para,
                                                     .kern: px * -0.01]
-        let text = NSAttributedString(string: t.text, attributes: attrs)
-        let bounds = text.boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
-                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let textW = ceil(bounds.width), textH = ceil(bounds.height)
+        let bounds = NSAttributedString(string: t.text, attributes: attrs)
+            .boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
+                          options: [.usesLineFragmentOrigin, .usesFontLeading])
         let padX: CGFloat = t.background == .none ? px * 0.08 : px * 0.55
         let padY: CGFloat = t.background == .none ? px * 0.08 : px * 0.28
-        let margin: CGFloat = t.shadow ? px * 0.3 : 2
+        return (px, attrs, ceil(bounds.width), ceil(bounds.height), padX, padY, t.shadow ? px * 0.3 : 2)
+    }
+
+    /// The title's visible box (text plus background, without shadow room) as fractions of the frame.
+    /// Same layout as the rendered title, whose centre is (`t.x`, `t.y`).
+    public static func box(_ t: Title, frame: CGSize) -> CGSize {
+        guard frame.width > 0, frame.height > 0 else { return .zero }
+        let m = metrics(t, shortSide: min(frame.width, frame.height), maxWidth: frame.width * 0.9)
+        return CGSize(width: (m.textW + 2 * m.padX) / frame.width, height: (m.textH + 2 * m.padY) / frame.height)
+    }
+
+    /// A title drawn at its final pixel size, trimmed to its box (plus room for shadow).
+    static func picture(_ t: Title, shortSide: CGFloat, maxWidth: CGFloat) -> (data: Data, width: Int, height: Int)? {
+        let m = metrics(t, shortSide: shortSide, maxWidth: maxWidth)
+        let px = m.px, textW = m.textW, textH = m.textH, padX = m.padX, padY = m.padY, margin = m.margin
+        var attrs = m.attrs
         let w = Int(textW + 2 * (padX + margin)), h = Int(textH + 2 * (padY + margin))
         guard w > 0, h > 0, w < 16384, h < 16384 else { return nil }
         var data = Data(count: w * h * 4)
