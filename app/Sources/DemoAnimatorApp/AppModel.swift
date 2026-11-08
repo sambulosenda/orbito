@@ -58,7 +58,13 @@ final class AppModel {
     /// A long task in progress (shown in the toolbar with Cancel).
     private(set) var activity: (title: String, progress: Double?)?
     @ObservationIgnored private var activityTask: Task<Void, Never>?
-    var aspect: OutputAspect = .landscape { didSet { preview.setAspect(aspect) } }
+    var aspect: OutputAspect = .landscape {
+        didSet {
+            preview.setAspect(aspect)
+            // App Store Connect only accepts H.264 at 30 fps previews.
+            if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
+        }
+    }
     var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
     var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
     var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
@@ -876,6 +882,8 @@ final class AppModel {
         options.gifWidth = gifWidth
         if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
         if preview.isStill { options.stillDuration = preview.duration }
+        // Also covers an App Store aspect restored from a project or saved settings.
+        if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }
         return options
     }
 
@@ -965,6 +973,7 @@ final class AppModel {
         if d.object(forKey: "export.gifWidth") != nil { gifWidth = d.integer(forKey: "export.gifWidth") }
         if let b = d.array(forKey: "export.batch") as? [String], !b.isEmpty { batchPresets = Set(b) }
         exportMode = d.bool(forKey: "export.batchMode") ? .batch : .single
+        if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
     }
 
     func cancelExport() { exporter?.cancel() }

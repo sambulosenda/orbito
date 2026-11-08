@@ -564,7 +564,8 @@ struct CardsSection: View {
             Toggle("Outro Card", isOn: $model.cards.outro)
                 .help("A closing card that fades in over the end")
             if model.cards.intro || model.cards.outro {
-                TextField("Name", text: $model.cards.name).textFieldStyle(.roundedBorder)
+                TextField("Name", text: $model.cards.name, prompt: Text("App Name"))
+                    .textFieldStyle(.roundedBorder)
                 TextField("Tagline", text: $model.cards.tagline, prompt: Text("Optional"))
                     .textFieldStyle(.roundedBorder)
                 LabeledContent("Logo") {

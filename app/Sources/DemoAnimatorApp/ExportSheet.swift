@@ -146,9 +146,6 @@ struct ExportSheet: View {
             .padding(20)
         }
         .frame(width: 480)
-        .onChange(of: model.aspect) { _, a in
-            if a.isAppStore { model.codec = .h264; model.fps = 30 }
-        }
     }
 
     private var formHeight: CGFloat {

@@ -54,7 +54,8 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
 public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var intro = false
     public var outro = false
-    public var name = "App Name"
+    /// Empty until the user types it, so a forgotten placeholder never ends up in an export.
+    public var name = ""
     public var tagline = ""
     public var logo: URL? = nil
     public var duration: Double = 2.5
@@ -161,7 +162,7 @@ public enum TitleRenderer {
         name.size = 0.085
         name.color = ink
         name.shadow = false
-        if let pic = picture(name, shortSide: min(frame.width, frame.height), maxWidth: frame.width * 0.85) {
+        if !c.name.isEmpty, let pic = picture(name, shortSide: min(frame.width, frame.height), maxWidth: frame.width * 0.85) {
             out.append(OverlayLayer(rgba: pic.data, width: UInt32(pic.width), height: UInt32(pic.height),
                                     x: 0.5, y: nameY, size: Float(CGFloat(pic.height) / frame.height),
                                     start: start + lead + 0.2, end: end, animIn: .rise, animOut: leave.0,
