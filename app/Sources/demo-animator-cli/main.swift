@@ -37,6 +37,12 @@ if let v = float("--reflection") { options.style.reflection = v }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
 if let v = float("--motion-blur") { options.style.motionBlur = v }
+// Resting device: --device-x/--device-y (fractions of the frame), --yaw/--pitch/--roll (degrees).
+if let v = float("--device-x") { options.style.deviceX = v }
+if let v = float("--device-y") { options.style.deviceY = v }
+if let v = float("--yaw") { options.style.deviceYawDeg = v }
+if let v = float("--pitch") { options.style.devicePitchDeg = v }
+if let v = float("--roll") { options.style.deviceRollDeg = v }
 if let v = float("--lens-blur") { options.style.lensBlur = v }
 if let v = float("--bloom") { options.style.bloom = v }
 if let v = float("--screen-light") { options.style.screenLight = v }

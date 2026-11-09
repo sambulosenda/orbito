@@ -64,7 +64,8 @@ pub struct EngineConfig {
 pub struct Style {
     /// 0..1, from nearly square to very round corners.
     pub corner_radius: f32,
-    /// Share of the frame height the resting phone fills (0.3..0.95). Lower means more padding.
+    /// Share of the frame height the resting phone fills (0.3..2.2; above 1 it's cropped by the
+    /// frame, for framings that show part of it). Lower means more padding.
     pub device_scale: f32,
     /// 0..1, from a crisp contact shadow to a wide, diffuse one.
     pub shadow_softness: f32,
@@ -1129,7 +1130,7 @@ impl Engine {
     fn rest_framing(&self) -> (f32, f32) {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
-        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95) * if with_reflection { 0.8 } else { 1.0 };
+        let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let dist_h = self.dims.half_h / fill / tan_half;
         let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
@@ -1206,7 +1207,7 @@ impl Engine {
         // A reflection needs room below the device: shrink it a little and look lower.
         let reflection = self.cfg.style.reflection.clamp(0.0, 1.0);
         let with_reflection = reflection > 0.0;
-        let fill = self.cfg.style.device_scale.clamp(0.3, 0.95) * if with_reflection { 0.8 } else { 1.0 };
+        let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let dist_h = self.dims.half_h / fill / tan_half;
         let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
@@ -1290,7 +1291,7 @@ impl Engine {
         let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
         // Lens shift: moves the whole rendered scene in the frame without changing its perspective.
         let shift = 1.0 - focus_k;
-        let (sx, sy) = (st.device_x.clamp(-0.5, 0.5) * 2.0 * shift, -st.device_y.clamp(-0.5, 0.5) * 2.0 * shift);
+        let (sx, sy) = (st.device_x.clamp(-1.0, 1.0) * 2.0 * shift, -st.device_y.clamp(-1.0, 1.0) * 2.0 * shift);
         let proj = Mat4::from_translation(Vec3::new(sx, sy, 0.0)) * Mat4::perspective_rh(fov_y, aspect, 0.1, far);
         let up = if cm.roll.abs() > 1e-6 { Mat4::from_axis_angle((target - cam).normalize(), -cm.roll).transform_vector3(Vec3::Y) } else { Vec3::Y };
         let view = Mat4::look_at_rh(cam, target, up);
