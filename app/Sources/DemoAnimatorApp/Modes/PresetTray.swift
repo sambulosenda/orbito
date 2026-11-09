@@ -207,6 +207,14 @@ private struct MotionCard: View {
         .modifier(HoverPreview(start: { model.previewMotion(info.preset, name: info.title) },
                                stop: { model.previewMotion(nil) }))
         .help(info.summary)
+        .contextMenu {
+            if info.preset != .static {
+                Button("Edit as Keyframes") {
+                    model.applyMotion(info.preset)
+                    model.editMotionAsKeyframes()
+                }
+            }
+        }
         .accessibilityLabel("\(info.title) motion")
         .accessibilityHint(info.summary)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)

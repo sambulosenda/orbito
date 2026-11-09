@@ -34,6 +34,7 @@ extension AppModel {
             add("Dismiss Suggested Zooms", "Suggestions", "xmark") { self.dismissAllSuggestions() }
         }
         add("Split at Playhead", "Edit", "scissors", "⌘B", enabled: canEdit) { self.splitAtPlayhead() }
+        add("Edit Motion as Keyframes", "Motion", "point.topleft.down.to.point.bottomright.curvepath", enabled: motion != .static) { self.editMotionAsKeyframes() }
         add("Freeze Frame at Playhead", "Edit", "snowflake", "⇧⌘F", enabled: canEdit) { self.freezeAtPlayhead(seconds: 2) }
         add("Delete Clip at Playhead", "Edit", "trash", "⌘⌫", enabled: canDeleteClip) { self.deleteClipAtPlayhead() }
         add("Add Music…", "Audio", "music.note", enabled: hasVideo) { self.chooseMusic() }

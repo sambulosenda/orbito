@@ -299,6 +299,67 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
     o
 }
 
+/// A device pose sample for `fit_keys`: turn, tilt, roll (radians, as a device move reads them),
+/// offset in device heights (x right, y down) and depth as a lens (50 * e^z).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseSample {
+    pub t: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub pan: [f32; 2],
+    pub lens: f32,
+}
+
+/// Turns sampled poses into as few Smooth keyframes as keep the move within about a degree
+/// (and 1% of a device height) of the samples: keys are added one at a time where the
+/// keyframed move strays furthest, up to `max_keys`. The move holds its last pose.
+pub fn fit_keys(samples: &[PoseSample], max_keys: usize) -> CameraMove {
+    let key = |s: &PoseSample| CameraKey {
+        t: s.t, yaw: s.yaw, pitch: s.pitch, roll: s.roll, zoom: 1.0, pan: s.pan, lens: s.lens,
+        focus: 0.0, blur: 0.0, ease: Ease::Smooth,
+    };
+    let (start, end) = (samples.first().map_or(0.0, |s| s.t), samples.last().map_or(0.0, |s| s.t));
+    let mut m = CameraMove {
+        kind: MoveKind::Keyframes, start, end, amount: 0.5, rect: [0.0; 4],
+        keys: vec![], hold: true, blend: 0.0,
+    };
+    if samples.is_empty() {
+        return m;
+    }
+    // Error in "degrees": angles as degrees, offsets and depth as if 1% of a device height were 1.
+    let err = |s: &PoseSample, o: &CameraOffset| -> f32 {
+        let deg = |a: f32, b: f32| (a - b).abs().to_degrees();
+        let z = (s.lens / 50.0).max(1e-3).ln() - o.lens.max(1e-3).ln();
+        deg(s.yaw, o.yaw)
+            .max(deg(s.pitch, o.pitch))
+            .max(deg(s.roll, o.roll))
+            .max((s.pan[0] - o.pan[0]).abs() * 100.0)
+            .max((s.pan[1] - o.pan[1]).abs() * 100.0)
+            .max(z.abs() * 100.0)
+    };
+    let mut picked = vec![0, samples.len() - 1];
+    picked.dedup();
+    loop {
+        m.keys = picked.iter().map(|&i| key(&samples[i])).collect();
+        if picked.len() >= max_keys {
+            break;
+        }
+        let one = std::slice::from_ref(&m);
+        let (worst, e) = samples
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, err(s, &offset_at(one, s.t))))
+            .fold((0, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+        if e < 1.0 || picked.contains(&worst) {
+            break;
+        }
+        picked.push(worst);
+        picked.sort_unstable();
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

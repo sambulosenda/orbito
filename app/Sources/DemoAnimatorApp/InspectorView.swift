@@ -208,6 +208,10 @@ struct MotionTuningSection: View {
             ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
             ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
             ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
+            if model.motion != .static {
+                Button("Edit as Keyframes") { model.editMotionAsKeyframes() }
+                    .help("Turn this motion into device keyframes you can change one by one (it stops following Speed and Bounciness)")
+            }
             Picker("Enter", selection: Binding(get: { model.entrance }, set: { model.setEntrance($0) })) {
                 Text("With the Motion").tag(TransitionKind?.none)
                 ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }

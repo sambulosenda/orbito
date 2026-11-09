@@ -1292,6 +1292,15 @@ impl Engine {
         self.cfg.preset = preset;
     }
 
+    /// The motion preset (with the style's delay, speed and bounce) as a device move of Smooth
+    /// keyframes that looks the same: it starts at output time 0 and lasts until the preset
+    /// settles, or `length` seconds if it never does. With Static set in its place the device
+    /// moves as before, and the keyframes can be edited.
+    pub fn bake_motion(&self, length: f64) -> camera::CameraMove {
+        bake_preset(self.cfg.preset, &self.cfg.style, self.dims.half_h, length)
+    }
+
+
     fn globals_at(&self, t: f64) -> Globals {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
@@ -2018,6 +2027,58 @@ fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: 
     }
 }
 
+/// See `Engine::bake_motion`. `half_h` is half the device's height in world units.
+pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> camera::CameraMove {
+    let dh = 2.0 * half_h;
+    let pose_at = |t: f64| {
+        preset.pose_tuned(
+            (t - st.motion_delay.max(0.0) as f64).max(0.0),
+            st.motion_speed as f64,
+            st.motion_bounce as f64,
+        )
+    };
+    // A device move turns the device outside the style's own rotation and the preset inside
+    // it, so the same turn is the preset's rotation seen through the style's.
+    let style_rot = glam::Quat::from_rotation_y(st.device_yaw_deg.to_radians())
+        * glam::Quat::from_rotation_x(-st.device_pitch_deg.to_radians())
+        * glam::Quat::from_rotation_z(-st.device_roll_deg.to_radians());
+    let tilted = !style_rot.abs_diff_eq(glam::Quat::IDENTITY, 1e-5);
+    let fps = 60.0;
+    let n = (length.max(0.1) * fps).ceil() as usize;
+    let mut samples: Vec<camera::PoseSample> = Vec::with_capacity(n + 1);
+    for i in 0..=n {
+        let t = i as f64 / fps;
+        let p = pose_at(t);
+        let (mut yaw, mut pitch, mut roll) = (p.yaw, -p.pitch, -p.roll);
+        if tilted {
+            let r = glam::Quat::from_rotation_y(p.yaw) * glam::Quat::from_rotation_x(p.pitch) * glam::Quat::from_rotation_z(p.roll);
+            let (a, b, c) = (style_rot * r * style_rot.inverse()).to_euler(glam::EulerRot::YXZ);
+            (yaw, pitch, roll) = (a, -b, -c);
+            // Keep angles continuous across the ±180° wrap.
+            if let Some(prev) = samples.last() {
+                let near = |v: f32, to: f32| v + (((to - v) / std::f32::consts::TAU).round() * std::f32::consts::TAU);
+                (yaw, pitch, roll) = (near(yaw, prev.yaw), near(pitch, prev.pitch), near(roll, prev.roll));
+            }
+        }
+        samples.push(camera::PoseSample {
+            t, yaw, pitch, roll,
+            pan: [p.x / dh, -p.y / dh],
+            lens: 50.0 * (p.z / dh).exp(),
+        });
+    }
+    // Stop once it has settled (nothing moves more than a tenth of a degree from then on).
+    if let Some(last) = samples.last().copied() {
+        let moved = |s: &camera::PoseSample| {
+            let d = (s.yaw - last.yaw).abs().max((s.pitch - last.pitch).abs()).max((s.roll - last.roll).abs());
+            let o = (s.pan[0] - last.pan[0]).abs().max((s.pan[1] - last.pan[1]).abs()).max(((s.lens / last.lens).ln()).abs());
+            d.to_degrees() > 0.1 || o > 0.001
+        };
+        let settled = samples.iter().rposition(moved).map_or(1, |i| i + 1);
+        samples.truncate((settled + 6).min(samples.len()).max(2));
+    }
+    camera::fit_keys(&samples, 30)
+}
+
 #[cfg(test)]
 mod fit_crop_tests {
     use super::*;
@@ -2053,5 +2114,55 @@ mod fit_crop_tests {
     #[test]
     fn procedural_phone_keeps_the_crop() {
         assert_eq!(fit_crop([0.1, 0.2, 0.5, 0.6], 0.7, None), ([0.1, 0.2, 0.5, 0.6], 0.7));
+    }
+}
+
+#[cfg(test)]
+mod bake_tests {
+    use super::*;
+
+    /// The device's placement as `globals_at` builds it from the preset pose and a device move.
+    fn placement(p: motion::Pose, dm: &camera::CameraOffset, st: &Style, dh: f32) -> Mat4 {
+        Mat4::from_translation(Vec3::new(p.x + dm.pan[0] * dh, p.y - dm.pan[1] * dh, p.z + dm.lens.max(1e-3).ln() * dh))
+            * Mat4::from_rotation_y(dm.yaw)
+            * Mat4::from_rotation_x(-dm.pitch)
+            * Mat4::from_rotation_z(-dm.roll)
+            * Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
+            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians())
+            * Mat4::from_rotation_y(p.yaw)
+            * Mat4::from_rotation_x(p.pitch)
+            * Mat4::from_rotation_z(p.roll)
+    }
+
+    #[test]
+    fn baked_motion_matches_every_preset() {
+        let rest = motion::Pose { x: 0.0, y: 0.0, z: 0.0, pitch: 0.0, yaw: 0.0, roll: 0.0 };
+        let none = camera::CameraOffset { dist_scale: 1.0, lens: 1.0, ..Default::default() };
+        let mut tilted = Style::default();
+        tilted.device_yaw_deg = 20.0;
+        tilted.device_pitch_deg = -8.0;
+        tilted.motion_speed = 1.3;
+        tilted.motion_delay = 0.4;
+        for st in [Style::default(), tilted] {
+            for preset in Preset::ALL {
+                let (half_h, length) = (1.0, 8.0);
+                let mv = bake_preset(preset, &st, half_h, length);
+                assert!(mv.keys.len() <= 30, "{}: {} keys", preset.name(), mv.keys.len());
+                let mut worst = 0.0f32;
+                for i in 0..=(length * 30.0) as usize {
+                    let t = i as f64 / 30.0;
+                    let p = preset.pose_tuned((t - st.motion_delay as f64).max(0.0), st.motion_speed as f64, st.motion_bounce as f64);
+                    let a = placement(p, &none, &st, 2.0 * half_h);
+                    let b = placement(rest, &camera::offset_at(std::slice::from_ref(&mv), t), &st, 2.0 * half_h);
+                    // Compare where the device's corners and centre land (world units; the device is 2 tall).
+                    for c in [Vec3::ZERO, Vec3::new(0.5, 1.0, 0.0), Vec3::new(-0.5, -1.0, 0.0), Vec3::new(0.5, -1.0, 0.0)] {
+                        worst = worst.max((a.transform_point3(c) - b.transform_point3(c)).length());
+                    }
+                }
+                // Idle presets keep drifting after `length`; the baked move holds, so only compare up to it.
+                assert!(worst < 0.04, "{} (style yaw {}): off by {worst}", preset.name(), st.device_yaw_deg);
+            }
+        }
     }
 }

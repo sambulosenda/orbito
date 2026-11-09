@@ -845,6 +845,46 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_device_moves(moves);
     }
 
+    /// The motion preset (with the style's delay, speed and bounce) as a device move of Smooth
+    /// keyframes that looks the same, from output time 0 until it settles (at most `length`
+    /// seconds). Set the Static preset in its place.
+    pub fn bake_motion(&self, length: f64) -> CameraMove {
+        let m = self.engine.lock().unwrap_or_else(|e| e.into_inner()).bake_motion(length);
+        CameraMove {
+            kind: CameraMoveKind::Keyframes,
+            start: m.start,
+            end: m.end,
+            amount: m.amount,
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            keys: m
+                .keys
+                .iter()
+                .map(|k| CameraKey {
+                    t: k.t,
+                    yaw_deg: k.yaw.to_degrees(),
+                    pitch_deg: k.pitch.to_degrees(),
+                    roll_deg: k.roll.to_degrees(),
+                    zoom: k.zoom,
+                    pan_x: k.pan[0],
+                    pan_y: k.pan[1],
+                    lens_mm: k.lens,
+                    focus: k.focus,
+                    blur: k.blur,
+                    ease: CameraEase::Smooth,
+                    x1: 0.42,
+                    y1: 0.0,
+                    x2: 0.58,
+                    y2: 1.0,
+                })
+                .collect(),
+            hold: m.hold,
+            blend: m.blend,
+        }
+    }
+
     /// Replaces the device transitions at cuts (output seconds).
     pub fn set_transitions(&self, transitions: Vec<Transition>) {
         let list = transitions

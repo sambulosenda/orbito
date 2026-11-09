@@ -324,6 +324,25 @@ public final class PreviewController {
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
+    /// The motion preset as an editable device move (see `FrameRenderer.bakeMotion`): Smooth
+    /// keyframes from the start of the video that hold the settled pose. Nil without a renderer.
+    public func bakeMotion(length: Double) -> CameraShot? {
+        guard let m = renderer?.bakeMotion(length: length), let first = m.keys.first, let last = m.keys.last else { return nil }
+        let duration = max(last.t - first.t, 0.1)
+        var shot = CameraShot(kind: .keyframes, start: first.t, duration: duration)
+        shot.target = .device
+        shot.hold = true
+        shot.blend = 0
+        shot.keys = m.keys.map { k in
+            var key = CameraKeyframe(at: (k.t - first.t) / duration)
+            key.yaw = k.yawDeg; key.pitch = k.pitchDeg; key.roll = k.rollDeg
+            key.zoom = k.zoom; key.panX = k.panX; key.panY = k.panY; key.lens = k.lensMm
+            key.easing = .smooth
+            return key
+        }
+        return shot
+    }
+
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
         renderer?.setPreset(preset: preset)

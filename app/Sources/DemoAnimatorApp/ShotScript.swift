@@ -324,6 +324,48 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_BAKE=<video>: turns motions into keyframes and checks the preview looks
+        // the same before and after (and that undo brings the preset back).
+        if let video = env["DEMO_ANIMATOR_BAKE"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            func pixels() -> [UInt8] {
+                guard let img = model.preview.lastFrameImage() else { return [] }
+                let (w, h) = (img.width, img.height)
+                var buf = [UInt8](repeating: 0, count: w * h * 4)
+                let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                ctx?.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return buf
+            }
+            let times = [0.3, 0.8, 1.5, 2.5, 4.0]
+            func frames() async -> [[UInt8]] {
+                var out: [[UInt8]] = []
+                for t in times { model.preview.seek(to: model.preview.trimStart + t); await wait(0.5); out.append(pixels()) }
+                return out
+            }
+            for preset in [MotionPreset.rollUp, .doubleFlip, .grandEntrance, .tiltSlide, .spinReveal] {
+                model.shots = []
+                model.motion = preset
+                model.style.deviceYawDeg = preset == .tiltSlide ? 15 : 0
+                await wait(0.6)
+                let a = await frames()
+                model.editMotionAsKeyframes(); await wait(0.6)
+                let keys = model.shots.last?.keys.count ?? 0
+                let b = await frames()
+                let diffs = zip(a, b).map { x, y -> String in
+                    guard x.count == y.count, !x.isEmpty else { return "n/a" }
+                    let bad = stride(from: 0, to: x.count, by: 4).filter { i in (0..<3).contains { abs(Int(x[i + $0]) - Int(y[i + $0])) > 24 } }.count
+                    return String(format: "%.2f%%", 100 * Double(bad) / Double(x.count / 4))
+                }
+                let selected = model.selectedShot == model.shots.last?.id
+                model.undo(); await wait(0.4)
+                print("bake \(preset): keys \(keys), motion now static: \(keys > 0), selected: \(selected), pixels off: \(diffs), undo -> \(model.motion) shots \(model.shots.count)")
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
