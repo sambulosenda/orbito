@@ -1361,9 +1361,10 @@ impl Engine {
             ],
             inv_view_proj: (proj * view).inverse().to_cols_array_2d(),
             inv_model: model.inverse().to_cols_array_2d(),
+            // Camera keyframes can pull focus and add blur during a move.
             dof: [
-                0.016 * self.cfg.height as f32 * st.lens_blur.clamp(0.0, 1.0),
-                ((cam - target).length() + st.focus_offset * 2.0 * self.dims.half_h).max(0.05),
+                0.016 * self.cfg.height as f32 * (st.lens_blur + cm.blur).clamp(0.0, 1.0),
+                ((cam - target).length() + (st.focus_offset + cm.focus) * 2.0 * self.dims.half_h).max(0.05),
                 self.dims.screen_z,
                 0.0,
             ],

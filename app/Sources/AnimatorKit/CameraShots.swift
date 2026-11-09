@@ -60,13 +60,16 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
     public var panY: Float = 0
     /// Focal length in mm (50 = neutral). Longer is flatter; the framing stays the same.
     public var lens: Float = 50
+    /// Pulls the lens-blur focus nearer (−) or further (+), in device heights, and adds lens blur.
+    public var focus: Float = 0
+    public var blur: Float = 0
     /// Easing into the next keyframe; `curve` is used when it's `.custom`.
     public var easing: CameraEasing = .smooth
     public var curve: [Float] = [0.42, 0, 0.58, 1]
 
     public init(at: Double) { self.at = at }
 
-    enum CodingKeys: String, CodingKey { case id, at, yaw, pitch, roll, zoom, panX, panY, lens, easing, curve }
+    enum CodingKeys: String, CodingKey { case id, at, yaw, pitch, roll, zoom, panX, panY, lens, focus, blur, easing, curve }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -79,6 +82,8 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
         panX = try c.decodeIfPresent(Float.self, forKey: .panX) ?? 0
         panY = try c.decodeIfPresent(Float.self, forKey: .panY) ?? 0
         lens = try c.decodeIfPresent(Float.self, forKey: .lens) ?? 50
+        focus = try c.decodeIfPresent(Float.self, forKey: .focus) ?? 0
+        blur = try c.decodeIfPresent(Float.self, forKey: .blur) ?? 0
         easing = try c.decodeIfPresent(CameraEasing.self, forKey: .easing) ?? .smooth
         curve = try c.decodeIfPresent([Float].self, forKey: .curve) ?? [0.42, 0, 0.58, 1]
     }
@@ -173,7 +178,8 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
                    keys: keys.sorted { $0.at < $1.at }.map { k in
                        let c = k.curve.count == 4 ? k.curve : [0.42, 0, 0.58, 1]
                        return CameraKey(t: start + k.at * duration, yawDeg: k.yaw, pitchDeg: k.pitch, rollDeg: k.roll,
-                                        zoom: k.zoom, panX: k.panX, panY: k.panY, lensMm: k.lens, ease: k.easing.ffi,
+                                        zoom: k.zoom, panX: k.panX, panY: k.panY, lensMm: k.lens,
+                                        focus: k.focus, blur: k.blur, ease: k.easing.ffi,
                                         x1: c[0], y1: c[1], x2: c[2], y2: c[3])
                    },
                    hold: hold, blend: blend)

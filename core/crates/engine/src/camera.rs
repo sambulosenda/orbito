@@ -53,13 +53,17 @@ pub struct CameraKey {
     /// Focal length in mm (50 = neutral). Changes perspective, not framing: a longer lens backs
     /// the camera away so the device stays the same size and looks flatter.
     pub lens: f32,
+    /// Moves the lens-blur focus, in device heights (+ further away), on top of the style's.
+    pub focus: f32,
+    /// Adds lens blur (0..1) on top of the style's: pull focus or soften a shot during a move.
+    pub blur: f32,
     /// Easing into the next keyframe.
     pub ease: Ease,
 }
 
 impl CameraKey {
     fn rest(t: f64) -> Self {
-        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], lens: 50.0, ease: Ease::EaseInOut }
+        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::EaseInOut }
     }
 }
 
@@ -99,6 +103,9 @@ pub struct CameraOffset {
     pub pan: [f32; 2],
     /// Lens relative to neutral (focal / 50): narrows the view and backs the camera away.
     pub lens: f32,
+    /// Added to the style's focus offset (device heights) and lens blur.
+    pub focus: f32,
+    pub blur: f32,
 }
 
 const EASE: f64 = 0.6;
@@ -164,6 +171,8 @@ fn lerp_key(a: &CameraKey, b: &CameraKey, e: f64) -> CameraKey {
         zoom: (a.zoom.max(0.05).ln() + (b.zoom.max(0.05).ln() - a.zoom.max(0.05).ln()) * e as f32).exp(),
         pan: [l(a.pan[0], b.pan[0]), l(a.pan[1], b.pan[1])],
         lens: (a.lens.max(1.0).ln() + (b.lens.max(1.0).ln() - a.lens.max(1.0).ln()) * e as f32).exp(),
+        focus: l(a.focus, b.focus),
+        blur: l(a.blur, b.blur),
         ease: a.ease,
     }
 }
@@ -215,10 +224,10 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
 /// Cubic Hermite between keys `i` and `i + 1` with Catmull-Rom slopes from the neighbours
 /// (zero at the first and last keyframe), so motion carries through keyframes without corners.
 fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
-    let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1], k.lens.max(1.0).ln()];
-    let slope = |j: usize| -> [f32; 7] {
+    let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1], k.lens.max(1.0).ln(), k.focus, k.blur];
+    let slope = |j: usize| -> [f32; 9] {
         if j == 0 || j + 1 >= keys.len() {
-            return [0.0; 7];
+            return [0.0; 9];
         }
         let (p, n) = (ch(&keys[j - 1]), ch(&keys[j + 1]));
         let dt = (keys[j + 1].t - keys[j - 1].t).max(1e-6) as f32;
@@ -230,8 +239,8 @@ fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
     let u = u.clamp(0.0, 1.0) as f32;
     let (u2, u3) = (u * u, u * u * u);
     let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
-    let v: [f32; 7] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
-    CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), ease: a.ease }
+    let v: [f32; 9] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
+    CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), focus: v[7], blur: v[8], ease: a.ease }
 }
 
 pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
@@ -253,6 +262,8 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
             o.pan[0] += p.pan[0];
             o.pan[1] += p.pan[1];
             o.lens *= p.lens.max(1.0) / 50.0;
+            o.focus += p.focus;
+            o.blur += p.blur;
         }
     }
     for m in moves.iter().filter(|m| m.kind != MoveKind::Keyframes) {
@@ -297,7 +308,7 @@ mod tests {
     }
 
     fn key(t: f64, yaw: f32, zoom: f32, ease: Ease) -> CameraKey {
-        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, ease }
+        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease }
     }
 
     #[test]

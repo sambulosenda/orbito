@@ -158,6 +158,9 @@ pub struct CameraKey {
     pub pan_y: f32,
     /// Focal length in mm (50 = neutral; longer is flatter, framing kept).
     pub lens_mm: f32,
+    /// Moves the lens-blur focus (device heights, + further) and adds lens blur (0..1).
+    pub focus: f32,
+    pub blur: f32,
     pub ease: CameraEase,
     /// Bezier control points for `Custom`.
     pub x1: f32,
@@ -488,6 +491,8 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
                 zoom: k.zoom,
                 pan: [k.pan_x, k.pan_y],
                 lens: k.lens_mm,
+                focus: k.focus,
+                blur: k.blur,
                 ease: match k.ease {
                     CameraEase::Linear => engine::Ease::Linear,
                     CameraEase::Ease => engine::Ease::Ease,

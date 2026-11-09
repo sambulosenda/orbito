@@ -58,6 +58,10 @@ struct KeyframeEditor: View {
                 ValueSlider("Look down", value: key.panY, in: -0.5...0.5, format: .percent)
                 ValueSlider("Lens", value: key.lens, in: 18...200, format: .millimetres)
                     .help("Focal length. Longer lenses look flatter, shorter ones more dramatic; the device stays the same size")
+                ValueSlider("Lens blur", value: key.blur, in: 0...1, format: .percent)
+                    .help("Adds lens blur at this keyframe, on top of the style's: soften the background for a close-up")
+                ValueSlider("Focus", value: key.focus, in: -1...1, format: .multiplier)
+                    .help("Pulls focus nearer (left) or further (right) from where the camera looks")
             }
             if isLast(i) {
                 Text(shot.isDevice
