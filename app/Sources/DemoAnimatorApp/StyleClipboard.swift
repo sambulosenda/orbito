@@ -16,12 +16,13 @@ struct TitleStyle: Codable {
     var depth: LayerDepth
     var animIn: TextAnim
     var animOut: TextAnim
+    var align: TitleAlign?
 
     init(_ t: Title) {
         font = t.font; weight = t.weight; size = t.size; color = t.color
         background = t.background; backgroundColor = t.backgroundColor
         stroke = t.stroke; strokeColor = t.strokeColor; shadow = t.shadow
-        depth = t.depth; animIn = t.animIn; animOut = t.animOut
+        depth = t.depth; animIn = t.animIn; animOut = t.animOut; align = t.align
     }
 
     func apply(to t: inout Title) {
@@ -29,6 +30,7 @@ struct TitleStyle: Codable {
         t.background = background; t.backgroundColor = backgroundColor
         t.stroke = stroke; t.strokeColor = strokeColor; t.shadow = shadow
         t.depth = depth; t.animIn = animIn; t.animOut = animOut
+        if let align { t.align = align }
     }
 }
 

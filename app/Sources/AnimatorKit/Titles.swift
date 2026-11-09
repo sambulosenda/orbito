@@ -22,6 +22,11 @@ public enum TitleBackground: String, CaseIterable, Sendable, Codable {
     case none, pill, box
 }
 
+/// How the lines of a title line up with each other.
+public enum TitleAlign: String, CaseIterable, Sendable, Codable {
+    case left, center, right
+}
+
 /// A line (or a few) of text on the video.
 public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var id = UUID()
@@ -46,8 +51,39 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var duration: Double = 3
     public var animIn: TextAnim = .rise
     public var animOut: TextAnim = .fade
+    public var align: TitleAlign = .center
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case id, text, font, weight, size, color, background, backgroundColor, stroke, strokeColor, shadow,
+             x, y, depth, start, duration, animIn, animOut, align
+    }
+
+    /// Reads titles saved before a setting existed with its default.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        let base = Title()
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? base.text
+        font = try c.decodeIfPresent(String.self, forKey: .font) ?? base.font
+        weight = try c.decodeIfPresent(TitleWeight.self, forKey: .weight) ?? base.weight
+        size = try c.decodeIfPresent(Float.self, forKey: .size) ?? base.size
+        color = try c.decodeIfPresent(Rgb.self, forKey: .color) ?? base.color
+        background = try c.decodeIfPresent(TitleBackground.self, forKey: .background) ?? base.background
+        backgroundColor = try c.decodeIfPresent(Rgb.self, forKey: .backgroundColor) ?? base.backgroundColor
+        stroke = try c.decodeIfPresent(Bool.self, forKey: .stroke) ?? base.stroke
+        strokeColor = try c.decodeIfPresent(Rgb.self, forKey: .strokeColor) ?? base.strokeColor
+        shadow = try c.decodeIfPresent(Bool.self, forKey: .shadow) ?? base.shadow
+        x = try c.decodeIfPresent(Float.self, forKey: .x) ?? base.x
+        y = try c.decodeIfPresent(Float.self, forKey: .y) ?? base.y
+        depth = try c.decodeIfPresent(LayerDepth.self, forKey: .depth) ?? base.depth
+        start = try c.decodeIfPresent(Double.self, forKey: .start) ?? base.start
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? base.duration
+        animIn = try c.decodeIfPresent(TextAnim.self, forKey: .animIn) ?? base.animIn
+        animOut = try c.decodeIfPresent(TextAnim.self, forKey: .animOut) ?? base.animOut
+        align = try c.decodeIfPresent(TitleAlign.self, forKey: .align) ?? base.align
+    }
 }
 
 /// Intro and outro cards: a full-frame background with an optional logo, a name and a tagline.
@@ -407,7 +443,7 @@ public enum TitleRenderer {
             padX: CGFloat, padY: CGFloat, margin: CGFloat) {
         let px = CGFloat(t.size) * shortSide
         let para = NSMutableParagraphStyle()
-        para.alignment = .center
+        para.alignment = t.align == .left ? .left : t.align == .right ? .right : .center
         para.lineHeightMultiple = 0.95
         let attrs: [NSAttributedString.Key: Any] = [.font: font(t.font, size: px, weight: t.weight),
                                                     .foregroundColor: nsColor(t.color), .paragraphStyle: para,

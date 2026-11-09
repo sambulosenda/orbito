@@ -100,8 +100,8 @@ struct BarToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             configuration.label
-                .foregroundStyle(configuration.isOn ? Color.white : Color.primary)
-                .background(RoundedRectangle(cornerRadius: 7).fill(configuration.isOn ? Color.accentColor.opacity(0.85) : .clear))
+                .foregroundStyle(configuration.isOn ? Color.black : Color.primary)
+                .background(RoundedRectangle(cornerRadius: 7).fill(configuration.isOn ? Color.white.opacity(0.9) : .clear))
         }
         .buttonStyle(BarButtonStyle())
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
@@ -174,46 +174,144 @@ private struct TitleTools: View {
         @Bindable var model = model
         if let i = model.titles.firstIndex(where: { $0.id == id }) {
             let title = $model.titles[i]
-            BarButton(symbol: "character.cursor.ibeam", help: "Edit text (or double-click the title)") { model.editingTitle = id }
+            let t = title.wrappedValue
+            Button { model.editingTitle = id } label: {
+                Text("Edit").padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(BarButtonStyle())
+            .help("Edit the text (or double-click the title)")
             BarDivider()
-            BarMenu(label: title.wrappedValue.font, help: "Font") {
+            BarMenu(label: TitlePreset.matching(t)?.name ?? "Style", help: "Quick styles") {
+                ForEach(TitlePreset.all, id: \.name) { style in
+                    Button(style.name) { style.apply(&title.wrappedValue) }
+                }
+            }
+            BarMenu(label: t.font, help: "Font") {
                 Picker("Font", selection: title.font) {
                     ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
                 }
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
-            BarDivider()
             Toggle(isOn: Binding(
-                get: { title.wrappedValue.weight == .bold || title.wrappedValue.weight == .heavy },
+                get: { t.weight == .bold || t.weight == .heavy },
                 set: { title.wrappedValue.weight = $0 ? .bold : .regular })) {
                 Image(systemName: "bold").frame(width: 28, height: 28)
             }
             .toggleStyle(BarToggleStyle())
-            .help("Bold")
+            .help("Bold (⌘B while editing)")
             .accessibilityLabel("Bold")
-            BarButton(symbol: "minus", help: "Smaller") { title.wrappedValue.size = max(0.03, title.wrappedValue.size - 0.01) }
-            Text("\(Int((title.wrappedValue.size * 100).rounded()))")
-                .monospacedDigit()
-                .frame(minWidth: 18)
-                .accessibilityLabel("Size \(Int((title.wrappedValue.size * 100).rounded())) percent")
-            BarButton(symbol: "plus", help: "Larger") { title.wrappedValue.size = min(0.16, title.wrappedValue.size + 0.01) }
-            ColorPicker("Colour", selection: Binding(
-                get: { model.color(title.wrappedValue.color) },
-                set: { title.wrappedValue.color = model.rgbColor($0) }), supportsOpacity: false)
-                .labelsHidden()
-                .frame(width: 34)
-                .help("Colour")
+            BarSlider(title: "Size", value: title.size, range: 0.03...0.16) { v in "\(Int((v * 1080).rounded())) pt" }
+                .help("Text size, in points on a 1080p video")
+            BarButton(symbol: t.align == .left ? "text.alignleft" : t.align == .right ? "text.alignright" : "text.aligncenter",
+                      help: "Line up the lines: left, centre or right (click to change)") {
+                title.wrappedValue.align = t.align == .left ? .center : t.align == .center ? .right : .left
+            }
+            TitleLookButton(title: title)
             BarDivider()
-            BarMenu(label: TextAnim.choices.first { $0.1 == title.wrappedValue.animIn }?.0 ?? "Enter", help: "How it appears") {
-                TextAnimPicker(label: "Enters", selection: title.animIn)
-                    .pickerStyle(.inline)
-                    .labelsHidden()
+            BarMenu(label: animLabel(t), help: "How it appears and leaves") {
+                TextAnimPicker(label: "Appears", selection: title.animIn)
+                TextAnimPicker(label: "Leaves", selection: title.animOut)
             }
             BarButton(symbol: "trash", help: "Delete title (⌫)", role: .destructive) { model.deleteSelection() }
         }
     }
+
+    private func animLabel(_ t: Title) -> String {
+        func name(_ a: TextAnim) -> String { a == .none ? "None" : TextAnim.choices.first { $0.1 == a }?.0 ?? "?" }
+        return "\(name(t.animIn)) → \(name(t.animOut))"
+    }
 }
+
+/// Ready-made title looks.
+struct TitlePreset {
+    let name: String
+    let apply: (inout Title) -> Void
+    /// What `apply` sets, to tell which style a title currently has.
+    let matches: (Title) -> Bool
+
+    static let all: [TitlePreset] = [
+        TitlePreset(name: "Headline", apply: { $0.weight = .bold; $0.size = 0.075; $0.background = .none; $0.shadow = true },
+                   matches: { $0.weight == .bold && abs($0.size - 0.075) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Big Statement", apply: { $0.weight = .heavy; $0.size = 0.12; $0.background = .none; $0.shadow = true },
+                   matches: { $0.weight == .heavy && abs($0.size - 0.12) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Subtitle", apply: { $0.weight = .regular; $0.size = 0.045; $0.background = .none; $0.shadow = true },
+                   matches: { $0.weight == .regular && abs($0.size - 0.045) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Caption", apply: { $0.weight = .semibold; $0.size = 0.035; $0.background = .pill; $0.shadow = false },
+                   matches: { $0.background == .pill && abs($0.size - 0.035) < 0.002 }),
+        TitlePreset(name: "Label", apply: { $0.weight = .bold; $0.size = 0.04; $0.background = .box; $0.shadow = false },
+                   matches: { $0.background == .box && abs($0.size - 0.04) < 0.002 }),
+    ]
+
+    static func matching(_ t: Title) -> TitlePreset? { all.first { $0.matches(t) } }
+}
+
+/// The title's colour as a round swatch; opens its look: colour, background, shadow and outline.
+private struct TitleLookButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var title: Title
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            Circle()
+                .fill(model.color(title.color))
+                .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1.5))
+                .frame(width: 18, height: 18)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(BarButtonStyle())
+        .help("Colour, background, shadow and outline")
+        .accessibilityLabel("Text look")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 12) {
+                swatches("Text", selection: $title.color)
+                Divider()
+                Picker("Background", selection: $title.background) {
+                    Text("None").tag(TitleBackground.none)
+                    Text("Pill").tag(TitleBackground.pill)
+                    Text("Box").tag(TitleBackground.box)
+                }
+                .pickerStyle(.segmented)
+                if title.background != .none {
+                    swatches("Fill", selection: $title.backgroundColor)
+                }
+                Divider()
+                Toggle("Shadow", isOn: $title.shadow)
+                Toggle("Outline", isOn: $title.stroke)
+                if title.stroke { swatches("Outline", selection: $title.strokeColor) }
+            }
+            .padding(14)
+            .frame(width: 280)
+        }
+    }
+
+    /// White, black, the video's own colours, then any colour.
+    private func swatches(_ label: String, selection: Binding<Rgb>) -> some View {
+        let video = model.preview.palette
+        let colours = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0), Rgb(r: 0.04, g: 0.52, b: 1),
+                       Rgb(r: 1, g: 0.8, b: 0.0), Rgb(r: 1, g: 0.27, b: 0.33)] + video
+        return HStack(spacing: 6) {
+            Text(label).font(.caption).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+            ForEach(Array(colours.enumerated()), id: \.offset) { _, c in
+                let on = abs(c.r - selection.wrappedValue.r) + abs(c.g - selection.wrappedValue.g) + abs(c.b - selection.wrappedValue.b) < 0.02
+                Button { selection.wrappedValue = c } label: {
+                    Circle().fill(model.color(c))
+                        .overlay(Circle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: on ? 2.5 : 1))
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.plain)
+                .help(video.contains(c) ? "From the video" : "")
+            }
+            ColorPicker("", selection: Binding(get: { model.color(selection.wrappedValue) },
+                                              set: { selection.wrappedValue = model.rgbColor($0) }), supportsOpacity: false)
+                .labelsHidden()
+                .help("Any colour")
+        }
+    }
+}
+
 
 private struct ShotTools: View {
     @Environment(AppModel.self) private var model

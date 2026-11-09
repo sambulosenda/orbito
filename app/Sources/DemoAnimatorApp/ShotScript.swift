@@ -324,6 +324,24 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_TITLEBAR=<video>: a selected title left open for a window capture.
+        if let video = env["DEMO_ANIMATOR_TITLEBAR"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.seek(to: model.preview.trimStart + 1.5)
+            model.addTitle()
+            if env["DEMO_ANIMATOR_TITLE_TWO"] != nil, let i = model.titles.indices.last {
+                model.titles[i].text = "Ship demos\nin minutes"; model.titles[i].align = .left
+                TitlePreset.all[3].apply(&model.titles[i])
+                model.titles[i].size = 0.06
+            }
+            model.preview.pause()
+            model.preview.seek(to: model.preview.trimStart + 2.5)
+            print("titlebar ready")
+            fflush(stdout)
+            return
+        }
         // DEMO_ANIMATOR_POLISH=<video> with DEMO_ANIMATOR_MUSIC: a busy timeline left open for a
         // window capture (titles, moves, a device move with keyframes, a blur, audio, a group).
         if let video = env["DEMO_ANIMATOR_POLISH"] {
