@@ -453,8 +453,14 @@ struct AudioSection: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
 
-    private func seconds(_ key: WritableKeyPath<AudioSettings, Double>) -> Binding<Float> {
-        Binding(get: { Float(model.audio[keyPath: key]) }, set: { model.audio[keyPath: key] = Double($0) })
+    private func binding<T>(_ id: UUID, _ key: WritableKeyPath<AudioClip, T>, _ fallback: T) -> Binding<T> {
+        Binding(get: { model.audio.clips.first { $0.id == id }?[keyPath: key] ?? fallback },
+                set: { v in if let i = model.audio.clips.firstIndex(where: { $0.id == id }) { model.audio.clips[i][keyPath: key] = v } })
+    }
+
+    private func seconds(_ id: UUID, _ key: WritableKeyPath<AudioClip, Double>) -> Binding<Float> {
+        let b = binding(id, key, 0)
+        return Binding(get: { Float(b.wrappedValue) }, set: { b.wrappedValue = Double($0) })
     }
 
     var body: some View {
@@ -464,34 +470,41 @@ struct AudioSection: View {
                 ValueSlider("Recording", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
                     .help("The recording's own sound. 0% mutes it.")
             }
-            LabeledContent("Music") {
-                if let url = model.audio.music {
-                    HStack(spacing: 6) {
-                        Image(systemName: "music.note").foregroundStyle(.secondary).accessibilityHidden(true)
-                        Text(url.deletingPathExtension().lastPathComponent)
-                            .lineLimit(1).truncationMode(.middle)
-                        Button {
-                            model.audio.music = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .help("Remove music")
-                        .accessibilityLabel("Remove music")
-                    }
-                } else {
-                    Button("Choose…") { model.chooseMusic() }
-                }
+            HStack {
+                Button { model.addAudio(lane: .music) } label: { Label("Music…", systemImage: "music.note") }
+                Button { model.addAudio(lane: .voice) } label: { Label("Voice…", systemImage: "mic") }
+                Button { model.addAudio(lane: .effects) } label: { Label("Sound…", systemImage: "speaker.wave.2") }
             }
-            if model.audio.music != nil {
-                ValueSlider("Volume", value: $model.audio.musicVolume, in: 0...1, format: .percent)
-                ValueSlider("Fade in", value: seconds(\.musicFadeIn), in: 0...4, format: .seconds)
-                ValueSlider("Fade out", value: seconds(\.musicFadeOut), in: 0...6, format: .seconds)
-                ValueSlider("Start at", value: seconds(\.musicOffset), in: 0...90, format: .seconds)
-                    .help("Skip into the song")
-                if preview.hasRecordingAudio && model.audio.recordingVolume > 0 {
-                    Toggle("Lower Music Under Recording Sound", isOn: $model.audio.duck)
+            .help("Add a music track, a voice-over or sound effects (at the playhead)")
+            ForEach(model.audio.clips) { clip in
+                let selected = model.selectedAudio == clip.id
+                HStack(spacing: 8) {
+                    Image(systemName: clip.lane == .music ? "music.note" : clip.lane == .voice ? "mic" : "speaker.wave.2")
+                        .foregroundStyle(selected ? Color.accentColor : .secondary).frame(width: 18)
+                    Text(clip.name).lineLimit(1).truncationMode(.middle).fontWeight(selected ? .semibold : .regular)
+                    Spacer()
+                    Text(formatTime(clip.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Button { model.removeAudio(clip.id) } label: { Image(systemName: "xmark.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(.secondary)
+                        .accessibilityLabel("Remove \(clip.name)")
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { model.select(.audio(clip.id)) }
+            }
+            if let id = model.selectedAudio, let clip = model.audio.clips.first(where: { $0.id == id }) {
+                ValueSlider("Volume", value: binding(id, \.volume, 0.8), in: 0...1.5, format: .percent)
+                ValueSlider("Starts", value: seconds(id, \.start), in: 0...Float(model.outputLength), format: .seconds)
+                ValueSlider("Start in file", value: seconds(id, \.sourceIn), in: 0...Float(max(1, model.audioLengths[clip.url] ?? 60)), format: .seconds)
+                    .help("Skip into the file (an intro, say)")
+                ValueSlider("Fade in", value: seconds(id, \.fadeIn), in: 0...5, format: .seconds)
+                ValueSlider("Fade out", value: seconds(id, \.fadeOut), in: 0...6, format: .seconds)
+                Toggle("Loop to the End", isOn: binding(id, \.loop, false))
+                if preview.hasRecordingAudio {
+                    Toggle("Lower Under Recording Sound", isOn: binding(id, \.duck, false))
+                }
+                if !model.editedTouches.tracks.isEmpty {
+                    Button("Put on Every Tap") { model.placeOnEveryTap(id) }
+                        .help("A copy of this sound starting at each tap, on the Sound Effects lane")
                 }
             }
         } header: {

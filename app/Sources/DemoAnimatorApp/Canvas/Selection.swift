@@ -11,6 +11,8 @@ enum Selection: Equatable {
     /// A tap, by when it starts on the edited timeline.
     case tap(Double)
     case music
+    /// An audio clip on the timeline.
+    case audio(UUID)
 }
 
 extension AppModel {
@@ -55,7 +57,7 @@ extension AppModel {
         case .shot: return .camera
         case .censor: return .blur
         case .tap: return .taps
-        case .music: return .audio
+        case .music, .audio: return .audio
         case nil: return nil
         }
     }
@@ -74,6 +76,7 @@ extension AppModel {
         case .censor(let id): removeCensor(id)
         case .tap(let t): if let i = tapIndex(atEdited: t) { removeTap(at: i) }
         case .music: checkpoint(); audio.music = nil
+        case .audio(let id): removeAudio(id)
         case nil: return
         }
         selection = nil

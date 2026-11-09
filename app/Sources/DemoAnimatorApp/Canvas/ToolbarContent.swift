@@ -15,6 +15,7 @@ struct ToolbarContent: View {
         case .censor(let id): return model.censors.contains { $0.id == id }
         case .tap(let t): return model.tapIndex(atEdited: t) != nil
         case .music: return model.audio.music != nil
+        case .audio(let id): return model.audio.clips.contains { $0.id == id }
         case nil: return false
         }
     }
@@ -27,6 +28,7 @@ struct ToolbarContent: View {
             case .censor(let id): CensorTools(id: id)
             case .tap(let t): TapTools(time: t)
             case .music: MusicTools()
+            case .audio(let id): AudioClipTools(id: id)
             case nil: EmptyView()
             }
             BarDivider()
@@ -313,5 +315,27 @@ private struct MusicTools: View {
                   range: 0...5, format: secs)
         BarButton(symbol: "arrow.triangle.2.circlepath", help: "Replace music…") { model.chooseMusic() }
         BarButton(symbol: "trash", help: "Remove music (⌫)", role: .destructive) { model.deleteSelection() }
+    }
+}
+
+/// A selected audio clip: its name, volume and fades.
+private struct AudioClipTools: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+
+    private func value(_ get: @escaping (AudioClip) -> Float, _ set: @escaping (inout AudioClip, Float) -> Void) -> Binding<Float> {
+        Binding(get: { model.audio.clips.first { $0.id == id }.map(get) ?? 0 },
+                set: { v in if let i = model.audio.clips.firstIndex(where: { $0.id == id }) { set(&model.audio.clips[i], v) } })
+    }
+
+    var body: some View {
+        if let clip = model.audio.clips.first(where: { $0.id == id }) {
+            BarTitle(symbol: clip.lane == .music ? "music.note" : clip.lane == .voice ? "mic" : "speaker.wave.2", text: clip.name)
+            BarDivider()
+            BarSlider(title: "Volume", value: value({ $0.volume }, { $0.volume = $1 }), range: 0...1.5, format: percent)
+            BarSlider(title: "Fade in", value: value({ Float($0.fadeIn) }, { $0.fadeIn = Double($1) }), range: 0...5, format: secs)
+            BarSlider(title: "Fade out", value: value({ Float($0.fadeOut) }, { $0.fadeOut = Double($1) }), range: 0...5, format: secs)
+            BarButton(symbol: "trash", help: "Remove (⌫)", role: .destructive) { model.deleteSelection() }
+        }
     }
 }

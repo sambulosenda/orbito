@@ -15,7 +15,7 @@ struct TimelinePanel: View {
     var body: some View {
         let rows = (EventTrack.events(model, preview: preview).map(\.row).max() ?? -1) + 1
         let suggest = model.zoomSuggestions.isEmpty ? 0 : TimelineMetrics.eventRow + TimelineMetrics.eventGap
-        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + TimelineMetrics.audioHeight
+        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + AudioTrack.height(model)
             + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 12
         let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.minVideo
         let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.maxVideo
@@ -97,7 +97,7 @@ struct TimelineContent: View {
         let hasSuggestions = !model.zoomSuggestions.isEmpty
         let suggest = hasSuggestions ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
         let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
-            + videoHeight + TimelineMetrics.tapOverhang + gap + TimelineMetrics.audioHeight
+            + videoHeight + TimelineMetrics.tapOverhang + gap + AudioTrack.height(model)
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: gap) {
                 TimelineRuler(preview: preview, scale: scale)

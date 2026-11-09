@@ -309,3 +309,46 @@ final class AudioWriter {
 
     func cancel() { reader.cancelReading() }
 }
+
+/// Peak levels of an audio file for drawing its waveform: one value (0..1) per 1/`perSecond`
+/// of a second, the loudest sample in that slice. Decoded at a low rate, mono.
+public enum AudioWaveform {
+    public static func peaks(_ url: URL, perSecond: Int = 40) async -> [Float] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let rate = 8_000.0
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ])
+        reader.add(out)
+        guard reader.startReading() else { return [] }
+        let bucket = max(1, Int(rate) / max(1, perSecond))
+        var peaks: [Float] = []
+        var peak: Float = 0
+        var n = 0
+        while let sample = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
+            let length = CMBlockBufferGetDataLength(block)
+            var data = [Float](repeating: 0, count: length / 4)
+            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            for x in data {
+                peak = max(peak, abs(x))
+                n += 1
+                if n == bucket { peaks.append(min(1, peak)); peak = 0; n = 0 }
+            }
+        }
+        if n > 0 { peaks.append(min(1, peak)) }
+        return peaks
+    }
+
+    /// The file's length in seconds (0 if unreadable).
+    public static func length(_ url: URL) async -> Double {
+        (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+    }
+}

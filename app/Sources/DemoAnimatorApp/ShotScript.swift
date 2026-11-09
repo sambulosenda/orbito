@@ -291,6 +291,32 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_AUDIO=<video> with DEMO_ANIMATOR_MUSIC and DEMO_ANIMATOR_SOUND: adds a
+        // music clip and a sound on every tap, plays, and saves the timeline.
+        if let video = env["DEMO_ANIMATOR_AUDIO"], let music = env["DEMO_ANIMATOR_MUSIC"], let sound = env["DEMO_ANIMATOR_SOUND"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            var m = AudioClip(url: URL(fileURLWithPath: music), lane: .music)
+            m.loop = true; m.fadeIn = 0.5; m.fadeOut = 1.5; m.duck = true
+            var click = AudioClip(url: URL(fileURLWithPath: sound), lane: .effects, start: 0.2)
+            click.volume = 0.9
+            model.audio.clips = [m, click]
+            model.placeOnEveryTap(click.id)
+            await wait(2.0) // waveforms and the preview's mix
+            print("audio clips: \(model.audio.clips.count) (taps \(model.editedTouches.tracks.count)), lanes \(AudioTrack.lanes(model).map(\.title))")
+            model.preview.seek(to: model.preview.trimStart)
+            model.preview.play()
+            await wait(1.5)
+            print("preview audio playing: \(model.preview.isMusicPlaying)")
+            model.preview.pause()
+            model.select(.audio(m.id))
+            await shot("audio-timeline")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }

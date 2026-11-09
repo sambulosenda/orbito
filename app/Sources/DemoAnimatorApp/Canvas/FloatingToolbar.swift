@@ -78,7 +78,7 @@ struct FloatingToolbar: View {
             guard let i = model.tapIndex(atEdited: t), let p = model.touches.tracks[i].points.first,
                   let f = preview.framePoint(x: p.x, y: p.y) else { return nil }
             return CGRect(x: f.x * size.width - 14, y: f.y * size.height - 14, width: 28, height: 28)
-        case .music, nil:
+        case .music, .audio, nil:
             return nil
         }
     }

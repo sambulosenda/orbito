@@ -423,53 +423,195 @@ struct AudioTrack: View {
     let preview: PreviewController
     let scale: TimelineScale
 
+    /// Lanes that have clips, in order.
+    static func lanes(_ model: AppModel) -> [AudioLane] {
+        AudioLane.allCases.filter { lane in model.audio.clips.contains { $0.lane == lane } }
+    }
+
+    /// Height of the lanes plus the row of add buttons.
+    static func height(_ model: AppModel) -> CGFloat {
+        let n = CGFloat(lanes(model).count)
+        return (n + 1) * TimelineMetrics.audioHeight + n * TimelineMetrics.eventGap
+    }
+
     var body: some View {
         let h = TimelineMetrics.audioHeight
+        VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
+            ForEach(Self.lanes(model), id: \.self) { lane in
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(Color.primary.opacity(0.04)).frame(width: scale.width, height: h)
+                    ForEach(model.audio.clips.filter { $0.lane == lane }) { clip in
+                        AudioClipBar(clip: clip, preview: preview, scale: scale)
+                    }
+                }
+                .frame(width: scale.width, height: h, alignment: .topLeading)
+            }
+            HStack(spacing: 8) {
+                addButton("Add Music…", "music.note", .music)
+                addButton("Add Voice…", "mic", .voice)
+                addButton("Add Sound…", "speaker.wave.2", .effects)
+                Text(preview.hasRecordingAudio ? "The recording's own sound plays too" : "The recording has no sound")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(height: h)
+        }
+        .frame(width: scale.width, alignment: .leading)
+    }
+
+    private func addButton(_ title: String, _ symbol: String, _ lane: AudioLane) -> some View {
+        Button { model.addAudio(lane: lane) } label: {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 11))
+                .padding(.horizontal, 10)
+                .frame(height: TimelineMetrics.audioHeight - 4)
+                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(lane == .music ? "Music under the whole video (loops, fades, lowers under speech)"
+              : lane == .voice ? "A voice-over at the playhead" : "A sound effect at the playhead")
+    }
+}
+
+/// One audio clip: its waveform and fades. Drag to move; drag an edge to trim; right-click for more.
+private struct AudioClipBar: View {
+    @Environment(AppModel.self) private var model
+    let clip: AudioClip
+    let preview: PreviewController
+    let scale: TimelineScale
+    /// Live drag: how far the start or edges have moved (seconds), applied on release.
+    @State private var dragMove: Double?
+    @State private var dragLead: Double?
+    @State private var dragTail: Double?
+
+    private var colour: Color {
+        switch clip.lane {
+        case .music: return Color(red: 0.141, green: 0.541, blue: 0.239)
+        case .voice: return Color(red: 0.75, green: 0.42, blue: 0.10)
+        case .effects: return Color(red: 0.55, green: 0.30, blue: 0.70)
+        }
+    }
+
+    var body: some View {
+        let h = TimelineMetrics.audioHeight
+        let len = model.length(of: clip)
+        let start = clip.start + (dragMove ?? 0) + (dragLead ?? 0)
+        let width = max(6, scale.x(len - (dragLead ?? 0) + (dragTail ?? 0)))
+        let selected = model.selectedAudio == clip.id
         ZStack(alignment: .leading) {
-            if let music = model.audio.music {
-                let fadeIn = scale.x(model.audio.musicFadeIn), fadeOut = scale.x(model.audio.musicFadeOut)
-                let w = max(20, scale.x(preview.trimEnd) - scale.x(preview.trimStart))
-                let green = Color(red: 0.141, green: 0.541, blue: 0.239)
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(LinearGradient(stops: [
-                        .init(color: green.opacity(0.35), location: 0),
-                        .init(color: green, location: min(0.5, fadeIn / w)),
-                        .init(color: green, location: max(0.5, 1 - fadeOut / w)),
-                        .init(color: green.opacity(0.35), location: 1),
-                    ], startPoint: .leading, endPoint: .trailing))
-                    .overlay(alignment: .leading) {
-                        Label("\(music.deletingPathExtension().lastPathComponent) · \(Int(model.audio.musicVolume * 100))%", systemImage: "music.note")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .padding(.leading, 8)
-                    }
-                    .frame(width: w, height: h)
-                    .offset(x: scale.x(preview.trimStart))
-                    .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.white, lineWidth: model.selection == .music ? 2 : 0) }
-                    .onTapGesture { model.select(.music); model.inspectorTab = .audio }
-                    .help("Music. Volume and fades are in the Audio tab.")
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { model.select(.music); model.inspectorTab = .audio }
-            } else {
-                HStack(spacing: 10) {
-                    Button { model.chooseMusic() } label: {
-                        Label("Add Music…", systemImage: "music.note")
-                            .font(.system(size: 11))
-                            .padding(.horizontal, 10)
-                            .frame(height: h - 4)
-                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    Text(preview.hasRecordingAudio ? "Plays the recording's own sound" : "The recording has no sound")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
+            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(colour.opacity(0.85))
+            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: len,
+                     loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
+                .foregroundStyle(.white.opacity(0.55))
+                .padding(.vertical, 3)
+            // Fades as darkened ramps at the ends.
+            if clip.fadeIn > 0 {
+                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: min(width, scale.x(clip.fadeIn)))
+            }
+            if clip.fadeOut > 0 {
+                LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: min(width, scale.x(clip.fadeOut)))
+                    .offset(x: width - min(width, scale.x(clip.fadeOut)))
+            }
+            Text(clip.name + (clip.loop ? " ↻" : ""))
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.leading, 6)
+                .shadow(color: .black.opacity(0.4), radius: 1)
+        }
+        .frame(width: width, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white, lineWidth: selected ? 2 : 0) }
+        .overlay(alignment: .leading) { edge(leading: true) }
+        .overlay(alignment: .trailing) { edge(leading: false) }
+        .offset(x: scale.x(preview.trimStart + start))
+        .onTapGesture { model.select(.audio(clip.id)); model.inspectorTab = .audio }
+        .gesture(DragGesture(minimumDistance: 4)
+            .onChanged { v in dragMove = max(-clip.start, scale.seconds(v.translation.width)) }
+            .onEnded { v in
+                let d = max(-clip.start, scale.seconds(v.translation.width))
+                dragMove = nil
+                model.updateAudio(clip.id) { $0.start += d }
+            })
+        .contextMenu {
+            Toggle("Loop to the End", isOn: Binding(get: { clip.loop }, set: { v in model.updateAudio(clip.id) { $0.loop = v; $0.duration = nil } }))
+            if preview.hasRecordingAudio {
+                Toggle("Lower Under Recording Sound", isOn: Binding(get: { clip.duck }, set: { v in model.updateAudio(clip.id) { $0.duck = v } }))
+            }
+            Menu("Move to Lane") {
+                ForEach(AudioLane.allCases, id: \.self) { lane in
+                    Button(lane.title) { model.updateAudio(clip.id) { $0.lane = lane } }.disabled(lane == clip.lane)
                 }
             }
+            Button("Put on Every Tap") { model.placeOnEveryTap(clip.id) }
+                .disabled(model.editedTouches.tracks.isEmpty)
+            Divider()
+            Button("Delete", role: .destructive) { model.removeAudio(clip.id) }
         }
-        .frame(width: scale.width, height: h, alignment: .leading)
+        .help("\(clip.name): drag to move, drag an edge to trim, right-click for more")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(clip.lane.title): \(clip.name)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// A grab strip on an edge: the start trims into the file; the end sets the clip's length.
+    private func edge(leading: Bool) -> some View {
+        Rectangle().fill(Color.white.opacity(0.001)).frame(width: 7)
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .highPriorityGesture(DragGesture(minimumDistance: 1)
+                .onChanged { v in
+                    let d = scale.seconds(v.translation.width)
+                    if leading { dragLead = max(-min(clip.start, clip.sourceIn), d) } else { dragTail = d }
+                }
+                .onEnded { v in
+                    let d = scale.seconds(v.translation.width)
+                    let len = model.length(of: clip)
+                    dragLead = nil
+                    dragTail = nil
+                    model.updateAudio(clip.id) { c in
+                        if leading {
+                            let dd = max(-min(c.start, c.sourceIn), min(d, len - 0.1))
+                            c.start += dd
+                            c.sourceIn += dd
+                            c.duration = len - dd
+                        } else {
+                            c.duration = max(0.1, len + d)
+                        }
+                    }
+                })
+    }
+}
+
+/// An audio file's peaks over a span of it (repeating when it loops), as a mirrored waveform.
+private struct Waveform: View {
+    let peaks: [Float]
+    let from: Double
+    let seconds: Double
+    let loop: Bool
+    let fileLength: Double
+    let perSecond: Double = 40
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard !peaks.isEmpty, seconds > 0, size.width > 1 else { return }
+            let mid = size.height / 2
+            var path = Path()
+            let step: CGFloat = 2
+            var x: CGFloat = 0
+            while x < size.width {
+                var t = from + Double(x / size.width) * seconds
+                if loop, fileLength > 0.1, t >= fileLength { t = from + (t - from).truncatingRemainder(dividingBy: max(0.1, fileLength - from)) }
+                let i = Int(t * perSecond)
+                let v = i >= 0 && i < peaks.count ? CGFloat(peaks[i]) : 0
+                let hh = max(0.5, v * mid)
+                path.addRect(CGRect(x: x, y: mid - hh, width: step - 0.5, height: hh * 2))
+                x += step
+            }
+            ctx.fill(path, with: .foreground)
+        }
     }
 }
 

@@ -98,7 +98,10 @@ final class AppModel {
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
     private(set) var videoSummary = ""
-    var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
+    var audio = AudioSettings() { didSet { preview.setAudio(audio); audio.clips.forEach { loadAudioInfo($0.url) } } }
+    /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
+    var audioLengths: [URL: Double] = [:]
+    var audioPeaks: [URL: [Float]] = [:]
     var titles: [Title] = [] { didSet { pushTitles() } }
     var cards = CardSettings() { didSet { pushTitles() } }
     var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
@@ -1372,12 +1375,7 @@ final class AppModel {
         if panel.runModal() == .OK, let url = panel.url { cards.logo = url }
     }
 
-    func chooseMusic() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
-        panel.message = "Choose a music track"
-        if panel.runModal() == .OK, let url = panel.url { audio.music = url }
-    }
+    func chooseMusic() { addAudio(lane: .music) }
 
     func updateSummary() {
         let s = preview.videoSize
