@@ -518,6 +518,14 @@ fn map_preset(p: MotionPreset) -> Preset {
         MotionPreset::Dangle => Preset::Dangle,
         MotionPreset::HoistDown => Preset::HoistDown,
         MotionPreset::EdgeReveal => Preset::EdgeReveal,
+        MotionPreset::RollUp => Preset::RollUp,
+        MotionPreset::RiseFromAfar => Preset::RiseFromAfar,
+        MotionPreset::TipUp => Preset::TipUp,
+        MotionPreset::TurnAndSink => Preset::TurnAndSink,
+        MotionPreset::GrandEntrance => Preset::GrandEntrance,
+        MotionPreset::RiseAndGrow => Preset::RiseAndGrow,
+        MotionPreset::DoubleFlip => Preset::DoubleFlip,
+        MotionPreset::ZoomLookAround => Preset::ZoomLookAround,
     }
 }
 
@@ -616,6 +624,14 @@ pub enum MotionPreset {
     Dangle,
     HoistDown,
     EdgeReveal,
+    RollUp,
+    RiseFromAfar,
+    TipUp,
+    TurnAndSink,
+    GrandEntrance,
+    RiseAndGrow,
+    DoubleFlip,
+    ZoomLookAround,
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Record)]

@@ -105,10 +105,34 @@ pub enum Preset {
     HoistDown,
     /// Slides out from behind the left edge of the frame, turning to face you.
     EdgeReveal,
+    /// Lies on its side, face up, and springs upright.
+    RollUp,
+    /// Lies flat in the distance, then slowly stands up and comes forward over about six seconds.
+    RiseFromAfar,
+    /// Starts face down, close to the camera, and tips up to stand facing you.
+    TipUp,
+    /// Shows its back up close and high, then turns to the front as it sinks into place.
+    TurnAndSink,
+    /// Swoops in edge-on from far away, comes up close swinging one way then the other, and settles back.
+    GrandEntrance,
+    /// Starts small and lying flat, then lifts upright and grows to full size.
+    RiseAndGrow,
+    /// Turns in from the side, then spins all the way round once more and lands facing you.
+    DoubleFlip,
+    /// Zooms in, looks to one side then the other, and pulls back out.
+    ZoomLookAround,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 31] = [
+    pub const ALL: [Preset; 39] = [
+        Preset::RollUp,
+        Preset::RiseFromAfar,
+        Preset::TipUp,
+        Preset::TurnAndSink,
+        Preset::GrandEntrance,
+        Preset::RiseAndGrow,
+        Preset::DoubleFlip,
+        Preset::ZoomLookAround,
         Preset::Dangle,
         Preset::HoistDown,
         Preset::EdgeReveal,
@@ -175,6 +199,14 @@ impl Preset {
             Preset::Dangle => "dangle",
             Preset::HoistDown => "hoist-down",
             Preset::EdgeReveal => "edge-reveal",
+            Preset::RollUp => "roll-up",
+            Preset::RiseFromAfar => "rise-from-afar",
+            Preset::TipUp => "tip-up",
+            Preset::TurnAndSink => "turn-and-sink",
+            Preset::GrandEntrance => "grand-entrance",
+            Preset::RiseAndGrow => "rise-and-grow",
+            Preset::DoubleFlip => "double-flip",
+            Preset::ZoomLookAround => "zoom-look-around",
         }
     }
 }
@@ -500,6 +532,107 @@ impl Preset {
                     roll: 0.0,
                 }
             }
+            Preset::RollUp => {
+                let s = spring(t - 0.12, 2.0 * PI * 0.6, 0.6);
+                Pose {
+                    x: 0.0,
+                    y: lerp(-0.35, 0.0, s) as f32,
+                    z: lerp(-0.4, 0.0, s) as f32,
+                    pitch: lerp(deg(-86.0), deg(4.0), s) as f32,
+                    yaw: deg(-10.0) as f32,
+                    roll: lerp(deg(-90.0), 0.0, s) as f32,
+                }
+            }
+            Preset::RiseFromAfar => {
+                // Slow and even, not springy: a cinematic opener.
+                // Comes forward from the start (ease out); stands up slowly (ease in and out).
+                let s = 1.0 - (1.0 - ((t - 0.1) / 5.6).clamp(0.0, 1.0)).powi(3);
+                let stand = ease_in_out(((t - 0.6) / 5.0).clamp(0.0, 1.0));
+                Pose {
+                    x: 0.0,
+                    y: lerp(0.25, 0.0, s) as f32,
+                    z: lerp(-4.5, 0.0, s) as f32,
+                    pitch: lerp(deg(-72.0), deg(4.0), stand) as f32,
+                    yaw: lerp(deg(-4.0), deg(-10.0), s) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::TipUp => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.45, 0.95);
+                Pose {
+                    x: 0.0,
+                    y: lerp(0.15, 0.0, s) as f32,
+                    z: lerp(1.0, 0.0, s) as f32,
+                    pitch: lerp(deg(92.0), deg(4.0), s) as f32,
+                    yaw: deg(-10.0) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::TurnAndSink => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.5, 0.85);
+                let turn = spring(t - 0.15, 2.0 * PI * 0.5, 0.75);
+                Pose {
+                    x: 0.0,
+                    y: lerp(0.7, 0.0, s) as f32,
+                    z: lerp(1.3, 0.0, s) as f32,
+                    pitch: lerp(deg(-6.0), deg(4.0), s) as f32,
+                    yaw: lerp(deg(-190.0), deg(-10.0), turn) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::GrandEntrance => {
+                let swoop = spring(t - 0.1, 2.0 * PI * 0.45, 0.85);
+                let swing = spring(t - 1.6, 2.0 * PI * 0.4, 0.85);
+                let settle = spring(t - 3.8, 2.0 * PI * 0.4, 0.9);
+                let close = swoop * (1.0 - settle);
+                Pose {
+                    x: (-0.15 * swing * (1.0 - settle)) as f32,
+                    y: (-0.12 * close) as f32,
+                    z: (lerp(-5.0, 0.0, swoop) + 0.8 * close) as f32,
+                    pitch: (deg(4.0) - deg(14.0) * close) as f32,
+                    yaw: (lerp(deg(-89.0), deg(-30.0), swoop) + deg(66.0) * swing - deg(46.0) * settle) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::RiseAndGrow => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.35, 1.0);
+                let stand = spring(t - 0.25, 2.0 * PI * 0.38, 0.95);
+                Pose {
+                    x: 0.0,
+                    y: lerp(-0.25, 0.0, s) as f32,
+                    z: lerp(-3.4, 0.0, s) as f32,
+                    pitch: lerp(deg(-80.0), deg(4.0), stand) as f32,
+                    yaw: deg(-10.0) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::DoubleFlip => {
+                let enter = spring(t - 0.1, 2.0 * PI * 0.7, 0.7);
+                let spin = spring(t - 1.1, 2.0 * PI * 0.55, 0.7);
+                Pose {
+                    x: 0.0,
+                    y: 0.0,
+                    z: (lerp(-0.6, 0.0, enter) - 0.4 * (PI * spin.clamp(0.0, 1.0)).sin()) as f32, // steps back to spin
+                    pitch: deg(4.0) as f32,
+                    yaw: (lerp(deg(90.0), deg(-10.0), enter) - deg(360.0) * spin) as f32,
+                    roll: 0.0,
+                }
+            }
+            Preset::ZoomLookAround => {
+                let zin = spring(t - 0.4, 2.0 * PI * 0.5, 0.9);
+                let left = spring(t - 1.0, 2.0 * PI * 0.4, 0.85);
+                let right = spring(t - 2.4, 2.0 * PI * 0.4, 0.85);
+                let zout = spring(t - 3.8, 2.0 * PI * 0.5, 0.9);
+                let k = zin * (1.0 - zout);
+                Pose {
+                    x: 0.0,
+                    y: (-0.3 * k) as f32,
+                    z: (1.4 * k) as f32,
+                    pitch: (deg(4.0) + deg(3.0) * k) as f32,
+                    yaw: (deg(-10.0) - deg(22.0) * left + deg(50.0) * right - deg(28.0) * zout) as f32,
+                    roll: 0.0,
+                }
+            }
             Preset::LeanIn => {
                 let enter = spring(t - 0.1, 2.0 * PI * 0.7, 0.85);
                 let lean = spring(t - 1.4, 2.0 * PI * 0.45, 0.9);
@@ -552,6 +685,11 @@ fn orbit(t: f64, pitch: f64, y: f64, spring: &dyn Fn(f64, f64, f64) -> f64) -> P
 /// centre: where the centre ends up, and the turn it has.
 fn hang(angle: f64, length: f64) -> (f64, f64, f64) {
     (length * angle.sin(), length - length * angle.cos(), angle)
+}
+
+/// Ease in and out over 0..1 (cubic).
+fn ease_in_out(x: f64) -> f64 {
+    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 }
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {

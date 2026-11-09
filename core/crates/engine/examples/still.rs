@@ -58,6 +58,9 @@ fn main() {
     let mut engine = Engine::new(cfg).expect("engine");
     // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.
     let mut times = vec![0.0, 0.3, 0.5, 0.8, 1.5, 4.0];
+    if let Ok(list) = std::env::var("TIMES") {
+        times = list.split(',').filter_map(|v| v.parse().ok()).collect();
+    }
     if let Ok(k) = std::env::var("TRANSITION") {
         use engine::TransitionKind::*;
         let kind = match k.as_str() { "flip" => Flip, "tumble" => Tumble, "drop" => Drop, "push" => Push, _ => Slide };

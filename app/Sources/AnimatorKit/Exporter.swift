@@ -121,6 +121,22 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .hoistDown, heroTime: 1.2, symbol: "arrow.down.to.line.compact"),
     .init(name: "edge-reveal", title: "Edge Reveal", summary: "Slides out from behind the left edge, turning to face you.",
           preset: .edgeReveal, heroTime: 0.7, symbol: "rectangle.lefthalf.inset.filled.arrow.left"),
+    .init(name: "roll-up", title: "Roll Up", summary: "Lies on its side, face up, and springs upright.",
+          preset: .rollUp, heroTime: 0.9, symbol: "rotate.right"),
+    .init(name: "rise-from-afar", title: "Rise from Afar", summary: "Lies flat in the distance and slowly stands up and comes forward.",
+          preset: .riseFromAfar, heroTime: 3.0, symbol: "arrow.up.and.down.and.sparkles"),
+    .init(name: "tip-up", title: "Tip Up", summary: "Starts face down close to you and tips up to stand facing you.",
+          preset: .tipUp, heroTime: 1.0, symbol: "arrow.uturn.up"),
+    .init(name: "turn-and-sink", title: "Turn and Sink", summary: "Shows its back up close, then turns to the front as it sinks into place.",
+          preset: .turnAndSink, heroTime: 0.9, symbol: "arrow.turn.left.down"),
+    .init(name: "grand-entrance", title: "Grand Entrance", summary: "Swoops in edge-on from afar, swings past you one way then the other, and settles.",
+          preset: .grandEntrance, heroTime: 2.4, symbol: "sparkles"),
+    .init(name: "rise-and-grow", title: "Rise and Grow", summary: "Starts small and lying flat, then lifts up and grows to full size.",
+          preset: .riseAndGrow, heroTime: 1.4, symbol: "arrow.up.left.and.arrow.down.right"),
+    .init(name: "double-flip", title: "Double Flip", summary: "Turns in from the side, then spins all the way round and lands facing you.",
+          preset: .doubleFlip, heroTime: 1.9, symbol: "arrow.triangle.2.circlepath"),
+    .init(name: "zoom-look-around", title: "Zoom and Look", summary: "Zooms in, looks to one side then the other, and pulls back.",
+          preset: .zoomLookAround, heroTime: 1.6, symbol: "eyes"),
 ]
 
 public enum OutputCodec: String, CaseIterable, Sendable, Codable {
