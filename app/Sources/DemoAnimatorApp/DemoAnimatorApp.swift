@@ -70,6 +70,9 @@ struct DemoAnimatorApp: App {
                     .keyboardShortcut("o")
             }
             CommandGroup(after: .newItem) {
+                Button("Import Media…") { model.importMedia() }
+                    .keyboardShortcut("i")
+                    .disabled(model.input == nil)
                 Button("Add Clip…") { model.chooseClipsToAdd() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(model.input == nil)

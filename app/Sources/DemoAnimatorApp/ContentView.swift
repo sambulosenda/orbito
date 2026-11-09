@@ -150,6 +150,8 @@ struct ImportMenu: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         Menu {
+            Button("Import Media…  (⌘I)") { model.importMedia() }
+            Divider()
             Button("Add Clip at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
             Button("Insert Clip at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
             Divider()
@@ -160,6 +162,6 @@ struct ImportMenu: View {
             Label("Import", systemImage: "square.and.arrow.down")
                 .labelStyle(.titleAndIcon)
         }
-        .help("Add screenshots, recordings, music or sounds (or drop files on the window)")
+        .help("Import screenshots, recordings, music or sounds (⌘I, or drop files on the window)")
     }
 }

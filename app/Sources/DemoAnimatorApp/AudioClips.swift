@@ -47,6 +47,29 @@ extension AppModel {
         addAudio(panel.urls, lane: lane)
     }
 
+    /// Import Media: any mix of screenshots, recordings and audio, each sorted to where it goes.
+    func importMedia() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes + Self.audioTypes
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose screenshots, recordings, music or sounds"
+        guard panel.runModal() == .OK else { return }
+        importFiles(panel.urls)
+    }
+
+    /// Screenshots and recordings go after the last clip; audio goes on a lane (see `dropAudio`).
+    /// False if none of the files can be used.
+    @discardableResult
+    func importFiles(_ urls: [URL]) -> Bool {
+        func conforms(_ url: URL, _ t: UTType) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: t) ?? false }
+        let media = urls.filter { conforms($0, .movie) || conforms($0, .image) }
+        let audio = urls.filter { conforms($0, .audio) && !conforms($0, .movie) }
+        guard !media.isEmpty || !audio.isEmpty else { return false }
+        if !media.isEmpty { switchMode(to: .edit); addClips(media) }
+        if !audio.isEmpty { dropAudio(audio) }
+        return true
+    }
+
     /// Adds audio files dropped on the window: long ones (over 8 s) as music, short ones as
     /// sound effects at the playhead.
     func dropAudio(_ urls: [URL]) {

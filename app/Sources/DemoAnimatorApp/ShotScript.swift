@@ -316,6 +316,9 @@ enum ShotScript {
             model.splitAtPlayhead()
             let parts = model.audio.clips.filter { $0.url == m.url }.map { "\($0.start)+\($0.duration ?? -1)@\(String(format: "%.2f", $0.sourceIn))" }
             print("music after split: \(parts)")
+            let before = model.audio.clips.count
+            model.importFiles([URL(fileURLWithPath: sound), URL(fileURLWithPath: music)]); await wait(1.5)
+            print("import media: +\(model.audio.clips.count - before), lanes \(model.audio.clips.suffix(2).map(\.lane.title))")
             await shot("audio-timeline")
             fflush(stdout)
             NSApp.terminate(nil)
