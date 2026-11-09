@@ -1313,6 +1313,10 @@ impl Engine {
         } else {
             self.cfg.style.ripple_color
         };
+        // A device far behind its resting place is behind the backdrop the shadow falls on: the
+        // projected shadow would land somewhere unrelated, so it fades out with depth.
+        let device_z = model.w_axis.z;
+        let depth_shadow = ((device_z + 2.4) / 1.8).clamp(0.0, 1.0);
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
@@ -1328,7 +1332,7 @@ impl Engine {
                 [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5]
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
-            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
+            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
             resolution: [
                 self.cfg.width as f32,
                 self.cfg.height as f32,

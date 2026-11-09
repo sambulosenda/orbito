@@ -64,6 +64,7 @@ extension MotionPreset: NamedEnumCodable {
     public static var names: [(String, MotionPreset)] {
         [("tilt-slide", .tiltSlide), ("float", .float), ("parallax-tilt", .parallaxTilt), ("zoom-to-area", .zoomToArea),
          ("spin-reveal", .spinReveal), ("slide-in", .slideIn), ("static", .static)]
+            + motionPresets.dropFirst(7).map { ($0.name, $0.preset) }
     }
 }
 
