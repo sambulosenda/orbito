@@ -33,6 +33,11 @@ if let v = float("--gif-fps") { options.gifFPS = Int(v) }
 if let v = float("--gif-width") { options.gifWidth = Int(v) }
 if let i = args.firstIndex(of: "--ten-bit") { options.tenBit = true; args.remove(at: i) }
 if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remove(at: i) }
+// --device ID (e.g. iphone18promax-silver) with --device-folder PATH (where <id>.glb files are).
+if let folder = take("--device-folder") { setDeviceModelFolder(path: folder) }
+if let id = take("--device") { options.style.deviceModel = id }
+if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
+if let v = take("--clay-color") { guard let c = Rgb(hex: v) else { print("--clay-color needs #RRGGBB"); exit(2) }; options.style.clayColor = c }
 if let v = float("--reflection") { options.style.reflection = v }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }

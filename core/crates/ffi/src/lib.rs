@@ -80,6 +80,9 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// Clay: the body in one matte colour; the screen still shows the video.
+    pub clay: bool,
+    pub clay_color: Rgb,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -466,6 +469,8 @@ impl From<Style> for engine::Style {
             pattern_rotation_deg: s.pattern_rotation_deg,
             bg_video_blur: s.bg_video_blur,
             bg_video_dim: s.bg_video_dim,
+            clay: s.clay,
+            clay_color: [s.clay_color.r, s.clay_color.g, s.clay_color.b],
         }
     }
 }
@@ -711,6 +716,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 pattern_rotation_deg: d.pattern_rotation_deg,
                 bg_video_blur: d.bg_video_blur,
                 bg_video_dim: d.bg_video_dim,
+                clay: d.clay,
+                clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },

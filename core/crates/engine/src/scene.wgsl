@@ -30,6 +30,7 @@ struct Globals {
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
     bg_video: vec4<f32>,     // blur radius (frame heights), dim 0..1, unused x2
+    clay: vec4<f32>,         // linear colour, 1 = clay mode
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -553,7 +554,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
     let ndv = max(dot(n, v), 0.0);
 
     var c: vec3<f32>;
-    if (g.refl.z > 0.5) {
+    if (g.clay.w > 0.5) {
+        // Clay: one soft matte material everywhere, lit by the studio, with a faint sheen so
+        // the form still reads.
+        let sheen = env_lod_at(r, env_lod(0.55)) * fresnel(ndv, 0.04) * 0.5;
+        c = g.clay.rgb * irradiance(n) * 1.15 + sheen;
+    } else if (g.refl.z > 0.5) {
         // Flat device: matte near-black bezel with a faint rim so it reads on dark backgrounds.
         let rim = pow(1.0 - ndv, 3.0) * 0.06;
         c = select(vec3<f32>(0.006), vec3<f32>(0.03), in.material < 0.5) + vec3<f32>(rim) * 0.2 + vec3<f32>(0.004) * ndl;

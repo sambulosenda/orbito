@@ -76,6 +76,8 @@ extension Style {
         patternSize = o.patternSize
         patternWeight = o.patternWeight
         patternRotationDeg = o.patternRotationDeg
+        clay = o.clay
+        clayColor = o.clayColor
     }
 }
 

@@ -142,6 +142,13 @@ struct DeviceSection: View {
                 .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
                 ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
             }
+            Toggle("Clay", isOn: $model.style.clay)
+                .help("The whole device in one soft matte colour, like a clay model. The screen still shows your recording.")
+            if model.style.clay {
+                ColorPicker("Clay Colour", selection: Binding(get: { model.color(model.style.clayColor) },
+                                                              set: { model.style.clayColor = model.rgbColor($0) }),
+                            supportsOpacity: false)
+            }
             ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent)
             DevicePlacementControls()
         } header: {

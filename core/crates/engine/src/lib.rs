@@ -141,6 +141,10 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9, so the device stays the subject.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// Clay: the whole body in one soft matte colour (the screen still shows the video).
+    pub clay: bool,
+    /// sRGB colour of the clay.
+    pub clay_color: [f32; 3],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -210,6 +214,8 @@ impl Default for Style {
             pattern_rotation_deg: 0.0,
             bg_video_blur: 0.25,
             bg_video_dim: 0.2,
+            clay: false,
+            clay_color: [0.93, 0.93, 0.92],
         }
     }
 }
@@ -308,6 +314,8 @@ struct Globals {
     pattern_color: [f32; 4],
     /// background video: blur radius (frame heights), dim, unused x2
     bg_video: [f32; 4],
+    /// clay: linear colour, 1 when on
+    clay: [f32; 4],
 }
 
 struct GpuMesh {
@@ -1442,6 +1450,10 @@ impl Engine {
                 [c[0], c[1], c[2], st.pattern_opacity.clamp(0.0, 1.0)]
             },
             bg_video: [st.bg_video_blur.clamp(0.0, 1.0) * 0.03, st.bg_video_dim.clamp(0.0, 0.9), 0.0, 0.0],
+            clay: {
+                let c = lin4(st.clay_color);
+                [c[0], c[1], c[2], if st.clay { 1.0 } else { 0.0 }]
+            },
         }
     }
 
