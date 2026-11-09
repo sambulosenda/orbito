@@ -79,6 +79,9 @@ struct ContentView: View {
                 }
             }
             ToolbarItem(placement: .primaryAction) {
+                if model.input != nil { ImportMenu() }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 if model.input != nil && model.mode != .share { FormatMenu() }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -139,5 +142,24 @@ struct StyleChip: View {
         .environment(\.colorScheme, .dark)
         .padding(14)
         .help("Change the motion or look (⌘1)")
+    }
+}
+
+/// Import in the toolbar: clips and audio into the open project, from any tab.
+struct ImportMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            Button("Add Clip at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
+            Button("Insert Clip at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
+            Divider()
+            Button("Music…") { model.addAudio(lane: .music) }
+            Button("Voice-over…") { model.addAudio(lane: .voice) }
+            Button("Sound…") { model.addAudio(lane: .effects) }
+        } label: {
+            Label("Import", systemImage: "square.and.arrow.down")
+                .labelStyle(.titleAndIcon)
+        }
+        .help("Add screenshots, recordings, music or sounds (or drop files on the window)")
     }
 }

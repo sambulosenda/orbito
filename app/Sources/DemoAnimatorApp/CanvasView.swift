@@ -108,13 +108,18 @@ struct CanvasView: View {
             }
             .environment(\.colorScheme, .dark)
             .dropDestination(for: URL.self) { urls, _ in
-                guard let url = urls.first(where: {
-                    let type = UTType(filenameExtension: $0.pathExtension)
-                    return (type?.conforms(to: .movie) ?? false) || (type?.conforms(to: .image) ?? false)
-                }) else {
-                    return false
+                func conforms(_ url: URL, _ t: UTType) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: t) ?? false }
+                let media = urls.filter { conforms($0, .movie) || conforms($0, .image) }
+                let audio = urls.filter { conforms($0, .audio) && !conforms($0, .movie) }
+                // No project: open the first one. Otherwise add to it (File > Open replaces).
+                guard model.input != nil else {
+                    guard let url = media.first else { return false }
+                    model.open(url)
+                    return true
                 }
-                model.open(url)
+                guard !media.isEmpty || !audio.isEmpty else { return false }
+                if !media.isEmpty { model.switchMode(to: .edit); model.addClips(media) }
+                if !audio.isEmpty { model.dropAudio(audio) }
                 return true
             } isTargeted: { dropTargeted = $0 }
 

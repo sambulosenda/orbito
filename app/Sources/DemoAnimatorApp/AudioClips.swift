@@ -44,9 +44,28 @@ extension AppModel {
         panel.allowsMultipleSelection = lane == .effects
         panel.message = lane == .music ? "Choose a music track" : lane == .voice ? "Choose a voice-over" : "Choose sounds"
         guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
+        addAudio(panel.urls, lane: lane)
+    }
+
+    /// Adds audio files dropped on the window: long ones (over 8 s) as music, short ones as
+    /// sound effects at the playhead.
+    func dropAudio(_ urls: [URL]) {
+        Task {
+            var music: [URL] = [], effects: [URL] = []
+            for url in urls {
+                if await AudioWaveform.length(url) > 8 { music.append(url) } else { effects.append(url) }
+            }
+            if !music.isEmpty { addAudio(music, lane: .music) }
+            if !effects.isEmpty { addAudio(effects, lane: .effects) }
+        }
+    }
+
+    /// Adds files as clips on `lane`, at the playhead (music at the start). One undo step.
+    func addAudio(_ urls: [URL], lane: AudioLane) {
+        guard !urls.isEmpty else { return }
         checkpoint()
         let at = lane == .music ? 0 : max(0, preview.time - preview.trimStart)
-        for url in panel.urls {
+        for url in urls {
             var clip = AudioClip(url: url, lane: lane, start: at)
             switch lane {
             case .music:
@@ -60,6 +79,7 @@ extension AppModel {
             loadAudioInfo(url)
             selectedAudio = clip.id
         }
+        switchMode(to: .edit)
         inspectorTab = .audio
     }
 
