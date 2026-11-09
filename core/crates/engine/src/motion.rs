@@ -546,24 +546,26 @@ impl Preset {
             Preset::RiseFromAfar => {
                 // Slow and even, not springy: a cinematic opener.
                 // Comes forward from the start (ease out); stands up slowly (ease in and out).
-                let s = 1.0 - (1.0 - ((t - 0.1) / 5.6).clamp(0.0, 1.0)).powi(3);
-                let stand = ease_in_out(((t - 0.6) / 5.0).clamp(0.0, 1.0));
+                let s = 1.0 - (1.0 - ((t - 0.1) / 3.4).clamp(0.0, 1.0)).powi(3);
+                let stand = ease_in_out(((t - 0.3) / 3.0).clamp(0.0, 1.0));
                 Pose {
                     x: 0.0,
                     y: lerp(0.25, 0.0, s) as f32,
-                    z: lerp(-4.5, 0.0, s) as f32,
+                    z: lerp(-3.6, 0.0, s) as f32,
                     pitch: lerp(deg(-72.0), deg(4.0), stand) as f32,
                     yaw: lerp(deg(-4.0), deg(-10.0), s) as f32,
                     roll: 0.0,
                 }
             }
             Preset::TipUp => {
-                let s = spring(t - 0.1, 2.0 * PI * 0.45, 0.95);
+                // Drops in from above, tipped forward, and tips back up to face you.
+                let s = spring(t - 0.1, 2.0 * PI * 0.5, 0.85);
+                let tip = spring(t - 0.18, 2.0 * PI * 0.45, 0.8);
                 Pose {
                     x: 0.0,
-                    y: lerp(0.15, 0.0, s) as f32,
-                    z: lerp(1.0, 0.0, s) as f32,
-                    pitch: lerp(deg(92.0), deg(4.0), s) as f32,
+                    y: lerp(1.5, 0.0, s) as f32,
+                    z: lerp(0.3, 0.0, s) as f32,
+                    pitch: lerp(deg(75.0), deg(4.0), tip) as f32,
                     yaw: deg(-10.0) as f32,
                     roll: 0.0,
                 }
@@ -573,8 +575,8 @@ impl Preset {
                 let turn = spring(t - 0.15, 2.0 * PI * 0.5, 0.75);
                 Pose {
                     x: 0.0,
-                    y: lerp(0.7, 0.0, s) as f32,
-                    z: lerp(1.3, 0.0, s) as f32,
+                    y: lerp(0.1, 0.0, s) as f32,
+                    z: lerp(0.45, 0.0, s) as f32,
                     pitch: lerp(deg(-6.0), deg(4.0), s) as f32,
                     yaw: lerp(deg(-190.0), deg(-10.0), turn) as f32,
                     roll: 0.0,
@@ -588,7 +590,7 @@ impl Preset {
                 Pose {
                     x: (-0.15 * swing * (1.0 - settle)) as f32,
                     y: (-0.12 * close) as f32,
-                    z: (lerp(-5.0, 0.0, swoop) + 0.8 * close) as f32,
+                    z: (lerp(-5.0, 0.0, swoop) + 0.5 * close) as f32,
                     pitch: (deg(4.0) - deg(14.0) * close) as f32,
                     yaw: (lerp(deg(-89.0), deg(-30.0), swoop) + deg(66.0) * swing - deg(46.0) * settle) as f32,
                     roll: 0.0,
@@ -629,7 +631,7 @@ impl Preset {
                     y: (-0.3 * k) as f32,
                     z: (1.4 * k) as f32,
                     pitch: (deg(4.0) + deg(3.0) * k) as f32,
-                    yaw: (deg(-10.0) - deg(22.0) * left + deg(50.0) * right - deg(28.0) * zout) as f32,
+                    yaw: (deg(-10.0) - deg(35.0) * left + deg(70.0) * right - deg(35.0) * zout) as f32,
                     roll: 0.0,
                 }
             }
