@@ -358,6 +358,18 @@ enum ShotScript {
             print("keyframes: \(before) -> \(mv.keys.count), new at \(mv.keys[j].at)")
             model.selectAllTimelineItems()
             print("select all: \(model.allSelected.count)")
+            // Ripple: cut 3–5 s out; a title at 6 s should move to 4 s, one at 1 s stays.
+            model.titles = [model.titles[0]]; model.titles[0].start = 6; model.titles[0].duration = 2
+            var early = model.titles[0]; early.id = UUID(); early.start = 1; model.titles.append(early)
+            model.shots = []
+            await wait(1.2)
+            model.preview.seek(to: t0 + 3); model.splitAtPlayhead(); await wait(0.6)
+            model.preview.seek(to: t0 + 5); model.splitAtPlayhead(); await wait(0.6)
+            model.preview.seek(to: t0 + 4); model.select(nil); model.deleteClipAtPlayhead(); await wait(0.8)
+            print("ripple: titles at \(model.titles.map { String(format: "%.2f+%.2f", $0.start, $0.duration) }) (want 4.00+2.00, 1.00+2.00)")
+            model.titles[0].start = 4.5; await wait(1.2)
+            model.freezeAtPlayhead(seconds: 2); await wait(0.8)
+            print("ripple freeze 2 s at 4: titles at \(model.titles.map { String(format: "%.2f", $0.start) }) (want 6.50, 1.00)")
             model.select(nil)
             model.preview.seek(to: t0 + 0.0001); model.splitAtPlayhead()
             print("split at the very start: notice '\(model.timelineNotice ?? "none")'")

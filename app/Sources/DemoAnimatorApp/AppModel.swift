@@ -988,7 +988,51 @@ final class AppModel {
 
     private func apply(_ new: EditList) {
         checkpoint()
+        ripple(from: workingEdits, to: new)
         reload(edits: new)
+    }
+
+    /// Keeps titles, moves and audio with the footage they sit on when clips are cut, moved,
+    /// sped up or frozen: each start and end follows its recording moment to where it now plays.
+    /// Something whose footage was deleted moves to where the cut is. (Blurs are kept in
+    /// recording time already.)
+    private func ripple(from old: EditList, to new: EditList) {
+        guard old != new else { return }
+        let t0 = preview.trimStart
+        let oldStarts = old.starts, newStarts = new.starts
+        func map(_ out: Double) -> Double {
+            let t = t0 + out
+            guard let i = old.segmentIndex(at: t) else { return out }
+            let seg = old.segments[i]
+            // The same clip (also a freeze, or a clip that only changed speed): same place in it.
+            if let j = new.segments.firstIndex(where: { $0.id == seg.id }) {
+                let n = new.segments[j]
+                if seg.freeze || n.freeze { return newStarts[j] + min(t - oldStarts[i], n.duration) - t0 }
+                let src = old.sourceTime(at: t)
+                if src >= n.sourceStart - 1e-6 && src <= n.sourceEnd + 1e-6 {
+                    return newStarts[j] + (src - n.sourceStart) / n.speed - t0
+                }
+            }
+            if let e = new.editedTime(ofSource: old.sourceTime(at: t)) { return e - t0 }
+            // Its footage is gone: go to where the next surviving clip now starts.
+            for k in (i + 1)..<old.segments.count {
+                if let j = new.segments.firstIndex(where: { $0.id == old.segments[k].id }) { return newStarts[j] - t0 }
+            }
+            return max(0, new.duration - t0)
+        }
+        for i in titles.indices {
+            let a = max(0, map(titles[i].start)), b = map(titles[i].start + titles[i].duration)
+            titles[i].start = a
+            titles[i].duration = b - a > 0.3 ? b - a : titles[i].duration
+        }
+        for i in shots.indices {
+            let a = max(0, map(shots[i].start)), b = map(shots[i].start + shots[i].duration)
+            shots[i].start = a
+            shots[i].duration = b - a > 0.8 ? b - a : shots[i].duration
+        }
+        for i in audio.clips.indices where audio.clips[i].lane != .music || audio.clips[i].start > 0.01 {
+            audio.clips[i].start = max(0, map(audio.clips[i].start))
+        }
     }
 
     /// Shows `new` (nil when it's the untouched recording) without recording an undo step.

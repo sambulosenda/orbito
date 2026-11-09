@@ -27,6 +27,9 @@ struct TimelinePanel: View {
             TimelineHeader(preview: preview)
                 .frame(height: TimelineMetrics.headerHeight)
                 .padding(.horizontal, TimelineMetrics.horizontalInset)
+            HStack(alignment: .top, spacing: 0) {
+            TrackLabels(preview: preview, videoHeight: videoHeight)
+                .frame(width: TrackLabels.width)
             GeometryReader { geo in
                 let width = max(geo.size.width - TimelineMetrics.horizontalInset * 2, 10) * model.timelineZoom
                 let scale = TimelineScale(duration: preview.duration, width: width)
@@ -51,6 +54,7 @@ struct TimelinePanel: View {
             .gesture(MagnifyGesture()
                 .onChanged { v in model.timelineZoom = min(12, max(1, pinchBase * v.magnification)) }
                 .onEnded { _ in pinchBase = model.timelineZoom })
+            }
         }
         .frame(height: height)
         .background(.bar)
@@ -82,6 +86,64 @@ struct TimelinePanel: View {
         .accessibilityAdjustableAction { dir in
             storedHeight = Double(min(max(current + (dir == .increment ? 20 : -20), lo), hi))
         }
+    }
+}
+
+/// Names of the tracks, beside them and fixed while the timeline scrolls sideways.
+struct TrackLabels: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let videoHeight: CGFloat
+    static let width: CGFloat = 66
+
+    var body: some View {
+        let events = EventTrack.events(model, preview: preview)
+        let kinds = EventTrack.rowKinds(events)
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: TimelineMetrics.rulerHeight + TimelineMetrics.trackGap)
+            if kinds.isEmpty {
+                label("Overlays", symbol: "plus.square.dashed", color: .secondary)
+                    .frame(height: TimelineMetrics.eventRow)
+            }
+            ForEach(Array(kinds.enumerated()), id: \.offset) { r, kind in
+                Group {
+                    // Name the first row of each kind; extra rows of the same kind stay blank.
+                    if r == 0 || kinds[r - 1] != kind {
+                        label(kind.lane, symbol: kind.symbol, color: kind.color)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(height: TimelineMetrics.eventRow)
+                .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
+            }
+            if !model.zoomSuggestions.isEmpty {
+                label("Suggested", symbol: "sparkles", color: .secondary)
+                    .frame(height: TimelineMetrics.eventRow)
+                    .padding(.top, TimelineMetrics.eventGap)
+            }
+            Color.clear.frame(height: TimelineMetrics.trackGap)
+            label("Video", symbol: "film", color: .primary)
+                .frame(height: videoHeight)
+            Color.clear.frame(height: TimelineMetrics.tapOverhang + TimelineMetrics.trackGap)
+            ForEach(AudioTrack.lanes(model), id: \.self) { lane in
+                label(lane.title, symbol: lane == .music ? "music.note" : lane == .voice ? "mic" : "speaker.wave.2", color: .secondary)
+                    .frame(height: TimelineMetrics.audioHeight)
+                    .padding(.bottom, TimelineMetrics.eventGap)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 2)
+        .padding(.leading, 10)
+    }
+
+    private func label(_ text: String, symbol: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(color)
+            Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 

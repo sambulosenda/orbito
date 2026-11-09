@@ -14,6 +14,18 @@ enum EventKind {
         }
     }
 
+    /// Top to bottom on the timeline.
+    static let order: [EventKind] = [.title, .camera, .device, .blur]
+
+    var lane: String {
+        switch self {
+        case .title: return "Titles"
+        case .camera: return "Camera"
+        case .device: return "Device"
+        case .blur: return "Blur"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .title: return "textformat"
@@ -76,17 +88,29 @@ struct EventTrack: View {
             }
         }
         out.sort { $0.start < $1.start }
-        var rowEnds: [Double] = []
-        for i in out.indices {
-            if let r = rowEnds.firstIndex(where: { $0 <= out[i].start + 0.01 }) {
-                out[i].row = r
-                rowEnds[r] = out[i].end
-            } else {
-                out[i].row = rowEnds.count
-                rowEnds.append(out[i].end)
+        // Each kind on its own rows (titles, camera, device, blurs), and a kind takes another row
+        // only where its own bars overlap.
+        var base = 0
+        for kind in EventKind.order {
+            var rowEnds: [Double] = []
+            for i in out.indices where out[i].kind == kind {
+                if let r = rowEnds.firstIndex(where: { $0 <= out[i].start + 0.01 }) {
+                    out[i].row = base + r
+                    rowEnds[r] = out[i].end
+                } else {
+                    out[i].row = base + rowEnds.count
+                    rowEnds.append(out[i].end)
+                }
             }
+            base += rowEnds.count
         }
         return out
+    }
+
+    /// The rows' kinds, top to bottom (a kind with overlapping bars has several rows).
+    static func rowKinds(_ events: [TimelineEvent]) -> [EventKind] {
+        let rows = (events.map(\.row).max() ?? -1) + 1
+        return (0..<rows).map { r in events.first { $0.row == r }?.kind ?? .title }
     }
 
     static func height(rows: Int) -> CGFloat {
@@ -131,6 +155,15 @@ struct EventTrack: View {
                         if marquee == nil { model.select(nil) }
                         marquee = nil
                     })
+            // A faint band per row, so each kind's lane reads as its own track.
+            let kinds = Self.rowKinds(events)
+            ForEach(Array(kinds.enumerated()), id: \.offset) { r, kind in
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(kind.color.opacity(r % 2 == 0 ? 0.06 : 0.04))
+                    .frame(width: scale.width, height: TimelineMetrics.eventRow)
+                    .offset(y: CGFloat(r) * Self.rowStep)
+                    .allowsHitTesting(false)
+            }
             if events.isEmpty {
                 Text("Titles, moves and blurs appear here. Use Add on the playhead, or ⌘V to paste.")
                     .font(.system(size: 11))
