@@ -44,6 +44,7 @@ struct PresetTray: View {
                         SaveCard(title: "Save Motion…", help: "Save this project's motion (and its moves, if you like) for any project") {
                             model.saveCurrentMotion()
                         }
+                        .contextMenu { libraryMenu }
                     } else {
                         ForEach(Look.all) { look in
                             LookCard(look: look, image: model.lookImages[look.id], selected: model.isCurrent(look))
@@ -53,12 +54,14 @@ struct PresetTray: View {
                             LookCard(look: saved.look, image: model.lookImages[saved.look.id], selected: model.isCurrent(saved.look))
                                 .contextMenu {
                                     Button("Rename…") { model.rename(look: saved.id) }
+                                    Button("Export…") { model.exportPresets(looks: [saved], motions: [], name: saved.name) }
                                     Button("Delete", role: .destructive) { model.delete(look: saved.id) }
                                 }
                         }
                         SaveCard(title: "Save Look…", help: "Save this project's device style and background for any project") {
                             model.saveCurrentLook()
                         }
+                        .contextMenu { libraryMenu }
                     }
                 }
                 .padding(.vertical, 6)
@@ -81,6 +84,15 @@ struct PresetTray: View {
         .onKeyPress(.escape) { endBrowse(); return .handled }
         .onChange(of: focused) { _, f in if !f { endBrowse() } }
         .onChange(of: tab) { _, _ in endBrowse() }
+    }
+
+    /// Import and export for the whole library (on the Save cards).
+    @ViewBuilder private var libraryMenu: some View {
+        Button("Import Presets…") { model.importPresets() }
+        Button("Export All Presets…") {
+            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, name: "Demo Animator Presets")
+        }
+        .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty)
     }
 
     private var count: Int { tab == "Motion" ? presets.count : Look.all.count }
@@ -294,6 +306,7 @@ private struct SavedMotionCard: View {
         .help(saved.summary)
         .contextMenu {
             Button("Rename…") { model.rename(motion: saved.id) }
+            Button("Export…") { model.exportPresets(looks: [], motions: [saved], name: saved.name) }
             Button("Delete", role: .destructive) { model.delete(motion: saved.id) }
         }
         .accessibilityLabel("\(saved.name) motion")

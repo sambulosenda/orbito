@@ -180,6 +180,48 @@ extension AppModel {
             && style.motionBlur == saved.blur
     }
 
+    // MARK: Sharing
+
+    /// Writes looks and motions to a JSON file you can send to someone (or keep).
+    func exportPresets(looks: [SavedLook], motions: [SavedMotion], name: String) {
+        guard !looks.isEmpty || !motions.isEmpty else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = name + ".json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try enc.encode(PresetLibrary(looks: looks, motions: motions)).write(to: url, options: .atomic)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Adds the looks and motions from preset files. Each gets a new identity, so importing the
+    /// same file twice gives two copies rather than mixing them up.
+    func importPresets() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        var looks = 0, motions = 0, failed: [String] = []
+        for url in panel.urls {
+            guard let data = try? Data(contentsOf: url), let lib = try? JSONDecoder().decode(PresetLibrary.self, from: data) else {
+                failed.append(url.lastPathComponent)
+                continue
+            }
+            for var l in lib.looks { l.id = UUID(); presets.looks.append(l); looks += 1 }
+            for var m in lib.motions { m.id = UUID(); presets.motions.append(m); motions += 1 }
+        }
+        presets.save()
+        refreshLookImages()
+        let alert = NSAlert()
+        alert.messageText = "Imported \(looks) look\(looks == 1 ? "" : "s") and \(motions) motion\(motions == 1 ? "" : "s")"
+        if !failed.isEmpty { alert.informativeText = "Couldn't read: " + failed.joined(separator: ", ") }
+        alert.runModal()
+    }
+
     // MARK: Library
 
     func rename(look id: UUID) {
