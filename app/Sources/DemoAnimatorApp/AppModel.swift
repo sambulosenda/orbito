@@ -996,6 +996,8 @@ final class AppModel {
     }
 
     func splitAtPlayhead() {
+        // A selected audio clip under the playhead splits instead of the video.
+        if selectedAudio != nil, splitAudioAtPlayhead() { return }
         var e = workingEdits
         if e.split(at: preview.time) { apply(e) } else { NSSound.beep() }
     }

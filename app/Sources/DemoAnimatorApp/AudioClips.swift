@@ -81,6 +81,33 @@ extension AppModel {
         if selectedAudio == id { selectedAudio = nil }
     }
 
+    /// Splits the audio clip under the playhead (the selected one first) into two clips.
+    /// False if no audio clip is there.
+    @discardableResult
+    func splitAudioAtPlayhead() -> Bool {
+        let t = preview.time - preview.trimStart
+        let inside = { (c: AudioClip) in t > c.start + 0.05 && t < c.start + self.length(of: c) - 0.05 }
+        guard let i = audio.clips.firstIndex(where: { $0.id == selectedAudio && inside($0) })
+            ?? audio.clips.firstIndex(where: inside) else { return false }
+        checkpoint()
+        var first = audio.clips[i], second = first
+        let offset = t - first.start
+        let total = length(of: first)
+        first.duration = offset
+        first.fadeOut = 0
+        second.id = UUID()
+        second.start = t
+        second.duration = total - offset
+        second.fadeIn = 0
+        // Where the file is at the cut; a looping clip wraps around.
+        let period = (audioLengths[first.url] ?? 0) - first.sourceIn
+        second.sourceIn = first.sourceIn + (first.loop && period > 0.05 ? offset.truncatingRemainder(dividingBy: period) : offset)
+        audio.clips[i] = first
+        audio.clips.insert(second, at: i + 1)
+        selectedAudio = second.id
+        return true
+    }
+
     /// A copy of the clip starting at each tap (on the effects lane): a click on every tap in
     /// one step. The original stays where it is.
     func placeOnEveryTap(_ id: UUID) {

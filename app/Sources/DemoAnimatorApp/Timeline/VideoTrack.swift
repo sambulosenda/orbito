@@ -546,6 +546,7 @@ private struct AudioClipBar: View {
                     Button(lane.title) { model.updateAudio(clip.id) { $0.lane = lane } }.disabled(lane == clip.lane)
                 }
             }
+            Button("Split at Playhead") { model.selectedAudio = clip.id; if !model.splitAudioAtPlayhead() { NSSound.beep() } }
             Button("Put on Every Tap") { model.placeOnEveryTap(clip.id) }
                 .disabled(model.editedTouches.tracks.isEmpty)
             Divider()

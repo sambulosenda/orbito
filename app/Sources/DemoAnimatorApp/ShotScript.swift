@@ -312,6 +312,10 @@ enum ShotScript {
             print("preview audio playing: \(model.preview.isMusicPlaying)")
             model.preview.pause()
             model.select(.audio(m.id))
+            model.preview.seek(to: model.preview.trimStart + 3); await wait(0.5)
+            model.splitAtPlayhead()
+            let parts = model.audio.clips.filter { $0.url == m.url }.map { "\($0.start)+\($0.duration ?? -1)@\(String(format: "%.2f", $0.sourceIn))" }
+            print("music after split: \(parts)")
             await shot("audio-timeline")
             fflush(stdout)
             NSApp.terminate(nil)
