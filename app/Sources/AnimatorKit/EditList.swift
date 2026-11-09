@@ -120,6 +120,46 @@ public struct EditList: Equatable, Sendable, Codable {
         segments.remove(at: i)
     }
 
+    /// Moves a clip's start and/or end (recording seconds). A clip can grow only into recording
+    /// time no other clip uses, never past the recording, and stays at least 0.1 s long. For a
+    /// freeze, `end` is ignored; use `setHold`. Returns false if nothing could change.
+    @discardableResult
+    public mutating func trim(segment i: Int, sourceStart: Double? = nil, sourceEnd: Double? = nil, recordingLength: Double) -> Bool {
+        guard segments.indices.contains(i), !segments[i].freeze else { return false }
+        let seg = segments[i]
+        let others = segments.indices.filter { $0 != i && !segments[$0].freeze }.map { segments[$0] }
+        let floor = others.filter { $0.sourceEnd <= seg.sourceStart + 1e-6 }.map(\.sourceEnd).max() ?? 0
+        let ceiling = others.filter { $0.sourceStart >= seg.sourceEnd - 1e-6 }.map(\.sourceStart).min() ?? recordingLength
+        var a = sourceStart ?? seg.sourceStart, b = sourceEnd ?? seg.sourceEnd
+        a = min(max(a, floor), b - 0.1)
+        b = max(min(b, ceiling), a + 0.1)
+        guard abs(a - seg.sourceStart) > 1e-4 || abs(b - seg.sourceEnd) > 1e-4 else { return false }
+        segments[i].sourceStart = a
+        segments[i].sourceEnd = b
+        return true
+    }
+
+    /// How long a freeze holds (output seconds).
+    public mutating func setHold(_ seconds: Double, segment i: Int) {
+        guard segments.indices.contains(i), segments[i].freeze else { return }
+        segments[i].hold = max(0.1, seconds)
+    }
+
+    /// Moves clip `from` so it plays before the clip now at `to` (`to == segments.count`: last).
+    /// The first position's transition is the video's entrance, so it stays at the first position
+    /// whichever clip is there; other clips keep how they arrive.
+    public mutating func move(segment from: Int, to: Int) {
+        guard segments.indices.contains(from), to >= 0, to <= segments.count, to != from, to != from + 1 else { return }
+        let entrance = segments[0].transition, entranceLength = segments[0].transitionDuration
+        var seg = segments.remove(at: from)
+        if from == 0 { seg.transition = nil; seg.transitionDuration = nil }
+        segments.insert(seg, at: to > from ? to - 1 : to)
+        if from == 0 || to == 0 {
+            segments[0].transition = entrance
+            segments[0].transitionDuration = entranceLength
+        }
+    }
+
     public mutating func setSpeed(_ speed: Double, segment i: Int) {
         guard segments.indices.contains(i), !segments[i].freeze else { return }
         segments[i].speed = min(max(speed, 0.1), 8)
@@ -129,7 +169,10 @@ public struct EditList: Equatable, Sendable, Codable {
     public mutating func freeze(at t: Double, seconds: Double) {
         let src = sourceTime(at: t)
         split(at: t)
-        let insertAt = segments.firstIndex { !$0.freeze && $0.sourceStart >= src - 1e-6 } ?? segments.count
+        // Right where the playhead was: before the clip that starts there (clips can be reordered,
+        // so recording order doesn't say where that is).
+        let insertAt = starts.firstIndex { abs($0 - t) < 1e-6 }
+            ?? segmentIndex(at: t).map { $0 + 1 } ?? segments.count
         segments.insert(EditSegment(sourceStart: src, sourceEnd: src, freeze: true, hold: max(0.1, seconds)), at: insertAt)
     }
 

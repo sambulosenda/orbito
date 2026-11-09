@@ -1065,6 +1065,38 @@ final class AppModel {
         preview.setEdits(e)
     }
 
+    /// Moves clip `i`'s start (`leading`) or end to edited time `t`, as one undo step. For a
+    /// freeze, the end sets how long it holds. Beeps when the clip can't grow that way.
+    func trimClip(_ i: Int, leading: Bool, toEdited t: Double) {
+        var e = workingEdits
+        guard e.segments.indices.contains(i) else { return }
+        let seg = e.segments[i], start = e.starts[i], end = start + seg.duration
+        if seg.freeze {
+            guard !leading else { NSSound.beep(); return }
+            checkpoint()
+            e.setHold(t - start, segment: i)
+            apply(e)
+            return
+        }
+        // Edited seconds on the clip are recording seconds times its speed.
+        let changed = leading
+            ? e.trim(segment: i, sourceStart: seg.sourceStart + (t - start) * seg.speed, recordingLength: sourceDuration)
+            : e.trim(segment: i, sourceEnd: seg.sourceEnd + (t - end) * seg.speed, recordingLength: sourceDuration)
+        guard changed else { NSSound.beep(); return }
+        checkpoint()
+        apply(e)
+    }
+
+    /// Moves clip `from` to play before the clip at `to` (`to` = the clip count: last).
+    func moveClip(_ from: Int, to: Int) {
+        var e = workingEdits
+        guard e.segments.indices.contains(from), to != from, to != from + 1 else { return }
+        checkpoint()
+        e.move(segment: from, to: to)
+        selectedClip = e.segments.firstIndex { $0.id == edits?.segments[from].id }
+        apply(e)
+    }
+
     func setClipSpeed(_ speed: Double) {
         checkpoint()
         var e = workingEdits

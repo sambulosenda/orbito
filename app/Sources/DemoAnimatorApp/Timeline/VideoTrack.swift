@@ -10,6 +10,10 @@ struct VideoTrack: View {
     let height: CGFloat
     @State private var hovering = false
     @State private var trimming: Bool? // true: start handle, false: end handle
+    /// A clip edge being dragged: which clip, which edge, and the edited time it's at.
+    @State private var edgeDrag: (index: Int, leading: Bool, t: Double)?
+    /// A clip being moved: which one, and where the pointer is (track x).
+    @State private var moveDrag: (index: Int, x: CGFloat)?
     private let handleWidth: CGFloat = 10
 
     var body: some View {
@@ -23,10 +27,43 @@ struct VideoTrack: View {
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
 
-            ForEach(model.clipSegments.enumerated(), id: \.element.id) { i, seg in
+            let segs = model.clipSegments
+            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
                 ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
                     .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
                     .offset(x: scale.x(seg.start))
+                    .opacity(moveDrag?.index == i ? 0.45 : 1)
+                    .gesture(segs.count > 1 ? moveGesture(i, segs: segs) : nil)
+            }
+            // Clip edges at the cuts (the video's own ends have the trim handles).
+            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
+                if i > 0 { clipEdge(i, leading: true, at: seg.start) }
+                if i < segs.count - 1 { clipEdge(i, leading: false, at: seg.start + seg.duration) }
+            }
+            if let d = edgeDrag, segs.indices.contains(d.index) {
+                let seg = segs[d.index]
+                let a = d.leading ? d.t : seg.start, b = d.leading ? seg.start + seg.duration : d.t
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2.5)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.yellow.opacity(0.12)))
+                    .frame(width: max(4, scale.x(b) - scale.x(a)), height: height)
+                    .offset(x: scale.x(min(a, b)))
+                    .allowsHitTesting(false)
+                Text("Clip \(formatTime(max(0, b - a)))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(x: max(0, scale.x(d.t) - 50), y: -26)
+                    .allowsHitTesting(false)
+            }
+            if let m = moveDrag {
+                let slot = dropSlot(m.x, segs: segs)
+                let x = slot < segs.count ? scale.x(segs[slot].start) : scale.x(segs.last.map { $0.start + $0.duration } ?? 0)
+                Capsule().fill(Color.accentColor).frame(width: 4, height: height + 8)
+                    .offset(x: x - 2, y: -4)
+                    .allowsHitTesting(false)
             }
 
             PauseHighlights(x: scale.x, height: height)
@@ -74,6 +111,51 @@ struct VideoTrack: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Video")
+    }
+
+    /// Where a dragged clip would land: before the clip whose middle is right of the pointer.
+    private func dropSlot(_ x: CGFloat, segs: [(id: UUID, start: Double, duration: Double, label: String?)]) -> Int {
+        let t = scale.t(x)
+        return segs.firstIndex { t < $0.start + $0.duration / 2 } ?? segs.count
+    }
+
+    private func moveGesture(_ i: Int, segs: [(id: UUID, start: Double, duration: Double, label: String?)]) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("videoTrack"))
+            .onChanged { v in
+                preview.pause()
+                moveDrag = (i, v.location.x)
+            }
+            .onEnded { v in
+                let slot = dropSlot(v.location.x, segs: segs)
+                moveDrag = nil
+                model.moveClip(i, to: slot)
+            }
+    }
+
+    /// A thin grab area on a clip's edge: drag to lengthen or shorten that clip.
+    private func clipEdge(_ i: Int, leading: Bool, at t: Double) -> some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 8, height: height)
+            .contentShape(Rectangle())
+            .offset(x: scale.x(t) - (leading ? 1 : 7))
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("videoTrack"))
+                .onChanged { v in
+                    preview.pause()
+                    let at = max(0, scale.t(v.location.x))
+                    edgeDrag = (i, leading, at)
+                    preview.seek(to: at)
+                }
+                .onEnded { v in
+                    let at = max(0, scale.t(v.location.x))
+                    edgeDrag = nil
+                    model.trimClip(i, leading: leading, toEdited: at)
+                })
+            .help(leading ? "Drag to change where this clip starts" : "Drag to change where this clip ends")
+            .accessibilityLabel(leading ? "Clip start" : "Clip end")
     }
 
     private func trimHandle(start: Bool, reach: Bool) -> some View {

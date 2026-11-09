@@ -262,6 +262,35 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_CLIPS=<video>: splits into three clips, trims and moves them, and prints
+        // the edit after each step.
+        if let video = env["DEMO_ANIMATOR_CLIPS"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            func dump(_ label: String) {
+                let segs = model.edits?.segments ?? []
+                let parts = segs.map { String(format: "[%.2f-%.2f]", $0.sourceStart, $0.sourceEnd) }.joined(separator: " ")
+                print(String(format: "%@: %d clips, %.2f s: %@", label, segs.count, model.edits?.duration ?? model.preview.duration, parts))
+                fflush(stdout)
+            }
+            model.preview.seek(to: 4); model.splitAtPlayhead(); await wait(1.2)
+            model.preview.seek(to: 9); model.splitAtPlayhead(); await wait(1.2)
+            dump("split")
+            let mid = model.edits!.starts[1] + model.edits!.segments[1].duration
+            model.trimClip(1, leading: false, toEdited: mid - 1); await wait(1.2)
+            dump("trim clip 2 end -1 s")
+            model.trimClip(1, leading: false, toEdited: mid + 5); await wait(1.2)
+            dump("grow clip 2 end +5 s (should stop at the next clip's start)")
+            model.moveClip(2, to: 0); await wait(1.2)
+            dump("move clip 3 first")
+            model.undo(); await wait(1.2)
+            dump("undo")
+            await shot("clips")
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
