@@ -947,7 +947,7 @@ struct LooksSection: View {
                     Button {
                         model.apply(look)
                     } label: {
-                        LookTile(look: look, image: model.lookImages[look.name], selected: model.isCurrent(look))
+                        LookTile(look: look, image: model.lookImages[look.id], selected: model.isCurrent(look))
                     }
                     .buttonStyle(.plain)
                     .help(look.summary)

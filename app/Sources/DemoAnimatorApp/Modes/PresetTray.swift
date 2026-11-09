@@ -37,9 +37,27 @@ struct PresetTray: View {
                         ForEach(presets) { info in
                             MotionCard(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
                         }
+                        if !model.presets.motions.isEmpty { YoursDivider() }
+                        ForEach(model.presets.motions) { saved in
+                            SavedMotionCard(saved: saved, thumbs: model.thumbnails)
+                        }
+                        SaveCard(title: "Save Motion…", help: "Save this project's motion (and its moves, if you like) for any project") {
+                            model.saveCurrentMotion()
+                        }
                     } else {
                         ForEach(Look.all) { look in
-                            LookCard(look: look, image: model.lookImages[look.name], selected: model.isCurrent(look))
+                            LookCard(look: look, image: model.lookImages[look.id], selected: model.isCurrent(look))
+                        }
+                        if !model.presets.looks.isEmpty { YoursDivider() }
+                        ForEach(model.presets.looks) { saved in
+                            LookCard(look: saved.look, image: model.lookImages[saved.look.id], selected: model.isCurrent(saved.look))
+                                .contextMenu {
+                                    Button("Rename…") { model.rename(look: saved.id) }
+                                    Button("Delete", role: .destructive) { model.delete(look: saved.id) }
+                                }
+                        }
+                        SaveCard(title: "Save Look…", help: "Save this project's device style and background for any project") {
+                            model.saveCurrentLook()
                         }
                     }
                 }
@@ -215,6 +233,79 @@ private struct LookCard: View {
     @ViewBuilder private var still: some View {
         if let image {
             SwiftUI.Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+        } else {
+            Rectangle().fill(.quaternary)
+        }
+    }
+}
+
+/// Separates the built-in cards from your own.
+private struct YoursDivider: View {
+    var body: some View {
+        VStack(spacing: 6) {
+            Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 99)
+            Text("Yours").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+/// The last card: saves what the project has now.
+private struct SaveCard: View {
+    let title: String
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 6) {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                    .foregroundStyle(hovering ? Color.accentColor : Color.secondary.opacity(0.5))
+                    .overlay { Image(systemName: "plus").font(.system(size: 22, weight: .medium)).foregroundStyle(.secondary) }
+                    .frame(width: 176, height: 99)
+                    .padding(3)
+                Text(title).font(.system(size: 12)).padding(.leading, 5)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(help)
+    }
+}
+
+private struct SavedMotionCard: View {
+    @Environment(AppModel.self) private var model
+    let saved: SavedMotion
+    let thumbs: ThumbnailRenderer
+
+    var body: some View {
+        let selected = model.isCurrent(saved)
+        Button {
+            model.apply(saved)
+        } label: {
+            PresetCard(title: saved.name, selected: selected, image: still)
+        }
+        .buttonStyle(.plain)
+        .modifier(HoverPreview(start: { model.previewMotion(saved.motion, name: saved.name) },
+                               stop: { model.previewMotion(nil) }))
+        .help(saved.summary)
+        .contextMenu {
+            Button("Rename…") { model.rename(motion: saved.id) }
+            Button("Delete", role: .destructive) { model.delete(motion: saved.id) }
+        }
+        .accessibilityLabel("\(saved.name) motion")
+        .accessibilityHint(saved.summary)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder private var still: some View {
+        let hero = motionPresets.first { $0.preset == saved.motion }?.heroTime ?? 2
+        if let image = thumbs.image(saved.motion, at: hero) {
+            SwiftUI.Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+                .id(thumbs.generation)
         } else {
             Rectangle().fill(.quaternary)
         }

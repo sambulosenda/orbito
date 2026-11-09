@@ -63,9 +63,13 @@ final class AppModel {
     /// Style (looks, motion, format), Edit (timeline and overlays). Share opens the export sheet.
     var mode: AppMode = .style
     /// The preset shown on the canvas while the pointer rests on its card; nothing is changed.
-    private(set) var livePreviewName: String?
+    var livePreviewName: String?
     /// Where playback was when a hover preview started, to put it back afterwards.
-    @ObservationIgnored private var hoverResume: (time: Double, playing: Bool)?
+    @ObservationIgnored var hoverResume: (time: Double, playing: Bool)?
+    /// Looks and motions you saved, for every project.
+    var presets = PresetLibrary.load()
+    /// The last name prompt's checkbox answer.
+    @ObservationIgnored var lastNameCheckbox = false
     /// Thumbnails for the Looks strip, rendered from the current recording.
     private(set) var lookImages: [String: CGImage] = [:]
     @ObservationIgnored private var lookPoster: CGImage?
@@ -1252,16 +1256,19 @@ final class AppModel {
         shots.map { (preview.trimStart + $0.start, preview.trimStart + $0.start + $0.duration, $0.id == selectedShot) }
     }
 
+    /// Re-renders the look thumbnails (after saving a look).
+    func refreshLookImages() { renderLooks() }
+
     private func renderLooks() {
         lookPoster = preview.poster
         let r = ThumbnailRenderer(width: 240, height: 160)
         var images: [String: CGImage] = [:]
-        for look in Look.all {
+        for look in Look.all + presets.looks.map(\.look) {
             let palette = look.colors.map { [$0.0, $0.1] } ?? preview.palette
             var s = look.style(from: defaultStyle)
             s.deviceScale = min(s.deviceScale, 0.8)
             r.configure(poster: preview.poster, palette: palette, style: s)
-            images[look.name] = r.image(.static, at: 1, cached: false)
+            images[look.id] = r.image(.static, at: 1, cached: false)
         }
         lookImages = images
     }

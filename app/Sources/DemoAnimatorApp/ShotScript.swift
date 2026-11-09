@@ -187,6 +187,49 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_PRESETS=<video> (with DEMO_ANIMATOR_PRESETS_FILE): saves a look and a
+        // motion, resets the project, applies them back and checks they match.
+        if let video = env["DEMO_ANIMATOR_PRESETS"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.style.studio = .rim
+            model.style.bloom = 0.3
+            model.style.deviceYawDeg = 18
+            model.backgroundMode = .gradient
+            model.color1 = Color(red: 0.1, green: 0.1, blue: 0.14)
+            model.color2 = Color(red: 0.0, green: 0.0, blue: 0.02)
+            model.motion = .float
+            model.style.motionSpeed = 1.4
+            model.style.motionBlur = 0.8
+            model.preview.seek(to: 1)
+            model.addDeviceMove()
+            let look = model.style, motionStyle = model.style, moves = model.shots.count
+            model.saveCurrentLook(named: "Night")
+            model.saveCurrentMotion(named: "Quick float", includeMoves: true)
+            // Back to defaults.
+            model.apply(Look.all[0])
+            model.style.motionSpeed = 1
+            model.style.motionBlur = 0.5
+            model.motion = .tiltSlide
+            model.shots = []
+            await wait(0.5)
+            let reloaded = PresetLibrary.load()
+            print("library: \(reloaded.looks.map(\.name)) \(reloaded.motions.map(\.summary))")
+            if let l = reloaded.looks.first { model.apply(l.look) }
+            if let m = reloaded.motions.first { model.apply(m) }
+            await wait(1.0)
+            var a = model.style, b = look
+            a.motionSpeed = 0; b.motionSpeed = 0; a.motionBlur = 0; b.motionBlur = 0
+            print("look back: \(a == b) (studio \(model.style.studio), bloom \(model.style.bloom), bg \(model.backgroundMode))")
+            print("motion back: \(model.motion == .float && model.style.motionSpeed == motionStyle.motionSpeed && model.style.motionBlur == motionStyle.motionBlur), moves \(model.shots.count)/\(moves)")
+            model.preview.seek(to: 2)
+            await shot("p-tray")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
