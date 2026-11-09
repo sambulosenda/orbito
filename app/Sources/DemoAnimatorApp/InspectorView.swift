@@ -106,16 +106,16 @@ struct DeviceSection: View {
     var body: some View {
         @Bindable var model = model
         Section {
-            if model.input != nil {
-                LabeledContent("Model", value: "\(preview.deviceName) (automatic)")
+            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
+            if model.style.deviceModel.isEmpty {
+                Picker("Look", selection: $model.style.flat) {
+                    Text("Realistic").tag(false)
+                    Text("Flat").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
+                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
             }
-            Picker("Look", selection: $model.style.flat) {
-                Text("Realistic").tag(false)
-                Text("Flat").tag(true)
-            }
-            .pickerStyle(.segmented)
-            .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
-            ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
             ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...0.95, format: .percent)
             DevicePlacementControls()
         } header: {
@@ -134,6 +134,21 @@ struct ShadowLightSection: View {
             ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
             ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
             ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
+            Picker("Studio", selection: $model.style.studio) {
+                ForEach(Studio.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier)
+            ValueSlider("Turn", value: $model.style.envYawDeg, in: -180...180, format: .degrees)
+            ValueSlider("Screen light", value: $model.style.screenLight, in: 0...1, format: .percent)
+            ValueSlider("Bloom", value: $model.style.bloom, in: 0...1, format: .percent)
+            if model.style.bloom > 0 {
+                ValueSlider("Threshold", value: $model.style.bloomThreshold, in: 0.5...1.5, format: .multiplier)
+                ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent)
+            }
+            ValueSlider("Lens blur", value: $model.style.lensBlur, in: 0...1, format: .percent)
+            if model.style.lensBlur > 0 {
+                ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier)
+            }
             Toggle("Reflection", isOn: Binding(
                 get: { model.style.reflection > 0 },
                 set: { model.style.reflection = $0 ? 0.6 : 0 }))
@@ -155,6 +170,7 @@ struct MotionTuningSection: View {
         Section {
             ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
             ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
+            ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
         } header: {
             Label("Motion", systemImage: "wind")
         } footer: {
@@ -651,8 +667,14 @@ struct CameraSection: View {
                         Label(c.kind == .zoomToArea ? "Zoom to Area…" : c.name, systemImage: c.symbol)
                     }
                 }
+                Divider()
+                Button {
+                    model.addDeviceMove()
+                } label: {
+                    Label("Device Move", systemImage: "iphone.gen3")
+                }
             } label: {
-                Label("Add Camera Move at Playhead", systemImage: "plus")
+                Label("Add Move at Playhead", systemImage: "plus")
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -673,11 +695,11 @@ struct ShotRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: shot.kind.symbol)
+            Image(systemName: shot.displaySymbol)
                 .foregroundStyle(selected ? Color.purple : .secondary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
-            Text(shot.kind.title).fontWeight(selected ? .semibold : .regular)
+            Text(shot.displayTitle).fontWeight(selected ? .semibold : .regular)
             Spacer()
             Text("\(formatTime(shot.start)) – \(formatTime(shot.start + shot.duration))")
                 .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -690,7 +712,7 @@ struct ShotRow: View {
             .foregroundStyle(.secondary)
             .opacity(hovering || selected ? 1 : 0.35)
             .help("Delete this move")
-            .accessibilityLabel("Delete \(shot.kind.title)")
+            .accessibilityLabel("Delete \(shot.displayTitle)")
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -971,3 +993,52 @@ struct LookTile: View {
     }
 }
 
+/// Generic phone (shaped to the recording) or an installed device model, and its colour.
+private struct DeviceModelPicker: View {
+    @Environment(AppModel.self) private var model
+    /// The generic device's automatic description, when there's a recording.
+    let genericName: String?
+
+    var body: some View {
+        @Bindable var model = model
+        let families = DeviceModels.installed
+        let current = DeviceModels.parse(model.style.deviceModel)
+        if families.isEmpty {
+            if let genericName { LabeledContent("Model", value: "\(genericName) (automatic)") }
+        } else {
+            Picker("Model", selection: Binding(
+                get: { current?.family.id ?? "" },
+                set: { id in
+                    guard let family = families.first(where: { $0.id == id }) else {
+                        model.style.deviceModel = ""
+                        return
+                    }
+                    model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
+                })) {
+                Text(genericName.map { "Generic \($0)" } ?? "Generic").tag("")
+                ForEach(families) { Text($0.name).tag($0.id) }
+            }
+            .help("Generic takes the recording's shape. A device model crops the recording to its screen.")
+            if let current, let family = families.first(where: { $0.id == current.family.id }) {
+                Picker("Colour", selection: Binding(
+                    get: { current.color },
+                    set: { model.style.deviceModel = DeviceModels.id(family: family.id, color: $0) })) {
+                    ForEach(family.colors, id: \.id) { Text($0.name).tag($0.id) }
+                }
+            }
+        }
+    }
+}
+
+extension Studio: CaseIterable {
+    public static var allCases: [Studio] { [.soft, .strips, .ring, .rim, .bright] }
+    var title: String {
+        switch self {
+        case .soft: "Soft"
+        case .strips: "Strip lights"
+        case .ring: "Ring"
+        case .rim: "Rim (dark)"
+        case .bright: "Bright"
+        }
+    }
+}

@@ -8,7 +8,7 @@ use engine::wgpu;
 use engine::{Background, Engine, EngineConfig, Preset};
 
 /// Look controls that can change while rendering. All 0..1 except the angle.
-#[derive(Clone, Copy, Debug, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct Style {
     pub corner_radius: f32,
     /// Share of the frame height the resting phone fills (0.3..0.95).
@@ -45,6 +45,66 @@ pub struct Style {
     pub device_yaw_deg: f32,
     pub device_pitch_deg: f32,
     pub device_roll_deg: f32,
+    /// A device model by id (`<file name>` without `.glb`, in the folder given to
+    /// `set_device_model_folder`), or empty for the procedural phone.
+    pub device_model: String,
+    /// The studio lighting the device and showing in its reflections.
+    pub studio: Studio,
+    /// Environment light multiplier (1 = as designed, 0..4).
+    pub env_intensity: f32,
+    /// Turns the studio around the vertical axis, degrees.
+    pub env_yaw_deg: f32,
+    /// Shutter as a share of the frame time: 0 off, 0.5 = 180 degree film shutter, 1 = smear.
+    /// Applies to `render_frame_blurred`.
+    pub motion_blur: f32,
+    /// Lens blur 0 (off) ..1; the focus is where the camera looks, moved by `focus_offset`
+    /// device heights (+ further away).
+    pub lens_blur: f32,
+    pub focus_offset: f32,
+    /// Glow around bright parts 0 (off) ..1, above `bloom_threshold` (linear, 1 = white),
+    /// `bloom_spread` 0 tight .. 1 wide.
+    pub bloom: f32,
+    pub bloom_threshold: f32,
+    pub bloom_spread: f32,
+    /// How much the screen lights its surroundings, 0 (off) ..1.
+    pub screen_light: f32,
+}
+
+/// How the device leaves and the next shot's device arrives at a cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum TransitionKind {
+    Slide,
+    Flip,
+    Tumble,
+    Drop,
+    Push,
+}
+
+/// A transition centred on the cut at `at` (output seconds).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct Transition {
+    pub at: f64,
+    pub kind: TransitionKind,
+    pub duration: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Studio {
+    Soft,
+    Strips,
+    Ring,
+    Rim,
+    Bright,
+}
+
+fn map_studio(s: Studio) -> engine::envmap::Studio {
+    match s {
+        Studio::Soft => engine::envmap::Studio::Soft,
+        Studio::Strips => engine::envmap::Studio::Strips,
+        Studio::Ring => engine::envmap::Studio::Ring,
+        Studio::Rim => engine::envmap::Studio::Rim,
+        Studio::Bright => engine::envmap::Studio::Bright,
+    }
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -271,6 +331,16 @@ impl From<Style> for engine::Style {
             device_yaw_deg: s.device_yaw_deg,
             device_pitch_deg: s.device_pitch_deg,
             device_roll_deg: s.device_roll_deg,
+            studio: map_studio(s.studio),
+            env_intensity: s.env_intensity,
+            env_yaw_deg: s.env_yaw_deg,
+            motion_blur: s.motion_blur,
+            lens_blur: s.lens_blur,
+            focus_offset: s.focus_offset,
+            bloom: s.bloom,
+            bloom_threshold: s.bloom_threshold,
+            bloom_spread: s.bloom_spread,
+            screen_light: s.screen_light,
         }
     }
 }
@@ -449,6 +519,17 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_yaw_deg: d.device_yaw_deg,
                 device_pitch_deg: d.device_pitch_deg,
                 device_roll_deg: d.device_roll_deg,
+                device_model: String::new(),
+                studio: Studio::Soft,
+                env_intensity: d.env_intensity,
+                env_yaw_deg: d.env_yaw_deg,
+                motion_blur: d.motion_blur,
+                lens_blur: d.lens_blur,
+                focus_offset: d.focus_offset,
+                bloom: d.bloom,
+                bloom_threshold: d.bloom_threshold,
+                bloom_spread: d.bloom_spread,
+                screen_light: d.screen_light,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -469,6 +550,7 @@ impl FrameRenderer {
     pub fn new(settings: RenderSettings) -> Result<Arc<Self>, RenderError> {
         let mut cfg = EngineConfig::new(settings.width, settings.height, settings.screen_aspect);
         cfg.msaa = settings.msaa;
+        cfg.device_model = device_model(&settings.style.device_model);
         cfg.preset = map_preset(settings.preset);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
@@ -495,7 +577,10 @@ impl FrameRenderer {
 
     /// Changes the look for subsequent frames without recreating the renderer.
     pub fn set_style(&self, style: Style) {
-        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_style(style.into());
+        let model = device_model(&style.device_model);
+        let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        engine.set_device_model(model);
+        engine.set_style(style.into());
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
@@ -524,6 +609,33 @@ impl FrameRenderer {
             .map(|r| engine::Censor { rect: [r.x, r.y, r.w, r.h], start: r.start, end: r.end })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_censors(censors);
+    }
+
+    /// Replaces the device moves: custom (keyframe) moves whose keys are the device's pose:
+    /// yaw/pitch/roll its turn, tilt and roll; pan_x/pan_y its offset in device heights (y down);
+    /// zoom its scale; lens_mm its depth as 50 * e^z (z in device heights, + toward the camera).
+    pub fn set_device_moves(&self, moves: Vec<CameraMove>) {
+        let moves = moves.iter().map(to_engine_move).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_device_moves(moves);
+    }
+
+    /// Replaces the device transitions at cuts (output seconds).
+    pub fn set_transitions(&self, transitions: Vec<Transition>) {
+        let list = transitions
+            .into_iter()
+            .map(|t| engine::DeviceTransition {
+                at: t.at,
+                duration: t.duration.max(0.1),
+                kind: match t.kind {
+                    TransitionKind::Slide => engine::TransitionKind::Slide,
+                    TransitionKind::Flip => engine::TransitionKind::Flip,
+                    TransitionKind::Tumble => engine::TransitionKind::Tumble,
+                    TransitionKind::Drop => engine::TransitionKind::Drop,
+                    TransitionKind::Push => engine::TransitionKind::Push,
+                },
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_transitions(list);
     }
 
     /// Replaces the camera moves on the timeline.
@@ -565,6 +677,44 @@ impl FrameRenderer {
     /// Changes the motion preset for subsequent frames.
     pub fn set_preset(&self, preset: MotionPreset) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_preset(map_preset(preset));
+    }
+
+    /// Lights the device with a Radiance `.hdr` image instead of the style's studio; an empty
+    /// path goes back to the studio. Loaded files are cached for the process.
+    pub fn set_environment_hdr(&self, path: String) -> Result<(), RenderError> {
+        let env = if path.is_empty() { None } else { Some(environment_hdr(&path)?) };
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_environment_hdr(env);
+        Ok(())
+    }
+
+    /// `render_frame` with motion blur: sub-frames across the style's shutter share of
+    /// `frame_duration` (seconds) are averaged, up to `max_samples` (more only where things move).
+    pub fn render_frame_blurred(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let idx = engine.render_blurred(
+            t,
+            frame_duration,
+            max_samples,
+            &input.create_view(&Default::default()),
+            &output.create_view(&Default::default()),
+        );
+        engine.wait(idx);
+        Ok(())
     }
 
     /// Renders the frame at time `t` (seconds) and blocks until the GPU has finished writing it.
@@ -679,4 +829,62 @@ mod apple {
             )
         })
     }
+}
+
+static DEVICE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+type ModelCache = std::collections::HashMap<String, Option<Arc<engine::model::DeviceModel>>>;
+static DEVICE_MODELS: Mutex<Option<ModelCache>> = Mutex::new(None);
+
+/// Where device models (`<id>.glb`) are found. Set once at launch, before renderers are made.
+#[uniffi::export]
+pub fn set_device_model_folder(path: String) {
+    *DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+    *DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The model with this id, loaded once and shared by every renderer. None for an empty id, or
+/// when it can't be loaded (logged once); the procedural phone is drawn then.
+fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
+    if id.is_empty() {
+        return None;
+    }
+    let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    if let Some(m) = cache.get(id) {
+        return m.clone();
+    }
+    let folder = DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let loaded = match folder {
+        None => {
+            eprintln!("[device-model] no folder set; can't load {id}");
+            None
+        }
+        Some(dir) => {
+            let path = dir.join(format!("{id}.glb"));
+            match engine::model::DeviceModel::load(&path) {
+                Ok(m) => Some(Arc::new(m)),
+                Err(e) => {
+                    eprintln!("[device-model] {e}");
+                    None
+                }
+            }
+        }
+    };
+    cache.insert(id.to_string(), loaded.clone());
+    loaded
+}
+
+static HDR_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<engine::envmap::EnvMap>>>> = Mutex::new(None);
+
+fn environment_hdr(path: &str) -> Result<Arc<engine::envmap::EnvMap>, RenderError> {
+    let mut cache = HDR_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    if let Some(m) = cache.get(path) {
+        return Ok(m.clone());
+    }
+    let m = Arc::new(
+        engine::envmap::load_hdr(std::path::Path::new(path)).map_err(|message| RenderError::InvalidSurface { message })?,
+    );
+    cache.insert(path.to_string(), m.clone());
+    Ok(m)
 }

@@ -1,5 +1,6 @@
 //! Renders stills with a procedural screen image, for checking the look without the Swift host.
 //! cargo run -p engine --release --example still -- out_dir [width height]
+//! DEVICE_MODEL=<file.glb> renders a loaded device instead of the procedural phone.
 
 use engine::{Engine, EngineConfig};
 
@@ -32,12 +33,43 @@ fn main() {
         }
     }
 
-    let engine = Engine::new(EngineConfig::new(w, h, sw as f32 / sh as f32)).expect("engine");
+    let mut cfg = EngineConfig::new(w, h, sw as f32 / sh as f32);
+    // DEVICE_MODEL=<file.glb>: a loaded device in place of the procedural phone.
+    if let Ok(path) = std::env::var("DEVICE_MODEL") {
+        let m = engine::model::DeviceModel::load(std::path::Path::new(&path)).expect("device model");
+        println!("{m:?}");
+        cfg.device_model = Some(std::sync::Arc::new(m));
+    }
+    // LENS_BLUR / BLOOM / SCREEN_LIGHT / FOCUS (0..1, focus in device heights) and BG=dark.
+    let knob = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+    if let Some(v) = knob("LENS_BLUR") { cfg.style.lens_blur = v; }
+    if let Some(v) = knob("FOCUS") { cfg.style.focus_offset = v; }
+    if let Some(v) = knob("BLOOM") { cfg.style.bloom = v; }
+    if let Some(v) = knob("SCREEN_LIGHT") { cfg.style.screen_light = v; }
+    if std::env::var("BG").as_deref() == Ok("dark") {
+        cfg.bg_top = [0.06, 0.06, 0.08];
+        cfg.bg_bottom = [0.01, 0.01, 0.015];
+        cfg.style.studio = engine::envmap::Studio::Rim;
+    }
+    let mut engine = Engine::new(cfg).expect("engine");
+    // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.
+    let mut times = vec![0.0, 0.3, 0.5, 0.8, 1.5, 4.0];
+    if let Ok(k) = std::env::var("TRANSITION") {
+        use engine::TransitionKind::*;
+        let kind = match k.as_str() { "flip" => Flip, "tumble" => Tumble, "drop" => Drop, "push" => Push, _ => Slide };
+        engine.set_transitions(vec![engine::DeviceTransition { at: 2.0, kind, duration: 1.0 }]);
+        times = vec![1.6, 1.8, 1.95, 2.05, 2.2, 2.45];
+    }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());
-    for t in [0.0, 0.3, 0.5, 0.8, 1.5, 4.0] {
-        let px = engine.render_to_rgba(t, &view);
-        let path = out.join(format!("still_t{t:.1}.png"));
+    for t in times {
+        // MOTION_BLUR=1: 30 fps frames with the default 180 degree shutter.
+        let px = if std::env::var("MOTION_BLUR").is_ok() {
+            engine.render_to_rgba_blurred(t, 1.0 / 30.0, 32, &view)
+        } else {
+            engine.render_to_rgba(t, &view)
+        };
+        let path = out.join(format!("still_t{t:.2}.png"));
         let file = std::fs::File::create(&path).unwrap();
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
         enc.set_color(png::ColorType::Rgba);

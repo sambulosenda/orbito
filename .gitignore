@@ -14,3 +14,6 @@ samples/**/*.gif
 samples/**/*.png
 samples/**/*.heic
 samples/**/*.demoanimator
+
+# Downloaded device models: editorial licence, test only, never commit
+samples/models/

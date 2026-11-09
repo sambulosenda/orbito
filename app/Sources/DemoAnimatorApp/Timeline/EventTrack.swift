@@ -2,13 +2,14 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, camera, blur
+    case title, camera, device, blur
 
     /// Dark enough for white 11 pt text to pass 4.5:1 in both appearances.
     var color: Color {
         switch self {
         case .title: return Color(red: 0.145, green: 0.388, blue: 0.851)
         case .camera: return Color(red: 0.486, green: 0.302, blue: 0.859)
+        case .device: return Color(red: 0.055, green: 0.475, blue: 0.435)
         case .blur: return Color(red: 0.345, green: 0.345, blue: 0.365)
         }
     }
@@ -17,6 +18,7 @@ enum EventKind {
         switch self {
         case .title: return "textformat"
         case .camera: return "video.fill"
+        case .device: return "iphone.gen3"
         case .blur: return "eye.slash.fill"
         }
     }
@@ -54,9 +56,9 @@ struct EventTrack: View {
                                      label: text.isEmpty ? "Title" : text))
         }
         for shot in model.shots {
-            out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: .camera, modelID: shot.id,
+            out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: shot.isDevice ? .device : .camera, modelID: shot.id,
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
-                                     label: shot.kind.title, marks: shot.kind == .keyframes ? shot.keys.map(\.at) : []))
+                                     label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map(\.at) : []))
         }
         for censor in model.censors {
             let regions = censorRegions([censor], edits: model.edits)
@@ -115,7 +117,7 @@ struct EventTrack: View {
     private func isSelected(_ e: TimelineEvent) -> Bool {
         switch e.kind {
         case .title: return model.selectedTitle == e.modelID
-        case .camera: return model.selectedShot == e.modelID
+        case .camera, .device: return model.selectedShot == e.modelID
         case .blur: return model.selectedCensor == e.modelID
         }
     }
@@ -123,7 +125,7 @@ struct EventTrack: View {
     private func select(_ e: TimelineEvent) {
         switch e.kind {
         case .title: model.selectedTitle = e.modelID; model.inspectorTab = .text
-        case .camera: model.selectedShot = e.modelID; model.inspectorTab = .camera
+        case .camera, .device: model.selectedShot = e.modelID; model.inspectorTab = .camera
         case .blur: model.selectedCensor = e.modelID; model.inspectorTab = .blur
         }
     }
@@ -135,7 +137,7 @@ struct EventTrack: View {
             guard let i = model.titles.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.titles[i].start = max(0, s - t0)
             model.titles[i].duration = max(0.3, en - s)
-        case .camera:
+        case .camera, .device:
             guard let i = model.shots.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.shots[i].start = max(0, s - t0)
             model.shots[i].duration = max(0.8, en - s)
@@ -174,6 +176,8 @@ struct EventTrack: View {
                 Button("Edit as Keyframes") { model.editAsKeyframes(e.modelID) }
             }
             Button("Delete Camera Move", role: .destructive) { model.removeShot(e.modelID) }
+        case .device:
+            Button("Delete Device Move", role: .destructive) { model.removeShot(e.modelID) }
         case .blur:
             Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
         }

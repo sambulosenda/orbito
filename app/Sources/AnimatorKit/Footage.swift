@@ -195,7 +195,7 @@ public struct FootageRemap {
                 let la = a - oldStarts[j], lb = min(b - oldStarts[j], newLengths[i])
                 guard lb - la > 0.01 else { continue }
                 var n = s
-                if !first { n.id = UUID() }
+                if !first { n.id = UUID(); n.transition = nil; n.transitionDuration = nil }
                 first = false
                 n.sourceStart = newStarts[i] + la
                 n.sourceEnd = newStarts[i] + lb

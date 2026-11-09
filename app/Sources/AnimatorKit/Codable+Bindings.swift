@@ -80,11 +80,25 @@ extension CameraMoveKind: NamedEnumCodable {
     }
 }
 
+extension TransitionKind: NamedEnumCodable {
+    public static var names: [(String, TransitionKind)] {
+        [("slide", .slide), ("flip", .flip), ("tumble", .tumble), ("drop", .drop), ("push", .push)]
+    }
+}
+
+extension Studio: NamedEnumCodable {
+    public static var names: [(String, Studio)] {
+        [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
+    }
+}
+
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel,
+             studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
+             screenLight
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -111,6 +125,17 @@ extension Style: Codable {
         s.deviceYawDeg = try f(.deviceYawDeg) ?? s.deviceYawDeg
         s.devicePitchDeg = try f(.devicePitchDeg) ?? s.devicePitchDeg
         s.deviceRollDeg = try f(.deviceRollDeg) ?? s.deviceRollDeg
+        s.deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel) ?? s.deviceModel
+        s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
+        s.envIntensity = try f(.envIntensity) ?? s.envIntensity
+        s.envYawDeg = try f(.envYawDeg) ?? s.envYawDeg
+        s.motionBlur = try f(.motionBlur) ?? s.motionBlur
+        s.lensBlur = try f(.lensBlur) ?? s.lensBlur
+        s.focusOffset = try f(.focusOffset) ?? s.focusOffset
+        s.bloom = try f(.bloom) ?? s.bloom
+        s.bloomThreshold = try f(.bloomThreshold) ?? s.bloomThreshold
+        s.bloomSpread = try f(.bloomSpread) ?? s.bloomSpread
+        s.screenLight = try f(.screenLight) ?? s.screenLight
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -136,5 +161,16 @@ extension Style: Codable {
         try c.encode(deviceYawDeg, forKey: .deviceYawDeg)
         try c.encode(devicePitchDeg, forKey: .devicePitchDeg)
         try c.encode(deviceRollDeg, forKey: .deviceRollDeg)
+        if !deviceModel.isEmpty { try c.encode(deviceModel, forKey: .deviceModel) }
+        try c.encode(studio, forKey: .studio)
+        try c.encode(envIntensity, forKey: .envIntensity)
+        try c.encode(envYawDeg, forKey: .envYawDeg)
+        try c.encode(motionBlur, forKey: .motionBlur)
+        try c.encode(lensBlur, forKey: .lensBlur)
+        try c.encode(focusOffset, forKey: .focusOffset)
+        try c.encode(bloom, forKey: .bloom)
+        try c.encode(bloomThreshold, forKey: .bloomThreshold)
+        try c.encode(bloomSpread, forKey: .bloomSpread)
+        try c.encode(screenLight, forKey: .screenLight)
     }
 }

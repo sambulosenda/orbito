@@ -53,8 +53,9 @@ struct PresetTray: View {
         .frame(height: 190)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
-        // Focusable with its ring showing, so it's clear when the arrow keys are going here.
+        // Focusable for ← →; no ring, the highlighted card already shows where the keys go.
         .focusable()
+        .focusEffectDisabled()
         .focused($focused)
         .onKeyPress(.leftArrow) { browse(-1); return .handled }
         .onKeyPress(.rightArrow) { browse(1); return .handled }
@@ -156,14 +157,14 @@ private struct PresetCard<Image: View>: View {
 
 private struct MotionCard: View {
     @Environment(AppModel.self) private var model
-    @ObservedObject var thumbs: ThumbnailRenderer
+    let thumbs: ThumbnailRenderer
     let info: MotionPresetInfo
     let selected: Bool
 
     init(info: MotionPresetInfo, selected: Bool, thumbs: ThumbnailRenderer) {
         self.info = info
         self.selected = selected
-        _thumbs = ObservedObject(wrappedValue: thumbs)
+        self.thumbs = thumbs
     }
 
     var body: some View {

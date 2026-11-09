@@ -12,6 +12,12 @@ public struct EditSegment: Equatable, Sendable, Identifiable, Codable {
     public var freeze = false
     /// Length of a freeze, in output seconds.
     public var hold: Double = 0
+    /// How the device leaves the previous segment and arrives in this one (nil: a plain cut).
+    public var transition: TransitionKind?
+    /// Whole length of that transition, centred on the cut (nil: `defaultTransitionDuration`).
+    public var transitionDuration: Double?
+
+    public static let defaultTransitionDuration = 0.8
 
     public var duration: Double { freeze ? hold : (sourceEnd - sourceStart) / speed }
 
@@ -87,6 +93,8 @@ public struct EditList: Equatable, Sendable, Codable {
         a.sourceEnd = src
         b.id = UUID()
         b.sourceStart = src
+        b.transition = nil // a new cut starts plain
+        b.transitionDuration = nil
         segments.replaceSubrange(i...i, with: [a, b])
         return true
     }
@@ -141,7 +149,7 @@ public struct EditList: Equatable, Sendable, Codable {
             }
             for (i, (a, b)) in pieces.enumerated() where b - a > 0.02 {
                 var n = s
-                if i > 0 { n.id = UUID() }
+                if i > 0 { n.id = UUID(); n.transition = nil; n.transitionDuration = nil }
                 n.sourceStart = a
                 n.sourceEnd = b
                 out.append(n)
@@ -185,6 +193,14 @@ public struct EditList: Equatable, Sendable, Codable {
             at += out
         }
         return comp
+    }
+
+    /// Transitions at the cuts, in output seconds from `trimStart`.
+    public func deviceTransitions(from trimStart: Double) -> [Transition] {
+        zip(segments, starts).dropFirst().compactMap { s, start -> Transition? in
+            guard let kind = s.transition else { return nil }
+            return Transition(at: start - trimStart, kind: kind, duration: s.transitionDuration ?? EditSegment.defaultTransitionDuration)
+        }
     }
 
     /// Touches moved onto the edited timeline; those in cut stretches are dropped.

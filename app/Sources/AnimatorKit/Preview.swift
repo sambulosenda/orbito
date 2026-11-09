@@ -49,6 +49,8 @@ public final class PreviewController {
     private var audio = AudioSettings()
     private var titles: [Title] = []
     private var shots: [CameraShot] = []
+    /// The edit being shown (for its transitions at cuts).
+    private var edits: EditList?
     private var crop = CropSettings()
     private var censors: [CensorRegion] = []
     private var cards = CardSettings()
@@ -119,6 +121,7 @@ public final class PreviewController {
         do {
             let media = try await MediaInput.load(footage, edits: edits)
             loadedFootage = footage
+            self.edits = edits
             self.media = media
             self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
             self.poster = media.poster
@@ -206,9 +209,25 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// Takes a changed edit whose footage is unchanged (transitions only): no reload.
+    public func setEdits(_ edits: EditList?) {
+        self.edits = edits
+        pushTransitions()
+        renderCurrent()
+    }
+
+    private func pushShots() {
+        renderer?.setCameraMoves(moves: shots.filter { !$0.isDevice }.map(\.move))
+        renderer?.setDeviceMoves(moves: shots.filter(\.isDevice).map(\.move))
+    }
+
+    private func pushTransitions() {
+        renderer?.setTransitions(transitions: edits?.deviceTransitions(from: trimStart) ?? [])
+    }
+
     public func setCameraShots(_ shots: [CameraShot]) {
         self.shots = shots
-        renderer?.setCameraMoves(moves: shots.map(\.move))
+        pushShots()
         renderCurrent()
     }
 
@@ -314,6 +333,7 @@ public final class PreviewController {
 
     private func makeRenderer() throws {
         guard let media else { return }
+        DeviceModels.configure()
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
         settings.inputQuarterTurns = media.quarterTurns
         settings.apply(crop: crop, displayAspect: media.displayAspect)
@@ -324,7 +344,8 @@ public final class PreviewController {
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
-        renderer?.setCameraMoves(moves: shots.map(\.move))
+        pushShots()
+        pushTransitions()
         renderer?.setCensors(regions: censors)
     }
 
@@ -405,6 +426,7 @@ public final class PreviewController {
         trimStart = s
         trimEnd = e
         pushTouches()
+        pushTransitions()
         if cards.outro { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
         if time < s || time > e { seek(to: s) }
@@ -444,7 +466,9 @@ public final class PreviewController {
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
         let start = CACurrentMediaTime()
         do {
-            try renderer.renderFrame(t: max(0, time - trimStart), inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
+            // Motion blur as exported (60 fps shutter), with fewer sub-frames to keep playback smooth.
+            try renderer.renderFrameBlurred(t: max(0, time - trimStart), frameDuration: 1.0 / 60, maxSamples: 6,
+                                            inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
         } catch {
             self.error = "\(error)"
             return

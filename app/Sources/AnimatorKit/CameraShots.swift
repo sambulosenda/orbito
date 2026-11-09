@@ -95,10 +95,15 @@ public struct CameraKeyframe: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+/// What a move animates: the camera, or the device itself (a custom move whose keyframes are
+/// read as the device's pose: Turn, Tilt, Roll, Scale = zoom, Move = pan, Depth = lens).
+public enum ShotTarget: String, Codable, Sendable { case camera, device }
+
 /// A camera move placed on the timeline (output seconds, from the trim start).
 public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var kind: CameraMoveKind
+    public var target: ShotTarget = .camera
     public var start: Double
     public var duration: Double = 3
     public var amount: Float = 0.5
@@ -128,12 +133,31 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case id, kind, start, duration, amount, rect, keys, hold, blend }
+    enum CodingKeys: String, CodingKey { case id, kind, target, start, duration, amount, rect, keys, hold, blend }
+
+    /// A device move at `start`: from rest, a turn to the right that lifts a little.
+    public static func deviceMove(start: Double, duration: Double = 3) -> CameraShot {
+        var s = CameraShot(kind: .keyframes, start: start, duration: duration)
+        s.target = .device
+        var first = CameraKeyframe(at: 0)
+        first.easing = .smooth
+        var end = CameraKeyframe(at: 1)
+        end.yaw = 25
+        end.panY = -0.04
+        end.easing = .smooth
+        s.keys = [first, end]
+        return s
+    }
+
+    public var isDevice: Bool { target == .device }
+    public var displayTitle: String { isDevice ? "Device Move" : kind.title }
+    public var displaySymbol: String { isDevice ? "iphone.gen3" : kind.symbol }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         kind = try c.decode(CameraMoveKind.self, forKey: .kind)
+        target = try c.decodeIfPresent(ShotTarget.self, forKey: .target) ?? .camera
         start = try c.decode(Double.self, forKey: .start)
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 3
         amount = try c.decodeIfPresent(Float.self, forKey: .amount) ?? 0.5

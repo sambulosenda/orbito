@@ -35,17 +35,36 @@ struct KeyframeEditor: View {
             ValueSlider("Time", value: Binding(get: { Float(shot.keys[i].at * shot.duration) },
                                                set: { shot.keys[i].at = min(1, max(0, Double($0) / max(shot.duration, 0.01))); seekToSelected() }),
                         in: 0...Float(max(shot.duration, 0.1)), format: .seconds)
-            ValueSlider("Turn", value: key.yaw, in: -60...60, format: .degrees)
-            ValueSlider("Tilt", value: key.pitch, in: -45...45, format: .degrees)
-            ValueSlider("Roll", value: key.roll, in: -30...30, format: .degrees)
-            ValueSlider("Zoom", value: key.zoom, in: 0.5...4, format: .multiplier)
-            ValueSlider("Look across", value: key.panX, in: -0.5...0.5, format: .percent)
-            ValueSlider("Look down", value: key.panY, in: -0.5...0.5, format: .percent)
-            ValueSlider("Lens", value: key.lens, in: 18...200, format: .millimetres)
-                .help("Focal length. Longer lenses look flatter, shorter ones more dramatic; the device stays the same size")
+            if shot.isDevice {
+                // The same keyframe fields, read as the device's own pose.
+                ValueSlider("Turn", value: key.yaw, in: -180...180, format: .degrees)
+                    .help("Turns the device; positive faces the screen to the right")
+                ValueSlider("Tilt", value: key.pitch, in: -90...90, format: .degrees)
+                ValueSlider("Roll", value: key.roll, in: -180...180, format: .degrees)
+                ValueSlider("Scale", value: key.zoom, in: 0.3...2.5, format: .multiplier)
+                ValueSlider("Move across", value: key.panX, in: -1.5...1.5, format: .percent)
+                    .help("In device heights; positive moves right")
+                ValueSlider("Move down", value: key.panY, in: -1...1, format: .percent)
+                ValueSlider("Depth", value: Binding(get: { log(max(key.wrappedValue.lens, 1) / 50) },
+                                                    set: { key.wrappedValue.lens = 50 * exp($0) }),
+                            in: -2...1, format: .percent)
+                    .help("Toward the camera (positive) or away, in device heights")
+            } else {
+                ValueSlider("Turn", value: key.yaw, in: -60...60, format: .degrees)
+                ValueSlider("Tilt", value: key.pitch, in: -45...45, format: .degrees)
+                ValueSlider("Roll", value: key.roll, in: -30...30, format: .degrees)
+                ValueSlider("Zoom", value: key.zoom, in: 0.5...4, format: .multiplier)
+                ValueSlider("Look across", value: key.panX, in: -0.5...0.5, format: .percent)
+                ValueSlider("Look down", value: key.panY, in: -0.5...0.5, format: .percent)
+                ValueSlider("Lens", value: key.lens, in: 18...200, format: .millimetres)
+                    .help("Focal length. Longer lenses look flatter, shorter ones more dramatic; the device stays the same size")
+            }
             if isLast(i) {
-                Text(shot.hold ? "The camera stays on this framing until the next custom move."
-                               : "After this keyframe the camera eases back to its resting view.")
+                Text(shot.isDevice
+                     ? (shot.hold ? "The device stays in this pose until the next custom move."
+                                  : "After this keyframe the device eases back to its resting pose.")
+                     : (shot.hold ? "The camera stays on this framing until the next custom move."
+                                  : "After this keyframe the camera eases back to its resting view."))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
                 Picker("Easing to next", selection: easing(i)) {

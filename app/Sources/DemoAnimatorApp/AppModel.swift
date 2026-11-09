@@ -997,6 +997,31 @@ final class AppModel {
         apply(e)
     }
 
+    /// The transition into clip `i` (from the clip before it), nil for a plain cut.
+    func transition(intoClip i: Int) -> TransitionKind? {
+        guard let e = edits, e.segments.indices.contains(i), i > 0 else { return nil }
+        return e.segments[i].transition
+    }
+
+    /// Sets how the device leaves clip `i - 1` and arrives in clip `i` (nil: a plain cut).
+    /// Only the device moves, so the video isn't rebuilt.
+    func setTransition(_ kind: TransitionKind?, intoClip i: Int) {
+        guard var e = edits, e.segments.indices.contains(i), i > 0 else { NSSound.beep(); return }
+        checkpoint()
+        e.segments[i].transition = kind
+        edits = e
+        preview.setEdits(e)
+    }
+
+    /// The same transition at every cut.
+    func setTransitionAtAllCuts(_ kind: TransitionKind?) {
+        guard var e = edits, e.segments.count > 1 else { NSSound.beep(); return }
+        checkpoint()
+        for i in e.segments.indices.dropFirst() { e.segments[i].transition = kind }
+        edits = e
+        preview.setEdits(e)
+    }
+
     func setClipSpeed(_ speed: Double) {
         checkpoint()
         var e = workingEdits
@@ -1114,6 +1139,15 @@ final class AppModel {
         }
         var s = CameraShot(kind: kind, start: max(0, preview.time - preview.trimStart))
         s.duration = min(3.5, max(1, preview.trimEnd - preview.trimStart - s.start))
+        shots.append(s)
+        selectedShot = s.id
+    }
+
+    /// Adds a device move (the device's own keyframed pose) at the playhead.
+    func addDeviceMove() {
+        checkpoint()
+        let start = max(0, preview.time - preview.trimStart)
+        let s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
         shots.append(s)
         selectedShot = s.id
     }

@@ -17,6 +17,11 @@ cp "$REPO_ROOT/app/.build/release/DemoAnimatorApp" "$APP/Contents/MacOS/DemoAnim
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
     -output "$APP/Contents/MacOS/DemoAnimator" "$APP/Contents/MacOS/DemoAnimator"
+# Device models (<family>-<colour>.glb), when present. They aren't in git (licences vary).
+if compgen -G "$REPO_ROOT/samples/models/*.glb" >/dev/null; then
+    mkdir -p "$APP/Contents/Resources/Devices"
+    cp "$REPO_ROOT"/samples/models/*.glb "$APP/Contents/Resources/Devices/"
+fi
 # App icon from app/Resources/AppIcon.png (1024 px, rendered by the engine; see ShotScript.renderIcon).
 ICONSET="$(mktemp -d)/AppIcon.iconset"
 mkdir -p "$ICONSET"

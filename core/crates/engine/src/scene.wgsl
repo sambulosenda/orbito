@@ -21,12 +21,23 @@ struct Globals {
     censor_params: vec4<f32>,      // count, blur radius (screen heights)
     touch_params: vec4<f32>, // ripple radius, recorded-indicator radius, count, unused
     ripple_color: vec4<f32>, // linear
+    env: vec4<f32>,          // intensity, yaw (rad), roll from light angle (rad), background tint share
+    inv_view_proj: mat4x4<f32>,
+    inv_model: mat4x4<f32>,
+    dof: vec4<f32>,          // largest blur radius (px), focus distance, screen plane z (device space), unused
+    bloom: vec4<f32>,        // amount, threshold, unused, screen light
+    post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var env_tex: texture_2d<f32>;
+@group(0) @binding(2) var env_samp: sampler;
 @group(1) @binding(0) var video_tex: texture_2d<f32>;
 @group(1) @binding(1) var video_samp: sampler;
 @group(1) @binding(2) var bg_tex: texture_2d<f32>;
+// The video averaged down to ~20 px wide (blurred-video background, screen light).
+// Post passes reuse bindings 0, 2 and 3 for their own inputs.
+@group(1) @binding(3) var small_tex: texture_2d<f32>;
 
 // Display uv -> stored-frame uv, undoing the track's clockwise display rotation.
 fn video_uv(d: vec2<f32>) -> vec2<f32> {
@@ -68,11 +79,46 @@ fn dither(c: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
     return to_linear(to_srgb(c) + vec3<f32>(n));
 }
 
+const ENV_LEVELS: f32 = 6.0;
+
+// Mip level for a roughness (0 mirror .. 1 diffuse); levels double their blur angle from 0.06 rad.
+fn env_lod(rough: f32) -> f32 {
+    let theta = rough * rough * 1.6;
+    if (theta < 0.06) { return theta / 0.06; }
+    return clamp(1.0 + log2(theta / 0.06), 0.0, ENV_LEVELS);
+}
+
+// Studio light arriving from world direction `dir`, blurred to `lod`. The studio is stored with
+// its key straight up; it turns with the light angle (around the view axis) and its own yaw.
+// Studios also pick up the background colours so the device sits in its scene.
+fn env_lod_at(dir: vec3<f32>, lod: f32) -> vec3<f32> {
+    let cr = cos(g.env.z);
+    let sr = sin(g.env.z);
+    var d = vec3<f32>(dir.x * cr - dir.y * sr, dir.x * sr + dir.y * cr, dir.z);
+    let cy = cos(g.env.y);
+    let sy = sin(g.env.y);
+    d = vec3<f32>(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
+    let u = atan2(d.x, d.z) / 6.2831853 + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
+    let light = textureSampleLevel(env_tex, env_samp, vec2<f32>(u, v), lod).rgb * g.env.x;
+    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w;
+    return light + tint;
+}
+
 fn env(dir: vec3<f32>) -> vec3<f32> {
-    // Fake environment for reflections: the background gradient plus a bright softbox up-left.
-    let base = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
-    let softbox = pow(max(dot(dir, normalize(vec3<f32>(-0.45, 0.7, 0.55))), 0.0), 24.0) * 3.0;
-    return base * 0.6 + vec3<f32>(softbox);
+    return env_lod_at(dir, 0.0);
+}
+
+// Diffuse light on a surface facing `n` (the most blurred level is close to a cosine lobe).
+fn irradiance(n: vec3<f32>) -> vec3<f32> {
+    return env_lod_at(n, ENV_LEVELS);
+}
+
+// Rolls highlights off smoothly above `k` instead of clipping them (bright studio reflections).
+fn shoulder(c: vec3<f32>) -> vec3<f32> {
+    let k = 0.75;
+    let over = max(c - vec3<f32>(k), vec3<f32>(0.0));
+    return min(c, vec3<f32>(k)) + (1.0 - k) * (vec3<f32>(1.0) - exp(-over / (1.0 - k)));
 }
 
 // ---------- background ----------
@@ -99,11 +145,11 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let img = textureSample(bg_tex, video_samp, cover(uv, g.shadow.w, g.bg_params.y)).rgb;
     let buv = cover(uv, g.shadow.w, g.bg_params.z);
     let o = vec2<f32>(0.035, 0.035 * g.shadow.w);
-    var blur = textureSample(bg_tex, video_samp, buv).rgb * 0.36;
-    blur += textureSample(bg_tex, video_samp, buv + vec2<f32>(o.x, 0.0)).rgb * 0.16;
-    blur += textureSample(bg_tex, video_samp, buv - vec2<f32>(o.x, 0.0)).rgb * 0.16;
-    blur += textureSample(bg_tex, video_samp, buv + vec2<f32>(0.0, o.y)).rgb * 0.16;
-    blur += textureSample(bg_tex, video_samp, buv - vec2<f32>(0.0, o.y)).rgb * 0.16;
+    var blur = textureSample(small_tex, video_samp, buv).rgb * 0.36;
+    blur += textureSample(small_tex, video_samp, buv + vec2<f32>(o.x, 0.0)).rgb * 0.16;
+    blur += textureSample(small_tex, video_samp, buv - vec2<f32>(o.x, 0.0)).rgb * 0.16;
+    blur += textureSample(small_tex, video_samp, buv + vec2<f32>(0.0, o.y)).rgb * 0.16;
+    blur += textureSample(small_tex, video_samp, buv - vec2<f32>(0.0, o.y)).rgb * 0.16;
     var c: vec3<f32>;
     if (mode == 0u) {
         c = g.bg_top.rgb;
@@ -122,7 +168,47 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     // Vignette.
     let v = uv - 0.5;
     c *= 1.0 - 0.35 * dot(v, v);
-    return vec4<f32>(dither(c, in.pos.xy), 1.0);
+    if (g.bloom.w > 0.0) {
+        c += screen_glow(in.pos.xy);
+    }
+    return vec4<f32>(c, 1.0);
+}
+
+// World-space ray through a pixel: origin (near plane) and unit direction.
+fn pixel_ray(frag: vec2<f32>) -> array<vec3<f32>, 2> {
+    let ndc = vec2<f32>(frag.x * g.resolution.z * 2.0 - 1.0, 1.0 - frag.y * g.resolution.w * 2.0);
+    let n = g.inv_view_proj * vec4<f32>(ndc, 0.0, 1.0);
+    let f = g.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+    let o = n.xyz / n.w;
+    return array<vec3<f32>, 2>(o, normalize(f.xyz / f.w - o));
+}
+
+// The screen's average colour, from the small blurred video.
+fn screen_average() -> vec3<f32> {
+    var acc = vec3<f32>(0.0);
+    for (var j = 0; j < 3; j++) {
+        for (var i = 0; i < 3; i++) {
+            acc += textureSampleLevel(small_tex, video_samp, (vec2<f32>(f32(i), f32(j)) + 0.5) / 3.0, 0.0).rgb;
+        }
+    }
+    return acc / 9.0;
+}
+
+// Light from the screen falling on the backdrop behind the device: the screen's colour, fading
+// with distance from the device's outline, stronger on the side the screen turns toward.
+fn screen_glow(frag: vec2<f32>) -> vec3<f32> {
+    let ray = pixel_ray(frag);
+    if (abs(ray[1].z) < 1e-4) { return vec3<f32>(0.0); }
+    let s = (g.phone.w - ray[0].z) / ray[1].z;
+    if (s <= 0.0) { return vec3<f32>(0.0); }
+    let p = ray[0] + ray[1] * s;
+    let local = (g.inv_model * vec4<f32>(p, 1.0)).xyz;
+    let d = max(sd_round_rect(local.xy, g.phone.xy, g.phone.z), 0.0) / max(g.phone.y, 1e-3);
+    let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let normal = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
+    let toward = p.xy - centre.xy;
+    let facing = clamp(0.65 + 0.6 * dot(normal.xy, toward / max(length(toward), 1e-4)), 0.15, 1.0);
+    return screen_average() * g.bloom.w * 0.55 * exp(-d * 3.5) * facing;
 }
 
 // Averages an 8x8 grid of video samples over each texel of the small blur target.
@@ -189,6 +275,8 @@ struct VIn {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) material: f32,
+    @location(4) color: vec3<f32>,
+    @location(5) pbr: vec2<f32>,
 };
 
 struct VOut {
@@ -197,6 +285,8 @@ struct VOut {
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) material: f32,
+    @location(4) color: vec3<f32>,
+    @location(5) pbr: vec2<f32>,
 };
 
 @vertex
@@ -208,6 +298,8 @@ fn vs_phone(in: VIn) -> VOut {
     o.normal = (g.model * vec4<f32>(in.normal, 0.0)).xyz;
     o.uv = in.uv;
     o.material = in.material;
+    o.color = in.color;
+    o.pbr = in.pbr;
     return o;
 }
 
@@ -224,6 +316,8 @@ fn vs_reflect(in: VIn) -> VOut {
     o.normal = (g.mirror * vec4<f32>(in.normal, 0.0)).xyz;
     o.uv = in.uv;
     o.material = in.material;
+    o.color = in.color;
+    o.pbr = in.pbr;
     return o;
 }
 
@@ -237,7 +331,7 @@ fn reflection_alpha(world_y: f32) -> f32 {
 fn fs_reflect_phone(in: VOut) -> @location(0) vec4<f32> {
     let a = reflection_alpha(in.world.y);
     if (a <= 0.0) { discard; }
-    return vec4<f32>(phone_color(in) * a, a);
+    return vec4<f32>(shoulder(phone_color(in)) * a, a);
 }
 
 @fragment
@@ -248,16 +342,125 @@ fn fs_reflect_screen(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c * a, a);
 }
 
-// Float outputs: encode the linear scene to sRGB values, one texel per pixel.
+// Motion blur: copy a sub-frame (weighted by the blend constant) into the accumulation.
 @fragment
-fn fs_encode(in: BgOut) -> @location(0) vec4<f32> {
-    let c = textureLoad(video_tex, vec2<i32>(in.pos.xy), 0).rgb;
-    return vec4<f32>(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+fn fs_load(in: BgOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureLoad(video_tex, vec2<i32>(in.pos.xy), 0).rgb, 1.0);
+}
+
+// ---------- post: lens blur ----------
+
+// Per pixel: lens blur radius (px) and distance from the camera. The device is taken as its
+// screen plane (its outline from `phone`); everything else is far away.
+@fragment
+fn fs_coc(in: BgOut) -> @location(0) vec4<f32> {
+    let far_coc = g.dof.x;
+    let ray = pixel_ray(in.pos.xy);
+    let lo = (g.inv_model * vec4<f32>(ray[0], 1.0)).xyz;
+    let ld = (g.inv_model * vec4<f32>(ray[1], 0.0)).xyz;
+    if (abs(ld.z) > 1e-5) {
+        let s = (g.dof.z - lo.z) / ld.z;
+        let lp = lo + ld * s;
+        if (s > 0.0 && sd_round_rect(lp.xy, g.phone.xy, g.phone.z) <= 0.0) {
+            let world = (g.model * vec4<f32>(lp, 1.0)).xyz;
+            let depth = distance(world, g.cam_pos.xyz);
+            let k = clamp(abs(depth - g.dof.y) / g.dof.y * 5.0, 0.0, 1.0);
+            return vec4<f32>(far_coc * k, depth, 0.0, 1.0);
+        }
+    }
+    return vec4<f32>(far_coc, 1.0e4, 0.0, 1.0);
+}
+
+// Gathers a disc of samples. A sample counts where its own blur reaches this pixel; samples
+// behind this pixel are limited to this pixel's blur, so a sharp device doesn't get a halo of
+// background.
+@fragment
+fn fs_dof(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let size = vec2<i32>(textureDimensions(video_tex));
+    let centre = textureLoad(bg_tex, px, 0).xy;
+    var acc = textureLoad(video_tex, px, 0).rgb;
+    var wsum = 1.0;
+    let r_max = g.dof.x;
+    if (r_max < 0.5) { return vec4<f32>(acc, 1.0); }
+    for (var i = 0; i < 64; i++) {
+        let r = r_max * sqrt((f32(i) + 0.5) / 64.0);
+        let a = f32(i) * 2.3999632;
+        let q = clamp(vec2<i32>(in.pos.xy + vec2<f32>(cos(a), sin(a)) * r), vec2<i32>(0), size - 1);
+        let sc = textureLoad(bg_tex, q, 0).xy;
+        var reach = sc.x;
+        if (sc.y > centre.y + 0.01) { reach = min(sc.x, centre.x); }
+        let w = clamp(reach - r + 1.0, 0.0, 1.0);
+        acc += textureLoad(video_tex, q, 0).rgb * w;
+        wsum += w;
+    }
+    return vec4<f32>(acc / wsum, 1.0);
+}
+
+// ---------- post: bloom ----------
+
+// 4 bilinear taps = a 4x4 box of the source around this texel.
+fn box4(uv: vec2<f32>) -> vec3<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(video_tex));
+    var c = textureSampleLevel(video_tex, video_samp, uv + vec2<f32>(-t.x, -t.y), 0.0).rgb;
+    c += textureSampleLevel(video_tex, video_samp, uv + vec2<f32>(t.x, -t.y), 0.0).rgb;
+    c += textureSampleLevel(video_tex, video_samp, uv + vec2<f32>(-t.x, t.y), 0.0).rgb;
+    c += textureSampleLevel(video_tex, video_samp, uv + vec2<f32>(t.x, t.y), 0.0).rgb;
+    return c * 0.25;
+}
+
+// Keeps what is brighter than the threshold, with a soft knee.
+@fragment
+fn fs_bloom_prefilter(in: BgOut) -> @location(0) vec4<f32> {
+    let c = box4(in.uv);
+    let br = max(c.r, max(c.g, c.b));
+    let th = g.bloom.y;
+    let knee = th * 0.5;
+    var soft = clamp(br - th + knee, 0.0, 2.0 * knee);
+    soft = soft * soft / (4.0 * knee + 1e-4);
+    let w = max(soft, br - th) / max(br, 1e-4);
+    return vec4<f32>(c * w, 1.0);
+}
+
+@fragment
+fn fs_bloom_down(in: BgOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(box4(in.uv), 1.0);
+}
+
+// 3x3 tent upsample of the smaller level (added onto the larger one).
+@fragment
+fn fs_bloom_up(in: BgOut) -> @location(0) vec4<f32> {
+    let t = 1.0 / vec2<f32>(textureDimensions(video_tex));
+    var c = vec3<f32>(0.0);
+    for (var j = -1; j <= 1; j++) {
+        for (var i = -1; i <= 1; i++) {
+            let w = (2.0 - abs(f32(i))) * (2.0 - abs(f32(j))) / 16.0;
+            c += textureSampleLevel(video_tex, video_samp, in.uv + vec2<f32>(f32(i), f32(j)) * t, 0.0).rgb * w;
+        }
+    }
+    return vec4<f32>(c, 1.0);
+}
+
+// ---------- post: final ----------
+
+// Scene (binding 0) + bloom (binding 2) + Front titles (binding 3, premultiplied) to the output.
+@fragment
+fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    var c = textureLoad(video_tex, px, 0).rgb;
+    c += textureSampleLevel(bg_tex, video_samp, in.uv, 0.0).rgb * g.bloom.x * 0.45;
+    let front = textureLoad(small_tex, px, 0);
+    c = c * (1.0 - front.a) + front.rgb;
+    c = dither(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy);
+    if (g.post.w > 0.5) {
+        return vec4<f32>(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    }
+    return vec4<f32>(c, 1.0);
 }
 
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(phone_color(in), 1.0);
+    return vec4<f32>(shoulder(phone_color(in)), 1.0);
 }
 
 fn phone_color(in: VOut) -> vec3<f32> {
@@ -274,20 +477,28 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // Flat device: matte near-black bezel with a faint rim so it reads on dark backgrounds.
         let rim = pow(1.0 - ndv, 3.0) * 0.06;
         c = select(vec3<f32>(0.006), vec3<f32>(0.03), in.material < 0.5) + vec3<f32>(rim) * 0.2 + vec3<f32>(0.004) * ndl;
+    } else if (in.material > 2.5) {
+        // A loaded model's part: its own colour, metalness and roughness. Metals tint their
+        // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
+        let metal = clamp(in.pbr.x, 0.0, 1.0);
+        let rough = clamp(in.pbr.y, 0.04, 1.0);
+        let f0 = mix(vec3<f32>(0.04), in.color, metal);
+        // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
+        let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+        let diffuse = in.color * (1.0 - metal) * irradiance(n);
+        c = diffuse + env_lod_at(r, env_lod(rough)) * f;
     } else if (in.material < 0.5) {
         // Brushed metal frame.
-        let albedo = vec3<f32>(0.42, 0.43, 0.45);
-        c = albedo * (0.12 + 0.55 * ndl) + albedo * env(r) * 0.8
-            + vec3<f32>(pow(max(dot(n, h), 0.0), 48.0) * 1.2);
+        let albedo = vec3<f32>(0.62, 0.63, 0.66);
+        c = albedo * env_lod_at(r, env_lod(0.32)) + albedo * irradiance(n) * 0.05;
     } else if (in.material < 1.5) {
         // Black front glass (bezel).
         let f = fresnel(ndv, 0.04);
-        c = vec3<f32>(0.004) + env(r) * f + vec3<f32>(pow(max(dot(n, h), 0.0), 200.0) * 0.8);
+        c = vec3<f32>(0.004) + env(r) * f;
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
-        c = albedo * (0.3 + ndl) + env(r) * fresnel(ndv, 0.04) * 0.6
-            + vec3<f32>(pow(max(dot(n, h), 0.0), 24.0) * 0.15);
+        c = albedo * irradiance(n) + env_lod_at(r, env_lod(0.4)) * fresnel(ndv, 0.04) * 0.8;
     }
     return c;
 }
@@ -389,7 +600,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let v = normalize(g.cam_pos.xyz - in.world);
     let r = reflect(-v, n);
     // Cover glass: faint environment reflection and a soft diagonal sheen.
-    c += env(r) * fresnel(max(dot(n, v), 0.0), 0.02) * 0.5;
+    c += min(env(r) * fresnel(max(dot(n, v), 0.0), 0.02) * 0.5, vec3<f32>(0.35));
     let sheen = smoothstep(0.35, 0.0, abs(in.uv.x * 0.6 - in.uv.y + 0.25)) * 0.025;
     c += vec3<f32>(sheen);
     return c;

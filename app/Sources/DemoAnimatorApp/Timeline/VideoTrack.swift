@@ -241,7 +241,33 @@ struct ClipCell: View {
                 model.commitSkim() // the clicked frame becomes the playhead
                 model.selectedClip = model.selectedClip == index ? nil : index
             }
+            .overlay(alignment: .leading) {
+                if index > 0, let kind = model.transition(intoClip: index) {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(Color.accentColor))
+                        .offset(x: -8)
+                        .help("Transition: \(kind.title)")
+                }
+            }
             .contextMenu {
+                if index > 0 {
+                    Menu("Transition In") {
+                        Picker("Transition In", selection: Binding(
+                            get: { model.transition(intoClip: index) },
+                            set: { model.setTransition($0, intoClip: index) })) {
+                            Text("Cut").tag(TransitionKind?.none)
+                            ForEach(TransitionKind.allCases, id: \.self) { k in
+                                Label(k.title, systemImage: k.symbol).tag(TransitionKind?.some(k))
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Button("Use at Every Cut") { model.setTransitionAtAllCuts(model.transition(intoClip: index)) }
+                    }
+                }
                 Menu("Speed") {
                     ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in
                         Button(String(format: "%g×", s)) {
@@ -362,5 +388,29 @@ struct AudioTrack: View {
             }
         }
         .frame(width: scale.width, height: h, alignment: .leading)
+    }
+}
+
+extension TransitionKind: CaseIterable {
+    public static var allCases: [TransitionKind] { [.slide, .flip, .tumble, .drop, .push] }
+
+    var title: String {
+        switch self {
+        case .slide: "Slide"
+        case .flip: "Flip"
+        case .tumble: "Tumble"
+        case .drop: "Drop"
+        case .push: "Push Through"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .slide: "arrow.left.and.right"
+        case .flip: "arrow.left.arrow.right.circle"
+        case .tumble: "arrow.up.arrow.down.circle"
+        case .drop: "arrow.down.to.line"
+        case .push: "arrow.up.left.and.arrow.down.right"
+        }
     }
 }

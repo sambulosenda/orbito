@@ -232,6 +232,7 @@ public final class Exporter: @unchecked Sendable {
         let audio: AudioMix?
 
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
+            DeviceModels.configure()
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
             settings.inputQuarterTurns = media.quarterTurns
             settings.apply(crop: options.crop, displayAspect: media.displayAspect)
@@ -241,7 +242,9 @@ public final class Exporter: @unchecked Sendable {
             settings.style.motionDelay = options.cards.motionDelay
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
-            renderer.setCameraMoves(moves: options.cameraShots.map(\.move))
+            renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))
+            renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
+            renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start) ?? [])
             renderer.setCensors(regions: options.censors)
             renderer.setOverlays(layers: TitleRenderer.layers(
                 titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
@@ -334,7 +337,8 @@ public final class Exporter: @unchecked Sendable {
             CVBufferSetAttachment(outBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
 
             mark = ContinuousClock.now
-            try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))
+            try renderer.renderFrameBlurred(t: t, frameDuration: 1 / Double(options.fps), maxSamples: Self.motionBlurSamples,
+                                            inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))
             stats.renderSeconds += Self.elapsed(mark)
 
             mark = ContinuousClock.now
@@ -366,6 +370,9 @@ public final class Exporter: @unchecked Sendable {
     }
 
     // MARK: PNG
+
+    /// Most sub-frames averaged for one exported frame's motion blur (only fast moves use them all).
+    static let motionBlurSamples: UInt32 = 16
 
     private func writePNG(_ job: Job) throws -> ExportStats {
         let (w, h) = job.options.aspect.size(job.options.preset)
@@ -414,7 +421,8 @@ public final class Exporter: @unchecked Sendable {
             for i in 0..<frameCount {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
-                try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+                try renderer.renderFrameBlurred(t: t, frameDuration: 1 / Double(fps), maxSamples: Self.motionBlurSamples,
+                                                inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
