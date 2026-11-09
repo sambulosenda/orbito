@@ -37,6 +37,16 @@ pub enum Anim {
     Streak,
     /// A soft wipe uncovers it left to right.
     Reveal,
+    /// Glides in from the right and leaves to the left.
+    SlideRight,
+    /// Drops in from above and bounces to rest.
+    Bounce,
+    /// Hits hard from big, with a quick overshoot.
+    Punch,
+    /// Fades in, then breathes gently while it is on screen.
+    Pulse,
+    /// Fades in, then rocks gently while it is on screen.
+    Wobble,
     // Letters.
     /// Letters appear one at a time.
     Typewriter,
@@ -52,6 +62,18 @@ pub enum Anim {
     Tracking,
     /// Letters close in from wide spacing.
     Gather,
+    /// Letters flip over their middle into place.
+    Flip,
+    /// Letters tumble in, turning as they fall into place.
+    Tumble,
+    /// Letters spin up from small.
+    Twirl,
+    /// Letters slide in from shuffled places along the line.
+    Shuffle,
+    /// Letters fly in from every direction.
+    Scatter,
+    /// Letters fall from above one after another.
+    Rain,
     // Words.
     /// Words rise in one after another.
     Words,
@@ -83,7 +105,8 @@ impl Anim {
     pub fn unit(self) -> Unit {
         use Anim::*;
         match self {
-            Typewriter | Cascade | Dissolve | Ascend | Wave | Tracking | Gather => Unit::Letter,
+            Typewriter | Cascade | Dissolve | Ascend | Wave | Tracking | Gather | Flip | Tumble | Twirl | Shuffle
+            | Scatter | Rain => Unit::Letter,
             Words | PopWords => Unit::Word,
             Stack | FadeLines | SlideLines | DropLines | Weave => Unit::Line,
             _ => Unit::Whole,
@@ -94,7 +117,8 @@ impl Anim {
     fn stagger(self) -> f64 {
         match self {
             Anim::Typewriter => 0.045,
-            Anim::Tracking | Anim::Gather => 0.0,
+            Anim::Tracking | Anim::Gather | Anim::Shuffle | Anim::Scatter => 0.0,
+            Anim::Rain => 0.05,
             _ => match self.unit() {
                 Unit::Letter => 0.03,
                 Unit::Word => 0.08,
@@ -161,6 +185,8 @@ pub struct LayerState {
     pub scale: f32,
     /// Extra horizontal scale (1 = none).
     pub stretch: f32,
+    /// Extra vertical scale (1 = none): a flip over the horizontal axis.
+    pub squash: f32,
     /// Clockwise turn, radians.
     pub rot: f32,
     /// Blur radius in pixels of the layer's picture.
@@ -170,7 +196,8 @@ pub struct LayerState {
 }
 
 impl LayerState {
-    pub const REST: LayerState = LayerState { opacity: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, stretch: 1.0, rot: 0.0, blur: 0.0, reveal: 2.0 };
+    pub const REST: LayerState =
+        LayerState { opacity: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, stretch: 1.0, squash: 1.0, rot: 0.0, blur: 0.0, reveal: 2.0 };
 }
 
 /// Where a piece sits, for animations that depend on it.
@@ -230,6 +257,12 @@ impl OverlayLayer {
         if self.anim_in.unit() == Unit::Whole && self.anim_in != Anim::None && self.dur_in > 0.0 && since < self.dur_in * 1.6 {
             let p = (since / self.dur_in).clamp(0.0, 1.0);
             apply(&mut s, self.anim_in, p, since, true, PieceInfo::default());
+        }
+        // Emphasis: keeps moving gently for as long as the layer is up.
+        match self.anim_in {
+            Anim::Pulse => s.scale *= 1.0 + 0.035 * (0.5 - 0.5 * (2.0 * PI * since / 1.6).cos()) as f32,
+            Anim::Wobble => s.rot += 0.035 * (2.0 * PI * since / 1.9).sin() as f32,
+            _ => {}
         }
         let left = self.end - t;
         if self.anim_out.unit() == Unit::Whole && self.anim_out != Anim::None && self.dur_out > 0.0 && left < self.dur_out {
@@ -392,14 +425,89 @@ fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool, p
             s.opacity *= e;
             s.dx += away * piece.offset_x * 1.2;
         }
+        SlideRight => {
+            s.opacity *= e;
+            s.dx += dir * away * 0.08;
+        }
+        Bounce => {
+            if entering {
+                let k = spring(elapsed, 2.0 * PI * 1.8, 0.32) as f32;
+                s.dy -= (1.0 - k) * 0.12;
+                s.opacity *= (p as f32 * 4.0).min(1.0);
+            } else {
+                s.opacity *= e;
+                s.dy += away * 0.04;
+            }
+        }
+        Punch => {
+            if entering {
+                let k = spring(elapsed, 2.0 * PI * 3.2, 0.42) as f32;
+                s.scale *= 1.0 + (1.0 - k) * 0.9;
+                s.opacity *= (p as f32 * 5.0).min(1.0);
+            } else {
+                s.scale *= 1.0 + away * 0.3;
+                s.opacity *= e;
+            }
+        }
+        Pulse | Wobble => s.opacity *= e,
+        Flip => {
+            // Edge-on (zero height) at the start, opening to face you.
+            s.opacity *= (p as f32 * 3.0).min(1.0);
+            s.squash *= (e * std::f32::consts::FRAC_PI_2).sin().max(0.02);
+            s.dy -= dir * away * 0.01;
+        }
+        Tumble => {
+            s.opacity *= e;
+            s.rot += dir * away * 1.4;
+            s.dy -= dir * away * 0.05;
+        }
+        Twirl => {
+            s.opacity *= e;
+            s.rot -= dir * away * 3.0;
+            s.scale *= 0.2 + 0.8 * e;
+        }
+        Shuffle => {
+            // Each letter starts at another letter's place along the line.
+            let h = hash(piece.index) - 0.5;
+            s.opacity *= e;
+            s.dx += away * h * 0.5;
+        }
+        Scatter => {
+            let a = hash(piece.index) * std::f32::consts::TAU;
+            s.opacity *= e;
+            s.dx += away * a.cos() * 0.25;
+            s.dy += away * a.sin() * 0.25;
+            s.rot += away * (hash(piece.index + 97) - 0.5) * 2.0;
+        }
+        Rain => {
+            if entering {
+                let k = spring(elapsed, 2.0 * PI * 2.0, 0.55) as f32;
+                s.dy -= (1.0 - k) * 0.2;
+                s.opacity *= (p as f32 * 3.0).min(1.0);
+            } else {
+                s.opacity *= e;
+                s.dy += away * 0.1;
+            }
+        }
     }
+}
+
+/// A steady 0..1 value per index (so shuffled letters land the same way every frame).
+fn hash(i: u32) -> f32 {
+    let mut x = i.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    (x & 0xFFFF) as f32 / 65535.0
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL: [Anim; 27] = [
+    const ALL: [Anim; 38] = [
+        Anim::SlideRight, Anim::Bounce, Anim::Punch, Anim::Flip, Anim::Tumble, Anim::Twirl, Anim::Shuffle,
+        Anim::Scatter, Anim::Rain, Anim::Pulse, Anim::Wobble,
         Anim::Fade, Anim::Rise, Anim::Descend, Anim::Pop, Anim::Slide, Anim::Focus, Anim::Zoom, Anim::Settle,
         Anim::Squeeze, Anim::Drift, Anim::Swing, Anim::Streak, Anim::Reveal, Anim::Typewriter, Anim::Cascade,
         Anim::Dissolve, Anim::Ascend, Anim::Wave, Anim::Tracking, Anim::Gather, Anim::Words, Anim::PopWords,
@@ -444,6 +552,7 @@ mod tests {
             && s.dy.abs() < 1e-3
             && (s.scale - 1.0).abs() < 1e-2
             && (s.stretch - 1.0).abs() < 1e-3
+            && (s.squash - 1.0).abs() < 1e-3
             && s.rot.abs() < 1e-3
             && s.blur < 1e-3
             && s.reveal >= 1.0
@@ -455,7 +564,13 @@ mod tests {
             let l = layer(a);
             assert!(l.state_at(0.5).is_none());
             assert!(l.state_at(5.0).is_none());
-            assert!(settled(l.state_at(3.0).unwrap()), "{a:?} layer");
+            let mid = l.state_at(3.0).unwrap();
+            if matches!(a, Anim::Pulse | Anim::Wobble) {
+                // Emphasis keeps moving, but gently and fully visible.
+                assert!((mid.opacity - 1.0).abs() < 1e-3 && (mid.scale - 1.0).abs() < 0.05 && mid.rot.abs() < 0.05, "{a:?} {mid:?}");
+            } else {
+                assert!(settled(mid), "{a:?} layer");
+            }
             for p in &l.pieces {
                 assert!(settled(l.piece_state(3.0, p)), "{a:?} piece {p:?} {:?}", l.piece_state(3.0, p));
             }

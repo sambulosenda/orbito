@@ -1165,7 +1165,7 @@ impl Engine {
                     // Back to frame fractions, plus the piece's own offset.
                     let (pcx, pcy) = (cx + ox / aspect + ps.dx, cy + oy + ps.dy);
                     let scale = st.scale * ps.scale;
-                    let (hw, hh) = (pw * pic_aspect * l.size * 0.5 * scale * st.stretch * ps.stretch, ph * l.size * 0.5 * scale);
+                    let (hw, hh) = (pw * pic_aspect * l.size * 0.5 * scale * st.stretch * ps.stretch, ph * l.size * 0.5 * scale * st.squash * ps.squash);
                     let rot = st.rot + ps.rot;
                     let fx = [st.opacity * ps.opacity, st.blur + ps.blur, st.reveal.min(ps.reveal), 0.0];
                     let texel = [1.0 / l.width as f32, 1.0 / l.height as f32, rot.cos(), rot.sin()];

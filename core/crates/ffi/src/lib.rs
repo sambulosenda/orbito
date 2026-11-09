@@ -216,6 +216,17 @@ pub enum TextAnim {
     SlideLines,
     DropLines,
     Weave,
+    SlideRight,
+    Bounce,
+    Punch,
+    Pulse,
+    Wobble,
+    Flip,
+    Tumble,
+    Twirl,
+    Shuffle,
+    Scatter,
+    Rain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -291,6 +302,17 @@ fn map_anim(a: TextAnim) -> engine::Anim {
         TextAnim::SlideLines => engine::Anim::SlideLines,
         TextAnim::DropLines => engine::Anim::DropLines,
         TextAnim::Weave => engine::Anim::Weave,
+        TextAnim::SlideRight => engine::Anim::SlideRight,
+        TextAnim::Bounce => engine::Anim::Bounce,
+        TextAnim::Punch => engine::Anim::Punch,
+        TextAnim::Pulse => engine::Anim::Pulse,
+        TextAnim::Wobble => engine::Anim::Wobble,
+        TextAnim::Flip => engine::Anim::Flip,
+        TextAnim::Tumble => engine::Anim::Tumble,
+        TextAnim::Twirl => engine::Anim::Twirl,
+        TextAnim::Shuffle => engine::Anim::Shuffle,
+        TextAnim::Scatter => engine::Anim::Scatter,
+        TextAnim::Rain => engine::Anim::Rain,
     }
 }
 

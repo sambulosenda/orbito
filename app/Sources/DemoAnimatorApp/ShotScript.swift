@@ -161,7 +161,9 @@ enum ShotScript {
             for (name, anim, at) in [("cascade", TextAnim.cascade, 0.75), ("typewriter", .typewriter, 0.8), ("ascend", .ascend, 0.8),
                                      ("wave", .wave, 0.75), ("tracking", .tracking, 0.65), ("words", .words, 0.8),
                                      ("stack", .stack, 0.75), ("weave", .weave, 0.75), ("swing", .swing, 0.62),
-                                     ("streak", .streak, 0.62)] {
+                                     ("streak", .streak, 0.62), ("flip", .flip, 0.75), ("tumble", .tumble, 0.75),
+                                     ("twirl", .twirl, 0.75), ("shuffle", .shuffle, 0.7), ("scatter", .scatter, 0.7),
+                                     ("rain", .rain, 0.8), ("bounce", .bounce, 0.65), ("punch", .punch, 0.58)] {
                 t.animIn = anim
                 model.titles = [t]
                 model.preview.pause()

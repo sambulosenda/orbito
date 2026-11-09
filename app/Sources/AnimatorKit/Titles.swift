@@ -113,9 +113,13 @@ public extension TextAnim {
     static let groups: [(String, [(String, TextAnim)])] = [
         ("Whole Text", [("Fade", .fade), ("Rise", .rise), ("Descend", .descend), ("Pop", .pop), ("Slide", .slide),
                         ("Focus", .focus), ("Zoom", .zoom), ("Settle", .settle), ("Squeeze", .squeeze),
-                        ("Drift", .drift), ("Swing", .swing), ("Streak", .streak), ("Reveal", .reveal)]),
+                        ("Drift", .drift), ("Swing", .swing), ("Streak", .streak), ("Reveal", .reveal),
+                        ("Slide Right", .slideRight), ("Bounce", .bounce), ("Punch", .punch)]),
+        ("Emphasis", [("Pulse", .pulse), ("Wobble", .wobble)]),
         ("Letters", [("Typewriter", .typewriter), ("Cascade", .cascade), ("Dissolve", .dissolve), ("Ascend", .ascend),
-                     ("Wave", .wave), ("Tracking", .tracking), ("Gather", .gather)]),
+                     ("Wave", .wave), ("Tracking", .tracking), ("Gather", .gather), ("Flip", .flip),
+                     ("Tumble", .tumble), ("Twirl", .twirl), ("Shuffle", .shuffle), ("Scatter", .scatter),
+                     ("Rain", .rain)]),
         ("Words", [("Words", .words), ("Pop Words", .popWords)]),
         ("Lines", [("Stack", .stack), ("Fade Lines", .fadeLines), ("Slide Lines", .slideLines),
                    ("Drop Lines", .dropLines), ("Weave", .weave)]),
@@ -129,7 +133,8 @@ public extension TextAnim {
     var isStaggered: Bool {
         switch self {
         case .typewriter, .cascade, .dissolve, .ascend, .wave, .tracking, .gather, .words, .popWords,
-             .stack, .fadeLines, .slideLines, .dropLines, .weave: return true
+             .stack, .fadeLines, .slideLines, .dropLines, .weave, .flip, .tumble, .twirl, .shuffle, .scatter,
+             .rain: return true
         default: return false
         }
     }
@@ -137,7 +142,9 @@ public extension TextAnim {
     /// The whole-text animation closest to a staggered one (for a title's background box).
     var wholeEquivalent: TextAnim {
         switch self {
-        case .cascade, .typewriter, .fadeLines, .tracking, .gather: return .fade
+        case .cascade, .typewriter, .fadeLines, .tracking, .gather, .flip, .shuffle, .scatter: return .fade
+        case .tumble, .twirl: return .pop
+        case .rain: return .descend
         case .dissolve: return .focus
         case .ascend, .wave, .words, .stack: return .rise
         case .popWords: return .pop
