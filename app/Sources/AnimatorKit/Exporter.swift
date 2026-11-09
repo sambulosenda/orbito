@@ -115,6 +115,12 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .flatGlide, heroTime: 0.8, symbol: "arrow.left.to.line"),
     .init(name: "lean-in", title: "Lean In", summary: "Leans in toward you, then eases back.",
           preset: .leanIn, heroTime: 2.6, symbol: "arrow.down.right.and.arrow.up.left.circle"),
+    .init(name: "dangle", title: "Dangle", summary: "Drops in hanging from above and swings like a pendulum to rest.",
+          preset: .dangle, heroTime: 0.9, symbol: "pendulum.2"),
+    .init(name: "hoist-down", title: "Hoist Down", summary: "Lowered slowly from above as if on a rope, swaying a little.",
+          preset: .hoistDown, heroTime: 1.2, symbol: "arrow.down.to.line.compact"),
+    .init(name: "edge-reveal", title: "Edge Reveal", summary: "Slides out from behind the left edge, turning to face you.",
+          preset: .edgeReveal, heroTime: 0.7, symbol: "rectangle.lefthalf.inset.filled.arrow.left"),
 ]
 
 public enum OutputCodec: String, CaseIterable, Sendable, Codable {

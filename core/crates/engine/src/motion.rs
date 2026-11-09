@@ -99,10 +99,19 @@ pub enum Preset {
     FlatGlide,
     /// Leans in toward you, then eases back.
     LeanIn,
+    /// Drops in hanging from a point above its top edge and swings like a pendulum to rest.
+    Dangle,
+    /// Lowered slowly from above as if on a rope, swaying a little.
+    HoistDown,
+    /// Slides out from behind the left edge of the frame, turning to face you.
+    EdgeReveal,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 28] = [
+    pub const ALL: [Preset; 31] = [
+        Preset::Dangle,
+        Preset::HoistDown,
+        Preset::EdgeReveal,
         Preset::TiltSlide,
         Preset::Float,
         Preset::ParallaxTilt,
@@ -163,6 +172,9 @@ impl Preset {
             Preset::Showcase => "showcase",
             Preset::FlatGlide => "flat-glide",
             Preset::LeanIn => "lean-in",
+            Preset::Dangle => "dangle",
+            Preset::HoistDown => "hoist-down",
+            Preset::EdgeReveal => "edge-reveal",
         }
     }
 }
@@ -447,6 +459,47 @@ impl Preset {
                     roll: lerp(deg(-12.0), 0.0, s) as f32,
                 }
             }
+            Preset::Dangle => {
+                // Falls in on its string, then swings: a damped oscillation about a pivot above.
+                let drop = spring(t - 0.05, 2.0 * PI * 0.9, 0.55);
+                let swing_t = (t - 0.35).max(0.0);
+                let decay = (-swing_t * 0.55 * (2.0 * damp).clamp(0.5, 3.0)).exp();
+                let angle = deg(14.0) * decay * (2.0 * PI * swing_t / 1.6).sin() * smoothstep(0.2, 0.45, t);
+                let (hx, hy, roll) = hang(angle, 2.2);
+                Pose {
+                    x: hx as f32,
+                    y: (lerp(3.2, 0.0, drop) + hy) as f32,
+                    z: 0.0,
+                    pitch: deg(4.0) as f32,
+                    yaw: (deg(-10.0) + 0.4 * angle) as f32,
+                    roll: roll as f32,
+                }
+            }
+            Preset::HoistDown => {
+                let s = spring(t - 0.1, 2.0 * PI * 0.32, 1.05);
+                let sway = deg(4.0) * (2.0 * PI * t / 3.2).sin() * (1.0 - smoothstep(1.0, 5.0, t));
+                let (hx, hy, roll) = hang(sway, 3.0);
+                Pose {
+                    x: hx as f32,
+                    y: (lerp(3.4, 0.0, s) + hy) as f32,
+                    z: 0.0,
+                    pitch: lerp(deg(-8.0), deg(4.0), s) as f32,
+                    yaw: deg(-10.0) as f32,
+                    roll: roll as f32,
+                }
+            }
+            Preset::EdgeReveal => {
+                let s = spring(t - 0.15, 2.0 * PI * 0.5, 0.85);
+                let turn = spring(t - 0.45, 2.0 * PI * 0.55, 0.7);
+                Pose {
+                    x: lerp(-3.4, 0.0, s) as f32,
+                    y: 0.0,
+                    z: lerp(-0.6, 0.0, s) as f32,
+                    pitch: deg(4.0) as f32,
+                    yaw: lerp(deg(70.0), deg(-14.0), turn) as f32,
+                    roll: 0.0,
+                }
+            }
             Preset::LeanIn => {
                 let enter = spring(t - 0.1, 2.0 * PI * 0.7, 0.85);
                 let lean = spring(t - 1.4, 2.0 * PI * 0.45, 0.9);
@@ -493,6 +546,12 @@ fn orbit(t: f64, pitch: f64, y: f64, spring: &dyn Fn(f64, f64, f64) -> f64) -> P
         yaw: (lerp(deg(-60.0), 0.0, s) + turn * smoothstep(0.0, 1.5, t)) as f32,
         roll: 0.0,
     }
+}
+
+/// A swing of `angle` (radians, counter-clockwise) about a pivot `length` above the device's
+/// centre: where the centre ends up, and the turn it has.
+fn hang(angle: f64, length: f64) -> (f64, f64, f64) {
+    (length * angle.sin(), length - length * angle.cos(), angle)
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {

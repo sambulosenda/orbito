@@ -505,6 +505,9 @@ fn map_preset(p: MotionPreset) -> Preset {
         MotionPreset::Showcase => Preset::Showcase,
         MotionPreset::FlatGlide => Preset::FlatGlide,
         MotionPreset::LeanIn => Preset::LeanIn,
+        MotionPreset::Dangle => Preset::Dangle,
+        MotionPreset::HoistDown => Preset::HoistDown,
+        MotionPreset::EdgeReveal => Preset::EdgeReveal,
     }
 }
 
@@ -600,6 +603,9 @@ pub enum MotionPreset {
     Showcase,
     FlatGlide,
     LeanIn,
+    Dangle,
+    HoistDown,
+    EdgeReveal,
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Record)]
