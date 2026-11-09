@@ -59,7 +59,8 @@ struct TimelinePanel: View {
         .frame(height: height)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
-        .overlay(alignment: .top) { TimelineNoticeView().offset(y: -44) }
+        // Over the ruler, just under the tools, so it never covers the canvas or its toolbar.
+        .overlay(alignment: .top) { TimelineNoticeView().offset(y: TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + 2) }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
     }
 
@@ -252,7 +253,7 @@ struct ClipTools: View {
             .fixedSize()
             .help("Hold the frame at the playhead (⇧⌘F)")
             .accessibilityLabel("Freeze frame")
-            ToolButton(symbol: "trash", help: "Delete the selected clip (⌘⌫)") { model.deleteClipAtPlayhead() }
+            ToolButton(symbol: "film.stack", help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
                 .disabled(!model.canDeleteClip)
             TrimPausesButton()
                 .labelStyle(.iconOnly)
@@ -315,17 +316,22 @@ struct SelectionTools: View {
     var body: some View {
         if model.hasTimelineSelection {
             let n = model.allSelected.count
-            HStack(spacing: 2) {
-                Divider().frame(height: 16).padding(.horizontal, 4)
+            HStack(spacing: 0) {
                 Text(n == 1 ? "1 selected" : "\(n) selected")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.leading, 10)
                     .padding(.trailing, 2)
                 ToolButton(symbol: "doc.on.doc", help: "Copy (⌘C); ⌘V pastes at the playhead") { model.copyTimelineSelection() }
                 ToolButton(symbol: "plus.square.on.square", help: "Duplicate (⌘D)") { model.duplicateTimelineSelection() }
-                ToolButton(symbol: "trash", help: "Delete the selection (⌫)") { model.deleteAllSelected() }
+                ToolButton(symbol: "xmark.bin", help: "Delete the selected items (⌫)") { model.deleteAllSelected() }
+                ToolButton(symbol: "xmark", help: "Deselect (Esc)") { model.select(nil) }
+                    .font(.system(size: 10))
             }
             .foregroundStyle(.primary)
+            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+            .padding(.leading, 6)
+            .fixedSize()
             .transition(.opacity)
         }
     }
@@ -441,10 +447,13 @@ struct ZoomControls: View {
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom timeline out")
-            Slider(value: $model.timelineZoom, in: 1...12)
-                .controlSize(.mini)
-                .frame(width: 80)
-                .accessibilityLabel("Timeline zoom")
+            ViewThatFits(in: .horizontal) {
+                Slider(value: $model.timelineZoom, in: 1...12)
+                    .controlSize(.small)
+                    .frame(width: 80)
+                Color.clear.frame(width: 0)
+            }
+            .accessibilityLabel("Timeline zoom")
             Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(model.timelineZoom >= 12)
                 .help("Zoom in (⌘=, or pinch)")

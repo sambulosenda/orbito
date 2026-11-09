@@ -414,6 +414,7 @@ struct EventPill: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
+        .offset(y: keys == nil ? 0 : -3)
         .frame(width: width, height: TimelineMetrics.eventRow)
         .background(shape.fill(event.kind.color))
         .overlay { shape.strokeBorder(.white, lineWidth: selected ? 2 : 0) }
@@ -461,13 +462,16 @@ struct EventPill: View {
 
     private func diamond(_ m: KeyMark, width: CGFloat) -> some View {
         let isSel = m.id == selectedKey && selected
+        // Along the bottom edge, inside the bar, so the name above stays readable.
+        let x = min(max(CGFloat(m.at) * width, 4), width - 4)
         return Image(systemName: "diamond.fill")
-            .font(.system(size: isSel ? 11 : 8))
-            .foregroundStyle(isSel ? Color.yellow : Color.white)
-            .shadow(color: .black.opacity(0.35), radius: 1)
-            .frame(width: 14, height: TimelineMetrics.eventRow)
+            .font(.system(size: isSel ? 9 : 6))
+            .foregroundStyle(isSel ? Color.yellow : Color.white.opacity(0.9))
+            .shadow(color: .black.opacity(0.4), radius: 0.5)
+            .frame(width: 12, height: 10)
             .contentShape(Rectangle())
-            .offset(x: CGFloat(m.at) * width - 7)
+            .frame(height: TimelineMetrics.eventRow, alignment: .bottom)
+            .offset(x: x - 6, y: 1)
             .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { v in

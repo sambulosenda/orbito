@@ -324,6 +324,29 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_POLISH=<video> with DEMO_ANIMATOR_MUSIC: a busy timeline left open for a
+        // window capture (titles, moves, a device move with keyframes, a blur, audio, a group).
+        if let video = env["DEMO_ANIMATOR_POLISH"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            let t0 = model.preview.trimStart
+            model.preview.seek(to: t0 + 0.5); model.addTitle()
+            model.preview.seek(to: t0 + 2.5); model.addTitle()
+            model.preview.seek(to: t0 + 4); model.addShot(.orbit)
+            model.preview.seek(to: t0 + 1); model.motion = .grandEntrance; model.editMotionAsKeyframes()
+            model.censors.append(Censor(rect: [0.1, 0.2, 0.4, 0.05], start: t0 + 6, end: t0 + 9, label: "Email"))
+            if let music = env["DEMO_ANIMATOR_MUSIC"] { model.addAudio([URL(fileURLWithPath: music)], lane: .music) }
+            await wait(1.0)
+            model.setSelection([.title(model.titles[1].id), .shot(model.shots[0].id), .shot(model.shots[1].id)])
+            model.preview.seek(to: t0 + 3)
+            model.selectedKeyframe = model.shots.last?.keys[3].id
+            try? await Task.sleep(for: .seconds(1))
+            model.timelineNotice = "A screenshot has nothing to split. Split works on recordings and on audio clips."
+            print("polish ready")
+            fflush(stdout)
+            return
+        }
         // DEMO_ANIMATOR_TIMELINE=<video> (and DEMO_ANIMATOR_STILL=<image>): copy, paste,
         // duplicate, group delete, keyframe edits on the timeline, and the can't-do messages.
         if let video = env["DEMO_ANIMATOR_TIMELINE"] {
