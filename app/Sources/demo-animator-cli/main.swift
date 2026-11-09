@@ -120,6 +120,15 @@ if let name = take("--outro") { options.cards.outro = true; options.cards.name =
 if let tag = take("--tagline") { options.cards.tagline = tag }
 if let logo = take("--logo") { options.cards.logo = URL(fileURLWithPath: logo) }
 if let m = take("--music") { options.audio.music = URL(fileURLWithPath: m) }
+// --sound PATH@SECONDS[:VOLUME]: a sound-effect clip at an output time (repeatable).
+while let spec = take("--sound") {
+    let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
+    let timing = parts.count == 2 ? parts[1].split(separator: ":").compactMap { Double($0) } : []
+    guard parts.count == 2, let at = timing.first else { print("bad --sound \(spec) (use PATH@SECONDS[:VOLUME])"); exit(2) }
+    var clip = AudioClip(url: URL(fileURLWithPath: parts[0]), lane: .effects, start: at)
+    if timing.count > 1 { clip.volume = Float(timing[1]) }
+    options.audio.clips.append(clip)
+}
 if let v = float("--music-volume") { options.audio.musicVolume = v }
 if let v = float("--music-fade-in") { options.audio.musicFadeIn = Double(v) }
 if let v = float("--music-fade-out") { options.audio.musicFadeOut = Double(v) }

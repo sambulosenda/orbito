@@ -276,7 +276,7 @@ public final class PreviewController {
             guard !Task.isCancelled else { return }
             musicPlayer?.pause()
             musicPlayer = nil
-            guard audio.music != nil, let media else { return }
+            guard !audio.allClips.isEmpty, let media else { return }
             var recording: AVAsset?
             if case .video(let asset, _) = media.kind { recording = asset }
             guard let mix = try? await AudioMixBuilder.build(recording: recording, start: trimStart,
