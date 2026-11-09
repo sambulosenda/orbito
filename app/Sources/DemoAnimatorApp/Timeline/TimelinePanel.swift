@@ -18,7 +18,9 @@ struct TimelinePanel: View {
         let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + AudioTrack.height(model)
             + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 12
         let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.minVideo
-        let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.maxVideo
+        // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
+        let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
+        let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + maxVideo
         let height = min(max(CGFloat(storedHeight), minHeight), maxHeight)
         let videoHeight = height - TimelineMetrics.gripHeight - TimelineMetrics.headerHeight - fixed
 
@@ -95,7 +97,7 @@ struct TrackLabels: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let videoHeight: CGFloat
-    static let width: CGFloat = 66
+    static let width: CGFloat = 80
 
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
@@ -226,6 +228,8 @@ struct ClipTools: View {
         HStack(spacing: 2) {
             // Split stays clickable: on a screenshot it explains why it can't, and it splits audio.
             ToolButton(symbol: "scissors", help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
+            // Speed, freeze, delete clip and pauses only mean something for recordings.
+            if !model.preview.isStill {
             Group {
             Menu {
                 ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
@@ -262,6 +266,7 @@ struct ClipTools: View {
                 .frame(width: 30, height: 26)
             }
             .disabled(!model.canEdit)
+            }
         }
         .foregroundStyle(.primary)
     }
@@ -451,6 +456,8 @@ struct ZoomControls: View {
                 Slider(value: $model.timelineZoom, in: 1...12)
                     .controlSize(.small)
                     .frame(width: 80)
+                    // The system track is nearly invisible on the dark bar: draw a clearer one under it.
+                    .background(Capsule().fill(Color.primary.opacity(0.25)).frame(height: 3))
                 Color.clear.frame(width: 0)
             }
             .accessibilityLabel("Timeline zoom")

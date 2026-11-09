@@ -20,8 +20,15 @@ struct VideoTrack: View {
         let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
         let reach = hovering || trimming != nil
         ZStack(alignment: .topLeading) {
-            Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Group {
+                if preview.isStill {
+                    StillStrip(image: preview.filmstrip.first ?? preview.poster, seconds: preview.duration,
+                               width: scale.width, height: height)
+                } else {
+                    Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             // Outside the trim: dimmed.
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
@@ -224,6 +231,43 @@ private struct SkimLine: View {
 }
 
 /// Frames tiled at the recording's aspect ratio, so phone screens read as phone screens.
+/// A screenshot on the timeline: the picture once, then its name and how long it shows.
+struct StillStrip: View {
+    @Environment(AppModel.self) private var model
+    let image: CGImage?
+    let seconds: Double
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: height - 6)
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+            }
+            Label("Screenshot", systemImage: "photo").font(.system(size: 11, weight: .semibold))
+            Menu {
+                ForEach([3.0, 4, 5, 6, 8, 10, 12, 15, 20, 30], id: \.self) { s in
+                    Toggle("\(Int(s)) seconds", isOn: Binding(get: { abs(seconds - s) < 0.01 }, set: { _ in model.setStillLength(s) }))
+                }
+            } label: {
+                Text("Shows for \(Int(seconds.rounded())) s")
+                    .font(.system(size: 11))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("How long the screenshot plays")
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 3)
+        .frame(width: width, height: height, alignment: .leading)
+        .background(Color.primary.opacity(0.07))
+    }
+}
+
 struct Filmstrip: View {
     let frames: [CGImage]
     let width: CGFloat
@@ -450,9 +494,11 @@ struct AudioTrack: View {
                 addButton("Add Music…", "music.note", .music)
                 addButton("Add Voice…", "mic", .voice)
                 addButton("Add Sound…", "speaker.wave.2", .effects)
-                Text(preview.hasRecordingAudio ? "The recording's own sound plays too" : "The recording has no sound")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
+                if !preview.isStill {
+                    Text(preview.hasRecordingAudio ? "The recording's own sound plays too" : "The recording has no sound")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(height: h)
         }

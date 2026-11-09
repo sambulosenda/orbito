@@ -316,6 +316,7 @@ final class AppModel {
                 clips[i].duration = (try? await AVURLAsset(url: clips[i].url).load(.duration).seconds) ?? 0
             }
             footage = Footage(clips)
+            preview.stillDuration = file.stillDuration ?? MediaInput.defaultStillDuration
             await preview.load(Footage(clips), edits: file.edits)
             sourceDuration = clips.count > 1 ? Footage(clips).duration
                 : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
@@ -678,6 +679,7 @@ final class AppModel {
         censors = []
         privacyStatus = ""
         addingTaps = false
+        preview.stillDuration = MediaInput.defaultStillDuration
         Task {
             await preview.load(url)
             sourceDuration = preview.duration
@@ -1185,6 +1187,18 @@ final class AppModel {
         var e = workingEdits
         e.freeze(at: preview.time, seconds: seconds)
         apply(e)
+    }
+
+    /// How long a screenshot project plays. Titles and moves keep their times.
+    func setStillLength(_ seconds: Double) {
+        guard preview.isStill, let f = footage, f.clips.count == 1, abs(seconds - preview.duration) > 0.01 else { return }
+        let url = f.clips[0].url
+        preview.stillDuration = seconds
+        Task {
+            await preview.load(.single(url, duration: seconds), edits: nil)
+            sourceDuration = preview.duration
+            footage = .single(url, duration: preview.duration)
+        }
     }
 
     func resetEdits() { apply(EditList(duration: sourceDuration)) }

@@ -105,6 +105,9 @@ public final class PreviewController {
 
     /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
     /// the same file after an edit.
+    /// How long a screenshot plays (seconds), used the next time one loads.
+    public var stillDuration = MediaInput.defaultStillDuration
+
     public func load(_ url: URL, edits: EditList? = nil) async {
         await load(Footage.single(url), edits: edits)
     }
@@ -121,7 +124,7 @@ public final class PreviewController {
         pause()
         error = nil
         do {
-            let media = try await MediaInput.load(footage, edits: edits)
+            let media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
             loadedFootage = footage
             self.edits = edits
             self.media = media

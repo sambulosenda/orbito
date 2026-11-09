@@ -35,6 +35,8 @@ struct ProjectFile: Codable {
     var edits: EditList?
     var trimStart: Double
     var trimEnd: Double
+    /// How long a screenshot plays (nil: a recording, or the default length).
+    var stillDuration: Double? = nil
 }
 
 struct ClipRef: Codable {
@@ -78,7 +80,8 @@ extension AppModel {
             motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
             backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
-            trimStart: preview.trimStart, trimEnd: preview.trimEnd)
+            trimStart: preview.trimStart, trimEnd: preview.trimEnd,
+            stillDuration: preview.isStill ? preview.duration : nil)
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

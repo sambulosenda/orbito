@@ -336,6 +336,10 @@ enum ShotScript {
                 TitlePreset.all[3].apply(&model.titles[i])
                 model.titles[i].size = 0.06
             }
+            if let len = env["DEMO_ANIMATOR_STILL_LEN"].flatMap(Double.init) {
+                model.setStillLength(len); await wait(1.5)
+                print("still length: \(model.preview.duration), trim \(model.preview.trimStart)-\(model.preview.trimEnd)")
+            }
             model.preview.pause()
             model.preview.seek(to: model.preview.trimStart + 2.5)
             print("titlebar ready")
