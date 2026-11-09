@@ -57,6 +57,23 @@ extension RenderSettings {
         cropX = r[0]; cropY = r[1]; cropW = r[2]; cropH = r[3]
         screenAspect = displayAspect * r[2] / r[3]
     }
+
+    /// A screenshot taller than a phone screen: the device shows a phone-shaped window at its
+    /// top, which scrolls to the bottom over the clip (pausing a moment at each end). Call after
+    /// the style is set. Leaves recordings and ordinary screenshots alone.
+    mutating func applyScroll(isStill: Bool, displayAspect: Float, length: Double) {
+        style.scrollTravel = 0
+        let window: Float = 0.46 // a modern phone screen's width / height
+        guard style.scrollScreen, isStill, length > 2 else { return }
+        let shown = displayAspect / window // share of the picture's height the window shows
+        guard shown < 0.9 else { return }
+        cropX = 0; cropW = 1; cropY = 0; cropH = shown
+        screenAspect = window
+        style.scrollTravel = 1 - shown
+        let pause = Float(min(1.0, length * 0.15))
+        style.scrollStart = pause
+        style.scrollDuration = max(0.8, Float(length) - 2 * pause)
+    }
 }
 
 public extension EditList {

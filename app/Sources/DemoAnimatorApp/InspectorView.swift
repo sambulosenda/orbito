@@ -142,6 +142,10 @@ struct DeviceSection: View {
                 .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
                 ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
             }
+            if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
+                Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)
+                    .help("Shows the top of the screenshot and scrolls down to the bottom over the video")
+            }
             Toggle("Clay", isOn: $model.style.clay)
                 .help("The whole device in one soft matte colour, like a clay model. The screen still shows your recording.")
             if model.style.clay {

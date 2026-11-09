@@ -145,6 +145,13 @@ pub struct Style {
     pub clay: bool,
     /// sRGB colour of the clay.
     pub clay_color: [f32; 3],
+    /// Scroll a long screenshot inside the screen: the host's switch (it sets the rest).
+    pub scroll_screen: bool,
+    /// How far the screen's window travels down the picture, as a share of its height (0: none).
+    pub scroll_travel: f32,
+    /// When the scroll starts and how long it takes (output seconds).
+    pub scroll_start: f32,
+    pub scroll_duration: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +223,10 @@ impl Default for Style {
             bg_video_dim: 0.2,
             clay: false,
             clay_color: [0.93, 0.93, 0.92],
+            scroll_screen: true,
+            scroll_travel: 0.0,
+            scroll_start: 0.0,
+            scroll_duration: 0.0,
         }
     }
 }
@@ -1264,6 +1275,18 @@ impl Engine {
             .collect()
     }
 
+    /// How far a long screenshot has scrolled at `t` (share of the picture's height), easing in
+    /// and out so it reads like a finger scroll.
+    fn scroll_offset(&self, t: f64) -> f32 {
+        let st = &self.cfg.style;
+        if !st.scroll_screen || st.scroll_travel <= 0.0 || st.scroll_duration <= 0.0 {
+            return 0.0;
+        }
+        let p = ((t as f32 - st.scroll_start) / st.scroll_duration).clamp(0.0, 1.0);
+        let e = p * p * (3.0 - 2.0 * p);
+        st.scroll_travel.clamp(0.0, 1.0) * e
+    }
+
     /// Changes the motion preset (cheap: it only affects the per-frame uniforms).
     pub fn set_preset(&mut self, preset: Preset) {
         self.cfg.preset = preset;
@@ -1399,7 +1422,7 @@ impl Engine {
             bg_bottom: lin4(self.cfg.bg_bottom),
             screen_uv: {
                 let [cx, cy, cw, ch] = self.cfg.crop;
-                [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5]
+                [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + self.scroll_offset(t)]
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
             shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],

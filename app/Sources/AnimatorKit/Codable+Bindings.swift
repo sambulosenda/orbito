@@ -118,7 +118,7 @@ extension Style: Codable {
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
-             bgVideoBlur, bgVideoDim, clay, clayColor
+             bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -166,6 +166,7 @@ extension Style: Codable {
         s.bgVideoDim = try f(.bgVideoDim) ?? s.bgVideoDim
         s.clay = try b(.clay) ?? s.clay
         s.clayColor = try c.decodeIfPresent(Rgb.self, forKey: .clayColor) ?? s.clayColor
+        s.scrollScreen = try b(.scrollScreen) ?? s.scrollScreen
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -212,6 +213,7 @@ extension Style: Codable {
         }
         try c.encode(bgVideoBlur, forKey: .bgVideoBlur)
         try c.encode(bgVideoDim, forKey: .bgVideoDim)
+        if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }
         if clay {
             try c.encode(clay, forKey: .clay)
             try c.encode(clayColor, forKey: .clayColor)

@@ -308,6 +308,7 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             settings.style = options.style
             settings.style.motionDelay = options.cards.motionDelay
+            settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
             renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))

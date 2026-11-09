@@ -349,6 +349,7 @@ public final class PreviewController {
         background?.apply(to: &settings)
         settings.style = style
         settings.style.motionDelay = cards.motionDelay
+        settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
