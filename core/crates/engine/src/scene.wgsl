@@ -29,6 +29,7 @@ struct Globals {
     post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
+    bg_video: vec4<f32>,     // blur radius (frame heights), dim 0..1, unused x2
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -157,6 +158,20 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
         c = g.bg_top.rgb;
     } else if (mode == 2u) {
         c = img;
+    } else if (mode == 5u) {
+        // A background video frame: cover-fitted, softened and dimmed by the style.
+        let dims = vec2<f32>(textureDimensions(bg_tex));
+        let vuv = cover(uv, g.shadow.w, dims.x / max(dims.y, 1.0));
+        let r = g.bg_video.x;
+        var acc = textureSample(bg_tex, video_samp, vuv).rgb;
+        var n = 1.0;
+        for (var k = 0; k < 12; k++) {
+            let a = f32(k) * 0.5235988;
+            let rr = select(0.5, 1.0, k % 2 == 0) * r;
+            acc += textureSampleLevel(bg_tex, video_samp, vuv + vec2<f32>(cos(a) / g.shadow.w, sin(a)) * rr, 0.0).rgb;
+            n += 1.0;
+        }
+        c = acc / n * (1.0 - g.bg_video.y);
     } else if (mode == 3u) {
         // Dim and slightly desaturate so the phone stays the subject.
         let luma = dot(blur, vec3<f32>(0.2126, 0.7152, 0.0722));

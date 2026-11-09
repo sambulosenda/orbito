@@ -138,6 +138,9 @@ pub struct Style {
     pub pattern_weight: f32,
     /// Degrees clockwise.
     pub pattern_rotation_deg: f32,
+    /// Background video: softening 0..1 and darkening 0..0.9, so the device stays the subject.
+    pub bg_video_blur: f32,
+    pub bg_video_dim: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -205,6 +208,8 @@ impl Default for Style {
             pattern_size: 0.04,
             pattern_weight: 0.18,
             pattern_rotation_deg: 0.0,
+            bg_video_blur: 0.25,
+            bg_video_dim: 0.2,
         }
     }
 }
@@ -225,6 +230,9 @@ pub enum Background {
     BlurredVideo,
     /// Nothing: the output keeps alpha (device, shadow and titles over a clear background).
     Transparent,
+    /// A video playing behind the scene: the host passes its frame with each render
+    /// ([`Engine::render_with_background`]).
+    Video,
 }
 
 impl Background {
@@ -235,6 +243,7 @@ impl Background {
             Background::Image { .. } => 2.0,
             Background::BlurredVideo => 3.0,
             Background::Transparent => 4.0,
+            Background::Video => 5.0,
         }
     }
 }
@@ -297,6 +306,8 @@ struct Globals {
     pattern: [f32; 4],
     /// linear colour, opacity
     pattern_color: [f32; 4],
+    /// background video: blur radius (frame heights), dim, unused x2
+    bg_video: [f32; 4],
 }
 
 struct GpuMesh {
@@ -1430,6 +1441,7 @@ impl Engine {
                 let c = lin4(st.pattern_color);
                 [c[0], c[1], c[2], st.pattern_opacity.clamp(0.0, 1.0)]
             },
+            bg_video: [st.bg_video_blur.clamp(0.0, 1.0) * 0.03, st.bg_video_dim.clamp(0.0, 0.9), 0.0, 0.0],
         }
     }
 
@@ -1451,13 +1463,27 @@ impl Engine {
         input: &wgpu::TextureView,
         output: &wgpu::TextureView,
     ) -> wgpu::SubmissionIndex {
+        self.render_with_background(t, frame_duration, max_samples, input, None, output)
+    }
+
+    /// [`render_blurred`](Self::render_blurred) with this frame of a background video
+    /// (`Background::Video`); None shows the configured background.
+    pub fn render_with_background(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input: &wgpu::TextureView,
+        background: Option<&wgpu::TextureView>,
+        output: &wgpu::TextureView,
+    ) -> wgpu::SubmissionIndex {
         let shutter = frame_duration.max(0.0) * self.cfg.style.motion_blur.clamp(0.0, 1.0) as f64;
         let n = self.blur_samples(t, shutter, max_samples.max(1));
         if n <= 1 {
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
             let visible = self.update_overlays(t);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-            self.encode_scene(&mut enc, input, &self.linear, &visible);
+            self.encode_scene(&mut enc, input, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
             self.encode_post(&mut enc, &self.linear, front, output);
             return self.queue.submit([enc.finish()]);
@@ -1469,7 +1495,7 @@ impl Engine {
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(ti)));
             let visible = self.update_overlays(ti);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sub-frame") });
-            self.encode_scene(&mut enc, input, &self.linear, &visible);
+            self.encode_scene(&mut enc, input, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
             self.fullscreen(&mut enc, &mb.accum_pipe, [&self.linear, &self.black_view, &self.black_view], &mb.accum, Some((i == 0, w)));
             self.fullscreen(&mut enc, &mb.accum_pipe, [front, &self.black_view, &self.black_view], &mb.front_accum, Some((i == 0, w)));
@@ -1682,7 +1708,14 @@ impl Engine {
 
     /// Records the background and scene (not Front titles) for the current uniforms into the
     /// linear `target`, resolving MSAA.
-    fn encode_scene(&self, enc: &mut wgpu::CommandEncoder, input: &wgpu::TextureView, target: &wgpu::TextureView, visible: &[bool]) {
+    fn encode_scene(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        input: &wgpu::TextureView,
+        background: Option<&wgpu::TextureView>,
+        target: &wgpu::TextureView,
+        visible: &[bool],
+    ) {
         let video_group = |bg: &wgpu::TextureView, small: &wgpu::TextureView| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("video"),
@@ -1717,7 +1750,7 @@ impl Engine {
             pass.set_bind_group(1, &downsample_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        let video_bg = video_group(&self.bg_view, &self.blur.0);
+        let video_bg = video_group(background.unwrap_or(&self.bg_view), &self.blur.0);
         {
             let (view, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(target)),

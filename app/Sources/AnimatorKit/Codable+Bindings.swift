@@ -117,7 +117,8 @@ extension Style: Codable {
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
-             screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg
+             screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
+             bgVideoBlur, bgVideoDim
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -161,6 +162,8 @@ extension Style: Codable {
         s.patternSize = try f(.patternSize) ?? s.patternSize
         s.patternWeight = try f(.patternWeight) ?? s.patternWeight
         s.patternRotationDeg = try f(.patternRotationDeg) ?? s.patternRotationDeg
+        s.bgVideoBlur = try f(.bgVideoBlur) ?? s.bgVideoBlur
+        s.bgVideoDim = try f(.bgVideoDim) ?? s.bgVideoDim
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -205,5 +208,7 @@ extension Style: Codable {
             try c.encode(patternWeight, forKey: .patternWeight)
             try c.encode(patternRotationDeg, forKey: .patternRotationDeg)
         }
+        try c.encode(bgVideoBlur, forKey: .bgVideoBlur)
+        try c.encode(bgVideoDim, forKey: .bgVideoDim)
     }
 }

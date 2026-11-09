@@ -153,3 +153,43 @@ public func makeIOSurfaceBuffer(from image: CGImage) -> CVPixelBuffer? {
     ctx?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     return pb
 }
+
+/// A background video's frames, looped: frame(at:) for any output time. Reads forward and
+/// starts a new reader when time wraps or jumps back (a seek), so preview and export show the
+/// same frame for the same time.
+public final class LoopingFrameSource: @unchecked Sendable {
+    private let asset: AVAsset
+    private let track: AVAssetTrack
+    public let duration: Double
+    private var source: VideoFrameSource?
+    private var last = -1.0
+    private let lock = NSLock()
+
+    public static func open(_ url: URL) async throws -> LoopingFrameSource {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
+        let duration = try await asset.load(.duration).seconds
+        guard duration > 0.05 else { throw ExportError.reader("background video is empty") }
+        return LoopingFrameSource(asset: asset, track: track, duration: duration)
+    }
+
+    private init(asset: AVAsset, track: AVAssetTrack, duration: Double) {
+        self.asset = asset
+        self.track = track
+        self.duration = duration
+    }
+
+    public func frame(at t: Double) throws -> CVPixelBuffer {
+        lock.lock()
+        defer { lock.unlock() }
+        let local = max(0, t).truncatingRemainder(dividingBy: duration)
+        if source == nil || local < last - 1e-6 {
+            source?.finish()
+            source = try VideoFrameSource(asset: asset, track: track, start: 0, seconds: duration)
+        }
+        last = local
+        return try source!.frame(at: local)
+    }
+
+    deinit { source?.finish() }
+}

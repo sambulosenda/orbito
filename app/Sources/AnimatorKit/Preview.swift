@@ -59,6 +59,8 @@ public final class PreviewController {
     /// The loaded video has a sound track.
     public private(set) var hasRecordingAudio = false
     private var backgroundChoice: BackgroundChoice = .auto
+    /// Frames of a video background, looped from the trim start (as exported).
+    @ObservationIgnored private var backgroundVideo: LoopingFrameSource?
     private var background: ResolvedBackground?
     private var outputPool: CVPixelBufferPool?
     @ObservationIgnored private var lastInput: CVPixelBuffer?
@@ -186,6 +188,12 @@ public final class PreviewController {
 
     public func setBackground(_ choice: BackgroundChoice) async {
         backgroundChoice = choice
+        if let url = choice.videoURL {
+            backgroundVideo = try? await LoopingFrameSource.open(url)
+            if backgroundVideo == nil { self.error = "Couldn't read the background video \(url.lastPathComponent)" }
+        } else {
+            backgroundVideo = nil
+        }
         guard let media else { return }
         do {
             background = try BackgroundResolver.resolve(choice, poster: media.poster)
@@ -467,8 +475,12 @@ public final class PreviewController {
         let start = CACurrentMediaTime()
         do {
             // Motion blur as exported (60 fps shutter), with fewer sub-frames to keep playback smooth.
-            try renderer.renderFrameBlurred(t: max(0, time - trimStart), frameDuration: 1.0 / 60, maxSamples: 6,
-                                            inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
+            let t = max(0, time - trimStart)
+            let bg = try backgroundVideo.map { try $0.frame(at: t) }
+            try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
+                                                   inputSurface: ioSurfacePointer(input),
+                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
+                                                   outputSurface: ioSurfacePointer(out))
         } catch {
             self.error = "\(error)"
             return

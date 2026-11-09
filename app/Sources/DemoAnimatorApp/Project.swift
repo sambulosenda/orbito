@@ -23,6 +23,7 @@ struct ProjectFile: Codable {
     var color1: Rgb
     var color2: Rgb
     var backgroundImage: URL?
+    var backgroundVideo: URL?
     var style: Style
     var audio: AudioSettings
     var titles: [Title]
@@ -75,7 +76,7 @@ extension AppModel {
             clips: footage.clips.map { ClipRef(path: $0.url.path, relative: relativePath(from: dir, to: $0.url), duration: $0.duration,
                                                 sourceIn: $0.sourceIn > 0 ? $0.sourceIn : nil) },
             motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
-            backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
+            backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
             trimStart: preview.trimStart, trimEnd: preview.trimEnd)
         do {

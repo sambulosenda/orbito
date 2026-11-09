@@ -77,6 +77,9 @@ pub struct Style {
     pub pattern_size: f32,
     pub pattern_weight: f32,
     pub pattern_rotation_deg: f32,
+    /// Background video: softening 0..1 and darkening 0..0.9.
+    pub bg_video_blur: f32,
+    pub bg_video_dim: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -461,6 +464,8 @@ impl From<Style> for engine::Style {
             pattern_size: s.pattern_size,
             pattern_weight: s.pattern_weight,
             pattern_rotation_deg: s.pattern_rotation_deg,
+            bg_video_blur: s.bg_video_blur,
+            bg_video_dim: s.bg_video_dim,
         }
     }
 }
@@ -611,6 +616,8 @@ pub enum BackgroundKind {
     BlurredVideo,
     /// Nothing behind the scene: output keeps alpha (PNG, ProRes 4444).
     Transparent,
+    /// A video behind the scene; pass its frame to `render_frame_with_background`.
+    Video,
 }
 
 /// Gradient colours [top, bottom] picked from a small RGBA8 thumbnail of the video (k-means).
@@ -702,6 +709,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 pattern_size: d.pattern_size,
                 pattern_weight: d.pattern_weight,
                 pattern_rotation_deg: d.pattern_rotation_deg,
+                bg_video_blur: d.bg_video_blur,
+                bg_video_dim: d.bg_video_dim,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -736,6 +745,7 @@ impl FrameRenderer {
             }
             BackgroundKind::BlurredVideo => Background::BlurredVideo,
             BackgroundKind::Transparent => Background::Transparent,
+            BackgroundKind::Video => Background::Video,
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];
@@ -862,6 +872,44 @@ impl FrameRenderer {
     pub fn set_environment_hdr(&self, path: String) -> Result<(), RenderError> {
         let env = if path.is_empty() { None } else { Some(environment_hdr(&path)?) };
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_environment_hdr(env);
+        Ok(())
+    }
+
+    /// `render_frame_blurred` with this frame of the background video (`BackgroundKind::Video`):
+    /// `background_surface` is an IOSurfaceRef (32BGRA), or 0 to show none.
+    pub fn render_frame_with_background(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        background_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let background = if background_surface == 0 {
+            None
+        } else {
+            Some(unsafe { apple::wrap_surface(&engine, background_surface, false)? })
+        };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let bg_view = background.as_ref().map(|b| b.create_view(&Default::default()));
+        let idx = engine.render_with_background(
+            t,
+            frame_duration,
+            max_samples,
+            &input.create_view(&Default::default()),
+            bg_view.as_ref(),
+            &output.create_view(&Default::default()),
+        );
+        engine.wait(idx);
         Ok(())
     }
 

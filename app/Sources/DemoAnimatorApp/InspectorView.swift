@@ -91,11 +91,20 @@ struct BackgroundSection: View {
             case .blur:
                 Text("The recording itself, blurred and dimmed behind the device.")
                     .font(.callout).foregroundStyle(.secondary)
+            case .video:
+                LabeledContent("Video") {
+                    Button(model.backgroundVideo?.lastPathComponent ?? "Choose…") { model.chooseBackgroundVideo() }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                ValueSlider("Soften", value: $model.style.bgVideoBlur, in: 0...1, format: .percent)
+                    .help("Blurs the background video so the device stays the subject")
+                ValueSlider("Darken", value: $model.style.bgVideoDim, in: 0...0.9, format: .percent)
             case .transparent:
                 Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            if model.backgroundMode != .image && model.backgroundMode != .blur && model.backgroundMode != .transparent {
+            if [.auto, .gradient, .solid].contains(model.backgroundMode) {
                 Picker("Pattern", selection: $model.style.pattern) {
                     ForEach(BackgroundPattern.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

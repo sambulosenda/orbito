@@ -254,12 +254,15 @@ public final class Exporter: @unchecked Sendable {
         let kind = options.kind ?? OutputKind(url: output) ?? .mp4
         var recording: AVAsset?
         if case .video(let asset, _) = media.kind { recording = asset }
+        var backgroundVideo: LoopingFrameSource?
+        if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
         let audio = kind == .mp4
             ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio)
             : nil
         return try await Task.detached(priority: .userInitiated) {
             let job = Job(media: media, background: background, start: start, seconds: seconds,
-                          output: output, options: options, progress: progress, audio: audio)
+                          output: output, options: options, progress: progress, audio: audio,
+                          backgroundVideo: backgroundVideo)
             switch kind {
             case .mp4: return try self.writeMovie(job)
             case .png: return try self.writePNG(job)
@@ -277,6 +280,18 @@ public final class Exporter: @unchecked Sendable {
         let options: ExportOptions
         let progress: (@Sendable (Double) -> Void)?
         let audio: AudioMix?
+        /// Frames for a video background, looped from the output's start.
+        let backgroundVideo: LoopingFrameSource?
+
+        /// Renders output time `t` (with motion blur over `frameDuration` when it's above 0),
+        /// with the background video's frame when there is one.
+        func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer, output: CVPixelBuffer) throws {
+            let bg = try backgroundVideo.map { try $0.frame(at: t) }
+            try renderer.renderFrameWithBackground(t: t, frameDuration: frameDuration, maxSamples: frameDuration > 0 ? Exporter.motionBlurSamples : 1,
+                                                   inputSurface: ioSurfacePointer(input),
+                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
+                                                   outputSurface: ioSurfacePointer(output))
+        }
 
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
             DeviceModels.configure()
@@ -388,8 +403,7 @@ public final class Exporter: @unchecked Sendable {
             CVBufferSetAttachment(outBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
 
             mark = ContinuousClock.now
-            try renderer.renderFrameBlurred(t: t, frameDuration: 1 / Double(options.fps), maxSamples: Self.motionBlurSamples,
-                                            inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))
+            try job.draw(renderer, t: t, frameDuration: 1 / Double(options.fps), input: input, output: outBuffer)
             stats.renderSeconds += Self.elapsed(mark)
 
             mark = ContinuousClock.now
@@ -434,7 +448,7 @@ public final class Exporter: @unchecked Sendable {
         // Default: the final pose, one frame before the end.
         let t = min(max(0, job.options.stillTime ?? job.seconds), max(0, job.seconds - 1.0 / 60))
         guard let out = makeIOSurfaceBuffer(width: w, height: h) else { throw ExportError.pixelBuffer("no output buffer") }
-        try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: t), output: out)
         guard let image = cgImage(out) else { throw ExportError.pixelBuffer("cannot read frame") }
         try writeImage(image, to: job.output, type: UTType.png)
         var stats = ExportStats()
@@ -472,8 +486,7 @@ public final class Exporter: @unchecked Sendable {
             for i in 0..<frameCount {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
-                try renderer.renderFrameBlurred(t: t, frameDuration: 1 / Double(fps), maxSamples: Self.motionBlurSamples,
-                                                inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)

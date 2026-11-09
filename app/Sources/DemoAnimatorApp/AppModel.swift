@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
-    case auto, gradient, solid, image, blur, transparent
+    case auto, gradient, solid, image, video, blur, transparent
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
         case .solid: return "Solid Colour"
         case .image: return "Image"
         case .blur: return "Blurred Video"
+        case .video: return "Video"
         case .transparent: return "Transparent"
         }
     }
@@ -88,6 +89,7 @@ final class AppModel {
     var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
     var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
     var backgroundImage: URL? { didSet { pushBackground() } }
+    var backgroundVideo: URL? { didSet { pushBackground() } }
     var style: Style = defaultStyle {
         didSet {
             preview.setStyle(style)
@@ -305,6 +307,7 @@ final class AppModel {
                 : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
             restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
+                             backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
                              shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
                              edits: file.edits))
@@ -329,6 +332,7 @@ final class AppModel {
         case .gradient: return .gradient(top: rgb(color1), bottom: rgb(color2))
         case .solid: return .solid(rgb(color1))
         case .image: return backgroundImage.map { .image($0) } ?? .auto
+        case .video: return backgroundVideo.map { .video($0) } ?? .auto
         case .blur: return .blurredVideo
         case .transparent: return .transparent
         }
@@ -384,6 +388,15 @@ final class AppModel {
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image, .demoProject]
         panel.message = "Choose a screen recording, a screenshot or a project"
         if panel.runModal() == .OK, let url = panel.url { open(url) }
+    }
+
+    func chooseBackgroundVideo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        if panel.runModal() == .OK, let url = panel.url {
+            backgroundVideo = url
+            backgroundMode = .video
+        }
     }
 
     func chooseBackgroundImage() {
@@ -480,6 +493,7 @@ final class AppModel {
         var color1: Color
         var color2: Color
         var backgroundImage: URL?
+        var backgroundVideo: URL?
         var style: Style
         var audio: AudioSettings
         var titles: [Title]
@@ -493,7 +507,7 @@ final class AppModel {
 
     var snapshot: Snapshot {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
-                 backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards,
+                 backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
     }
 
@@ -610,6 +624,7 @@ final class AppModel {
         color1 = s.color1
         color2 = s.color2
         backgroundImage = s.backgroundImage
+        backgroundVideo = s.backgroundVideo
         style = s.style
         audio = s.audio
         titles = s.titles
