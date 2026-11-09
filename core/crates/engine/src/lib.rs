@@ -223,6 +223,8 @@ pub enum Background {
     Image { width: u32, height: u32, rgba: Vec<u8> },
     /// The video itself, heavily blurred and dimmed, filling the frame.
     BlurredVideo,
+    /// Nothing: the output keeps alpha (device, shadow and titles over a clear background).
+    Transparent,
 }
 
 impl Background {
@@ -232,6 +234,7 @@ impl Background {
             Background::Gradient => 1.0,
             Background::Image { .. } => 2.0,
             Background::BlurredVideo => 3.0,
+            Background::Transparent => 4.0,
         }
     }
 }

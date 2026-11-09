@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
-    case auto, gradient, solid, image, blur
+    case auto, gradient, solid, image, blur, transparent
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -14,6 +14,7 @@ enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
         case .solid: return "Solid Colour"
         case .image: return "Image"
         case .blur: return "Blurred Video"
+        case .transparent: return "Transparent"
         }
     }
 }
@@ -329,6 +330,7 @@ final class AppModel {
         case .solid: return .solid(rgb(color1))
         case .image: return backgroundImage.map { .image($0) } ?? .auto
         case .blur: return .blurredVideo
+        case .transparent: return .transparent
         }
     }
 
@@ -1366,7 +1368,8 @@ final class AppModel {
     func defaultExportURL() -> URL {
         let base = input?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
         let (w, h) = outputSize()
-        return base.appendingPathComponent("\(fileName) \(w)x\(h).\(outputKind.rawValue)")
+        let ext = outputKind == .mp4 ? codec.fileExtension : outputKind.rawValue
+        return base.appendingPathComponent("\(fileName) \(w)x\(h).\(ext)")
     }
 
     func chooseExportURL() {
@@ -1414,7 +1417,7 @@ final class AppModel {
         return ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map { spec in
             var o = baseOptions()
             spec.apply(to: &o)
-            let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : "mp4"
+            let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : spec.codec.fileExtension
             return (folder.appendingPathComponent("\(fileName) – \(spec.name).\(ext)"), o, spec.name)
         }
     }

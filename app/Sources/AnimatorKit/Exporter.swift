@@ -119,6 +119,11 @@ public let motionPresets: [MotionPresetInfo] = [
 
 public enum OutputCodec: String, CaseIterable, Sendable, Codable {
     case hevc, h264
+    /// ProRes 4444 in a .mov: large files that keep alpha (for a transparent background).
+    case prores4444
+
+    /// The file extension videos in this codec are written with.
+    public var fileExtension: String { self == .prores4444 ? "mov" : "mp4" }
 }
 
 /// What the export writes. Inferred from the output file extension when not set.
@@ -311,18 +316,19 @@ public final class Exporter: @unchecked Sendable {
         let options = job.options
         let (w, h) = options.aspect.size(options.preset)
         let isHEVC = options.codec == .hevc
+        let isProRes = options.codec == .prores4444
         let tenBit = isHEVC && options.tenBit
         let renderer = try job.renderer(width: w, height: h, tenBit: tenBit)
         let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
         defer { source.finish() }
 
         try? FileManager.default.removeItem(at: job.output)
-        let writer = try AVAssetWriter(outputURL: job.output, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: job.output, fileType: isProRes ? .mov : .mp4)
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         let bitsPerPixel = isHEVC ? 0.08 : 0.14
         let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
-        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+        var settings: [String: Any] = [
+            AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,
             AVVideoHeightKey: h,
             AVVideoColorPropertiesKey: [
@@ -339,7 +345,10 @@ public final class Exporter: @unchecked Sendable {
                 if tenBit { p[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
                 return p
             }(),
-        ])
+        ]
+        // ProRes has fixed data rates per resolution: no bitrate or keyframe settings.
+        if isProRes { settings.removeValue(forKey: AVVideoCompressionPropertiesKey) }
+        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         writerInput.expectsMediaDataInRealTime = false
         var attrs = ioSurfaceBGRAAttributes
         if tenBit { attrs[kCVPixelBufferPixelFormatTypeKey as String] = kCVPixelFormatType_64RGBAHalf }

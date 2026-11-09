@@ -174,6 +174,10 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     if (g.pattern.x > 0.5 && (mode == 0u || mode == 1u)) {
         c = mix(c, g.pattern_color.rgb, pattern_mask(in.pos.xy) * g.pattern_color.a);
     }
+    if (mode == 4u) {
+        // Transparent: nothing behind the scene (premultiplied, so all zero).
+        return vec4<f32>(0.0);
+    }
     if (g.bloom.w > 0.0) {
         c += screen_glow(in.pos.xy);
     }
@@ -428,10 +432,11 @@ fn fs_dof(in: BgOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
     let size = vec2<i32>(textureDimensions(video_tex));
     let centre = textureLoad(bg_tex, px, 0).xy;
-    var acc = textureLoad(video_tex, px, 0).rgb;
+    // Premultiplied colour and alpha blur together, so a clear background stays clear.
+    var acc = textureLoad(video_tex, px, 0);
     var wsum = 1.0;
     let r_max = g.dof.x;
-    if (r_max < 0.5) { return vec4<f32>(acc, 1.0); }
+    if (r_max < 0.5) { return acc; }
     for (var i = 0; i < 64; i++) {
         let r = r_max * sqrt((f32(i) + 0.5) / 64.0);
         let a = f32(i) * 2.3999632;
@@ -440,10 +445,10 @@ fn fs_dof(in: BgOut) -> @location(0) vec4<f32> {
         var reach = sc.x;
         if (sc.y > centre.y + 0.01) { reach = min(sc.x, centre.x); }
         let w = clamp(reach - r + 1.0, 0.0, 1.0);
-        acc += textureLoad(video_tex, q, 0).rgb * w;
+        acc += textureLoad(video_tex, q, 0) * w;
         wsum += w;
     }
-    return vec4<f32>(acc / wsum, 1.0);
+    return acc / wsum;
 }
 
 // ---------- post: bloom ----------
@@ -496,15 +501,26 @@ fn fs_bloom_up(in: BgOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
     let px = vec2<i32>(in.pos.xy);
-    var c = textureLoad(video_tex, px, 0).rgb;
-    c += textureSampleLevel(bg_tex, video_samp, in.uv, 0.0).rgb * g.bloom.x * 0.45;
+    // Premultiplied throughout: scene, plus glow (which brings its own coverage), then Front titles.
+    let scene = textureLoad(video_tex, px, 0);
+    var c = scene.rgb;
+    var a = scene.a;
+    let glow = textureSampleLevel(bg_tex, video_samp, in.uv, 0.0).rgb * g.bloom.x * 0.45;
+    c += glow;
+    a = max(a, min(max(glow.r, max(glow.g, glow.b)), 1.0));
     let front = textureLoad(small_tex, px, 0);
     c = c * (1.0 - front.a) + front.rgb;
-    c = dither(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy);
+    a = clamp(a * (1.0 - front.a) + front.a, 0.0, 1.0);
+    // Outputs are premultiplied in encoded (sRGB) space, as Core Image and video encoders read
+    // them: un-premultiply, dither and encode, then premultiply. Opaque pixels are unchanged.
+    let straight = select(vec3<f32>(0.0), c / max(a, 1e-5), a > 1e-5);
+    let s = dither(clamp(straight, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy);
+    let encoded = to_srgb(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0))) * a;
     if (g.post.w > 0.5) {
-        return vec4<f32>(to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+        return vec4<f32>(encoded, a);
     }
-    return vec4<f32>(c, 1.0);
+    // sRGB targets encode on write: hand over the linear value that encodes to `encoded`.
+    return vec4<f32>(to_linear(encoded), a);
 }
 
 @fragment

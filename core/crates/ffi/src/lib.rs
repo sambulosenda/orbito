@@ -609,6 +609,8 @@ pub enum BackgroundKind {
     Image { rgba: Vec<u8>, width: u32, height: u32 },
     /// The video itself, blurred and dimmed.
     BlurredVideo,
+    /// Nothing behind the scene: output keeps alpha (PNG, ProRes 4444).
+    Transparent,
 }
 
 /// Gradient colours [top, bottom] picked from a small RGBA8 thumbnail of the video (k-means).
@@ -733,6 +735,7 @@ impl FrameRenderer {
                 Background::Image { width, height, rgba }
             }
             BackgroundKind::BlurredVideo => Background::BlurredVideo,
+            BackgroundKind::Transparent => Background::Transparent,
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];

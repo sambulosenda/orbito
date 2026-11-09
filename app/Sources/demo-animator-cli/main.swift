@@ -139,6 +139,7 @@ if color1 == .some(nil) || color2 == .some(nil) { print("colours must be #RRGGBB
 switch bgKind ?? (bgImage != nil ? "image" : "auto") {
 case "auto": options.background = .auto
 case "blur": options.background = .blurredVideo
+case "transparent": options.background = .transparent
 case "solid":
     options.background = .solid((color1 ?? nil) ?? Rgb(r: 0.95, g: 0.95, b: 0.97))
 case "gradient":
@@ -148,7 +149,7 @@ case "image":
     guard let path = bgImage else { print("--bg image needs --bg-image PATH"); exit(2) }
     options.background = .image(URL(fileURLWithPath: path))
 case let other:
-    print("unknown --bg \(other); choose auto, gradient, solid, image or blur"); exit(2)
+    print("unknown --bg \(other); choose auto, gradient, solid, image, blur or transparent"); exit(2)
 }
 var fpsGiven = false
 if let f = take("--fps"), let v = Int(f) { options.fps = v; fpsGiven = true }

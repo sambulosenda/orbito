@@ -91,8 +91,11 @@ struct BackgroundSection: View {
             case .blur:
                 Text("The recording itself, blurred and dimmed behind the device.")
                     .font(.callout).foregroundStyle(.secondary)
+            case .transparent:
+                Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
+                    .font(.callout).foregroundStyle(.secondary)
             }
-            if model.backgroundMode != .image && model.backgroundMode != .blur {
+            if model.backgroundMode != .image && model.backgroundMode != .blur && model.backgroundMode != .transparent {
                 Picker("Pattern", selection: $model.style.pattern) {
                     ForEach(BackgroundPattern.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

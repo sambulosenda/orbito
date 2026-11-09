@@ -39,6 +39,11 @@ struct ExportSheet: View {
                         Picker("Codec", selection: $model.codec) {
                             Text("HEVC (H.265)").tag(OutputCodec.hevc)
                             Text("H.264").tag(OutputCodec.h264)
+                            Text("ProRes 4444 (with alpha)").tag(OutputCodec.prores4444)
+                        }
+                        if model.backgroundMode == .transparent && model.codec != .prores4444 {
+                            Text("HEVC and H.264 can't keep transparency: choose ProRes 4444, or export a PNG.")
+                                .font(.callout).foregroundStyle(.secondary)
                         }
                         if model.codec == .hevc && !model.aspect.isAppStore {
                             Toggle("10-bit colour", isOn: $model.tenBit)
