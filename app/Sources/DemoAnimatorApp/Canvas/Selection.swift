@@ -13,6 +13,8 @@ enum Selection: Equatable {
     case music
     /// An audio clip on the timeline.
     case audio(UUID)
+
+    var isTitle: Bool { if case .title = self { true } else { false } }
 }
 
 extension AppModel {

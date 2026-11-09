@@ -39,6 +39,9 @@ extension AppModel {
         previewMotion(nil)
         previewLook(nil)
         if self.mode == .share && mode != .share { previewDestination(nil) }
+        // Moves, blurs and audio are picked on the timeline, which only Edit shows; leaving them
+        // selected would keep their handles on the canvas with nothing showing why.
+        if mode != .edit, let s = selection, !s.isTitle { selection = nil }
         self.mode = mode
     }
 }

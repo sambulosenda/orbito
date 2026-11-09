@@ -92,6 +92,10 @@ struct EventTrack: View {
         let events = Self.events(model, preview: preview)
         let rows = (events.map(\.row).max() ?? -1) + 1
         ZStack(alignment: .topLeading) {
+            // Clicking empty space deselects, like the stage.
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { model.select(nil) }
             if events.isEmpty {
                 Text("Titles, zooms and blurs appear here. Click + on the playhead to add one.")
                     .font(.system(size: 11))
@@ -231,6 +235,8 @@ struct EventPill: View {
             }
         }
         .overlay { shape.strokeBorder(.white, lineWidth: selected ? 2 : 0) }
+        // A ring outside the pill too, so the selection reads at a glance.
+        .overlay { if selected { shape.inset(by: -3).strokeBorder(event.kind.color, lineWidth: 1.5) } }
         .shadow(color: .black.opacity(selected || dragOrigin != nil ? 0.3 : 0), radius: 4, y: 2)
         .overlay(alignment: .leading) { if event.movable { edgeHandle(left: true) } }
         .overlay(alignment: .trailing) { if event.movable { edgeHandle(left: false) } }
