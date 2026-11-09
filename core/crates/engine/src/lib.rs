@@ -21,7 +21,7 @@ use wgpu::util::DeviceExt;
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
-pub use overlay::{Anim, Depth, OverlayLayer};
+pub use overlay::{Anim, Depth, OverlayLayer, Piece};
 pub use touch::{TouchPoint, TouchTrack};
 pub use transition::{DeviceTransition, TransitionKind};
 pub use wgpu;
@@ -382,6 +382,12 @@ fn fullscreen_pipeline(
 
 struct GpuOverlay {
     layer: OverlayLayer,
+    /// One quad per piece of the picture (one for a layer that isn't cut).
+    pieces: Vec<GpuPiece>,
+}
+
+struct GpuPiece {
+    piece: overlay::Piece,
     params: wgpu::Buffer,
     group: wgpu::BindGroup,
 }
@@ -395,8 +401,10 @@ struct OverlayParams {
     half: [f32; 4],
     /// opacity, blur (texels), reveal, unused
     fx: [f32; 4],
-    /// 1/width, 1/height of the picture
+    /// 1/width, 1/height of the picture, then cos and sin of the turn
     texel: [f32; 4],
+    /// The piece's part of the picture: x, y, width, height (0..1)
+    uv: [f32; 4],
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -1091,22 +1099,28 @@ impl Engine {
             .map(|layer| {
                 let view = rgba_texture(&self.device, &self.queue, layer.width, layer.height, &layer.rgba)
                     .create_view(&Default::default());
-                let params = self.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("overlay params"),
-                    size: std::mem::size_of::<OverlayParams>() as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("overlay"),
-                    layout: &self.overlay_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                        wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
-                    ],
-                });
-                GpuOverlay { layer: OverlayLayer { rgba: Vec::new(), ..layer }, params, group }
+                let pieces = overlay::pieces_of(&layer)
+                    .into_iter()
+                    .map(|piece| {
+                        let params = self.device.create_buffer(&wgpu::BufferDescriptor {
+                            label: Some("overlay params"),
+                            size: std::mem::size_of::<OverlayParams>() as u64,
+                            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                            mapped_at_creation: false,
+                        });
+                        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("overlay"),
+                            layout: &self.overlay_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                                wgpu::BindGroupEntry { binding: 2, resource: params.as_entire_binding() },
+                            ],
+                        });
+                        GpuPiece { piece, params, group }
+                    })
+                    .collect();
+                GpuOverlay { layer: OverlayLayer { rgba: Vec::new(), ..layer }, pieces }
             })
             .collect();
     }
@@ -1123,7 +1137,9 @@ impl Engine {
         (dist_h.max(dist_w), lift)
     }
 
-    /// Writes this frame's placement for each visible overlay; returns which are visible.
+    /// Writes this frame's placement for each visible overlay piece; returns which layers are
+    /// visible. A piece is placed by the layer's whole-text animation (offset, scale and turn
+    /// about the layer's centre) and then its own staggered one (about its own centre).
     fn update_overlays(&self, t: f64) -> Vec<bool> {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         let (dist, lift) = self.rest_framing();
@@ -1134,24 +1150,45 @@ impl Engine {
                 let Some(st) = o.layer.state_at(t) else { return false };
                 let l = &o.layer;
                 let pic_aspect = l.width as f32 / l.height as f32;
+                // Frame-fraction centre of the layer.
                 let (cx, cy) = (l.x + st.dx, l.y + st.dy);
-                let hy = l.size * st.scale;
-                let p = if l.depth == Depth::Scene {
-                    OverlayParams {
-                        center: [(cx - 0.5) * 2.0 * half_h_world * aspect, (0.5 - cy) * 2.0 * half_h_world - lift, 0.0, 1.0],
-                        half: [hy * half_h_world * pic_aspect, hy * half_h_world, 0.0, 0.0],
-                        fx: [st.opacity, st.blur, st.reveal, 0.0],
-                        texel: [1.0 / l.width as f32, 1.0 / l.height as f32, 0.0, 0.0],
-                    }
-                } else {
-                    OverlayParams {
-                        center: [cx * 2.0 - 1.0, 1.0 - cy * 2.0, 0.0, 0.0],
-                        half: [hy * pic_aspect / aspect, hy, 0.0, 0.0],
-                        fx: [st.opacity, st.blur, st.reveal, 0.0],
-                        texel: [1.0 / l.width as f32, 1.0 / l.height as f32, 0.0, 0.0],
-                    }
-                };
-                self.queue.write_buffer(&o.params, 0, bytemuck::bytes_of(&p));
+                for gp in &o.pieces {
+                    let ps = l.piece_state(t, &gp.piece);
+                    let [px, py, pw, ph] = gp.piece.rect;
+                    // The piece's centre relative to the layer's, in frame heights (x right, y down),
+                    // scaled, stretched and turned with the layer.
+                    let (mut ox, mut oy) = ((px + pw * 0.5 - 0.5) * pic_aspect * l.size, (py + ph * 0.5 - 0.5) * l.size);
+                    ox *= st.scale * st.stretch;
+                    oy *= st.scale;
+                    let (sr, cr) = st.rot.sin_cos();
+                    (ox, oy) = (ox * cr - oy * sr, ox * sr + oy * cr);
+                    // Back to frame fractions, plus the piece's own offset.
+                    let (pcx, pcy) = (cx + ox / aspect + ps.dx, cy + oy + ps.dy);
+                    let scale = st.scale * ps.scale;
+                    let (hw, hh) = (pw * pic_aspect * l.size * 0.5 * scale * st.stretch * ps.stretch, ph * l.size * 0.5 * scale);
+                    let rot = st.rot + ps.rot;
+                    let fx = [st.opacity * ps.opacity, st.blur + ps.blur, st.reveal.min(ps.reveal), 0.0];
+                    let texel = [1.0 / l.width as f32, 1.0 / l.height as f32, rot.cos(), rot.sin()];
+                    let p = if l.depth == Depth::Scene {
+                        OverlayParams {
+                            center: [(pcx - 0.5) * 2.0 * half_h_world * aspect, (0.5 - pcy) * 2.0 * half_h_world - lift, 0.0, 1.0],
+                            half: [hw * 2.0 * half_h_world, hh * 2.0 * half_h_world, 0.0, 0.0],
+                            fx,
+                            texel,
+                            uv: gp.piece.rect,
+                        }
+                    } else {
+                        OverlayParams {
+                            center: [pcx * 2.0 - 1.0, 1.0 - pcy * 2.0, 0.0, 0.0],
+                            // Half sizes in frame heights; the shader turns them into NDC.
+                            half: [hw * 2.0, hh * 2.0, 0.0, 0.0],
+                            fx,
+                            texel,
+                            uv: gp.piece.rect,
+                        }
+                    };
+                    self.queue.write_buffer(&gp.params, 0, bytemuck::bytes_of(&p));
+                }
                 true
             })
             .collect()
@@ -1432,8 +1469,10 @@ impl Engine {
         pass.set_pipeline(&self.front_pipe);
         for (o, on) in self.overlays.iter().zip(visible) {
             if *on && o.layer.depth == Depth::Front {
-                pass.set_bind_group(1, &o.group, &[]);
-                pass.draw(0..6, 0..1);
+                for gp in &o.pieces {
+                    pass.set_bind_group(1, &gp.group, &[]);
+                    pass.draw(0..6, 0..1);
+                }
             }
         }
         true
@@ -1648,8 +1687,10 @@ impl Engine {
                 for (o, on) in self.overlays.iter().zip(visible) {
                     if *on && o.layer.depth == depth {
                         pass.set_pipeline(if depth == Depth::Scene { &self.overlay_scene_pipe } else { &self.overlay_flat_pipe });
-                        pass.set_bind_group(1, &o.group, &[]);
-                        pass.draw(0..6, 0..1);
+                        for gp in &o.pieces {
+                            pass.set_bind_group(1, &gp.group, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
                     }
                 }
             };

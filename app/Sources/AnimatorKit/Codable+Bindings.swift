@@ -69,7 +69,12 @@ extension MotionPreset: NamedEnumCodable {
 
 extension TextAnim: NamedEnumCodable {
     public static var names: [(String, TextAnim)] {
-        [("none", .none), ("fade", .fade), ("rise", .rise), ("pop", .pop), ("slide", .slide), ("focus", .focus), ("reveal", .reveal)]
+        [("none", .none), ("fade", .fade), ("rise", .rise), ("descend", .descend), ("pop", .pop), ("slide", .slide),
+         ("focus", .focus), ("zoom", .zoom), ("settle", .settle), ("squeeze", .squeeze), ("drift", .drift),
+         ("swing", .swing), ("streak", .streak), ("reveal", .reveal), ("typewriter", .typewriter), ("cascade", .cascade),
+         ("dissolve", .dissolve), ("ascend", .ascend), ("wave", .wave), ("tracking", .tracking), ("gather", .gather),
+         ("words", .words), ("pop-words", .popWords), ("stack", .stack), ("fade-lines", .fadeLines),
+         ("slide-lines", .slideLines), ("drop-lines", .dropLines), ("weave", .weave)]
     }
 }
 

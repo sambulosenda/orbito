@@ -144,6 +144,49 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_TEXT=<video>: a two-line title caught mid-entrance with several text
+        // animations, then an outro card in each layout. DEMO_ANIMATOR_LOGO=<png> adds a logo.
+        if let video = env["DEMO_ANIMATOR_TEXT"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .static
+            var t = Title()
+            t.text = "Ship faster\nwith less effort"
+            t.size = 0.08
+            t.y = 0.2
+            t.start = 0.5
+            t.duration = 4
+            for (name, anim, at) in [("cascade", TextAnim.cascade, 0.75), ("typewriter", .typewriter, 0.8), ("ascend", .ascend, 0.8),
+                                     ("wave", .wave, 0.75), ("tracking", .tracking, 0.65), ("words", .words, 0.8),
+                                     ("stack", .stack, 0.75), ("weave", .weave, 0.75), ("swing", .swing, 0.62),
+                                     ("streak", .streak, 0.62)] {
+                t.animIn = anim
+                model.titles = [t]
+                model.preview.pause()
+                model.preview.seek(to: model.preview.trimStart + at)
+                await shot("t-\(name)")
+            }
+            t.background = .pill
+            t.animIn = .words
+            model.titles = [t]
+            model.preview.seek(to: model.preview.trimStart + 0.8)
+            await shot("t-words-pill")
+            model.titles = []
+            model.cards.outro = true
+            model.cards.name = "Northwind"
+            model.cards.tagline = "Plan less. Ship more."
+            if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
+            for layout in CardLayout.allCases {
+                model.cards.layout = layout
+                model.cards.textAnim = .cascade
+                model.preview.seek(to: model.preview.trimEnd - 0.05)
+                await shot("c-\(layout.rawValue)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }

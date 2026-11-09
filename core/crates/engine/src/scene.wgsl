@@ -611,9 +611,10 @@ fn screen_color(in: VOut) -> vec3<f32> {
 
 struct OverlayParams {
     center: vec4<f32>, // flat: NDC centre; scene: world centre; w = 1 for scene layers
-    half: vec4<f32>,   // half size, NDC or world
-    fx: vec4<f32>,     // opacity, blur (texels), reveal (visible share of width), unused
-    texel: vec4<f32>,  // 1/width, 1/height
+    half: vec4<f32>,   // half size: world (scene), or frame heights x2 (flat)
+    fx: vec4<f32>,     // opacity, blur (texels), reveal (visible share of the picture's width), unused
+    texel: vec4<f32>,  // 1/width, 1/height, cos and sin of the clockwise turn
+    uv: vec4<f32>,     // the piece's part of the picture: x, y, width, height
 };
 @group(1) @binding(0) var ov_tex: texture_2d<f32>;
 @group(1) @binding(1) var ov_samp: sampler;
@@ -630,20 +631,27 @@ fn vs_overlay(@builtin(vertex_index) i: u32) -> OvOut {
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
     let c = corners[i];
+    // Turn clockwise on screen (y up here, so negate the angle's sine).
+    let local = c * ov.half.xy;
+    let turned = vec2<f32>(local.x * ov.texel.z + local.y * ov.texel.w, -local.x * ov.texel.w + local.y * ov.texel.z);
     var o: OvOut;
     if (ov.center.w > 0.5) {
-        let wp = ov.center.xyz + vec3<f32>(c.x * ov.half.x, c.y * ov.half.y, 0.0);
+        let wp = ov.center.xyz + vec3<f32>(turned, 0.0);
         o.pos = g.view_proj * vec4<f32>(wp, 1.0);
     } else {
-        o.pos = vec4<f32>(ov.center.xy + c * ov.half.xy, 0.0, 1.0);
+        // Frame heights to NDC: x shrinks by the frame's aspect.
+        o.pos = vec4<f32>(ov.center.xy + vec2<f32>(turned.x / g.shadow.w, turned.y), 0.0, 1.0);
     }
-    o.uv = vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5);
+    o.uv = ov.uv.xy + vec2<f32>(c.x * 0.5 + 0.5, 0.5 - c.y * 0.5) * ov.uv.zw;
     return o;
 }
 
 @fragment
 fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
-    // Pictures are premultiplied; blur is a 13-tap disc around the pixel.
+    // Pictures are premultiplied; blur is a 13-tap disc around the pixel, kept inside the piece
+    // so neighbouring letters don't bleed in.
+    let lo = ov.uv.xy;
+    let hi = ov.uv.xy + ov.uv.zw;
     let b = ov.fx.y;
     var c = textureSampleLevel(ov_tex, ov_samp, in.uv, 0.0);
     if (b > 0.5) {
@@ -651,7 +659,7 @@ fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
         for (var k = 0; k < 12; k++) {
             let a = f32(k) * 0.5235988;
             let r = select(0.5, 1.0, k % 2 == 0) * b;
-            acc += textureSampleLevel(ov_tex, ov_samp, in.uv + vec2<f32>(cos(a), sin(a)) * r * ov.texel.xy, 0.0);
+            acc += textureSampleLevel(ov_tex, ov_samp, clamp(in.uv + vec2<f32>(cos(a), sin(a)) * r * ov.texel.xy, lo, hi), 0.0);
         }
         c = acc / 13.0;
     }

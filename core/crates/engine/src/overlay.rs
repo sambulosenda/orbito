@@ -1,6 +1,9 @@
 //! Image layers composited with the scene: titles, intro/outro cards. The host draws each layer
 //! (text with its fonts, strokes and backgrounds) into a picture; the engine places and animates
 //! it as a pure function of time.
+//!
+//! A layer can be cut into pieces (letters, words or lines of its picture) so text animations can
+//! stagger: each piece is drawn as its own quad from the same picture, with its own delay.
 
 use crate::motion::spring;
 use std::f64::consts::PI;
@@ -8,17 +11,98 @@ use std::f64::consts::PI;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anim {
     None,
+    // Whole text, moving as one.
     Fade,
     /// Fades in drifting up a touch; leaves drifting up.
     Rise,
+    /// Fades in drifting down a touch.
+    Descend,
     /// Springs in from smaller with a little overshoot.
     Pop,
     /// Glides in from the left and leaves to the right.
     Slide,
     /// Sharpens out of a blur.
     Focus,
+    /// Settles from a little too big.
+    Zoom,
+    /// Settles from a little too small, without a bounce.
+    Settle,
+    /// Relaxes from a horizontal stretch.
+    Squeeze,
+    /// Fades in drifting slowly sideways.
+    Drift,
+    /// Swings in from a slight tilt.
+    Swing,
+    /// Streaks in sideways, sharpening as it slows.
+    Streak,
     /// A soft wipe uncovers it left to right.
     Reveal,
+    // Letters.
+    /// Letters appear one at a time.
+    Typewriter,
+    /// Letters fade in left to right.
+    Cascade,
+    /// Letters sharpen out of a blur one after another.
+    Dissolve,
+    /// Letters rise into place one after another.
+    Ascend,
+    /// Letters bounce up into place in a ripple.
+    Wave,
+    /// Letters spread out from the centre.
+    Tracking,
+    /// Letters close in from wide spacing.
+    Gather,
+    // Words.
+    /// Words rise in one after another.
+    Words,
+    /// Words pop in one after another.
+    PopWords,
+    // Lines.
+    /// Lines rise into place one after another.
+    Stack,
+    /// Lines fade in one after another.
+    FadeLines,
+    /// Lines glide in from the left one after another.
+    SlideLines,
+    /// Lines settle down into place one after another.
+    DropLines,
+    /// Lines slide in from alternating sides.
+    Weave,
+}
+
+/// What an animation moves: the whole layer, or its pieces in turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Whole,
+    Letter,
+    Word,
+    Line,
+}
+
+impl Anim {
+    pub fn unit(self) -> Unit {
+        use Anim::*;
+        match self {
+            Typewriter | Cascade | Dissolve | Ascend | Wave | Tracking | Gather => Unit::Letter,
+            Words | PopWords => Unit::Word,
+            Stack | FadeLines | SlideLines | DropLines | Weave => Unit::Line,
+            _ => Unit::Whole,
+        }
+    }
+
+    /// Seconds between one piece and the next (before capping the whole spread).
+    fn stagger(self) -> f64 {
+        match self {
+            Anim::Typewriter => 0.045,
+            Anim::Tracking | Anim::Gather => 0.0,
+            _ => match self.unit() {
+                Unit::Letter => 0.03,
+                Unit::Word => 0.08,
+                Unit::Line => 0.14,
+                Unit::Whole => 0.0,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +113,19 @@ pub enum Depth {
     Back,
     /// In the 3D scene beside the device: moves with the camera.
     Scene,
+}
+
+/// A part of a layer's picture that animates on its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Piece {
+    /// x, y, width, height in the picture (0..1, y down). Pieces should tile the picture without
+    /// overlapping, or overlaps are drawn twice.
+    pub rect: [f32; 4],
+    /// Which letter, word and line it belongs to (in reading order), so one cut serves every
+    /// animation: a word animation moves all of a word's pieces together.
+    pub letter: u32,
+    pub word: u32,
+    pub line: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,58 +147,166 @@ pub struct OverlayLayer {
     pub dur_in: f64,
     pub dur_out: f64,
     pub depth: Depth,
+    /// Letter pieces of the picture; empty: the picture is one piece.
+    pub pieces: Vec<Piece>,
 }
 
-/// How a layer looks at one moment.
+/// How a layer (or one piece) looks at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerState {
     pub opacity: f32,
-    /// Offset in frame heights (x right, y down).
+    /// Offset: x as a fraction of the frame width, y of its height (y down).
     pub dx: f32,
     pub dy: f32,
     pub scale: f32,
+    /// Extra horizontal scale (1 = none).
+    pub stretch: f32,
+    /// Clockwise turn, radians.
+    pub rot: f32,
     /// Blur radius in pixels of the layer's picture.
     pub blur: f32,
     /// Visible share of the width, left to right (above 1: fully visible).
     pub reveal: f32,
 }
 
+impl LayerState {
+    pub const REST: LayerState = LayerState { opacity: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, stretch: 1.0, rot: 0.0, blur: 0.0, reveal: 2.0 };
+}
+
+/// Where a piece sits, for animations that depend on it.
+#[derive(Clone, Copy, Debug, Default)]
+struct PieceInfo {
+    /// The piece's centre minus the layer's, as a fraction of the frame width.
+    offset_x: f32,
+    /// Its index among the units the animation moves.
+    index: u32,
+}
+
 fn ease_out(p: f64) -> f64 {
     1.0 - (1.0 - p).powi(3)
 }
 
+/// The full piece list: the layer's own, or one piece covering the picture.
+pub fn pieces_of(layer: &OverlayLayer) -> Vec<Piece> {
+    if layer.pieces.is_empty() {
+        vec![Piece { rect: [0.0, 0.0, 1.0, 1.0], letter: 0, word: 0, line: 0 }]
+    } else {
+        layer.pieces.clone()
+    }
+}
+
+fn unit_index(p: &Piece, unit: Unit) -> u32 {
+    match unit {
+        Unit::Letter => p.letter,
+        Unit::Word => p.word,
+        Unit::Line => p.line,
+        Unit::Whole => 0,
+    }
+}
+
 impl OverlayLayer {
-    /// None when the layer is not on screen at `t`.
+    fn units(&self, unit: Unit) -> u32 {
+        self.pieces.iter().map(|p| unit_index(p, unit)).max().map_or(1, |m| m + 1)
+    }
+
+    /// Seconds between units, so the whole spread stays under ~1.2 s (or the layer's length).
+    fn stagger(&self, anim: Anim) -> f64 {
+        let n = self.units(anim.unit());
+        if n <= 1 {
+            return 0.0;
+        }
+        let cap = (1.2f64).min((self.end - self.start) * 0.35);
+        anim.stagger().min(cap / (n - 1) as f64)
+    }
+
+    /// The layer as a whole at `t` (whole-text animations only; staggered ones are per piece).
+    /// None when it is not on screen.
     pub fn state_at(&self, t: f64) -> Option<LayerState> {
         if t < self.start || t >= self.end {
             return None;
         }
-        let mut s = LayerState { opacity: 1.0, dx: 0.0, dy: 0.0, scale: 1.0, blur: 0.0, reveal: 2.0 };
+        let mut s = LayerState::REST;
         let since = t - self.start;
-        if self.anim_in != Anim::None && self.dur_in > 0.0 && since < self.dur_in * 1.6 {
+        if self.anim_in.unit() == Unit::Whole && self.anim_in != Anim::None && self.dur_in > 0.0 && since < self.dur_in * 1.6 {
             let p = (since / self.dur_in).clamp(0.0, 1.0);
-            apply(&mut s, self.anim_in, p, since, true);
+            apply(&mut s, self.anim_in, p, since, true, PieceInfo::default());
         }
         let left = self.end - t;
-        if self.anim_out != Anim::None && self.dur_out > 0.0 && left < self.dur_out {
+        if self.anim_out.unit() == Unit::Whole && self.anim_out != Anim::None && self.dur_out > 0.0 && left < self.dur_out {
             let p = (left / self.dur_out).clamp(0.0, 1.0);
-            apply(&mut s, self.anim_out, p, self.dur_out - left, false);
+            apply(&mut s, self.anim_out, p, self.dur_out - left, false, PieceInfo::default());
         }
         (s.opacity > 0.001).then_some(s)
+    }
+
+    /// A piece's own animation at `t` (staggered animations), on top of the layer's.
+    pub fn piece_state(&self, t: f64, piece: &Piece) -> LayerState {
+        let mut s = LayerState::REST;
+        let pic_aspect = self.width as f32 / self.height.max(1) as f32;
+        let offset_x = (piece.rect[0] + piece.rect[2] * 0.5 - 0.5) * pic_aspect * self.size;
+        let staggered = |a: Anim| a != Anim::None && a.unit() != Unit::Whole;
+        if staggered(self.anim_in) && self.dur_in > 0.0 {
+            let unit = self.anim_in.unit();
+            let i = unit_index(piece, unit);
+            let since = t - self.start - i as f64 * self.stagger(self.anim_in);
+            if since < 0.0 {
+                s.opacity = 0.0;
+                return s;
+            }
+            if since < self.dur_in * 1.6 {
+                let p = (since / self.dur_in).clamp(0.0, 1.0);
+                apply(&mut s, self.anim_in, p, since, true, PieceInfo { offset_x, index: i });
+            }
+        }
+        if staggered(self.anim_out) && self.dur_out > 0.0 {
+            let unit = self.anim_out.unit();
+            let i = unit_index(piece, unit);
+            // The first piece leaves first.
+            let n = self.units(unit);
+            let leave = self.end - (n - 1 - i.min(n - 1)) as f64 * self.stagger(self.anim_out);
+            let left = leave - t;
+            if left <= 0.0 {
+                s.opacity = 0.0;
+                return s;
+            }
+            if left < self.dur_out {
+                let p = (left / self.dur_out).clamp(0.0, 1.0);
+                apply(&mut s, self.anim_out, p, self.dur_out - left, false, PieceInfo { offset_x, index: i });
+            }
+        }
+        s
+    }
+
+    /// Seconds of the layer's span its exit occupies (staggered exits start earlier).
+    pub fn exit_span(&self) -> f64 {
+        let n = self.units(self.anim_out.unit());
+        self.dur_out + self.stagger(self.anim_out) * n.saturating_sub(1) as f64
     }
 }
 
 /// `p` runs 0 (hidden) to 1 (settled) on the way in, 1 to 0 on the way out.
-fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool) {
+fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool, piece: PieceInfo) {
     let e = ease_out(p) as f32;
+    let away = 1.0 - e;
+    // Entering comes from one side; leaving carries on the same way.
+    let dir = if entering { 1.0 } else { -1.0 };
+    use Anim::*;
     match anim {
-        Anim::None => {}
-        Anim::Fade => s.opacity *= e,
-        Anim::Rise => {
+        None => {}
+        Fade | Cascade | FadeLines => s.opacity *= e,
+        Rise | Words | Stack => {
             s.opacity *= e;
-            s.dy += if entering { (1.0 - e) * 0.035 } else { -(1.0 - e) * 0.035 };
+            s.dy += dir * away * 0.035;
         }
-        Anim::Pop => {
+        Ascend => {
+            s.opacity *= e;
+            s.dy += dir * away * 0.05;
+        }
+        Descend | DropLines => {
+            s.opacity *= e;
+            s.dy -= dir * away * 0.035;
+        }
+        Pop | PopWords => {
             if entering {
                 let k = spring(elapsed, 2.0 * PI * 2.4, 0.5) as f32;
                 s.scale *= 0.6 + 0.4 * k;
@@ -111,21 +316,81 @@ fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool) {
                 s.opacity *= e;
             }
         }
-        Anim::Slide => {
+        Slide | SlideLines => {
             s.opacity *= e;
-            s.dx += if entering { -(1.0 - e) * 0.08 } else { (1.0 - e) * 0.08 };
+            s.dx -= dir * away * 0.08;
         }
-        Anim::Focus => {
+        Weave => {
+            let side = if piece.index % 2 == 0 { 1.0 } else { -1.0 };
             s.opacity *= e;
-            s.blur += (1.0 - e) * 14.0;
-            s.scale *= 1.0 + (1.0 - e) * 0.04;
+            s.dx -= side * away * 0.1;
         }
-        Anim::Reveal => {
+        Focus | Dissolve => {
+            s.opacity *= e;
+            s.blur += away * 14.0;
+            s.scale *= 1.0 + away * 0.04;
+        }
+        Zoom => {
+            s.opacity *= e;
+            s.scale *= 1.0 + away * 0.25;
+        }
+        Settle => {
+            s.opacity *= e;
+            s.scale *= 1.0 - away * 0.15;
+        }
+        Squeeze => {
+            s.opacity *= e;
+            s.stretch *= 1.0 + away * 0.6;
+        }
+        Drift => {
+            // Slow: never quite settles until the move is done.
+            let q = p as f32;
+            s.opacity *= e;
+            s.dx -= dir * (1.0 - q) * 0.05;
+        }
+        Swing => {
+            s.opacity *= e;
+            s.rot += dir * away * 0.18;
+            s.dy += dir * away * 0.015;
+        }
+        Streak => {
+            s.opacity *= (p as f32 * 2.5).min(1.0);
+            s.dx -= dir * away * 0.18;
+            s.blur += away * 24.0;
+            s.stretch *= 1.0 + away * 0.3;
+        }
+        Reveal => {
             if entering {
                 s.reveal = s.reveal.min(e * 1.08);
             } else {
                 s.opacity *= e;
             }
+        }
+        Typewriter => {
+            if p <= 0.0 && entering {
+                s.opacity = 0.0;
+            } else if !entering {
+                s.opacity *= if p > 0.02 { 1.0 } else { 0.0 };
+            }
+        }
+        Wave => {
+            if entering {
+                let k = spring(elapsed, 2.0 * PI * 2.2, 0.45) as f32;
+                s.dy += (1.0 - k) * 0.045;
+                s.opacity *= (p as f32 * 4.0).min(1.0);
+            } else {
+                s.opacity *= e;
+                s.dy -= away * 0.03;
+            }
+        }
+        Tracking => {
+            // From the centre outwards: start pulled in toward the middle.
+            s.opacity *= e;
+            s.dx -= away * piece.offset_x * 0.85;
+        }
+        Gather => {
+            s.opacity *= e;
+            s.dx += away * piece.offset_x * 1.2;
         }
     }
 }
@@ -134,7 +399,27 @@ fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool) {
 mod tests {
     use super::*;
 
+    const ALL: [Anim; 27] = [
+        Anim::Fade, Anim::Rise, Anim::Descend, Anim::Pop, Anim::Slide, Anim::Focus, Anim::Zoom, Anim::Settle,
+        Anim::Squeeze, Anim::Drift, Anim::Swing, Anim::Streak, Anim::Reveal, Anim::Typewriter, Anim::Cascade,
+        Anim::Dissolve, Anim::Ascend, Anim::Wave, Anim::Tracking, Anim::Gather, Anim::Words, Anim::PopWords,
+        Anim::Stack, Anim::FadeLines, Anim::SlideLines, Anim::DropLines, Anim::Weave,
+    ];
+
     fn layer(anim: Anim) -> OverlayLayer {
+        // Two lines of two words of three letters each.
+        let mut pieces = Vec::new();
+        for line in 0..2u32 {
+            for k in 0..6u32 {
+                let letter = line * 6 + k;
+                pieces.push(Piece {
+                    rect: [k as f32 / 6.0, line as f32 * 0.5, 1.0 / 6.0, 0.5],
+                    letter,
+                    word: line * 2 + k / 3,
+                    line,
+                });
+            }
+        }
         OverlayLayer {
             rgba: vec![255; 4],
             width: 1,
@@ -143,25 +428,55 @@ mod tests {
             y: 0.5,
             size: 0.1,
             start: 1.0,
-            end: 4.0,
+            end: 5.0,
             anim_in: anim,
             anim_out: anim,
             dur_in: 0.5,
             dur_out: 0.5,
             depth: Depth::Front,
+            pieces,
         }
+    }
+
+    fn settled(s: LayerState) -> bool {
+        (s.opacity - 1.0).abs() < 1e-3
+            && s.dx.abs() < 1e-3
+            && s.dy.abs() < 1e-3
+            && (s.scale - 1.0).abs() < 1e-2
+            && (s.stretch - 1.0).abs() < 1e-3
+            && s.rot.abs() < 1e-3
+            && s.blur < 1e-3
+            && s.reveal >= 1.0
     }
 
     #[test]
     fn hidden_outside_its_span_and_settled_in_the_middle() {
-        for a in [Anim::Fade, Anim::Rise, Anim::Pop, Anim::Slide, Anim::Focus, Anim::Reveal] {
+        for a in ALL {
             let l = layer(a);
             assert!(l.state_at(0.5).is_none());
-            assert!(l.state_at(4.0).is_none());
-            let mid = l.state_at(2.5).unwrap();
-            assert!((mid.opacity - 1.0).abs() < 1e-3 && mid.dx.abs() < 1e-3 && mid.dy.abs() < 1e-3, "{a:?} {mid:?}");
-            assert!((mid.scale - 1.0).abs() < 1e-2 && mid.blur < 1e-3 && mid.reveal >= 1.0, "{a:?} {mid:?}");
+            assert!(l.state_at(5.0).is_none());
+            assert!(settled(l.state_at(3.0).unwrap()), "{a:?} layer");
+            for p in &l.pieces {
+                assert!(settled(l.piece_state(3.0, p)), "{a:?} piece {p:?} {:?}", l.piece_state(3.0, p));
+            }
         }
+    }
+
+    #[test]
+    fn staggered_pieces_arrive_in_reading_order() {
+        for a in [Anim::Cascade, Anim::Ascend, Anim::Words, Anim::Stack, Anim::Typewriter] {
+            let l = layer(a);
+            let (first, last) = (&l.pieces[0], &l.pieces[11]);
+            let t = 1.05;
+            assert!(l.piece_state(t, first).opacity > l.piece_state(t, last).opacity, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn a_word_moves_together() {
+        let l = layer(Anim::Words);
+        let (a, b) = (l.piece_state(1.1, &l.pieces[0]), l.piece_state(1.1, &l.pieces[2]));
+        assert_eq!(a, b);
     }
 
     #[test]

@@ -191,10 +191,31 @@ pub enum TextAnim {
     None,
     Fade,
     Rise,
+    Descend,
     Pop,
     Slide,
     Focus,
+    Zoom,
+    Settle,
+    Squeeze,
+    Drift,
+    Swing,
+    Streak,
     Reveal,
+    Typewriter,
+    Cascade,
+    Dissolve,
+    Ascend,
+    Wave,
+    Tracking,
+    Gather,
+    Words,
+    PopWords,
+    Stack,
+    FadeLines,
+    SlideLines,
+    DropLines,
+    Weave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -223,6 +244,21 @@ pub struct OverlayLayer {
     pub dur_in: f64,
     pub dur_out: f64,
     pub depth: LayerDepth,
+    /// The picture cut into letters for staggered text animations (empty: one piece).
+    pub pieces: Vec<OverlayPiece>,
+}
+
+/// A part of an overlay's picture: x, y, w, h (0..1, y down) and the letter, word and line it
+/// belongs to (reading order). Pieces should tile the picture without overlapping.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct OverlayPiece {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub letter: u32,
+    pub word: u32,
+    pub line: u32,
 }
 
 fn map_anim(a: TextAnim) -> engine::Anim {
@@ -230,10 +266,31 @@ fn map_anim(a: TextAnim) -> engine::Anim {
         TextAnim::None => engine::Anim::None,
         TextAnim::Fade => engine::Anim::Fade,
         TextAnim::Rise => engine::Anim::Rise,
+        TextAnim::Descend => engine::Anim::Descend,
         TextAnim::Pop => engine::Anim::Pop,
         TextAnim::Slide => engine::Anim::Slide,
         TextAnim::Focus => engine::Anim::Focus,
+        TextAnim::Zoom => engine::Anim::Zoom,
+        TextAnim::Settle => engine::Anim::Settle,
+        TextAnim::Squeeze => engine::Anim::Squeeze,
+        TextAnim::Drift => engine::Anim::Drift,
+        TextAnim::Swing => engine::Anim::Swing,
+        TextAnim::Streak => engine::Anim::Streak,
         TextAnim::Reveal => engine::Anim::Reveal,
+        TextAnim::Typewriter => engine::Anim::Typewriter,
+        TextAnim::Cascade => engine::Anim::Cascade,
+        TextAnim::Dissolve => engine::Anim::Dissolve,
+        TextAnim::Ascend => engine::Anim::Ascend,
+        TextAnim::Wave => engine::Anim::Wave,
+        TextAnim::Tracking => engine::Anim::Tracking,
+        TextAnim::Gather => engine::Anim::Gather,
+        TextAnim::Words => engine::Anim::Words,
+        TextAnim::PopWords => engine::Anim::PopWords,
+        TextAnim::Stack => engine::Anim::Stack,
+        TextAnim::FadeLines => engine::Anim::FadeLines,
+        TextAnim::SlideLines => engine::Anim::SlideLines,
+        TextAnim::DropLines => engine::Anim::DropLines,
+        TextAnim::Weave => engine::Anim::Weave,
     }
 }
 
@@ -669,6 +726,11 @@ impl FrameRenderer {
                     LayerDepth::Back => engine::Depth::Back,
                     LayerDepth::Scene => engine::Depth::Scene,
                 },
+                pieces: l
+                    .pieces
+                    .iter()
+                    .map(|p| engine::Piece { rect: [p.x, p.y, p.w, p.h], letter: p.letter, word: p.word, line: p.line })
+                    .collect(),
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_overlays(layers);

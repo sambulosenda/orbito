@@ -204,11 +204,9 @@ private struct TitleTools: View {
                 .help("Colour")
             BarDivider()
             BarMenu(label: TextAnim.choices.first { $0.1 == title.wrappedValue.animIn }?.0 ?? "Enter", help: "How it appears") {
-                Picker("Enters", selection: title.animIn) {
-                    ForEach(TextAnim.choices, id: \.0) { Text($0.0).tag($0.1) }
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
+                TextAnimPicker(label: "Enters", selection: title.animIn)
+                    .pickerStyle(.inline)
+                    .labelsHidden()
             }
             BarButton(symbol: "trash", help: "Delete title (⌫)", role: .destructive) { model.deleteSelection() }
         }

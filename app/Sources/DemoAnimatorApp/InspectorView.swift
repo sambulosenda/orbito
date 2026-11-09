@@ -598,12 +598,8 @@ struct TitleEditor: View {
         .help("In 3D Scene: the title sits beside the device and moves with the camera")
         ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
         ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
-        Picker("Enters", selection: $title.animIn) {
-            ForEach(TextAnim.choices, id: \.0) { Text($0.0).tag($0.1) }
-        }
-        Picker("Leaves", selection: $title.animOut) {
-            ForEach(TextAnim.choices, id: \.0) { Text($0.0).tag($0.1) }
-        }
+        TextAnimPicker(label: "Enters", selection: $title.animIn)
+        TextAnimPicker(label: "Leaves", selection: $title.animOut)
     }
 }
 
@@ -639,6 +635,12 @@ struct CardsSection: View {
                         Button("Choose…") { model.chooseLogo() }
                     }
                 }
+                Picker("Layout", selection: $model.cards.layout) {
+                    ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .help("Where the logo sits next to the name and tagline")
+                TextAnimPicker(label: "Text", selection: $model.cards.textAnim)
+                    .help("How the name and tagline arrive")
                 ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },
                                                     set: { model.cards.duration = Double($0) }),
                             in: 1.5...5, format: .seconds)
@@ -1039,6 +1041,23 @@ extension Studio: CaseIterable {
         case .ring: "Ring"
         case .rim: "Rim (dark)"
         case .bright: "Bright"
+        }
+    }
+}
+
+/// Text animations in sections: the whole text, then letters, words and lines.
+struct TextAnimPicker: View {
+    let label: String
+    @Binding var selection: TextAnim
+
+    var body: some View {
+        Picker(label, selection: $selection) {
+            Text("None").tag(TextAnim.none)
+            ForEach(TextAnim.groups, id: \.0) { group in
+                Section(group.0) {
+                    ForEach(group.1, id: \.0) { Text($0.0).tag($0.1) }
+                }
+            }
         }
     }
 }
