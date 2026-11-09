@@ -68,6 +68,26 @@ pub struct Style {
     pub bloom_spread: f32,
     /// How much the screen lights its surroundings, 0 (off) ..1.
     pub screen_light: f32,
+    /// A pattern over solid and gradient backgrounds.
+    pub pattern: BackgroundPattern,
+    pub pattern_color: Rgb,
+    pub pattern_opacity: f32,
+    /// Spacing between repeats (share of the frame height), line/dot weight (share of the
+    /// spacing), and rotation (degrees).
+    pub pattern_size: f32,
+    pub pattern_weight: f32,
+    pub pattern_rotation_deg: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BackgroundPattern {
+    None,
+    Dots,
+    Grid,
+    Lines,
+    Checks,
+    Diagonal,
+    Waves,
 }
 
 /// How the device leaves and the next shot's device arrives at a cut.
@@ -427,6 +447,20 @@ impl From<Style> for engine::Style {
             bloom_threshold: s.bloom_threshold,
             bloom_spread: s.bloom_spread,
             screen_light: s.screen_light,
+            pattern: match s.pattern {
+                BackgroundPattern::None => engine::Pattern::None,
+                BackgroundPattern::Dots => engine::Pattern::Dots,
+                BackgroundPattern::Grid => engine::Pattern::Grid,
+                BackgroundPattern::Lines => engine::Pattern::Lines,
+                BackgroundPattern::Checks => engine::Pattern::Checks,
+                BackgroundPattern::Diagonal => engine::Pattern::Diagonal,
+                BackgroundPattern::Waves => engine::Pattern::Waves,
+            },
+            pattern_color: [s.pattern_color.r, s.pattern_color.g, s.pattern_color.b],
+            pattern_opacity: s.pattern_opacity,
+            pattern_size: s.pattern_size,
+            pattern_weight: s.pattern_weight,
+            pattern_rotation_deg: s.pattern_rotation_deg,
         }
     }
 }
@@ -660,6 +694,12 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 bloom_threshold: d.bloom_threshold,
                 bloom_spread: d.bloom_spread,
                 screen_light: d.screen_light,
+                pattern: BackgroundPattern::None,
+                pattern_color: Rgb { r: d.pattern_color[0], g: d.pattern_color[1], b: d.pattern_color[2] },
+                pattern_opacity: d.pattern_opacity,
+                pattern_size: d.pattern_size,
+                pattern_weight: d.pattern_weight,
+                pattern_rotation_deg: d.pattern_rotation_deg,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },

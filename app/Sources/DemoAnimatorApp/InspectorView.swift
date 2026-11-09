@@ -92,6 +92,20 @@ struct BackgroundSection: View {
                 Text("The recording itself, blurred and dimmed behind the device.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            if model.backgroundMode != .image && model.backgroundMode != .blur {
+                Picker("Pattern", selection: $model.style.pattern) {
+                    ForEach(BackgroundPattern.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                if model.style.pattern != .none {
+                    ColorPicker("Pattern Colour", selection: Binding(get: { model.color(model.style.patternColor) },
+                                                                      set: { model.style.patternColor = model.rgbColor($0) }),
+                                supportsOpacity: false)
+                    ValueSlider("Opacity", value: $model.style.patternOpacity, in: 0.02...0.6, format: .percent)
+                    ValueSlider("Spacing", value: $model.style.patternSize, in: 0.01...0.2, format: .percent)
+                    ValueSlider("Weight", value: $model.style.patternWeight, in: 0.05...0.9, format: .percent)
+                    ValueSlider("Rotation", value: $model.style.patternRotationDeg, in: -90...90, format: .degrees)
+                }
+            }
         } header: {
             Label("Background", systemImage: "square.fill.on.square.fill")
         }
@@ -1080,6 +1094,21 @@ struct TextAnimPicker: View {
                     ForEach(group.1, id: \.0) { Text($0.0).tag($0.1) }
                 }
             }
+        }
+    }
+}
+
+extension BackgroundPattern: CaseIterable {
+    public static var allCases: [BackgroundPattern] { [.none, .dots, .grid, .lines, .checks, .diagonal, .waves] }
+    var title: String {
+        switch self {
+        case .none: "None"
+        case .dots: "Dots"
+        case .grid: "Grid"
+        case .lines: "Lines"
+        case .checks: "Checks"
+        case .diagonal: "Diagonal Stripes"
+        case .waves: "Waves"
         }
     }
 }

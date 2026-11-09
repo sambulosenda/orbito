@@ -70,6 +70,12 @@ extension Style {
         bloomThreshold = o.bloomThreshold
         bloomSpread = o.bloomSpread
         screenLight = o.screenLight
+        pattern = o.pattern
+        patternColor = o.patternColor
+        patternOpacity = o.patternOpacity
+        patternSize = o.patternSize
+        patternWeight = o.patternWeight
+        patternRotationDeg = o.patternRotationDeg
     }
 }
 

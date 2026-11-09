@@ -38,6 +38,12 @@ if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
 if let v = float("--motion-blur") { options.style.motionBlur = v }
 // Resting device: --device-x/--device-y (fractions of the frame), --yaw/--pitch/--roll (degrees).
+if let v = take("--pattern") {
+    guard let p = BackgroundPattern.named(v) else { print("unknown pattern \(v); use dots, grid, lines, checks, diagonal or waves"); exit(2) }
+    options.style.pattern = p
+}
+if let v = float("--pattern-opacity") { options.style.patternOpacity = v }
+if let v = float("--pattern-size") { options.style.patternSize = v }
 if let v = float("--device-x") { options.style.deviceX = v }
 if let v = float("--device-y") { options.style.deviceY = v }
 if let v = float("--yaw") { options.style.deviceYawDeg = v }

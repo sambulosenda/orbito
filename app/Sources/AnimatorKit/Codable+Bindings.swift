@@ -98,6 +98,13 @@ extension TransitionKind: NamedEnumCodable {
     }
 }
 
+extension BackgroundPattern: NamedEnumCodable {
+    public static var names: [(String, BackgroundPattern)] {
+        [("none", .none), ("dots", .dots), ("grid", .grid), ("lines", .lines), ("checks", .checks),
+         ("diagonal", .diagonal), ("waves", .waves)]
+    }
+}
+
 extension Studio: NamedEnumCodable {
     public static var names: [(String, Studio)] {
         [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
@@ -110,7 +117,7 @@ extension Style: Codable {
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
-             screenLight
+             screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -148,6 +155,12 @@ extension Style: Codable {
         s.bloomThreshold = try f(.bloomThreshold) ?? s.bloomThreshold
         s.bloomSpread = try f(.bloomSpread) ?? s.bloomSpread
         s.screenLight = try f(.screenLight) ?? s.screenLight
+        s.pattern = try c.decodeIfPresent(BackgroundPattern.self, forKey: .pattern) ?? s.pattern
+        s.patternColor = try c.decodeIfPresent(Rgb.self, forKey: .patternColor) ?? s.patternColor
+        s.patternOpacity = try f(.patternOpacity) ?? s.patternOpacity
+        s.patternSize = try f(.patternSize) ?? s.patternSize
+        s.patternWeight = try f(.patternWeight) ?? s.patternWeight
+        s.patternRotationDeg = try f(.patternRotationDeg) ?? s.patternRotationDeg
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -184,5 +197,13 @@ extension Style: Codable {
         try c.encode(bloomThreshold, forKey: .bloomThreshold)
         try c.encode(bloomSpread, forKey: .bloomSpread)
         try c.encode(screenLight, forKey: .screenLight)
+        if pattern != .none {
+            try c.encode(pattern, forKey: .pattern)
+            try c.encode(patternColor, forKey: .patternColor)
+            try c.encode(patternOpacity, forKey: .patternOpacity)
+            try c.encode(patternSize, forKey: .patternSize)
+            try c.encode(patternWeight, forKey: .patternWeight)
+            try c.encode(patternRotationDeg, forKey: .patternRotationDeg)
+        }
     }
 }

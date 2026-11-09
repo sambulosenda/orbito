@@ -27,6 +27,8 @@ struct Globals {
     dof: vec4<f32>,          // largest blur radius (px), focus distance, screen plane z (device space), unused
     bloom: vec4<f32>,        // amount, threshold, unused, screen light
     post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
+    pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
+    pattern_color: vec4<f32>, // linear colour, opacity
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -168,10 +170,56 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     // Vignette.
     let v = uv - 0.5;
     c *= 1.0 - 0.35 * dot(v, v);
+    // Patterns go on solid and gradient backgrounds (images and video have their own detail).
+    if (g.pattern.x > 0.5 && (mode == 0u || mode == 1u)) {
+        c = mix(c, g.pattern_color.rgb, pattern_mask(in.pos.xy) * g.pattern_color.a);
+    }
     if (g.bloom.w > 0.0) {
         c += screen_glow(in.pos.xy);
     }
     return vec4<f32>(c, 1.0);
+}
+
+// Coverage 0..1 of the background pattern at a pixel, anti-aliased by the pixel's size in cells.
+fn pattern_mask(frag: vec2<f32>) -> f32 {
+    // Frame heights from the centre, turned, in cells.
+    let p0 = (frag - 0.5 * g.resolution.xy) * g.resolution.w;
+    let cr = cos(g.pattern.w);
+    let sr = sin(g.pattern.w);
+    let p = vec2<f32>(p0.x * cr + p0.y * sr, -p0.x * sr + p0.y * cr) / g.pattern.y;
+    let aa = g.resolution.w / g.pattern.y; // one pixel, in cells
+    let w = g.pattern.z;
+    let kind = u32(g.pattern.x + 0.5);
+    let f = fract(p) - 0.5; // -0.5..0.5 within a cell
+    if (kind == 1u) {
+        let r = 0.5 * w;
+        return 1.0 - smoothstep(r - aa, r + aa, length(f));
+    }
+    if (kind == 2u) {
+        // Distance to the nearest cell edge on either axis.
+        let d = min(0.5 - abs(f.x), 0.5 - abs(f.y));
+        return 1.0 - smoothstep(0.25 * w - aa, 0.25 * w + aa, d);
+    }
+    if (kind == 3u) {
+        return 1.0 - smoothstep(0.25 * w - aa, 0.25 * w + aa, abs(f.y));
+    }
+    if (kind == 4u) {
+        let cell = floor(p);
+        let checker = abs((cell.x + cell.y) - 2.0 * floor((cell.x + cell.y) * 0.5));
+        // Soften the edges a pixel.
+        let edge = smoothstep(0.0, aa, 0.5 - max(abs(f.x), abs(f.y)));
+        return checker * edge;
+    }
+    if (kind == 5u) {
+        let d = abs(fract(p.x + p.y) - 0.5);
+        return 1.0 - smoothstep(0.25 * w - aa, 0.25 * w + aa, d);
+    }
+    if (kind == 6u) {
+        let y = p.y + 0.18 * sin(p.x * 6.2831853 * 0.5);
+        let d = abs(fract(y) - 0.5);
+        return 1.0 - smoothstep(0.25 * w - aa, 0.25 * w + aa, d);
+    }
+    return 0.0;
 }
 
 // World-space ray through a pixel: origin (near plane) and unit direction.

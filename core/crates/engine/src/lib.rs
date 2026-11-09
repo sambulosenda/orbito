@@ -126,6 +126,43 @@ pub struct Style {
     pub bloom_spread: f32,
     /// How much the screen lights its surroundings, 0 (off) ..1.
     pub screen_light: f32,
+    /// A pattern drawn over the background (not over images or video).
+    pub pattern: Pattern,
+    /// sRGB colour of the pattern.
+    pub pattern_color: [f32; 3],
+    /// 0..1.
+    pub pattern_opacity: f32,
+    /// Spacing between repeats, as a share of the frame height.
+    pub pattern_size: f32,
+    /// Width of lines and size of dots, as a share of the spacing (0..1).
+    pub pattern_weight: f32,
+    /// Degrees clockwise.
+    pub pattern_rotation_deg: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    None,
+    Dots,
+    Grid,
+    Lines,
+    Checks,
+    Diagonal,
+    Waves,
+}
+
+impl Pattern {
+    fn code(self) -> f32 {
+        match self {
+            Pattern::None => 0.0,
+            Pattern::Dots => 1.0,
+            Pattern::Grid => 2.0,
+            Pattern::Lines => 3.0,
+            Pattern::Checks => 4.0,
+            Pattern::Diagonal => 5.0,
+            Pattern::Waves => 6.0,
+        }
+    }
 }
 
 impl Default for Style {
@@ -162,6 +199,12 @@ impl Default for Style {
             bloom_threshold: 0.85,
             bloom_spread: 0.5,
             screen_light: 0.0,
+            pattern: Pattern::None,
+            pattern_color: [1.0, 1.0, 1.0],
+            pattern_opacity: 0.12,
+            pattern_size: 0.04,
+            pattern_weight: 0.18,
+            pattern_rotation_deg: 0.0,
         }
     }
 }
@@ -247,6 +290,10 @@ struct Globals {
     bloom: [f32; 4],
     /// unused x3, 1 when the output takes sRGB-encoded floats
     post: [f32; 4],
+    /// kind, spacing (frame heights), weight (share of spacing), rotation (radians)
+    pattern: [f32; 4],
+    /// linear colour, opacity
+    pattern_color: [f32; 4],
 }
 
 struct GpuMesh {
@@ -1370,6 +1417,16 @@ impl Engine {
             ],
             bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
             post: [0.0, 0.0, 0.0, if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
+            pattern: [
+                st.pattern.code(),
+                st.pattern_size.clamp(0.005, 0.5),
+                st.pattern_weight.clamp(0.02, 0.95),
+                st.pattern_rotation_deg.to_radians(),
+            ],
+            pattern_color: {
+                let c = lin4(st.pattern_color);
+                [c[0], c[1], c[2], st.pattern_opacity.clamp(0.0, 1.0)]
+            },
         }
     }
 
