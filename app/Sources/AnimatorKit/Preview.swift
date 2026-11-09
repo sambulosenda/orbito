@@ -222,7 +222,7 @@ public final class PreviewController {
     }
 
     private func pushTransitions() {
-        renderer?.setTransitions(transitions: edits?.deviceTransitions(from: trimStart) ?? [])
+        renderer?.setTransitions(transitions: edits?.deviceTransitions(from: trimStart, to: trimEnd) ?? [])
     }
 
     public func setCameraShots(_ shots: [CameraShot]) {

@@ -1017,6 +1017,28 @@ final class AppModel {
         preview.setEdits(e)
     }
 
+    /// How the device arrives at the start of the video (nil: as the motion preset brings it).
+    var entrance: TransitionKind? { edits?.segments.first?.transition }
+    /// How the device leaves at the end (nil: it stays).
+    var exitMove: TransitionKind? { edits?.exit }
+
+    func setEntrance(_ kind: TransitionKind?) {
+        checkpoint()
+        var e = workingEdits
+        guard !e.segments.isEmpty else { return }
+        e.segments[0].transition = kind
+        edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
+        preview.setEdits(edits)
+    }
+
+    func setExit(_ kind: TransitionKind?) {
+        checkpoint()
+        var e = workingEdits
+        e.exit = kind
+        edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
+        preview.setEdits(edits)
+    }
+
     /// The same transition at every cut.
     func setTransitionAtAllCuts(_ kind: TransitionKind?) {
         guard var e = edits, e.segments.count > 1 else { NSSound.beep(); return }

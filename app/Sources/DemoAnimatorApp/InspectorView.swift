@@ -171,6 +171,16 @@ struct MotionTuningSection: View {
             ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
             ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
             ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
+            Picker("Enter", selection: Binding(get: { model.entrance }, set: { model.setEntrance($0) })) {
+                Text("With the Motion").tag(TransitionKind?.none)
+                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
+            }
+            .help("How the device arrives at the start of the video, on top of the motion preset")
+            Picker("Leave", selection: Binding(get: { model.exitMove }, set: { model.setExit($0) })) {
+                Text("Stay").tag(TransitionKind?.none)
+                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
+            }
+            .help("How the device leaves at the end of the video")
         } header: {
             Label("Motion", systemImage: "wind")
         } footer: {

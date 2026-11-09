@@ -286,7 +286,7 @@ public final class Exporter: @unchecked Sendable {
             let renderer = try FrameRenderer(settings: settings)
             renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))
             renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
-            renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start) ?? [])
+            renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start, to: start + seconds) ?? [])
             renderer.setCensors(regions: options.censors)
             renderer.setOverlays(layers: TitleRenderer.layers(
                 titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),

@@ -34,6 +34,9 @@ public struct EditSegment: Equatable, Sendable, Identifiable, Codable {
 /// played back to back. Times called "edited" are on the resulting timeline.
 public struct EditList: Equatable, Sendable, Codable {
     public var segments: [EditSegment]
+    /// How the device leaves at the end of the video (nil: it stays). How it arrives at the start
+    /// is the first segment's `transition`.
+    public var exit: TransitionKind?
 
     public init(duration: Double) {
         segments = [EditSegment(sourceStart: 0, sourceEnd: duration)]
@@ -43,7 +46,7 @@ public struct EditList: Equatable, Sendable, Codable {
 
     /// Untouched: one segment covering the recording at normal speed.
     public func isIdentity(sourceDuration: Double) -> Bool {
-        segments.count == 1 && !segments[0].freeze && segments[0].speed == 1
+        exit == nil && segments.first?.transition == nil && segments.count == 1 && !segments[0].freeze && segments[0].speed == 1
             && segments[0].sourceStart <= 0.001 && abs(segments[0].sourceEnd - sourceDuration) < 0.01
     }
 
@@ -195,12 +198,21 @@ public struct EditList: Equatable, Sendable, Codable {
         return comp
     }
 
-    /// Transitions at the cuts, in output seconds from `trimStart`.
-    public func deviceTransitions(from trimStart: Double) -> [Transition] {
-        zip(segments, starts).dropFirst().compactMap { s, start -> Transition? in
+    /// Transitions at the cuts, in output seconds from `trimStart`, plus the device's entrance at
+    /// the start of the output and its exit at the end (`trimEnd`). An entrance or exit is the
+    /// arriving or leaving half of a transition, so it takes twice the usual length.
+    public func deviceTransitions(from trimStart: Double, to trimEnd: Double) -> [Transition] {
+        var out = zip(segments, starts).dropFirst().compactMap { s, start -> Transition? in
             guard let kind = s.transition else { return nil }
             return Transition(at: start - trimStart, kind: kind, duration: s.transitionDuration ?? EditSegment.defaultTransitionDuration)
         }
+        if let first = segments.first, let kind = first.transition {
+            out.append(Transition(at: 0, kind: kind, duration: 2 * (first.transitionDuration ?? EditSegment.defaultTransitionDuration)))
+        }
+        if let kind = exit {
+            out.append(Transition(at: trimEnd - trimStart, kind: kind, duration: 2 * EditSegment.defaultTransitionDuration))
+        }
+        return out
     }
 
     /// Touches moved onto the edited timeline; those in cut stretches are dropped.

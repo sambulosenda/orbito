@@ -52,6 +52,8 @@ if let v = take("--studio") {
 }
 // --transition KIND: the same transition at every cut made with --cut (slide, flip, tumble, drop, push).
 let transitionArg = take("--transition")
+// --enter KIND / --leave KIND: the device arrives at the start or leaves at the end.
+let enterArg = take("--enter"), leaveArg = take("--leave")
 // Camera moves: --camera KIND@A-B[:AMOUNT] or zoom@A-B:X,Y,W,H (output seconds; repeatable).
 while let spec = take("--camera") {
     let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
@@ -217,6 +219,13 @@ do {
         for c in found {
             print(String(format: "  %@ %.2f-%.2f s  (%.2f, %.2f, %.2f, %.2f)", c.label, c.start, c.end, c.rect[0], c.rect[1], c.rect[2], c.rect[3]))
         }
+    }
+    if enterArg != nil || leaveArg != nil {
+        var e: EditList
+        if let existing = options.edits { e = existing } else { e = EditList(duration: try await AVURLAsset(url: input).load(.duration).seconds) }
+        if let k = enterArg { guard let kind = TransitionKind.named(k) else { print("unknown --enter \(k)"); exit(2) }; e.segments[0].transition = kind }
+        if let k = leaveArg { guard let kind = TransitionKind.named(k) else { print("unknown --leave \(k)"); exit(2) }; e.exit = kind }
+        options.edits = e
     }
     options.censors = censorRegions(manualCensors, edits: options.edits)
     if let log = tapsLog {
