@@ -55,6 +55,7 @@ struct TimelinePanel: View {
         .frame(height: height)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
+        .overlay(alignment: .top) { TimelineNoticeView().offset(y: -44) }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
     }
 
@@ -140,8 +141,13 @@ struct TimelineHeader: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ClipTools()
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                AddMenu()
+                Divider().frame(height: 16)
+                ClipTools()
+                SelectionTools()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             Transport(preview: preview)
             ZoomControls()
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -155,7 +161,9 @@ struct ClipTools: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ToolButton(symbol: "scissors", help: "Split at the playhead (⌘B)") { model.splitAtPlayhead() }
+            // Split stays clickable: on a screenshot it explains why it can't, and it splits audio.
+            ToolButton(symbol: "scissors", help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
+            Group {
             Menu {
                 ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
                     Toggle(String(format: "%g×", x), isOn: Binding(
@@ -189,9 +197,103 @@ struct ClipTools: View {
                 .buttonStyle(.borderless)
                 .font(.system(size: 14))
                 .frame(width: 30, height: 26)
+            }
+            .disabled(!model.canEdit)
         }
         .foregroundStyle(.primary)
-        .disabled(!model.canEdit)
+    }
+}
+
+/// Add anything at the playhead: titles, moves, blurs, audio, clips, or what you copied.
+struct AddMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Section("At the playhead") {
+                Button("Title") { model.switchMode(to: .edit); model.addTitle(); model.inspectorTab = .text }
+                Button("Zoom Here") { model.switchMode(to: .edit); model.addShot(.zoomToArea) }
+                Menu("Camera Move") {
+                    ForEach(CameraMoveKind.choices.filter { $0.kind != .zoomToArea }, id: \.name) { c in
+                        Button(c.name) { model.switchMode(to: .edit); model.addShot(c.kind) }
+                    }
+                }
+                Button("Device Move") { model.switchMode(to: .edit); model.addDeviceMove() }
+                Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
+                Button("Tap") { model.switchMode(to: .edit); model.addingTaps = true; model.inspectorTab = .taps }
+            }
+            Section("Audio") {
+                Button("Music…") { model.addAudio(lane: .music) }
+                Button("Voice-over…") { model.addAudio(lane: .voice) }
+                Button("Sound…") { model.addAudio(lane: .effects) }
+            }
+            Section("Clips") {
+                Button("Recording or Screenshot at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
+                Button("Recording or Screenshot at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
+            }
+            if model.canPasteTimeline {
+                Divider()
+                Button("Paste at Playhead (⌘V)") { model.pasteTimeline() }
+            }
+        } label: {
+            Label("Add", systemImage: "plus")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .disabled(model.input == nil)
+        .help("Add a title, move, blur, audio or clip at the playhead")
+    }
+}
+
+/// What's selected on the timeline, with copy, duplicate and delete. Hidden when nothing is.
+struct SelectionTools: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if model.hasTimelineSelection {
+            let n = model.allSelected.count
+            HStack(spacing: 2) {
+                Divider().frame(height: 16).padding(.horizontal, 4)
+                Text(n == 1 ? "1 selected" : "\(n) selected")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.trailing, 2)
+                ToolButton(symbol: "doc.on.doc", help: "Copy (⌘C); ⌘V pastes at the playhead") { model.copyTimelineSelection() }
+                ToolButton(symbol: "plus.square.on.square", help: "Duplicate (⌘D)") { model.duplicateTimelineSelection() }
+                ToolButton(symbol: "trash", help: "Delete the selection (⌫)") { model.deleteAllSelected() }
+            }
+            .foregroundStyle(.primary)
+            .transition(.opacity)
+        }
+    }
+}
+
+/// A short message above the timeline when something can't be done.
+struct TimelineNoticeView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        ZStack {
+            if let text = model.timelineNotice {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill").foregroundStyle(.secondary)
+                    Text(text).font(.system(size: 12))
+                    Button { model.timelineNotice = nil } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Dismiss")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.separator))
+                .shadow(color: .black.opacity(0.15), radius: 6, y: 2)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .animation(.snappy(duration: 0.2), value: model.timelineNotice)
     }
 }
 

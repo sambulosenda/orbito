@@ -131,7 +131,18 @@ final class AppModel {
     /// Edit mode's inspector starts hidden: the floating toolbar covers everyday edits.
     var showInspector = false
     /// The one thing selected on the canvas or timeline (see Selection.swift).
-    var selection: Selection?
+    var selection: Selection? {
+        didSet { if !extendingSelection { alsoSelected = [] } }
+    }
+    /// More timeline items selected with the main one (shift- or ⌘-click, or a drag box).
+    var alsoSelected: [Selection] = []
+    /// Set while changing `selection` without dropping the rest of a group.
+    var extendingSelection = false
+    /// Timeline items copied with ⌘C or ⌘X, for ⌘V.
+    var timelineClipboard: [TimelineItem] = []
+    /// A short message over the timeline when something can't be done (cleared after a moment).
+    var timelineNotice: String?
+    var noticeTask: Task<Void, Never>?
     /// True while a title or area is being dragged on the canvas, so the toolbar steps aside.
     var canvasDragging = false
     /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
@@ -998,8 +1009,16 @@ final class AppModel {
     func splitAtPlayhead() {
         // A selected audio clip under the playhead splits instead of the video.
         if selectedAudio != nil, splitAudioAtPlayhead() { return }
+        guard canEdit else {
+            if splitAudioAtPlayhead() { return }
+            notify(preview.isStill ? "A screenshot has nothing to split. Split works on recordings and on audio clips."
+                                   : "Open a recording to split it.")
+            return
+        }
         var e = workingEdits
-        if e.split(at: preview.time) { apply(e) } else { NSSound.beep() }
+        if e.split(at: preview.time) { apply(e) } else if !splitAudioAtPlayhead() {
+            notify("Move the playhead inside a clip to split it (not on a cut or an end).")
+        }
     }
 
     /// The clip edits act on: the selected one, else the one under the playhead.
@@ -1011,7 +1030,10 @@ final class AppModel {
     func deleteClipAtPlayhead() {
         checkpoint()
         var e = workingEdits
-        guard let i = targetClip(in: e), e.segments.count > 1 else { NSSound.beep(); return }
+        guard let i = targetClip(in: e), e.segments.count > 1 else {
+            notify("There's only one clip, so there's nothing to delete. Split it first (⌘B), then delete a part.")
+            return
+        }
         e.delete(segment: i)
         apply(e)
     }

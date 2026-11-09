@@ -54,6 +54,21 @@ struct DemoAnimatorApp: App {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!model.canRedo)
             }
+            // Cut, copy, paste and select all act on the timeline unless you're typing in a field.
+            CommandGroup(replacing: .pasteboard) {
+                Button("Cut") { if typing() { send(#selector(NSText.cut(_:))) } else { model.cutTimelineSelection() } }
+                    .keyboardShortcut("x")
+                Button("Copy") { if typing() { send(#selector(NSText.copy(_:))) } else { model.copyTimelineSelection() } }
+                    .keyboardShortcut("c")
+                Button("Paste") { if typing() || !model.canPasteTimeline { send(#selector(NSText.paste(_:))) } else { model.pasteTimeline() } }
+                    .keyboardShortcut("v")
+                Button("Duplicate") { model.duplicateTimelineSelection() }
+                    .keyboardShortcut("d")
+                    .disabled(!model.hasTimelineSelection)
+                Button("Delete") { if typing() { send(#selector(NSText.delete(_:))) } else { model.deleteAllSelected() } }
+                Button("Select All") { if typing() { send(#selector(NSText.selectAll(_:))) } else { model.selectAllTimelineItems() } }
+                    .keyboardShortcut("a")
+            }
             CommandGroup(after: .pasteboard) {
                 Divider()
                 Button(model.styleTargetIsTitle ? "Copy Title Style" : "Copy Look") { model.copyStyle() }
@@ -193,3 +208,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 }
+
+/// True while a text field or text view has the keyboard, so edit commands go to it.
+@MainActor private func typing() -> Bool { NSApp.keyWindow?.firstResponder is NSText }
+
+/// Sends a standard edit action (cut, copy, paste…) to whatever has the keyboard.
+@MainActor private func send(_ action: Selector) { NSApp.sendAction(action, to: nil, from: nil) }

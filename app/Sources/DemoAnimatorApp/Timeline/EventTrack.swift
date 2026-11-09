@@ -25,6 +25,11 @@ enum EventKind {
 }
 
 /// One bar on the event track: a title, a camera move, or one stretch of a blur.
+struct KeyMark: Hashable {
+    let id: UUID
+    let at: Double
+}
+
 struct TimelineEvent: Identifiable {
     let id: String
     let kind: EventKind
@@ -32,7 +37,8 @@ struct TimelineEvent: Identifiable {
     var start: Double
     var end: Double
     var label: String
-    var marks: [Double] = []
+    /// Keyframes of a custom move: id and place in the bar (0...1).
+    var marks: [KeyMark] = []
     /// False for blurs that cover the whole video or are split by cuts.
     var movable = true
     var row = 0
@@ -58,7 +64,7 @@ struct EventTrack: View {
         for shot in model.shots {
             out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: shot.isDevice ? .device : .camera, modelID: shot.id,
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
-                                     label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map(\.at) : []))
+                                     label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
         }
         for censor in model.censors {
             let regions = censorRegions([censor], edits: model.edits)
@@ -88,50 +94,177 @@ struct EventTrack: View {
         return CGFloat(n) * TimelineMetrics.eventRow + CGFloat(n - 1) * TimelineMetrics.eventGap
     }
 
+    /// Where each selected bar started when a group drag began (event id: start, end).
+    @State private var groupOrigins: [String: (Double, Double)]?
+    /// The drag box while selecting by dragging over empty space.
+    @State private var marquee: CGRect?
+    @State private var marqueeBase: [Selection] = []
+
+    private static let rowStep = TimelineMetrics.eventRow + TimelineMetrics.eventGap
+
     var body: some View {
         let events = Self.events(model, preview: preview)
         let rows = (events.map(\.row).max() ?? -1) + 1
         ZStack(alignment: .topLeading) {
-            // Clicking empty space deselects, like the stage.
+            // Click empty space to deselect; drag over it to select every bar the box touches.
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { model.select(nil) }
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("eventTrack"))
+                    .onChanged { v in
+                        guard hypot(v.translation.width, v.translation.height) > 3 else { return }
+                        if marquee == nil {
+                            marqueeBase = NSEvent.modifierFlags.contains(.shift) ? model.allSelected : []
+                        }
+                        let r = CGRect(x: min(v.startLocation.x, v.location.x), y: min(v.startLocation.y, v.location.y),
+                                       width: abs(v.translation.width), height: abs(v.translation.height))
+                        marquee = r
+                        let hit = events.filter { e in
+                            CGRect(x: scale.x(e.start), y: CGFloat(e.row) * Self.rowStep,
+                                   width: max(14, scale.x(e.end) - scale.x(e.start)), height: TimelineMetrics.eventRow)
+                                .intersects(r)
+                        }.map(selection(for:))
+                        var group = marqueeBase
+                        for s in hit where !group.contains(s) { group.append(s) }
+                        model.setSelection(group)
+                    }
+                    .onEnded { _ in
+                        if marquee == nil { model.select(nil) }
+                        marquee = nil
+                    })
             if events.isEmpty {
-                Text("Titles, zooms and blurs appear here. Click + on the playhead to add one.")
+                Text("Titles, moves and blurs appear here. Use Add on the playhead, or ⌘V to paste.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .frame(height: TimelineMetrics.eventRow)
                     .padding(.leading, 4)
+                    .allowsHitTesting(false)
             }
             ForEach(events) { event in
-                EventPill(event: event, selected: isSelected(event), scale: scale,
+                EventPill(event: event, selected: model.isSelected(selection(for: event)), scale: scale,
+                          selectedKey: model.selectedKeyframe,
                           snap: { snap($0, excluding: event.modelID) },
-                          onChange: { s, e in apply(event, start: s, end: e) },
-                          onSelect: { select(event) })
-                    .offset(y: CGFloat(event.row) * (TimelineMetrics.eventRow + TimelineMetrics.eventGap))
+                          onMoveBegan: { beginGroupMove(event, events) },
+                          onChange: { s, e, moving in apply(event, start: s, end: e, moving: moving) },
+                          onEnded: { groupOrigins = nil; audioOrigins = [:] },
+                          onSelect: { select(event) },
+                          keys: keyActions(for: event))
+                    .offset(y: CGFloat(event.row) * Self.rowStep)
                     .contextMenu { menu(for: event) }
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
             }
+            if let marquee {
+                Rectangle()
+                    .fill(Color.accentColor.opacity(0.12))
+                    .overlay(Rectangle().strokeBorder(Color.accentColor, lineWidth: 1))
+                    .frame(width: marquee.width, height: marquee.height)
+                    .offset(x: marquee.minX, y: marquee.minY)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: scale.width, height: Self.height(rows: rows), alignment: .topLeading)
+        .coordinateSpace(.named("eventTrack"))
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: rows)
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: events.map(\.id))
     }
 
-    private func isSelected(_ e: TimelineEvent) -> Bool {
+    private func selection(for e: TimelineEvent) -> Selection {
         switch e.kind {
-        case .title: return model.selectedTitle == e.modelID
-        case .camera, .device: return model.selectedShot == e.modelID
-        case .blur: return model.selectedCensor == e.modelID
+        case .title: return .title(e.modelID)
+        case .camera, .device: return .shot(e.modelID)
+        case .blur: return .censor(e.modelID)
         }
     }
 
+    /// Click selects just this bar; shift- or ⌘-click adds it to (or takes it out of) the selection.
     private func select(_ e: TimelineEvent) {
-        switch e.kind {
-        case .title: model.selectedTitle = e.modelID; model.inspectorTab = .text
-        case .camera, .device: model.selectedShot = e.modelID; model.inspectorTab = .camera
-        case .blur: model.selectedCensor = e.modelID; model.inspectorTab = .blur
+        if !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
+            model.toggleInSelection(selection(for: e))
+        } else {
+            model.select(selection(for: e))
         }
+        switch e.kind {
+        case .title: model.inspectorTab = .text
+        case .camera, .device: model.inspectorTab = .camera
+        case .blur: model.inspectorTab = .blur
+        }
+    }
+
+    /// Dragging a bar that's part of a group moves the whole group.
+    private func beginGroupMove(_ e: TimelineEvent, _ events: [TimelineEvent]) {
+        let sel = selection(for: e)
+        guard model.isSelected(sel), model.allSelected.count > 1 else {
+            if !model.isSelected(sel) { model.select(sel) }
+            groupOrigins = nil
+            return
+        }
+        var o: [String: (Double, Double)] = [:]
+        for ev in events where ev.movable && model.isSelected(selection(for: ev)) { o[ev.id] = (ev.start, ev.end) }
+        groupOrigins = o
+    }
+
+    private func apply(_ e: TimelineEvent, start s: Double, end en: Double, moving: Bool) {
+        guard moving, let origins = groupOrigins, let mine = origins[e.id] else {
+            apply(e, start: s, end: en)
+            return
+        }
+        // Keep the whole group inside the video.
+        let lo = origins.values.map(\.0).min() ?? 0, hi = origins.values.map(\.1).max() ?? 0
+        let d = min(max(s - mine.0, -lo), scale.duration - hi)
+        for ev in Self.events(model, preview: preview) {
+            guard let o = origins[ev.id] else { continue }
+            apply(ev, start: o.0 + d, end: o.1 + d)
+        }
+        // Audio clips in the selection move along too.
+        for case .audio(let id) in model.allSelected {
+            guard let i = model.audio.clips.firstIndex(where: { $0.id == id }) else { continue }
+            if audioOrigins[id] == nil { audioOrigins[id] = model.audio.clips[i].start }
+            model.audio.clips[i].start = max(0, (audioOrigins[id] ?? 0) + d)
+        }
+    }
+
+    @State private var audioOrigins: [UUID: Double] = [:]
+
+    /// Keyframe diamonds on a custom move: select, drag along the bar, add (⌥-click), delete.
+    private func keyActions(for e: TimelineEvent) -> KeyActions? {
+        guard e.kind == .camera || e.kind == .device, !e.marks.isEmpty else { return nil }
+        let id = e.modelID
+        return KeyActions(
+            select: { key in
+                model.select(.shot(id))
+                model.selectedKeyframe = key
+                model.inspectorTab = .camera
+                model.showInspector = true
+                if let shot = model.shots.first(where: { $0.id == id }), let k = shot.keys.first(where: { $0.id == key }) {
+                    model.preview.seek(to: model.preview.trimStart + shot.start + k.at * shot.duration)
+                }
+            },
+            move: { key, at in
+                guard let i = model.shots.firstIndex(where: { $0.id == id }),
+                      let j = model.shots[i].keys.firstIndex(where: { $0.id == key }) else { return }
+                model.shots[i].keys[j].at = min(1, max(0, at))
+                let shot = model.shots[i]
+                model.preview.seek(to: model.preview.trimStart + shot.start + shot.keys[j].at * shot.duration)
+            },
+            add: { at in
+                guard let i = model.shots.firstIndex(where: { $0.id == id }) else { return }
+                model.checkpoint()
+                let j = model.shots[i].keyframe(at: min(1, max(0, at)), snap: 0.02)
+                let key = model.shots[i].keys[j].id
+                model.select(.shot(id))
+                model.selectedKeyframe = key
+                model.inspectorTab = .camera
+                model.showInspector = true
+            },
+            delete: { key in
+                guard let i = model.shots.firstIndex(where: { $0.id == id }) else { return }
+                guard model.shots[i].keys.count > 2 else {
+                    model.notify("A move needs at least 2 keyframes. Delete the whole move instead.")
+                    return
+                }
+                model.checkpoint()
+                model.shots[i].keys.removeAll { $0.id == key }
+                if model.selectedKeyframe == key { model.selectedKeyframe = nil }
+            })
     }
 
     private func apply(_ e: TimelineEvent, start s: Double, end en: Double) {
@@ -156,6 +289,11 @@ struct EventTrack: View {
         }
     }
 
+    /// Right-click acts on the group if the bar is in it, else on just this bar.
+    private func selectForMenu(_ e: TimelineEvent) {
+        if !model.isSelected(selection(for: e)) { model.select(selection(for: e)) }
+    }
+
     /// Edges a dragged bar snaps to: playhead, cuts, taps, trim, and every other bar.
     private func snap(_ v: Double, excluding id: UUID) -> Double {
         var targets = [0, preview.duration, preview.time, preview.trimStart, preview.trimEnd]
@@ -168,6 +306,13 @@ struct EventTrack: View {
     }
 
     @ViewBuilder private func menu(for e: TimelineEvent) -> some View {
+        let n = model.isSelected(selection(for: e)) ? model.allSelected.count : 1
+        Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
+        Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
+        if n > 1 {
+            Button("Delete \(n) Items", role: .destructive) { model.deleteAllSelected() }
+        }
+        Divider()
         switch e.kind {
         case .title:
             Button("Copy Style") { model.selectedTitle = e.modelID; model.copyStyle() }
@@ -188,18 +333,34 @@ struct EventTrack: View {
     }
 }
 
-/// A draggable bar: drag the middle to move, the ends to resize. Snaps while dragging.
+/// What a bar's keyframe diamonds do.
+struct KeyActions {
+    let select: (UUID) -> Void
+    let move: (UUID, Double) -> Void
+    let add: (Double) -> Void
+    let delete: (UUID) -> Void
+}
+
+/// A draggable bar: drag the middle to move, the ends to resize. Snaps while dragging. A custom
+/// move's keyframes are diamonds you can click, drag, ⌥-click to add, or right-click to delete.
 struct EventPill: View {
     let event: TimelineEvent
     let selected: Bool
     let scale: TimelineScale
+    let selectedKey: UUID?
     let snap: (Double) -> Double
-    let onChange: (Double, Double) -> Void
+    let onMoveBegan: () -> Void
+    /// New start and end, and whether the bar is being moved (not resized).
+    let onChange: (Double, Double, Bool) -> Void
+    let onEnded: () -> Void
     let onSelect: () -> Void
+    let keys: KeyActions?
 
     @State private var dragOrigin: (start: Double, end: Double)?
     /// Whether the last drag step landed on a snap target, so the tick plays once per snap.
     @State private var snapped = false
+    /// The keyframe being dragged and where it started (0...1).
+    @State private var keyDrag: (id: UUID, at: Double, moved: Bool)?
     private let handle: CGFloat = 6
 
     /// A light tick as an edge snaps to something, like titles snapping on the canvas.
@@ -211,6 +372,7 @@ struct EventPill: View {
 
     var body: some View {
         let a = scale.x(event.start), b = scale.x(event.end)
+        let width = max(14, b - a)
         let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         HStack(spacing: 5) {
             Image(systemName: event.kind.symbol).font(.system(size: 9, weight: .semibold))
@@ -219,21 +381,8 @@ struct EventPill: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 7)
-        .frame(width: max(14, b - a), height: TimelineMetrics.eventRow)
+        .frame(width: width, height: TimelineMetrics.eventRow)
         .background(shape.fill(event.kind.color))
-        .overlay {
-            if !event.marks.isEmpty {
-                GeometryReader { g in
-                    ForEach(event.marks, id: \.self) { m in
-                        Image(systemName: "diamond.fill")
-                            .font(.system(size: 7))
-                            .foregroundStyle(.white)
-                            .position(x: CGFloat(m) * g.size.width, y: g.size.height / 2)
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-        }
         .overlay { shape.strokeBorder(.white, lineWidth: selected ? 2 : 0) }
         // A ring outside the pill too, so the selection reads at a glance.
         .overlay { if selected { shape.inset(by: -3).strokeBorder(event.kind.color, lineWidth: 1.5) } }
@@ -241,10 +390,25 @@ struct EventPill: View {
         .overlay(alignment: .leading) { if event.movable { edgeHandle(left: true) } }
         .overlay(alignment: .trailing) { if event.movable { edgeHandle(left: false) } }
         .contentShape(shape)
-        .offset(x: a)
         .gesture(event.movable ? moveGesture : nil)
-        .onTapGesture(perform: onSelect)
-        .help(event.movable ? "\(event.label): drag to move, drag an end to change its length" : event.label)
+        .gesture(SpatialTapGesture().onEnded { v in
+            // ⌥-click on a custom move adds a keyframe there.
+            if let keys, NSEvent.modifierFlags.contains(.option) {
+                keys.add(Double(v.location.x / width))
+            } else {
+                onSelect()
+            }
+        })
+        .overlay(alignment: .leading) {
+            if keys != nil {
+                ZStack(alignment: .leading) {
+                    ForEach(event.marks, id: \.id) { m in diamond(m, width: width) }
+                }
+                .frame(width: width, height: TimelineMetrics.eventRow, alignment: .leading)
+            }
+        }
+        .offset(x: a)
+        .help(help)
         .accessibilityElement()
         .accessibilityLabel("\(event.label), \(formatTime(event.start)) to \(formatTime(event.end))")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -255,15 +419,57 @@ struct EventPill: View {
         .accessibilityAction(named: "Make Shorter") { nudge(-0.25, resize: true) }
     }
 
+    private var help: String {
+        if keys != nil {
+            return "\(event.label): drag to move, drag an end to change its length. Click a ◆ keyframe to edit it, drag it to retime, ⌥-click the bar to add one."
+        }
+        return event.movable ? "\(event.label): drag to move, drag an end to change its length. Shift-click to select more." : event.label
+    }
+
+    private func diamond(_ m: KeyMark, width: CGFloat) -> some View {
+        let isSel = m.id == selectedKey && selected
+        return Image(systemName: "diamond.fill")
+            .font(.system(size: isSel ? 11 : 8))
+            .foregroundStyle(isSel ? Color.yellow : Color.white)
+            .shadow(color: .black.opacity(0.35), radius: 1)
+            .frame(width: 14, height: TimelineMetrics.eventRow)
+            .contentShape(Rectangle())
+            .offset(x: CGFloat(m.at) * width - 7)
+            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { v in
+                    let o = keyDrag ?? (m.id, m.at, false)
+                    let moved = o.moved || abs(v.translation.width) > 2
+                    keyDrag = (m.id, o.at, moved)
+                    guard moved, let keys else { return }
+                    let length = event.end - event.start
+                    let raw = event.start + (o.at + Double(v.translation.width / width)) * length
+                    let t = snap(raw)
+                    noteSnap(raw, t)
+                    keys.move(m.id, (t - event.start) / max(length, 1e-6))
+                }
+                .onEnded { _ in
+                    if keyDrag?.moved != true { keys?.select(m.id) }
+                    keyDrag = nil
+                    snapped = false
+                })
+            .contextMenu {
+                Button("Edit Keyframe") { keys?.select(m.id) }
+                Button("Delete Keyframe", role: .destructive) { keys?.delete(m.id) }
+            }
+            .help("Keyframe: click to edit, drag to retime, right-click to delete")
+    }
+
     private func nudge(_ d: Double, resize: Bool) {
         guard event.movable else { return }
-        if resize { onChange(event.start, max(event.start + 0.3, event.end + d)) }
-        else { let s = max(0, event.start + d); onChange(s, s + event.end - event.start) }
+        if resize { onChange(event.start, max(event.start + 0.3, event.end + d), false) }
+        else { let s = max(0, event.start + d); onChange(s, s + event.end - event.start, true) }
     }
 
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { v in
+                if dragOrigin == nil { onMoveBegan() }
                 let o = dragOrigin ?? (event.start, event.end)
                 dragOrigin = o
                 let length = o.end - o.start
@@ -273,9 +479,9 @@ struct EventPill: View {
                 if abs(e - (s + length)) > 1e-6 { s = e - length }
                 noteSnap(raw, s)
                 s = min(max(0, s), scale.duration - length)
-                onChange(s, s + length)
+                onChange(s, s + length, true)
             }
-            .onEnded { _ in dragOrigin = nil; snapped = false }
+            .onEnded { _ in dragOrigin = nil; snapped = false; onEnded() }
     }
 
     private func edgeHandle(left: Bool) -> some View {
@@ -294,13 +500,13 @@ struct EventPill: View {
                     if left {
                         let raw = o.start + dt, s = snap(raw)
                         noteSnap(raw, s)
-                        onChange(max(0, min(s, o.end - 0.3)), o.end)
+                        onChange(max(0, min(s, o.end - 0.3)), o.end, false)
                     } else {
                         let raw = o.end + dt, e = snap(raw)
                         noteSnap(raw, e)
-                        onChange(o.start, min(scale.duration, max(e, o.start + 0.3)))
+                        onChange(o.start, min(scale.duration, max(e, o.start + 0.3)), false)
                     }
                 }
-                .onEnded { _ in dragOrigin = nil; snapped = false })
+                .onEnded { _ in dragOrigin = nil; snapped = false; onEnded() })
     }
 }

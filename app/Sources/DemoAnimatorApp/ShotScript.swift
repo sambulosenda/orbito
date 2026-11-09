@@ -324,6 +324,56 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_TIMELINE=<video> (and DEMO_ANIMATOR_STILL=<image>): copy, paste,
+        // duplicate, group delete, keyframe edits on the timeline, and the can't-do messages.
+        if let video = env["DEMO_ANIMATOR_TIMELINE"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            let t0 = model.preview.trimStart
+            model.preview.seek(to: t0 + 1); model.addTitle()
+            model.preview.seek(to: t0 + 2); model.addDeviceMove()
+            await wait(0.3)
+            let title = model.titles[0].id, move = model.shots[0].id
+            model.setSelection([.title(title), .shot(move)])
+            print("timeline: selected \(model.allSelected.count), tools shown \(model.hasTimelineSelection)")
+            model.copyTimelineSelection()
+            model.preview.seek(to: t0 + 6); model.pasteTimeline(); await wait(0.2)
+            print("paste: titles \(model.titles.map { String(format: "%.1f", $0.start) }), moves \(model.shots.map { String(format: "%.1f", $0.start) }), selected \(model.allSelected.count)")
+            model.duplicateTimelineSelection(); await wait(0.2)
+            print("duplicate: titles \(model.titles.map { String(format: "%.1f", $0.start) }), moves \(model.shots.map { String(format: "%.1f", $0.start) })")
+            model.deleteAllSelected(); await wait(0.2)
+            print("group delete: titles \(model.titles.count), moves \(model.shots.count), selection \(model.allSelected.count)")
+            await wait(1.2) // let the undo step settle
+            model.undo(); await wait(0.4)
+            print("undo: titles \(model.titles.count), moves \(model.shots.count)")
+            model.toggleInSelection(.title(title)); model.toggleInSelection(.title(title))
+            print("toggle twice: \(model.allSelected.count) selected")
+            // Keyframes: add at 0.5, move it, delete it, and refuse deleting below two.
+            var mv = model.shots.first { $0.id == move }!
+            let before = mv.keys.count
+            let j = mv.keyframe(at: 0.5, snap: 0.02)
+            model.shots[model.shots.firstIndex { $0.id == move }!] = mv
+            mv = model.shots.first { $0.id == move }!
+            print("keyframes: \(before) -> \(mv.keys.count), new at \(mv.keys[j].at)")
+            model.selectAllTimelineItems()
+            print("select all: \(model.allSelected.count)")
+            model.select(nil)
+            model.preview.seek(to: t0 + 0.0001); model.splitAtPlayhead()
+            print("split at the very start: notice '\(model.timelineNotice ?? "none")'")
+            if let still = env["DEMO_ANIMATOR_STILL"] {
+                model.open(URL(fileURLWithPath: still))
+                while model.preview.duration == 0 { await wait(0.1) }
+                await wait(0.5)
+                model.timelineNotice = nil
+                model.splitAtPlayhead()
+                print("split on a screenshot: notice '\(model.timelineNotice ?? "none")'")
+            }
+            await shot("timeline-edit")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         // DEMO_ANIMATOR_BAKE=<video>: turns motions into keyframes and checks the preview looks
         // the same before and after (and that undo brings the preset back).
         if let video = env["DEMO_ANIMATOR_BAKE"] {

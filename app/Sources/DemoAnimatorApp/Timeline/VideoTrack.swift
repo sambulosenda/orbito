@@ -498,7 +498,7 @@ private struct AudioClipBar: View {
         let len = model.length(of: clip)
         let start = clip.start + (dragMove ?? 0) + (dragLead ?? 0)
         let width = max(6, scale.x(len - (dragLead ?? 0) + (dragTail ?? 0)))
-        let selected = model.selectedAudio == clip.id
+        let selected = model.isSelected(.audio(clip.id))
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 5, style: .continuous).fill(colour.opacity(0.85))
             Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: len,
@@ -528,7 +528,14 @@ private struct AudioClipBar: View {
         .overlay(alignment: .leading) { edge(leading: true) }
         .overlay(alignment: .trailing) { edge(leading: false) }
         .offset(x: scale.x(preview.trimStart + start))
-        .onTapGesture { model.select(.audio(clip.id)); model.inspectorTab = .audio }
+        .onTapGesture {
+            if !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
+                model.toggleInSelection(.audio(clip.id))
+            } else {
+                model.select(.audio(clip.id))
+            }
+            model.inspectorTab = .audio
+        }
         .gesture(DragGesture(minimumDistance: 4)
             .onChanged { v in dragMove = max(-clip.start, scale.seconds(v.translation.width)) }
             .onEnded { v in
@@ -550,6 +557,8 @@ private struct AudioClipBar: View {
             Button("Put on Every Tap") { model.placeOnEveryTap(clip.id) }
                 .disabled(model.editedTouches.tracks.isEmpty)
             Divider()
+            Button("Copy") { model.select(.audio(clip.id)); model.copyTimelineSelection() }
+            Button("Duplicate") { model.select(.audio(clip.id)); model.duplicateTimelineSelection() }
             Button("Delete", role: .destructive) { model.removeAudio(clip.id) }
         }
         .help("\(clip.name): drag to move, drag an edge to trim, right-click for more")

@@ -118,7 +118,7 @@ struct SelectionKeys: ViewModifier {
               !model.drawingZoom, !model.drawingCensor, !model.addingTaps else { return e }
         switch e.keyCode {
         case 53: model.select(nil); return nil // Esc
-        case 51, 117: model.deleteSelection(); return nil // ⌫, ⌦
+        case 51, 117: model.deleteAllSelected(); return nil // ⌫, ⌦
         default: return e
         }
     }
