@@ -58,6 +58,92 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        // DEMO_ANIMATOR_FEATURES=<video>: walks the lighting, post effects, motion blur,
+        // transitions and device moves in the real app, saving a window shot of each and
+        // printing preview render times.
+        if let video = env["DEMO_ANIMATOR_FEATURES"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .tiltSlide
+            let settle = min(model.preview.duration - 0.2, 3.0)
+            func still(_ name: String, at t: Double) async {
+                model.preview.pause()
+                model.preview.seek(to: t)
+                await shot(name)
+            }
+            await still("f01-default-soft", at: settle)
+            for studio in Studio.allCases where studio != .soft {
+                model.style.studio = studio
+                await still("f02-studio-\(studio)", at: settle)
+            }
+            model.style.studio = .rim
+            model.backgroundMode = .solid
+            model.color1 = Color(red: 0.05, green: 0.05, blue: 0.07)
+            model.style.screenLight = 0.6
+            model.style.bloom = 0.4
+            await still("f03-dark-rim-screenlight-bloom", at: settle)
+            model.style.screenLight = 0
+            model.style.bloom = 0
+            model.backgroundMode = .auto
+            model.style.studio = .soft
+            model.style.deviceYawDeg = 28
+            model.style.lensBlur = 0.8
+            await still("f04-lens-blur", at: settle)
+            model.style.lensBlur = 0
+            model.style.deviceYawDeg = 0
+
+            // Motion blur: a fast preset, paused mid-move, then timed playback.
+            model.motion = .spinReveal
+            model.style.motionBlur = 0
+            await still("f05-spin-no-blur", at: 0.45)
+            model.style.motionBlur = 0.5
+            await still("f06-spin-motion-blur", at: 0.45)
+            for blur: Float in [0, 0.5] {
+                model.style.motionBlur = blur
+                model.preview.seek(to: 0)
+                model.preview.play()
+                await wait(0.4)
+                let f0 = model.preview.framesRendered
+                await wait(2.0)
+                let fps = Double(model.preview.framesRendered - f0) / 2.0
+                print(String(format: "preview motion blur %.0f%%: %.1f ms/frame, %.0f fps", blur * 100, model.preview.renderMs, fps))
+                fflush(stdout)
+                model.preview.pause()
+            }
+
+            // A transition at a cut, then a device move.
+            model.motion = .static
+            let cut = min(3.0, model.preview.duration * 0.5)
+            model.preview.seek(to: cut)
+            model.splitAtPlayhead()
+            await wait(1.5)
+            model.setTransition(.flip, intoClip: 1)
+            await still("f07-flip-before-cut", at: cut - 0.2)
+            await still("f08-flip-after-cut", at: cut + 0.15)
+            model.setTransition(.push, intoClip: 1)
+            await still("f09-push-after-cut", at: cut + 0.2)
+            model.preview.seek(to: 0.5)
+            model.addDeviceMove()
+            await still("f10-device-move-mid", at: 0.5 + 1.5)
+            await still("f11-device-move-end", at: 0.5 + 2.9)
+
+            // Save and reopen.
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("features.demoanimator")
+            let before = model.snapshot
+            model.write(to: file)
+            model.open(file)
+            await wait(3.0)
+            let after = model.snapshot
+            print("reopened equal: \(before == after), transition \(model.transition(intoClip: 1).map { "\($0)" } ?? "none"), device moves \(model.shots.filter(\.isDevice).count), studio \(model.style.studio)")
+            if before != after {
+                print("diff: style \(before.style == after.style) shots \(before.shots == after.shots) edits \(before.edits == after.edits) motion \(before.motion == after.motion) bg \(before.backgroundMode == after.backgroundMode) c1 \(before.color1 == after.color1) c2 \(before.color2 == after.color2) titles \(before.titles == after.titles) censors \(before.censors == after.censors) audio \(before.audio == after.audio) touches \(before.touches == after.touches) cards \(before.cards == after.cards) crop \(before.crop == after.crop) clips \(before.clips == after.clips) aspect \(before.aspect == after.aspect)")
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }

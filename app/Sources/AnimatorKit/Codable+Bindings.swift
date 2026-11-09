@@ -44,6 +44,9 @@ public protocol NamedEnumCodable: Codable {
 }
 
 extension NamedEnumCodable where Self: Equatable {
+    /// The value saved under `name`, if any.
+    public static func named(_ name: String) -> Self? { names.first { $0.0 == name }?.1 }
+
     public init(from d: Decoder) throws {
         let s = try d.singleValueContainer().decode(String.self)
         guard let v = Self.names.first(where: { $0.0 == s })?.1 else {

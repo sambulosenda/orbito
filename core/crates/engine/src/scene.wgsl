@@ -342,10 +342,11 @@ fn fs_reflect_screen(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c * a, a);
 }
 
-// Motion blur: copy a sub-frame (weighted by the blend constant) into the accumulation.
+// Motion blur: copy a sub-frame (weighted by the blend constant) into the accumulation. Alpha
+// is kept: the Front titles layer is premultiplied, and its coverage matters when composited.
 @fragment
 fn fs_load(in: BgOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(textureLoad(video_tex, vec2<i32>(in.pos.xy), 0).rgb, 1.0);
+    return textureLoad(video_tex, vec2<i32>(in.pos.xy), 0);
 }
 
 // ---------- post: lens blur ----------

@@ -36,6 +36,16 @@ if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remov
 if let v = float("--reflection") { options.style.reflection = v }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
+if let v = float("--motion-blur") { options.style.motionBlur = v }
+if let v = float("--lens-blur") { options.style.lensBlur = v }
+if let v = float("--bloom") { options.style.bloom = v }
+if let v = float("--screen-light") { options.style.screenLight = v }
+if let v = take("--studio") {
+    guard let s = Studio.named(v) else { print("unknown studio \(v); use soft, strips, ring, rim or bright"); exit(2) }
+    options.style.studio = s
+}
+// --transition KIND: the same transition at every cut made with --cut (slide, flip, tumble, drop, push).
+let transitionArg = take("--transition")
 // Camera moves: --camera KIND@A-B[:AMOUNT] or zoom@A-B:X,Y,W,H (output seconds; repeatable).
 while let spec = take("--camera") {
     let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
@@ -185,6 +195,10 @@ do {
                 guard r.count == 2, let t = edits.editedTime(ofSource: r[0]) else { print("bad --freeze \(spec) (use T:SECONDS)"); exit(2) }
                 edits.freeze(at: t, seconds: r[1])
             }
+        }
+        if let k = transitionArg {
+            guard let kind = TransitionKind.named(k) else { print("unknown transition \(k)"); exit(2) }
+            for i in edits.segments.indices.dropFirst() { edits.segments[i].transition = kind }
         }
         options.edits = edits
         print(String(format: "edits: %d segments, %.2f s -> %.2f s", edits.segments.count, sourceDuration, edits.duration))

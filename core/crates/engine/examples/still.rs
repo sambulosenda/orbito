@@ -65,7 +65,7 @@ fn main() {
     for t in times {
         // MOTION_BLUR=1: 30 fps frames with the default 180 degree shutter.
         let px = if std::env::var("MOTION_BLUR").is_ok() {
-            engine.render_to_rgba_blurred(t, 1.0 / 30.0, 32, &view)
+            engine.render_to_rgba_blurred(t, 1.0 / 30.0, std::env::var("MB_SAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(32), &view)
         } else {
             engine.render_to_rgba(t, &view)
         };
