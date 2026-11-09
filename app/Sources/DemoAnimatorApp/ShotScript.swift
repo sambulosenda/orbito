@@ -240,6 +240,28 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_DIRECT=<video>: runs the director and saves frames along its move.
+        if let video = env["DEMO_ANIMATOR_DIRECT"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .static
+            model.directCamera()
+            await wait(0.5)
+            let directed = model.shots.first { !$0.isDevice }
+            print("director: taps \(model.editedTouches.tracks.count), keys \(directed?.keys.count ?? 0), length \(String(format: "%.1f", directed?.duration ?? 0))")
+            if let directed {
+                for (i, k) in directed.keys.enumerated() where i > 0 && i < directed.keys.count - 1 && i <= 5 {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + directed.start + k.at * directed.duration)
+                    await shot(String(format: "d-%d-zoom%.1f-pan%.2f,%.2f", i, k.zoom, k.panX, k.panY))
+                }
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }

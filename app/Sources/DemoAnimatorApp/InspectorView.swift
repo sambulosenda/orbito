@@ -690,6 +690,13 @@ struct CameraSection: View {
                 } label: {
                     Label("Device Move", systemImage: "iphone.gen3")
                 }
+                Divider()
+                Button {
+                    model.directCamera()
+                } label: {
+                    Label("Direct the Whole Video", systemImage: "film.stack")
+                }
+                .help("One flowing camera move that visits each tap (or the top, middle and bottom of the screen). Replaces the camera moves")
             } label: {
                 Label("Add Move at Playhead", systemImage: "plus")
             }
