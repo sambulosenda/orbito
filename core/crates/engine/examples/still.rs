@@ -40,6 +40,10 @@ fn main() {
         println!("{m:?}");
         cfg.device_model = Some(std::sync::Arc::new(m));
     }
+    // PRESET=<name>: a motion preset by name (e.g. spin-reveal, showcase).
+    if let Ok(name) = std::env::var("PRESET") {
+        cfg.preset = engine::Preset::ALL.into_iter().find(|p| p.name() == name).expect("unknown preset");
+    }
     // LENS_BLUR / BLOOM / SCREEN_LIGHT / FOCUS (0..1, focus in device heights) and BG=dark.
     let knob = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
     if let Some(v) = knob("LENS_BLUR") { cfg.style.lens_blur = v; }

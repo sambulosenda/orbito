@@ -16,6 +16,8 @@ public enum DeviceModels {
     public static let catalog: [Family] = [
         Family(id: "iphone17pro", name: "iPhone 17 Pro",
                colors: [("orange", "Cosmic Orange"), ("blue", "Deep Blue"), ("grey", "Silver")]),
+        Family(id: "iphone18promax", name: "iPhone 18 Pro Max",
+               colors: [("black", "Black"), ("silver", "Silver"), ("burgundy", "Burgundy"), ("glacier", "Glacier")]),
     ]
 
     public static let folder: URL? = {
