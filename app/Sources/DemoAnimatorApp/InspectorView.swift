@@ -649,6 +649,11 @@ struct CardsSection: View {
                     ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .help("Where the logo sits next to the name and tagline")
+                Picker("Logo", selection: $model.cards.logoAnim) {
+                    ForEach([("Pop", TextAnim.pop), ("Rise", .rise), ("Fade", .fade), ("Orbit", .orbit),
+                             ("Swoop", .swoop), ("Zoom", .zoom), ("Twist", .swing)], id: \.0) { Text($0.0).tag($0.1) }
+                }
+                .help("How the logo arrives")
                 TextAnimPicker(label: "Text", selection: $model.cards.textAnim)
                     .help("How the name and tagline arrive")
                 ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },

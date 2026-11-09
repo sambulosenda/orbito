@@ -77,7 +77,8 @@ extension TextAnim: NamedEnumCodable {
          ("words", .words), ("pop-words", .popWords), ("stack", .stack), ("fade-lines", .fadeLines),
          ("slide-lines", .slideLines), ("drop-lines", .dropLines), ("weave", .weave), ("slide-right", .slideRight),
          ("bounce", .bounce), ("punch", .punch), ("pulse", .pulse), ("wobble", .wobble), ("flip", .flip),
-         ("tumble", .tumble), ("twirl", .twirl), ("shuffle", .shuffle), ("scatter", .scatter), ("rain", .rain)]
+         ("tumble", .tumble), ("twirl", .twirl), ("shuffle", .shuffle), ("scatter", .scatter), ("rain", .rain),
+         ("orbit", .orbit), ("swoop", .swoop)]
     }
 }
 

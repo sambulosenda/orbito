@@ -227,6 +227,8 @@ pub enum TextAnim {
     Shuffle,
     Scatter,
     Rain,
+    Orbit,
+    Swoop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -313,6 +315,8 @@ fn map_anim(a: TextAnim) -> engine::Anim {
         TextAnim::Shuffle => engine::Anim::Shuffle,
         TextAnim::Scatter => engine::Anim::Scatter,
         TextAnim::Rain => engine::Anim::Rain,
+        TextAnim::Orbit => engine::Anim::Orbit,
+        TextAnim::Swoop => engine::Anim::Swoop,
     }
 }
 

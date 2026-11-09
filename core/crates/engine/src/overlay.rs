@@ -47,6 +47,10 @@ pub enum Anim {
     Pulse,
     /// Fades in, then rocks gently while it is on screen.
     Wobble,
+    /// Swings round into place on a curve, as if orbiting the centre.
+    Orbit,
+    /// Arcs in from low on one side, banking as it comes.
+    Swoop,
     // Letters.
     /// Letters appear one at a time.
     Typewriter,
@@ -450,6 +454,22 @@ fn apply(s: &mut LayerState, anim: Anim, p: f64, elapsed: f64, entering: bool, p
             }
         }
         Pulse | Wobble => s.opacity *= e,
+        Orbit => {
+            // Round a circle about a point below and behind: across, up, then into place.
+            let a = away * 1.6;
+            s.opacity *= e;
+            s.dx -= dir * a.sin() * 0.12;
+            s.dy += (1.0 - a.cos()) * 0.08;
+            s.scale *= 1.0 - away * 0.35;
+            s.rot -= dir * away * 0.35;
+        }
+        Swoop => {
+            s.opacity *= (p as f32 * 2.5).min(1.0);
+            s.dx += dir * away * 0.3;
+            s.dy += away * away * 0.18;
+            s.rot += dir * away * 0.3;
+            s.scale *= 1.0 + away * 0.2;
+        }
         Flip => {
             // Edge-on (zero height) at the start, opening to face you.
             s.opacity *= (p as f32 * 3.0).min(1.0);
@@ -505,7 +525,8 @@ fn hash(i: u32) -> f32 {
 mod tests {
     use super::*;
 
-    const ALL: [Anim; 38] = [
+    const ALL: [Anim; 40] = [
+        Anim::Orbit, Anim::Swoop,
         Anim::SlideRight, Anim::Bounce, Anim::Punch, Anim::Flip, Anim::Tumble, Anim::Twirl, Anim::Shuffle,
         Anim::Scatter, Anim::Rain, Anim::Pulse, Anim::Wobble,
         Anim::Fade, Anim::Rise, Anim::Descend, Anim::Pop, Anim::Slide, Anim::Focus, Anim::Zoom, Anim::Settle,

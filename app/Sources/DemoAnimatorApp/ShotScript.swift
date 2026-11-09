@@ -180,6 +180,14 @@ enum ShotScript {
             model.cards.name = "Northwind"
             model.cards.tagline = "Plan less. Ship more."
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
+            for anim: TextAnim in [.orbit, .swoop] {
+                model.cards.layout = .logoTop
+                model.cards.logoAnim = anim
+                let cardStart = model.preview.trimEnd - model.cards.duration
+                model.preview.seek(to: cardStart + 0.25 + 0.3)
+                await shot("c-logo-\(anim)")
+            }
+            model.cards.logoAnim = .pop
             for layout in CardLayout.allCases {
                 model.cards.layout = layout
                 model.cards.textAnim = .cascade

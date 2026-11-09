@@ -64,16 +64,18 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var layout: CardLayout = .logoTop
     /// How the name and tagline arrive.
     public var textAnim: TextAnim = .rise
+    /// How the logo arrives.
+    public var logoAnim: TextAnim = .pop
 
     public init() {}
 
     public static func == (a: CardSettings, b: CardSettings) -> Bool {
         a.intro == b.intro && a.outro == b.outro && a.name == b.name && a.tagline == b.tagline && a.logo == b.logo
             && a.duration == b.duration && a.colors?.top == b.colors?.top && a.colors?.bottom == b.colors?.bottom
-            && a.layout == b.layout && a.textAnim == b.textAnim
+            && a.layout == b.layout && a.textAnim == b.textAnim && a.logoAnim == b.logoAnim
     }
 
-    private enum CodingKeys: String, CodingKey { case intro, outro, name, tagline, logo, duration, top, bottom, layout, textAnim }
+    private enum CodingKeys: String, CodingKey { case intro, outro, name, tagline, logo, duration, top, bottom, layout, textAnim, logoAnim }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -88,6 +90,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         }
         layout = try c.decodeIfPresent(CardLayout.self, forKey: .layout) ?? .logoTop
         textAnim = try c.decodeIfPresent(TextAnim.self, forKey: .textAnim) ?? .rise
+        logoAnim = try c.decodeIfPresent(TextAnim.self, forKey: .logoAnim) ?? .pop
     }
 
     public func encode(to e: Encoder) throws {
@@ -102,6 +105,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         try c.encodeIfPresent(colors?.bottom, forKey: .bottom)
         try c.encode(layout, forKey: .layout)
         try c.encode(textAnim, forKey: .textAnim)
+        try c.encode(logoAnim, forKey: .logoAnim)
     }
 
     /// How long the motion preset waits: it starts as the intro card leaves.
@@ -114,7 +118,8 @@ public extension TextAnim {
         ("Whole Text", [("Fade", .fade), ("Rise", .rise), ("Descend", .descend), ("Pop", .pop), ("Slide", .slide),
                         ("Focus", .focus), ("Zoom", .zoom), ("Settle", .settle), ("Squeeze", .squeeze),
                         ("Drift", .drift), ("Swing", .swing), ("Streak", .streak), ("Reveal", .reveal),
-                        ("Slide Right", .slideRight), ("Bounce", .bounce), ("Punch", .punch)]),
+                        ("Slide Right", .slideRight), ("Bounce", .bounce), ("Punch", .punch),
+                        ("Orbit", .orbit), ("Swoop", .swoop)]),
         ("Emphasis", [("Pulse", .pulse), ("Wobble", .wobble)]),
         ("Letters", [("Typewriter", .typewriter), ("Cascade", .cascade), ("Dissolve", .dissolve), ("Ascend", .ascend),
                      ("Wave", .wave), ("Tracking", .tracking), ("Gather", .gather), ("Flip", .flip),
@@ -268,8 +273,8 @@ public enum TitleRenderer {
         if let logo {
             out.append(OverlayLayer(rgba: logo.data, width: UInt32(logo.width), height: UInt32(logo.height),
                                     x: Float(logoC.x), y: Float(logoC.y), size: Float(CGFloat(logo.height) / frame.height),
-                                    start: start + lead, end: end, animIn: .pop, animOut: leave.0,
-                                    durIn: 0.5, durOut: leave.1, depth: .front, pieces: []))
+                                    start: start + lead, end: end, animIn: c.logoAnim.wholeEquivalent, animOut: leave.0,
+                                    durIn: c.logoAnim == .pop ? 0.5 : 0.75, durOut: leave.1, depth: .front, pieces: []))
         }
         let textLead = start + lead + (logo != nil ? 0.2 : 0)
         if !c.name.isEmpty {
