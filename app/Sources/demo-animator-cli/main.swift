@@ -33,9 +33,38 @@ if let v = float("--gif-fps") { options.gifFPS = Int(v) }
 if let v = float("--gif-width") { options.gifWidth = Int(v) }
 if let i = args.firstIndex(of: "--ten-bit") { options.tenBit = true; args.remove(at: i) }
 if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remove(at: i) }
+// --device ID (e.g. iphone18promax-silver) with --device-folder PATH (where <id>.glb files are).
+if let folder = take("--device-folder") { setDeviceModelFolder(path: folder) }
+if let id = take("--device") { options.style.deviceModel = id }
+if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
+if let v = take("--clay-color") { guard let c = Rgb(hex: v) else { print("--clay-color needs #RRGGBB"); exit(2) }; options.style.clayColor = c }
 if let v = float("--reflection") { options.style.reflection = v }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
+if let v = float("--motion-blur") { options.style.motionBlur = v }
+// Resting device: --device-x/--device-y (fractions of the frame), --yaw/--pitch/--roll (degrees).
+if let v = take("--pattern") {
+    guard let p = BackgroundPattern.named(v) else { print("unknown pattern \(v); use dots, grid, lines, checks, diagonal or waves"); exit(2) }
+    options.style.pattern = p
+}
+if let v = float("--pattern-opacity") { options.style.patternOpacity = v }
+if let v = float("--pattern-size") { options.style.patternSize = v }
+if let v = float("--device-x") { options.style.deviceX = v }
+if let v = float("--device-y") { options.style.deviceY = v }
+if let v = float("--yaw") { options.style.deviceYawDeg = v }
+if let v = float("--pitch") { options.style.devicePitchDeg = v }
+if let v = float("--roll") { options.style.deviceRollDeg = v }
+if let v = float("--lens-blur") { options.style.lensBlur = v }
+if let v = float("--bloom") { options.style.bloom = v }
+if let v = float("--screen-light") { options.style.screenLight = v }
+if let v = take("--studio") {
+    guard let s = Studio.named(v) else { print("unknown studio \(v); use soft, strips, ring, rim or bright"); exit(2) }
+    options.style.studio = s
+}
+// --transition KIND: the same transition at every cut made with --cut (slide, flip, tumble, drop, push).
+let transitionArg = take("--transition")
+// --enter KIND / --leave KIND: the device arrives at the start or leaves at the end.
+let enterArg = take("--enter"), leaveArg = take("--leave")
 // Camera moves: --camera KIND@A-B[:AMOUNT] or zoom@A-B:X,Y,W,H (output seconds; repeatable).
 while let spec = take("--camera") {
     let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
@@ -91,6 +120,15 @@ if let name = take("--outro") { options.cards.outro = true; options.cards.name =
 if let tag = take("--tagline") { options.cards.tagline = tag }
 if let logo = take("--logo") { options.cards.logo = URL(fileURLWithPath: logo) }
 if let m = take("--music") { options.audio.music = URL(fileURLWithPath: m) }
+// --sound PATH@SECONDS[:VOLUME]: a sound-effect clip at an output time (repeatable).
+while let spec = take("--sound") {
+    let parts = spec.split(separator: "@", maxSplits: 1).map(String.init)
+    let timing = parts.count == 2 ? parts[1].split(separator: ":").compactMap { Double($0) } : []
+    guard parts.count == 2, let at = timing.first else { print("bad --sound \(spec) (use PATH@SECONDS[:VOLUME])"); exit(2) }
+    var clip = AudioClip(url: URL(fileURLWithPath: parts[0]), lane: .effects, start: at)
+    if timing.count > 1 { clip.volume = Float(timing[1]) }
+    options.audio.clips.append(clip)
+}
 if let v = float("--music-volume") { options.audio.musicVolume = v }
 if let v = float("--music-fade-in") { options.audio.musicFadeIn = Double(v) }
 if let v = float("--music-fade-out") { options.audio.musicFadeOut = Double(v) }
@@ -115,6 +153,10 @@ if color1 == .some(nil) || color2 == .some(nil) { print("colours must be #RRGGBB
 switch bgKind ?? (bgImage != nil ? "image" : "auto") {
 case "auto": options.background = .auto
 case "blur": options.background = .blurredVideo
+case "transparent": options.background = .transparent
+case "video":
+    guard let path = take("--bg-video") else { print("--bg video needs --bg-video PATH"); exit(2) }
+    options.background = .video(URL(fileURLWithPath: path))
 case "solid":
     options.background = .solid((color1 ?? nil) ?? Rgb(r: 0.95, g: 0.95, b: 0.97))
 case "gradient":
@@ -124,7 +166,7 @@ case "image":
     guard let path = bgImage else { print("--bg image needs --bg-image PATH"); exit(2) }
     options.background = .image(URL(fileURLWithPath: path))
 case let other:
-    print("unknown --bg \(other); choose auto, gradient, solid, image or blur"); exit(2)
+    print("unknown --bg \(other); choose auto, gradient, solid, image, video, blur or transparent"); exit(2)
 }
 var fpsGiven = false
 if let f = take("--fps"), let v = Int(f) { options.fps = v; fpsGiven = true }
@@ -186,6 +228,10 @@ do {
                 edits.freeze(at: t, seconds: r[1])
             }
         }
+        if let k = transitionArg {
+            guard let kind = TransitionKind.named(k) else { print("unknown transition \(k)"); exit(2) }
+            for i in edits.segments.indices.dropFirst() { edits.segments[i].transition = kind }
+        }
         options.edits = edits
         print(String(format: "edits: %d segments, %.2f s -> %.2f s", edits.segments.count, sourceDuration, edits.duration))
     }
@@ -197,6 +243,13 @@ do {
         for c in found {
             print(String(format: "  %@ %.2f-%.2f s  (%.2f, %.2f, %.2f, %.2f)", c.label, c.start, c.end, c.rect[0], c.rect[1], c.rect[2], c.rect[3]))
         }
+    }
+    if enterArg != nil || leaveArg != nil {
+        var e: EditList
+        if let existing = options.edits { e = existing } else { e = EditList(duration: try await AVURLAsset(url: input).load(.duration).seconds) }
+        if let k = enterArg { guard let kind = TransitionKind.named(k) else { print("unknown --enter \(k)"); exit(2) }; e.segments[0].transition = kind }
+        if let k = leaveArg { guard let kind = TransitionKind.named(k) else { print("unknown --leave \(k)"); exit(2) }; e.exit = kind }
+        options.edits = e
     }
     options.censors = censorRegions(manualCensors, edits: options.edits)
     if let log = tapsLog {

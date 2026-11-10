@@ -1,0 +1,707 @@
+import AnimatorKit
+import SwiftUI
+
+/// The video: a filmstrip, clips (click to select), badges, tap markers in their own strip
+/// underneath, and trim handles that turn yellow while you drag them.
+struct VideoTrack: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let scale: TimelineScale
+    let height: CGFloat
+    @State private var trimming: Bool? // true: start handle, false: end handle
+    /// A clip edge being dragged: which clip, which edge, and the edited time it's at.
+    @State private var edgeDrag: (index: Int, leading: Bool, t: Double)?
+    /// A clip being moved: which one, and where the pointer is (track x).
+    @State private var moveDrag: (index: Int, x: CGFloat)?
+    private let handleWidth: CGFloat = 10
+
+    var body: some View {
+        let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
+        let reach = trimming != nil
+        let r = TimelineMetrics.radius
+        ZStack(alignment: .topLeading) {
+            Group {
+                if preview.isStill {
+                    StillStrip(image: preview.filmstrip.first ?? preview.poster, seconds: preview.duration,
+                               width: scale.width, height: height)
+                } else {
+                    Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+            .overlay(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                    .frame(width: scale.width, height: height)
+                    .allowsHitTesting(false)
+            }
+
+            // Outside the trim: dimmed.
+            Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
+            Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
+
+            let segs = model.clipSegments
+            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
+                ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
+                    .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
+                    .offset(x: scale.x(seg.start))
+                    .opacity(moveDrag?.index == i ? 0.45 : 1)
+                    .gesture(segs.count > 1 ? moveGesture(i, segs: segs) : nil)
+            }
+            // Clip edges at the cuts (the video's own ends have the trim handles).
+            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
+                if i > 0 { clipEdge(i, leading: true, at: seg.start) }
+                if i < segs.count - 1 { clipEdge(i, leading: false, at: seg.start + seg.duration) }
+            }
+            if let d = edgeDrag, segs.indices.contains(d.index) {
+                let seg = segs[d.index]
+                let a = d.leading ? d.t : seg.start, b = d.leading ? seg.start + seg.duration : d.t
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2)
+                    .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.yellow.opacity(0.12)))
+                    .frame(width: max(4, scale.x(b) - scale.x(a)), height: height)
+                    .offset(x: scale.x(min(a, b)))
+                    .allowsHitTesting(false)
+                Text("Clip \(formatTime(max(0, b - a)))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(x: max(0, scale.x(d.t) - 50), y: -26)
+                    .allowsHitTesting(false)
+            }
+            if let m = moveDrag {
+                let slot = dropSlot(m.x, segs: segs)
+                let x = slot < segs.count ? scale.x(segs[slot].start) : scale.x(segs.last.map { $0.start + $0.duration } ?? 0)
+                Capsule().fill(Color.accentColor).frame(width: 4, height: height + 8)
+                    .offset(x: x - 2, y: -4)
+                    .allowsHitTesting(false)
+            }
+
+            PauseHighlights(x: scale.x, height: height)
+
+            if reach {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2)
+                    .frame(width: max(handleWidth * 2, x1 - x0), height: height)
+                    .offset(x: x0)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+            trimHandle(start: true, reach: reach).offset(x: x0)
+            trimHandle(start: false, reach: reach).offset(x: x1 - handleWidth)
+
+            if let start = trimming {
+                Text("\(start ? "Start" : "End") \(formatTime(start ? preview.trimStart : preview.trimEnd)) · Length \(formatTime(preview.trimEnd - preview.trimStart))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(x: max(0, (start ? x0 : x1) - 80), y: -26)
+                    .allowsHitTesting(false)
+            }
+
+            TapMarks(preview: preview, scale: scale, height: height)
+
+            if model.skimAnchor != nil {
+                SkimLine(preview: preview, scale: scale, height: height)
+            }
+        }
+        .frame(width: scale.width, height: height + TimelineMetrics.tapOverhang, alignment: .topLeading)
+        .coordinateSpace(.named("videoTrack"))
+        // Skim: the preview follows the pointer; the playhead stays until you click.
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let p) where trimming == nil && !model.canvasDragging:
+                model.skim(to: scale.t(p.x))
+            default:
+                model.skim(to: nil)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Video")
+    }
+
+    /// Where a dragged clip would land: before the clip whose middle is right of the pointer.
+    private func dropSlot(_ x: CGFloat, segs: [(id: UUID, start: Double, duration: Double, label: String?)]) -> Int {
+        let t = scale.t(x)
+        return segs.firstIndex { t < $0.start + $0.duration / 2 } ?? segs.count
+    }
+
+    private func moveGesture(_ i: Int, segs: [(id: UUID, start: Double, duration: Double, label: String?)]) -> some Gesture {
+        DragGesture(minimumDistance: 8, coordinateSpace: .named("videoTrack"))
+            .onChanged { v in
+                preview.pause()
+                moveDrag = (i, v.location.x)
+            }
+            .onEnded { v in
+                let slot = dropSlot(v.location.x, segs: segs)
+                moveDrag = nil
+                model.moveClip(i, to: slot)
+            }
+    }
+
+    /// A thin grab area on a clip's edge: drag to lengthen or shorten that clip.
+    private func clipEdge(_ i: Int, leading: Bool, at t: Double) -> some View {
+        Rectangle()
+            .fill(Color.clear)
+            .frame(width: 8, height: height)
+            .contentShape(Rectangle())
+            .offset(x: scale.x(t) - (leading ? 1 : 7))
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("videoTrack"))
+                .onChanged { v in
+                    preview.pause()
+                    let at = max(0, scale.t(v.location.x))
+                    edgeDrag = (i, leading, at)
+                    preview.seek(to: at)
+                }
+                .onEnded { v in
+                    let at = max(0, scale.t(v.location.x))
+                    edgeDrag = nil
+                    model.trimClip(i, leading: leading, toEdited: at)
+                })
+            .help(leading ? "Drag to change where this clip starts" : "Drag to change where this clip ends")
+            .accessibilityLabel(leading ? "Clip start" : "Clip end")
+    }
+
+    private func trimHandle(start: Bool, reach: Bool) -> some View {
+        UnevenRoundedRectangle(
+            topLeadingRadius: start ? TimelineMetrics.radius : 0, bottomLeadingRadius: start ? TimelineMetrics.radius : 0,
+            bottomTrailingRadius: start ? 0 : TimelineMetrics.radius, topTrailingRadius: start ? 0 : TimelineMetrics.radius)
+            .fill(reach ? Color.yellow : Color.white.opacity(0.0))
+            .overlay {
+                if reach {
+                    Image(systemName: start ? "chevron.compact.left" : "chevron.compact.right")
+                        .font(.system(size: 11, weight: .heavy))
+                        .foregroundStyle(.black.opacity(0.7))
+                } else {
+                    Capsule().fill(.white.opacity(0.85)).frame(width: 3, height: height * 0.45)
+                        .shadow(color: .black.opacity(0.5), radius: 1)
+                }
+            }
+            .frame(width: handleWidth, height: height)
+            .contentShape(Rectangle().inset(by: -5))
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrack"))
+                .onChanged { v in
+                    trimming = start
+                    preview.pause()
+                    let time = scale.t(v.location.x)
+                    if start {
+                        let (s, _) = preview.setTrim(start: time)
+                        preview.seek(to: s)
+                    } else {
+                        let (_, e) = preview.setTrim(end: time)
+                        preview.seek(to: e)
+                    }
+                }
+                .onEnded { _ in trimming = nil })
+            .help(start ? "Trim start (I at the playhead)" : "Trim end (O at the playhead)")
+            .accessibilityLabel(start ? "Trim start" : "Trim end")
+    }
+}
+
+/// The skimmer: a thin line and the time under the pointer.
+private struct SkimLine: View {
+    let preview: PreviewController
+    let scale: TimelineScale
+    let height: CGFloat
+
+    var body: some View {
+        let x = scale.x(preview.time)
+        ZStack(alignment: .top) {
+            Rectangle().fill(Color.white.opacity(0.7)).frame(width: 1, height: height)
+                .shadow(color: .black.opacity(0.6), radius: 1)
+            Text(formatTime(preview.time))
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.black)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Capsule().fill(Color.white))
+                .fixedSize()
+                .offset(y: -16)
+        }
+        .frame(width: 60, height: height, alignment: .top)
+        .offset(x: x - 30)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Frames tiled at the recording's aspect ratio, so phone screens read as phone screens.
+/// A screenshot on the timeline: the picture once, then its name and how long it shows.
+struct StillStrip: View {
+    @Environment(AppModel.self) private var model
+    let image: CGImage?
+    let seconds: Double
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: height - 6)
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+            }
+            Label("Screenshot", systemImage: "photo").font(.system(size: 11, weight: .semibold))
+            Menu {
+                ForEach([3.0, 4, 5, 6, 8, 10, 12, 15, 20, 30], id: \.self) { s in
+                    Toggle("\(Int(s)) seconds", isOn: Binding(get: { abs(seconds - s) < 0.01 }, set: { _ in model.setStillLength(s) }))
+                }
+            } label: {
+                Text("Shows for \(Int(seconds.rounded())) s")
+                    .font(.system(size: 11))
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("How long the screenshot plays")
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 3)
+        .frame(width: width, height: height, alignment: .leading)
+        .background(Color.primary.opacity(0.07))
+    }
+}
+
+/// Frames as wide tiles: a tall phone screen is cropped to its top part, so each tile is big
+/// enough to recognise instead of a sliver.
+struct Filmstrip: View {
+    let frames: [CGImage]
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            let aspect = frames.first.map { CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 0.46
+            // At least nearly square; wider recordings keep their own shape.
+            let tile = max(12, height * aspect, min(height * 1.1, 80))
+            let count = Int(ceil(size.width / (tile + 1)))
+            let n = frames.count
+            for i in 0..<max(count, 0) {
+                let x = CGFloat(i) * (tile + 1)
+                let rect = CGRect(x: x, y: 0, width: tile, height: height)
+                guard n > 0 else {
+                    // Until frames arrive, empty tiles so the track never looks broken.
+                    ctx.fill(Path(rect), with: .color(.white.opacity(0.1)))
+                    continue
+                }
+                let centre = (x + tile / 2) / max(size.width, 1)
+                let img = frames[min(n - 1, max(0, Int(centre * CGFloat(n))))]
+                // Fill the tile's width, from the top of the frame, and cut off what hangs below.
+                var cell = ctx
+                cell.clip(to: Path(rect))
+                cell.draw(Image(decorative: img, scale: 1), in: CGRect(x: x, y: 0, width: tile, height: max(height, tile / aspect)))
+            }
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+    }
+}
+
+/// Detected and added taps, as markers in a thin strip under the video. Click one to jump to it.
+struct TapMarks: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let scale: TimelineScale
+    let height: CGFloat
+
+    var body: some View {
+        ForEach(model.editedTouches.tracks, id: \.begin) { track in
+            let a = scale.x(track.begin), b = scale.x(track.end)
+            let label = track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))"
+            let selected = model.selection == .tap(track.begin)
+            Capsule()
+                .fill(Color.orange)
+                .overlay { Capsule().strokeBorder(.white.opacity(selected ? 1 : 0), lineWidth: 1.5) }
+                .frame(width: max(8, b - a), height: 8)
+                .contentShape(Capsule().inset(by: -3))
+                .offset(x: a - 4, y: height + 4)
+                .onTapGesture { jump(to: track) }
+                .help("\(label). Click to jump there.")
+                .accessibilityElement()
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Jumps to it and opens the tap settings")
+                .accessibilityAction { jump(to: track) }
+        }
+    }
+
+    private func jump(to track: TouchTrack) {
+        model.commitSkim() // or leaving the filmstrip would undo the jump
+        preview.pause()
+        preview.seek(to: max(0, track.begin - 0.3))
+        model.select(.tap(track.begin))
+        model.inspectorTab = .taps
+    }
+}
+
+/// One clip of the edited video: click to select; right-click for actions.
+struct ClipCell: View {
+    @Environment(AppModel.self) private var model
+    let index: Int
+    let label: String?
+    /// The recording's name, when this clip is where a recording starts (and there are several).
+    let recording: String?
+    let height: CGFloat
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.clear)
+            .contentShape(Rectangle())
+            .overlay {
+                if model.selectedClip == index {
+                    // Accent, not white: recordings of light screens would hide a white outline.
+                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+                }
+            }
+            .overlay(alignment: .leading) {
+                if index > 0 {
+                    Rectangle().fill(Color(nsColor: .windowBackgroundColor)).frame(width: 2)
+                }
+            }
+            .overlay(alignment: .topLeading) { badges }
+            .onTapGesture {
+                model.commitSkim() // the clicked frame becomes the playhead
+                model.selectedClip = model.selectedClip == index ? nil : index
+            }
+            .overlay(alignment: .leading) {
+                if index > 0, let kind = model.transition(intoClip: index) {
+                    Image(systemName: kind.symbol)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(Color.accentColor))
+                        .offset(x: -8)
+                        .help("Transition: \(kind.title)")
+                }
+            }
+            .contextMenu {
+                if index > 0 {
+                    Menu("Transition In") {
+                        Picker("Transition In", selection: Binding(
+                            get: { model.transition(intoClip: index) },
+                            set: { model.setTransition($0, intoClip: index) })) {
+                            Text("Cut").tag(TransitionKind?.none)
+                            ForEach(TransitionKind.allCases, id: \.self) { k in
+                                Label(k.title, systemImage: k.symbol).tag(TransitionKind?.some(k))
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        Divider()
+                        Button("Use at Every Cut") { model.setTransitionAtAllCuts(model.transition(intoClip: index)) }
+                    }
+                }
+                Menu("Speed") {
+                    ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in
+                        Button(String(format: "%g×", s)) {
+                            model.selectedClip = index
+                            model.setClipSpeed(s)
+                        }
+                    }
+                }
+                Button("Delete Clip", role: .destructive) {
+                    model.selectedClip = index
+                    model.deleteClipAtPlayhead()
+                }
+                .disabled(!model.canDeleteClip)
+                if let k = model.recording(ofSegment: index) {
+                    Divider()
+                    Section("Recording: \(model.recordingName(k))") {
+                        Button("Move Recording Earlier") { model.moveRecording(k, by: -1) }
+                            .disabled(k == 0)
+                        Button("Move Recording Later") { model.moveRecording(k, by: 1) }
+                            .disabled(k >= model.clipCount - 1)
+                        if model.isScreenshot(k) {
+                            Menu("Hold For") {
+                                ForEach([2.0, 3.0, 5.0, 8.0], id: \.self) { s in
+                                    Toggle(String(format: "%g s", s), isOn: Binding(
+                                        get: { abs(model.hold(of: k) - s) < 0.01 },
+                                        set: { _ in model.setHold(k, seconds: s) }))
+                                }
+                            }
+                        }
+                        Button("Replace Recording…") { model.chooseReplacement(for: k) }
+                        Button("Remove Recording", role: .destructive) { model.removeRecording(k) }
+                            .disabled(model.clipCount < 2)
+                    }
+                }
+            }
+            .accessibilityElement()
+            .accessibilityLabel("Clip \(index + 1)\(recording.map { ", " + $0 } ?? "")\(label.map { ", " + $0 } ?? "")")
+            .accessibilityAddTraits(model.selectedClip == index ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder private var badges: some View {
+        if let label {
+            Text(label)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background { Capsule().fill(Color.black.opacity(0.75)) }
+                .padding(5)
+                .allowsHitTesting(false)
+        }
+        if let recording {
+            Text(recording)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background { Capsule().fill(.black.opacity(0.65)) }
+                .padding(5)
+                .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// A lane per kind of audio, or one empty lane with a way to add some.
+struct AudioTrack: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let scale: TimelineScale
+
+    /// Lanes that have clips, in order.
+    static func lanes(_ model: AppModel) -> [AudioLane] {
+        AudioLane.allCases.filter { lane in model.audio.clips.contains { $0.lane == lane } }
+    }
+
+    /// Height of the lanes (one empty lane when there's no audio yet).
+    static func height(_ model: AppModel) -> CGFloat {
+        let n = CGFloat(max(lanes(model).count, 1))
+        return n * TimelineMetrics.audioHeight + (n - 1) * TimelineMetrics.eventGap
+    }
+
+    var body: some View {
+        let h = TimelineMetrics.audioHeight
+        VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
+            ForEach(Self.lanes(model), id: \.self) { lane in
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.primary.opacity(0.04)).frame(width: scale.width, height: h)
+                    ForEach(model.audio.clips.filter { $0.lane == lane }) { clip in
+                        AudioClipBar(clip: clip, preview: preview, scale: scale)
+                    }
+                }
+                .frame(width: scale.width, height: h, alignment: .topLeading)
+            }
+            if Self.lanes(model).isEmpty {
+                // No audio yet: one quiet lane that says how to add some.
+                Menu {
+                    Button("Music…") { model.addAudio(lane: .music) }
+                    Button("Voice-over…") { model.addAudio(lane: .voice) }
+                    Button("Sound…") { model.addAudio(lane: .effects) }
+                } label: {
+                    Label("Add music, a voice-over or a sound", systemImage: "plus")
+                        .font(.system(size: 11))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+                .frame(width: scale.width, height: h, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .disabled(model.input == nil)
+                .help("Music plays under the whole video; a voice-over or a sound starts at the playhead")
+            }
+        }
+        .frame(width: scale.width, alignment: .leading)
+    }
+}
+
+/// One audio clip: its waveform and fades. Drag to move; drag an edge to trim; right-click for more.
+private struct AudioClipBar: View {
+    @Environment(AppModel.self) private var model
+    let clip: AudioClip
+    let preview: PreviewController
+    let scale: TimelineScale
+    /// Live drag: how far the start or edges have moved (seconds), applied on release.
+    @State private var dragMove: Double?
+    @State private var dragLead: Double?
+    @State private var dragTail: Double?
+
+    private var colour: Color {
+        // One green for all audio: the lane's label says which kind it is.
+        Color(red: 0.25, green: 0.72, blue: 0.42)
+    }
+
+    var body: some View {
+        let h = TimelineMetrics.audioHeight
+        let len = model.length(of: clip)
+        let start = clip.start + (dragMove ?? 0) + (dragLead ?? 0)
+        let width = max(6, scale.x(len - (dragLead ?? 0) + (dragTail ?? 0)))
+        let selected = model.isSelected(.audio(clip.id))
+        ZStack(alignment: .leading) {
+            // Tinted like the bars above: a wash of green, the waveform in it.
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(colour.opacity(selected ? 0.36 : 0.22))
+            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: len,
+                     loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
+                .foregroundStyle(colour.opacity(0.7))
+                .padding(.vertical, 3)
+            // Fades as darkened ramps at the ends.
+            if clip.fadeIn > 0 {
+                LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: min(width, scale.x(clip.fadeIn)))
+            }
+            if clip.fadeOut > 0 {
+                LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: min(width, scale.x(clip.fadeOut)))
+                    .offset(x: width - min(width, scale.x(clip.fadeOut)))
+            }
+            Text(clip.name + (clip.loop ? " ↻" : ""))
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.leading, 7)
+        }
+        .frame(width: width, height: h)
+        .clipShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).strokeBorder(selected ? Color.accentColor : colour.opacity(0.6), lineWidth: selected ? 2 : 1) }
+        .overlay(alignment: .leading) { edge(leading: true) }
+        .overlay(alignment: .trailing) { edge(leading: false) }
+        .offset(x: scale.x(preview.trimStart + start))
+        .onTapGesture {
+            if !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
+                model.toggleInSelection(.audio(clip.id))
+            } else {
+                model.select(.audio(clip.id))
+            }
+            model.inspectorTab = .audio
+        }
+        .gesture(DragGesture(minimumDistance: 4)
+            .onChanged { v in dragMove = snappedMove(v.translation.width) }
+            .onEnded { v in
+                let d = snappedMove(v.translation.width)
+                dragMove = nil
+                model.updateAudio(clip.id) { $0.start += d }
+            })
+        .contextMenu {
+            Toggle("Loop to the End", isOn: Binding(get: { clip.loop }, set: { v in model.updateAudio(clip.id) { $0.loop = v; $0.duration = nil } }))
+            if preview.hasRecordingAudio {
+                Toggle("Lower Under Recording Sound", isOn: Binding(get: { clip.duck }, set: { v in model.updateAudio(clip.id) { $0.duck = v } }))
+            }
+            Menu("Move to Lane") {
+                ForEach(AudioLane.allCases, id: \.self) { lane in
+                    Button(lane.title) { model.updateAudio(clip.id) { $0.lane = lane } }.disabled(lane == clip.lane)
+                }
+            }
+            Button("Split at Playhead") { model.selectedAudio = clip.id; if !model.splitAudioAtPlayhead() { NSSound.beep() } }
+            Button("Put on Every Tap") { model.placeOnEveryTap(clip.id) }
+                .disabled(model.editedTouches.tracks.isEmpty)
+            Divider()
+            Button("Copy") { model.select(.audio(clip.id)); model.copyTimelineSelection() }
+            Button("Duplicate") { model.select(.audio(clip.id)); model.duplicateTimelineSelection() }
+            Button("Delete", role: .destructive) { model.removeAudio(clip.id) }
+        }
+        .help("\(clip.name): drag to move, drag an edge to trim, right-click for more")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(clip.lane.title): \(clip.name)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// How far a drag moves the clip, with its start snapping to the playhead and the taps.
+    private func snappedMove(_ dx: CGFloat) -> Double {
+        let t0 = preview.trimStart
+        let raw = clip.start + scale.seconds(dx)
+        let targets = [0, preview.time - t0] + model.tapTimes.map { $0 - t0 }
+        return max(-clip.start, scale.snap(raw, to: targets) - clip.start)
+    }
+
+    /// A grab strip on an edge: the start trims into the file; the end sets the clip's length.
+    private func edge(leading: Bool) -> some View {
+        Rectangle().fill(Color.white.opacity(0.001)).frame(width: 7)
+            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .highPriorityGesture(DragGesture(minimumDistance: 1)
+                .onChanged { v in
+                    let d = scale.seconds(v.translation.width)
+                    if leading { dragLead = max(-min(clip.start, clip.sourceIn), d) } else { dragTail = d }
+                }
+                .onEnded { v in
+                    let d = scale.seconds(v.translation.width)
+                    let len = model.length(of: clip)
+                    dragLead = nil
+                    dragTail = nil
+                    model.updateAudio(clip.id) { c in
+                        if leading {
+                            let dd = max(-min(c.start, c.sourceIn), min(d, len - 0.1))
+                            c.start += dd
+                            c.sourceIn += dd
+                            c.duration = len - dd
+                        } else {
+                            c.duration = max(0.1, len + d)
+                        }
+                    }
+                })
+    }
+}
+
+/// An audio file's peaks over a span of it (repeating when it loops), as a mirrored waveform.
+private struct Waveform: View {
+    let peaks: [Float]
+    let from: Double
+    let seconds: Double
+    let loop: Bool
+    let fileLength: Double
+    let perSecond: Double = 40
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard !peaks.isEmpty, seconds > 0, size.width > 1 else { return }
+            let mid = size.height / 2
+            var path = Path()
+            let step: CGFloat = 2
+            var x: CGFloat = 0
+            while x < size.width {
+                var t = from + Double(x / size.width) * seconds
+                if loop, fileLength > 0.1, t >= fileLength { t = from + (t - from).truncatingRemainder(dividingBy: max(0.1, fileLength - from)) }
+                let i = Int(t * perSecond)
+                let v = i >= 0 && i < peaks.count ? CGFloat(peaks[i]) : 0
+                let hh = max(0.5, v * mid)
+                path.addRect(CGRect(x: x, y: mid - hh, width: step - 0.5, height: hh * 2))
+                x += step
+            }
+            ctx.fill(path, with: .foreground)
+        }
+    }
+}
+
+extension TransitionKind: CaseIterable {
+    public static var allCases: [TransitionKind] { [.slide, .flip, .tumble, .drop, .push] }
+
+    var title: String {
+        switch self {
+        case .slide: "Slide"
+        case .flip: "Flip"
+        case .tumble: "Tumble"
+        case .drop: "Drop"
+        case .push: "Push Through"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .slide: "arrow.left.and.right"
+        case .flip: "arrow.left.arrow.right.circle"
+        case .tumble: "arrow.up.arrow.down.circle"
+        case .drop: "arrow.down.to.line"
+        case .push: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}

@@ -73,10 +73,79 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .slideIn, heroTime: 0.62, symbol: "arrow.left"),
     .init(name: "static", title: "Still", summary: "A straight-on phone with no motion.",
           preset: .static, heroTime: 1.0, symbol: "iphone"),
+    .init(name: "orbit-glide", title: "Orbit Glide", summary: "Arrives from depth, then the view glides round and back.",
+          preset: .orbitGlide, heroTime: 3.0, symbol: "rotate.3d.circle"),
+    .init(name: "orbit-high", title: "High Orbit", summary: "Seen from above, turning slowly.",
+          preset: .orbitHigh, heroTime: 3.0, symbol: "arrow.down.circle"),
+    .init(name: "orbit-low", title: "Low Orbit", summary: "Seen from below, turning slowly: a heroic angle.",
+          preset: .orbitLow, heroTime: 3.0, symbol: "arrow.up.circle"),
+    .init(name: "rise-up", title: "Rise Up", summary: "Starts lying on its back and stands up to face you.",
+          preset: .riseUp, heroTime: 0.55, symbol: "arrow.up.to.line"),
+    .init(name: "flip-forward", title: "Flip Forward", summary: "Tumbles forward from face-down onto its screen.",
+          preset: .flipForward, heroTime: 0.55, symbol: "arrow.down.forward.circle"),
+    .init(name: "flip-back", title: "Flip Back", summary: "Tips back over its top edge and lands facing you.",
+          preset: .flipBack, heroTime: 0.55, symbol: "arrow.up.backward.circle"),
+    .init(name: "turn-around", title: "Turn Around", summary: "Shows its screen, turns all the way round once, and settles.",
+          preset: .turnAround, heroTime: 2.9, symbol: "arrow.clockwise.circle"),
+    .init(name: "turn-from-side", title: "Turn from Side", summary: "Starts edge-on and turns to face you.",
+          preset: .turnFromSide, heroTime: 0.5, symbol: "rectangle.portrait.rotate"),
+    .init(name: "drop-in", title: "Drop In", summary: "Drops in from above and lands with a bounce.",
+          preset: .dropIn, heroTime: 0.45, symbol: "arrow.down.to.line"),
+    .init(name: "lift-up", title: "Lift Up", summary: "Rises slowly from below the frame.",
+          preset: .liftUp, heroTime: 0.9, symbol: "arrow.up"),
+    .init(name: "push-top", title: "Push Top", summary: "Pushes in on the top of the screen, holds, and pulls back.",
+          preset: .pushTop, heroTime: 3.0, symbol: "arrow.up.left.and.arrow.down.right"),
+    .init(name: "push-center", title: "Push Center", summary: "Pushes in on the middle of the screen, holds, and pulls back.",
+          preset: .pushCenter, heroTime: 3.0, symbol: "plus.magnifyingglass"),
+    .init(name: "push-bottom", title: "Push Bottom", summary: "Pushes in on the bottom of the screen, holds, and pulls back.",
+          preset: .pushBottom, heroTime: 3.0, symbol: "arrow.down.right.and.arrow.up.left"),
+    .init(name: "drift-across", title: "Drift Across", summary: "Drifts in from far left and settles with a slow sway.",
+          preset: .driftAcross, heroTime: 0.9, symbol: "arrow.right"),
+    .init(name: "hover-in", title: "Hover In", summary: "Floats up out of the distance and hovers.",
+          preset: .hoverIn, heroTime: 0.8, symbol: "cloud.sun"),
+    .init(name: "sweep-up", title: "Sweep Up", summary: "Seen from above as it comes up, then levels out.",
+          preset: .sweepUp, heroTime: 0.5, symbol: "arrow.up.forward"),
+    .init(name: "twist-in", title: "Twist In", summary: "Twists upright as it comes forward.",
+          preset: .twistIn, heroTime: 0.45, symbol: "arrow.trianglehead.counterclockwise.rotate.90"),
+    .init(name: "tilt-pop", title: "Tilt Pop", summary: "Pops forward with a lively tilt that settles.",
+          preset: .tiltPop, heroTime: 0.3, symbol: "sparkles"),
+    .init(name: "showcase", title: "Showcase", summary: "Presents the screen, turns to show its side and back, and returns.",
+          preset: .showcase, heroTime: 3.0, symbol: "rotate.3d"),
+    .init(name: "flat-glide", title: "Flat Glide", summary: "Lies nearly flat and glides across, rising as it goes.",
+          preset: .flatGlide, heroTime: 0.8, symbol: "arrow.left.to.line"),
+    .init(name: "lean-in", title: "Lean In", summary: "Leans in toward you, then eases back.",
+          preset: .leanIn, heroTime: 2.6, symbol: "arrow.down.right.and.arrow.up.left.circle"),
+    .init(name: "dangle", title: "Dangle", summary: "Drops in hanging from above and swings like a pendulum to rest.",
+          preset: .dangle, heroTime: 0.9, symbol: "pendulum.2"),
+    .init(name: "hoist-down", title: "Hoist Down", summary: "Lowered slowly from above as if on a rope, swaying a little.",
+          preset: .hoistDown, heroTime: 1.2, symbol: "arrow.down.to.line.compact"),
+    .init(name: "edge-reveal", title: "Edge Reveal", summary: "Slides out from behind the left edge, turning to face you.",
+          preset: .edgeReveal, heroTime: 0.7, symbol: "rectangle.lefthalf.inset.filled.arrow.left"),
+    .init(name: "roll-up", title: "Roll Up", summary: "Lies on its side, face up, and springs upright.",
+          preset: .rollUp, heroTime: 0.9, symbol: "rotate.right"),
+    .init(name: "rise-from-afar", title: "Rise from Afar", summary: "Lies flat in the distance and slowly stands up and comes forward.",
+          preset: .riseFromAfar, heroTime: 3.0, symbol: "arrow.up.and.down.and.sparkles"),
+    .init(name: "tip-up", title: "Tip Up", summary: "Starts face down close to you and tips up to stand facing you.",
+          preset: .tipUp, heroTime: 1.0, symbol: "arrow.uturn.up"),
+    .init(name: "turn-and-sink", title: "Turn and Sink", summary: "Shows its back up close, then turns to the front as it sinks into place.",
+          preset: .turnAndSink, heroTime: 0.9, symbol: "arrow.turn.left.down"),
+    .init(name: "grand-entrance", title: "Grand Entrance", summary: "Swoops in edge-on from afar, swings past you one way then the other, and settles.",
+          preset: .grandEntrance, heroTime: 2.4, symbol: "sparkles"),
+    .init(name: "rise-and-grow", title: "Rise and Grow", summary: "Starts small and lying flat, then lifts up and grows to full size.",
+          preset: .riseAndGrow, heroTime: 1.4, symbol: "arrow.up.left.and.arrow.down.right"),
+    .init(name: "double-flip", title: "Double Flip", summary: "Turns in from the side, then spins all the way round and lands facing you.",
+          preset: .doubleFlip, heroTime: 1.9, symbol: "arrow.triangle.2.circlepath"),
+    .init(name: "zoom-look-around", title: "Zoom and Look", summary: "Zooms in, looks to one side then the other, and pulls back.",
+          preset: .zoomLookAround, heroTime: 1.6, symbol: "eyes"),
 ]
 
 public enum OutputCodec: String, CaseIterable, Sendable, Codable {
     case hevc, h264
+    /// ProRes 4444 in a .mov: large files that keep alpha (for a transparent background).
+    case prores4444
+
+    /// The file extension videos in this codec are written with.
+    public var fileExtension: String { self == .prores4444 ? "mov" : "mp4" }
 }
 
 /// What the export writes. Inferred from the output file extension when not set.
@@ -190,7 +259,14 @@ public final class Exporter: @unchecked Sendable {
         input: URL, output: URL, options: ExportOptions,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ExportStats {
-        let media = try await MediaInput.load(input, stillDuration: options.stillDuration, edits: options.edits)
+        try await export(footage: .single(input), output: output, options: options, progress: progress)
+    }
+
+    public func export(
+        footage: Footage, output: URL, options: ExportOptions,
+        progress: (@Sendable (Double) -> Void)? = nil
+    ) async throws -> ExportStats {
+        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
         let start = max(0, min(options.start, media.duration))
         let end = min(options.end ?? media.duration, media.duration)
@@ -200,12 +276,15 @@ public final class Exporter: @unchecked Sendable {
         let kind = options.kind ?? OutputKind(url: output) ?? .mp4
         var recording: AVAsset?
         if case .video(let asset, _) = media.kind { recording = asset }
+        var backgroundVideo: LoopingFrameSource?
+        if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
         let audio = kind == .mp4
             ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio)
             : nil
         return try await Task.detached(priority: .userInitiated) {
             let job = Job(media: media, background: background, start: start, seconds: seconds,
-                          output: output, options: options, progress: progress, audio: audio)
+                          output: output, options: options, progress: progress, audio: audio,
+                          backgroundVideo: backgroundVideo)
             switch kind {
             case .mp4: return try self.writeMovie(job)
             case .png: return try self.writePNG(job)
@@ -223,8 +302,21 @@ public final class Exporter: @unchecked Sendable {
         let options: ExportOptions
         let progress: (@Sendable (Double) -> Void)?
         let audio: AudioMix?
+        /// Frames for a video background, looped from the output's start.
+        let backgroundVideo: LoopingFrameSource?
+
+        /// Renders output time `t` (with motion blur over `frameDuration` when it's above 0),
+        /// with the background video's frame when there is one.
+        func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer, output: CVPixelBuffer) throws {
+            let bg = try backgroundVideo.map { try $0.frame(at: t) }
+            try renderer.renderFrameWithBackground(t: t, frameDuration: frameDuration, maxSamples: frameDuration > 0 ? Exporter.motionBlurSamples : 1,
+                                                   inputSurface: ioSurfacePointer(input),
+                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
+                                                   outputSurface: ioSurfacePointer(output))
+        }
 
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
+            DeviceModels.configure()
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
             settings.inputQuarterTurns = media.quarterTurns
             settings.apply(crop: options.crop, displayAspect: media.displayAspect)
@@ -232,9 +324,12 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             settings.style = options.style
             settings.style.motionDelay = options.cards.motionDelay
+            settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
-            renderer.setCameraMoves(moves: options.cameraShots.map(\.move))
+            renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))
+            renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
+            renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start, to: start + seconds) ?? [])
             renderer.setCensors(regions: options.censors)
             renderer.setOverlays(layers: TitleRenderer.layers(
                 titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
@@ -259,18 +354,19 @@ public final class Exporter: @unchecked Sendable {
         let options = job.options
         let (w, h) = options.aspect.size(options.preset)
         let isHEVC = options.codec == .hevc
+        let isProRes = options.codec == .prores4444
         let tenBit = isHEVC && options.tenBit
         let renderer = try job.renderer(width: w, height: h, tenBit: tenBit)
         let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
         defer { source.finish() }
 
         try? FileManager.default.removeItem(at: job.output)
-        let writer = try AVAssetWriter(outputURL: job.output, fileType: .mp4)
+        let writer = try AVAssetWriter(outputURL: job.output, fileType: isProRes ? .mov : .mp4)
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         let bitsPerPixel = isHEVC ? 0.08 : 0.14
         let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
-        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
+        var settings: [String: Any] = [
+            AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,
             AVVideoHeightKey: h,
             AVVideoColorPropertiesKey: [
@@ -287,7 +383,10 @@ public final class Exporter: @unchecked Sendable {
                 if tenBit { p[AVVideoProfileLevelKey] = kVTProfileLevel_HEVC_Main10_AutoLevel as String }
                 return p
             }(),
-        ])
+        ]
+        // ProRes has fixed data rates per resolution: no bitrate or keyframe settings.
+        if isProRes { settings.removeValue(forKey: AVVideoCompressionPropertiesKey) }
+        let writerInput = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         writerInput.expectsMediaDataInRealTime = false
         var attrs = ioSurfaceBGRAAttributes
         if tenBit { attrs[kCVPixelBufferPixelFormatTypeKey as String] = kCVPixelFormatType_64RGBAHalf }
@@ -327,7 +426,7 @@ public final class Exporter: @unchecked Sendable {
             CVBufferSetAttachment(outBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
 
             mark = ContinuousClock.now
-            try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(outBuffer))
+            try job.draw(renderer, t: t, frameDuration: 1 / Double(options.fps), input: input, output: outBuffer)
             stats.renderSeconds += Self.elapsed(mark)
 
             mark = ContinuousClock.now
@@ -360,6 +459,9 @@ public final class Exporter: @unchecked Sendable {
 
     // MARK: PNG
 
+    /// Most sub-frames averaged for one exported frame's motion blur (only fast moves use them all).
+    static let motionBlurSamples: UInt32 = 16
+
     private func writePNG(_ job: Job) throws -> ExportStats {
         let (w, h) = job.options.aspect.size(job.options.preset)
         let renderer = try job.renderer(width: w, height: h)
@@ -369,7 +471,7 @@ public final class Exporter: @unchecked Sendable {
         // Default: the final pose, one frame before the end.
         let t = min(max(0, job.options.stillTime ?? job.seconds), max(0, job.seconds - 1.0 / 60))
         guard let out = makeIOSurfaceBuffer(width: w, height: h) else { throw ExportError.pixelBuffer("no output buffer") }
-        try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: t), output: out)
         guard let image = cgImage(out) else { throw ExportError.pixelBuffer("cannot read frame") }
         try writeImage(image, to: job.output, type: UTType.png)
         var stats = ExportStats()
@@ -407,7 +509,7 @@ public final class Exporter: @unchecked Sendable {
             for i in 0..<frameCount {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
-                try renderer.renderFrame(t: t, inputSurface: ioSurfacePointer(try source.frame(at: t)), outputSurface: ioSurfacePointer(out))
+                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)

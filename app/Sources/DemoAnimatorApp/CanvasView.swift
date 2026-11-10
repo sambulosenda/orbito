@@ -3,13 +3,17 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CanvasView: View {
-    @EnvironmentObject private var model: AppModel
-    @ObservedObject private var preview: PreviewController
+    @Environment(AppModel.self) private var model
+    private let preview: PreviewController
+    /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
+    private let showsTimeline: Bool
     @State private var dropTargeted = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
-    init(preview: PreviewController) {
-        _preview = ObservedObject(wrappedValue: preview)
+    init(preview: PreviewController, showsTimeline: Bool = true) {
+        self.preview = preview
+        self.showsTimeline = showsTimeline
     }
 
     var body: some View {
@@ -17,6 +21,8 @@ struct CanvasView: View {
             ZStack {
                 // A dark neutral stage in both appearances, like a viewer in a video editor.
                 Color(white: 0.13)
+                    .contentShape(Rectangle())
+                    .onTapGesture { model.select(nil) } // click empty stage: deselect
                 if model.input == nil {
                     EmptyCanvas(targeted: dropTargeted)
                 } else {
@@ -25,6 +31,16 @@ struct CanvasView: View {
                         .overlay {
                             if model.drawingZoom || model.drawingCensor {
                                 ZoomAreaDrawer()
+                            } else if !model.addingTaps {
+                                ZStack {
+                                    if model.posingCamera {
+                                        CanvasCamera(preview: preview)
+                                    } else {
+                                        CanvasDevice(preview: preview)
+                                    }
+                                    CanvasTitles(preview: preview)
+                                    CanvasAreas(preview: preview)
+                                }
                             }
                         }
                         .overlay {
@@ -43,17 +59,21 @@ struct CanvasView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
+                        // Outside the clip, so a wide bar can overhang a narrow (vertical) frame.
+                        .overlay { FloatingToolbar(preview: preview) }
                         .overlay {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }
                         }
                         .padding(20)
+                        // Changing format reshapes the canvas rather than jumping.
+                        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86), value: model.aspect)
                         .accessibilityLabel("Preview")
-                        .accessibilityValue("\(model.currentPreset.title), \(formatTime(preview.time))")
+                        .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                     if let error = preview.error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)
                             .padding(10)
-                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+                            .floatingGlass(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 16)
                     }
@@ -64,7 +84,7 @@ struct CanvasView: View {
                             .font(.callout)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(.regularMaterial, in: Capsule())
+                            .floatingGlass(in: Capsule())
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 14)
                             .allowsHitTesting(false)
@@ -74,7 +94,7 @@ struct CanvasView: View {
                             .font(.callout)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .background(.regularMaterial, in: Capsule())
+                            .floatingGlass(in: Capsule())
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 14)
                             .allowsHitTesting(false)
@@ -88,17 +108,17 @@ struct CanvasView: View {
             }
             .environment(\.colorScheme, .dark)
             .dropDestination(for: URL.self) { urls, _ in
+                // No project: open the first one. Otherwise add to it (File > Open replaces).
+                guard model.input == nil else { return model.importFiles(urls) }
                 guard let url = urls.first(where: {
                     let type = UTType(filenameExtension: $0.pathExtension)
                     return (type?.conforms(to: .movie) ?? false) || (type?.conforms(to: .image) ?? false)
-                }) else {
-                    return false
-                }
+                }) else { return false }
                 model.open(url)
                 return true
             } isTargeted: { dropTargeted = $0 }
 
-            if model.input != nil {
+            if model.input != nil && showsTimeline {
                 TimelinePanel(preview: preview)
             }
         }
@@ -106,8 +126,13 @@ struct CanvasView: View {
 }
 
 struct EmptyCanvas: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     let targeted: Bool
+
+    /// The last few files opened that are still where they were.
+    private var recents: [URL] {
+        Array(model.recentFiles.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5))
+    }
 
     var body: some View {
         VStack(spacing: 16) {
@@ -129,10 +154,29 @@ struct EmptyCanvas: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button("Choose File…") { model.chooseVideo() }
-                .controlSize(.large)
-                .keyboardShortcut("o")
-            Text("or press ⌘O").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button("Choose File…") { model.chooseVideo() }
+                    .keyboardShortcut("o")
+                    .help("Open a recording, a screenshot or a project (⌘O)")
+                if let sample = AppModel.sampleURL {
+                    Button("Try the Sample") { model.open(sample) }
+                        .help("Open a short recording that comes with the app")
+                }
+            }
+            .controlSize(.large)
+            Text("Nothing to drop yet? In Simulator, press ⌘R to record. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if !recents.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recent").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.leading, 8).padding(.bottom, 2)
+                    ForEach(recents, id: \.self) { url in RecentRow(url: url) }
+                }
+                .frame(width: 340)
+                .padding(.top, 8)
+            }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -147,9 +191,40 @@ struct EmptyCanvas: View {
     }
 }
 
+/// A recently opened recording or project in the empty window: its name and folder; click to open.
+private struct RecentRow: View {
+    @Environment(AppModel.self) private var model
+    let url: URL
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            model.open(url)
+        } label: {
+            HStack(spacing: 8) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable().frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(url.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(url.deletingLastPathComponent().lastPathComponent)
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            .font(.callout)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(url.path)
+        .accessibilityLabel("Open \(url.lastPathComponent)")
+    }
+}
+
 /// Drag to draw the rectangle a Zoom to Area move frames.
 struct ZoomAreaDrawer: View {
-    @EnvironmentObject private var model: AppModel
+    @Environment(AppModel.self) private var model
     @State private var from: CGPoint?
     @State private var to: CGPoint?
 
@@ -161,7 +236,7 @@ struct ZoomAreaDrawer: View {
                     let r = CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
                     Rectangle()
                         .fill(Color.accentColor.opacity(0.15))
-                        .overlay(Rectangle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                        .overlay { Rectangle().strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 2, dash: [6, 4])) }
                         .frame(width: r.width, height: r.height)
                         .offset(x: r.minX, y: r.minY)
                 }

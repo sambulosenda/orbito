@@ -9,7 +9,10 @@ struct Look: Identifiable {
     /// Colours for solid/gradient looks (sRGB); nil uses the recording's palette.
     let colors: (Rgb, Rgb)?
     let adjust: (inout Style) -> Void
-    var id: String { name }
+    /// Set for a look you saved.
+    var userID: UUID? = nil
+    var backgroundImage: URL? = nil
+    var id: String { userID?.uuidString ?? name }
 
     func style(from base: Style) -> Style {
         var s = base
@@ -54,6 +57,7 @@ extension AppModel {
             color1 = color(c.0)
             color2 = color(c.1)
         }
+        if look.background == .image, let image = look.backgroundImage { backgroundImage = image }
         backgroundMode = look.background
     }
 

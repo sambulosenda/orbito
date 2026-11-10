@@ -3,19 +3,23 @@ import CoreGraphics
 import CoreImage
 import CoreVideo
 import Foundation
+import Observation
 
 /// Renders small stills of the scene with the real engine, for preset thumbnails and hover previews.
+/// Views observe only `generation`; the rest is ignored by observation because `image(_:at:)`
+/// fills the cache while views draw, and a tracked write there would redraw them again.
 @MainActor
-public final class ThumbnailRenderer: ObservableObject {
+@Observable
+public final class ThumbnailRenderer {
     public let width: Int
     public let height: Int
-    private var renderer: FrameRenderer?
-    private var input: CVPixelBuffer?
-    private var output: CVPixelBuffer?
-    private let ci = CIContext(options: [.cacheIntermediates: false])
-    private var cache: [String: CGImage] = [:]
+    @ObservationIgnored private var renderer: FrameRenderer?
+    @ObservationIgnored private var input: CVPixelBuffer?
+    @ObservationIgnored private var output: CVPixelBuffer?
+    @ObservationIgnored private let ci = CIContext(options: [.cacheIntermediates: false])
+    @ObservationIgnored private var cache: [String: CGImage] = [:]
     /// Bumped when the poster or look changes, so views re-request their stills.
-    @Published public private(set) var generation = 0
+    public private(set) var generation = 0
 
     public init(width: Int = 320, height: Int = 240) {
         self.width = width
@@ -27,6 +31,7 @@ public final class ThumbnailRenderer: ObservableObject {
     public func configure(poster: CGImage?, palette: [Rgb], style: Style) {
         let screen = poster ?? Self.placeholderScreen()
         input = makeIOSurfaceBuffer(from: screen)
+        DeviceModels.configure()
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height),
                                              screenAspect: Float(screen.width) / Float(screen.height))
         settings.msaa = 4

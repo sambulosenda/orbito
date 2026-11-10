@@ -1,10 +1,56 @@
 import AVFoundation
 import Foundation
 
-/// Sound for an export: the recording's own audio plus an optional music track.
+/// The audio lanes under the video.
+public enum AudioLane: Int, CaseIterable, Sendable, Codable {
+    case music = 0, voice = 1, effects = 2
+
+    public var title: String {
+        switch self {
+        case .music: return "Music"
+        case .voice: return "Voice"
+        case .effects: return "Sound Effects"
+        }
+    }
+}
+
+/// A sound placed on the timeline: part of an audio file, at a time, with its own volume and fades.
+public struct AudioClip: Identifiable, Equatable, Sendable, Codable {
+    public var id = UUID()
+    public var url: URL
+    public var lane: AudioLane = .music
+    /// Output seconds from the trim start.
+    public var start: Double = 0
+    /// Seconds into the file where it starts playing.
+    public var sourceIn: Double = 0
+    /// How long it plays (output seconds); nil: to the end of the file (or of the video, if it
+    /// loops).
+    public var duration: Double? = nil
+    public var volume: Float = 0.8
+    public var fadeIn: Double = 0
+    public var fadeOut: Double = 0
+    /// Start over from `sourceIn` when the file ends, until the clip's end.
+    public var loop = false
+    /// Lower it while the recording has sound (speech, UI sounds).
+    public var duck = false
+
+    public init(url: URL, lane: AudioLane = .music, start: Double = 0) {
+        self.url = url
+        self.lane = lane
+        self.start = start
+    }
+
+    public var name: String { url.deletingPathExtension().lastPathComponent }
+}
+
+/// Sound for an export: the recording's own audio plus audio clips on the lanes.
 public struct AudioSettings: Equatable, Sendable, Codable {
     /// 0 mutes the recording; 1 is as recorded.
     public var recordingVolume: Float = 1
+    /// Music, voice-over and sound effects on the timeline.
+    public var clips: [AudioClip] = []
+    /// A single music track (older projects and the CLI's --music). Opening a project turns it
+    /// into a clip; see `allClips`.
     public var music: URL? = nil
     public var musicVolume: Float = 0.8
     public var musicFadeIn: Double = 0.5
@@ -15,6 +61,43 @@ public struct AudioSettings: Equatable, Sendable, Codable {
     public var duck = true
 
     public init() {}
+
+    /// The single music track as a clip: looped under the whole video, as it always played.
+    var legacyMusicClip: AudioClip? {
+        guard let music else { return nil }
+        var c = AudioClip(url: music, lane: .music)
+        c.sourceIn = musicOffset
+        c.volume = musicVolume
+        c.fadeIn = musicFadeIn
+        c.fadeOut = musicFadeOut
+        c.loop = true
+        c.duck = duck
+        return c
+    }
+
+    /// Every clip to play, including the single music track if one is set the old way.
+    public var allClips: [AudioClip] { (legacyMusicClip.map { [$0] } ?? []) + clips }
+
+    private enum CodingKeys: String, CodingKey {
+        case recordingVolume, clips, music, musicVolume, musicFadeIn, musicFadeOut, musicOffset, duck
+    }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        recordingVolume = try c.decodeIfPresent(Float.self, forKey: .recordingVolume) ?? 1
+        clips = try c.decodeIfPresent([AudioClip].self, forKey: .clips) ?? []
+        music = try c.decodeIfPresent(URL.self, forKey: .music)
+        musicVolume = try c.decodeIfPresent(Float.self, forKey: .musicVolume) ?? 0.8
+        musicFadeIn = try c.decodeIfPresent(Double.self, forKey: .musicFadeIn) ?? 0.5
+        musicFadeOut = try c.decodeIfPresent(Double.self, forKey: .musicFadeOut) ?? 1.5
+        musicOffset = try c.decodeIfPresent(Double.self, forKey: .musicOffset) ?? 0
+        duck = try c.decodeIfPresent(Bool.self, forKey: .duck) ?? true
+        // An older project's music becomes the first clip, so it can be edited like the rest.
+        if let legacy = legacyMusicClip {
+            clips.insert(legacy, at: 0)
+            music = nil
+        }
+    }
 }
 
 /// A mix covering output time 0..<seconds: the trimmed recording audio and the looped music,
@@ -24,6 +107,7 @@ public struct AudioMix: @unchecked Sendable {
     public let composition: AVMutableComposition
     public let mix: AVMutableAudioMix
     public let hasRecordingAudio: Bool
+    /// Whether any audio clip is in the mix.
     public let hasMusic: Bool
 }
 
@@ -52,31 +136,38 @@ public enum AudioMixBuilder {
             params.append(p)
         }
         var hasMusic = false
-        if let url = settings.music {
-            let music = AVURLAsset(url: url)
-            if let track = try await music.loadTracks(withMediaType: .audio).first,
-               let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-                let length = try await music.load(.duration).seconds
-                let offset = min(max(0, settings.musicOffset), max(0, length - 0.5))
-                // Loop the music until the video is covered.
-                var at = 0.0
-                var from = offset
-                while at < seconds - 0.01, length - from > 0.05 {
-                    let piece = min(length - from, seconds - at)
-                    try ct.insertTimeRange(CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
-                                                       duration: CMTime(seconds: piece, preferredTimescale: 600)),
-                                           of: track, at: CMTime(seconds: at, preferredTimescale: 600))
-                    at += piece
-                    from = 0
-                }
-                let duck = settings.duck && useRecording && recordingTrack != nil
-                    ? try await loudness(recordingTrack!, start: start, seconds: seconds)
-                    : nil
-                let p = AVMutableAudioMixInputParameters(track: ct)
-                applyMusicEnvelope(p, settings: settings, seconds: seconds, loud: duck)
-                params.append(p)
-                hasMusic = true
+        // Recording loudness, for clips that duck under it (measured once).
+        var loudFlags: [Bool]?? = nil
+        for clip in settings.allClips {
+            let asset = AVURLAsset(url: clip.url)
+            guard let track = try await asset.loadTracks(withMediaType: .audio).first,
+                  let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
+            let length = try await asset.load(.duration).seconds
+            let sourceIn = min(max(0, clip.sourceIn), max(0, length - 0.05))
+            let begin = max(0, clip.start)
+            guard begin < seconds - 0.01 else { continue }
+            // Where the clip ends: its own length, else the file's end (or the video's, if looping).
+            let natural = clip.loop ? seconds - begin : length - sourceIn
+            let end = min(seconds, begin + max(0.05, clip.duration ?? natural))
+            var at = begin
+            var from = sourceIn
+            while at < end - 0.01, length - from > 0.05 {
+                let piece = min(length - from, end - at)
+                try ct.insertTimeRange(CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
+                                                   duration: CMTime(seconds: piece, preferredTimescale: 600)),
+                                       of: track, at: CMTime(seconds: at, preferredTimescale: 600))
+                at += piece
+                from = clip.loop ? sourceIn : length
             }
+            var loud: [Bool]?
+            if clip.duck && useRecording, let rec = recordingTrack {
+                if loudFlags == nil { loudFlags = .some(try await loudness(rec, start: start, seconds: seconds)) }
+                loud = loudFlags ?? nil
+            }
+            let p = AVMutableAudioMixInputParameters(track: ct)
+            applyEnvelope(p, clip: clip, begin: begin, end: at, seconds: seconds, loud: loud)
+            params.append(p)
+            hasMusic = true
         }
         guard !params.isEmpty else { return nil }
         let mix = AVMutableAudioMix()
@@ -84,10 +175,10 @@ public enum AudioMixBuilder {
         return AudioMix(composition: comp, mix: mix, hasRecordingAudio: includeRecording && useRecording, hasMusic: hasMusic)
     }
 
-    /// Music volume over time: fade in, fade out, and duck where the recording is loud.
-    /// Sampled every 0.1 s into linear ramps.
-    static func applyMusicEnvelope(_ p: AVMutableAudioMixInputParameters, settings: AudioSettings,
-                                   seconds: Double, loud: [Bool]?) {
+    /// A clip's volume over time: its level, fades at its own start and end, and ducking where
+    /// the recording is loud. Sampled every 0.1 s into linear ramps.
+    static func applyEnvelope(_ p: AVMutableAudioMixInputParameters, clip: AudioClip, begin: Double, end: Double,
+                              seconds: Double, loud: [Bool]?) {
         let step = 0.1
         func duckAmount(_ t: Double) -> Float {
             guard let loud, !loud.isEmpty else { return 0 }
@@ -103,17 +194,19 @@ public enum AudioMixBuilder {
             return Float(s * s * (3 - 2 * s))
         }
         func volume(_ t: Double) -> Float {
-            var v = settings.musicVolume
-            if settings.musicFadeIn > 0 { v *= Float(min(1, t / settings.musicFadeIn)) }
-            if settings.musicFadeOut > 0 { v *= Float(min(1, max(0, (seconds - t) / settings.musicFadeOut))) }
+            guard t >= begin - 1e-6, t <= end + 1e-6 else { return 0 }
+            var v = clip.volume
+            if clip.fadeIn > 0 { v *= Float(min(1, (t - begin) / clip.fadeIn)) }
+            if clip.fadeOut > 0 { v *= Float(min(1, max(0, (end - t) / clip.fadeOut))) }
             v *= 1 - (1 - duckLevel) * duckAmount(t)
             return v
         }
-        var t = 0.0
-        var prev = volume(0)
-        p.setVolume(prev, at: .zero)
-        while t < seconds {
-            let next = min(seconds, t + step)
+        // Only ramp across the clip's own span; silence elsewhere is the track's empty time.
+        var t = begin
+        var prev = volume(begin)
+        p.setVolume(prev, at: CMTime(seconds: begin, preferredTimescale: 600))
+        while t < end {
+            let next = min(end, t + step)
             let v = volume(next)
             p.setVolumeRamp(fromStartVolume: prev, toEndVolume: v,
                             timeRange: CMTimeRange(start: CMTime(seconds: t, preferredTimescale: 600),
@@ -121,6 +214,7 @@ public enum AudioMixBuilder {
             prev = v
             t = next
         }
+        _ = seconds
     }
 
     /// Whether each 0.1 s window of the recording's audio has sound (RMS above about -34 dBFS).
@@ -214,4 +308,47 @@ final class AudioWriter {
     func wait() { done.wait() }
 
     func cancel() { reader.cancelReading() }
+}
+
+/// Peak levels of an audio file for drawing its waveform: one value (0..1) per 1/`perSecond`
+/// of a second, the loudest sample in that slice. Decoded at a low rate, mono.
+public enum AudioWaveform {
+    public static func peaks(_ url: URL, perSecond: Int = 40) async -> [Float] {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let rate = 8_000.0
+        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: rate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: false,
+            AVLinearPCMIsBigEndianKey: false,
+        ])
+        reader.add(out)
+        guard reader.startReading() else { return [] }
+        let bucket = max(1, Int(rate) / max(1, perSecond))
+        var peaks: [Float] = []
+        var peak: Float = 0
+        var n = 0
+        while let sample = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
+            let length = CMBlockBufferGetDataLength(block)
+            var data = [Float](repeating: 0, count: length / 4)
+            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            for x in data {
+                peak = max(peak, abs(x))
+                n += 1
+                if n == bucket { peaks.append(min(1, peak)); peak = 0; n = 0 }
+            }
+        }
+        if n > 0 { peaks.append(min(1, peak)) }
+        return peaks
+    }
+
+    /// The file's length in seconds (0 if unreadable).
+    public static func length(_ url: URL) async -> Double {
+        (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+    }
 }

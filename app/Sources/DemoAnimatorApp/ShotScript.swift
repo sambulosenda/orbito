@@ -10,13 +10,27 @@ enum ShotScript {
     /// DEMO_ANIMATOR_ICON=<png>: renders the 1024 px app icon with the engine and quits.
     static func renderIcon(to url: URL) {
         let side = 1024
-        let thumbs = ThumbnailRenderer(width: side, height: side)
         var style = defaultStyle
-        style.deviceScale = 0.74
+        style.deviceScale = 0.7
         style.shadowSoftness = 0.65
         style.cornerRadius = 0.5
-        thumbs.configure(poster: nil, palette: [Rgb(r: 0.45, g: 0.5, b: 1.0), Rgb(r: 0.14, g: 0.05, b: 0.34)], style: style)
-        guard let art = thumbs.image(.float, at: 2.4, cached: false) else { return }
+        let screen = iconScreen()
+        func render(_ top: Rgb, _ bottom: Rgb, shadow: Bool = true) -> CGImage? {
+            var style = style
+            if !shadow { style.shadowOpacity = 0 }
+            let thumbs = ThumbnailRenderer(width: side, height: side)
+            thumbs.configure(poster: screen, palette: [top, bottom], style: style)
+            return thumbs.image(.float, at: 2.4, cached: false)
+        }
+        // The same picture on black and on white gives the phone cut out of its backdrop (the
+        // phone is the part that doesn't change), so the ring can pass behind it whatever the pose.
+        let black = Rgb(r: 0, g: 0, b: 0), white = Rgb(r: 1, g: 1, b: 1)
+        guard let art = render(Rgb(r: 0.45, g: 0.5, b: 1.0), Rgb(r: 0.14, g: 0.05, b: 0.34)),
+              let a = render(black, black, shadow: false), let b = render(white, white, shadow: false),
+              let phone = cutOut(onBlack: a, onWhite: b, side: side),
+              let c = render(black, black), let d = render(white, white),
+              let shadowed = cutOut(onBlack: c, onWhite: d, side: side) else { return }
+        let backdrop = phone.backdrop
         let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -28,10 +42,263 @@ enum ShotScript {
         ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
         ctx.restoreGState()
         ctx.addPath(path); ctx.clip()
-        ctx.draw(art, in: body.insetBy(dx: -40, dy: -40))
-        if let img = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
-            CGImageDestinationAddImage(dest, img, nil)
-            CGImageDestinationFinalize(dest)
+        let artRect = body.insetBy(dx: -40, dy: -40)
+        ctx.draw(art, in: artRect)
+        drawOrbit(ctx, backdrop: backdrop, artRect: artRect)
+        // A light rim along the top edge of the body.
+        ctx.saveGState()
+        ctx.addPath(path); ctx.setLineWidth(8); ctx.replacePathWithStrokedPath(); ctx.clip()
+        let rim = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                             colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 0.32), CGColor(red: 1, green: 1, blue: 1, alpha: 0)] as CFArray,
+                             locations: [0, 1])!
+        ctx.drawLinearGradient(rim, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.midY + 120), options: [])
+        ctx.restoreGState()
+        if let img = ctx.makeImage() { writePNG(img, to: url) }
+        writeLayeredIcon(to: url.deletingPathExtension().appendingPathExtension("icon"), phone: phone.image,
+                         shadowed: shadowed.image, backdrop: backdrop, body: body, artRect: artRect)
+    }
+
+    private static func writePNG(_ image: CGImage, to url: URL) {
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// The same icon as an Icon Composer document beside the PNG, one picture per layer, so macOS
+    /// gives it the system glass and its dark, tinted and clear looks. The fill is the backdrop.
+    private static func writeLayeredIcon(to doc: URL, phone: CGImage, shadowed: CGImage, backdrop: CGImage,
+                                         body: CGRect, artRect: CGRect) {
+        let assets = doc.appendingPathComponent("Assets")
+        try? FileManager.default.removeItem(at: doc)
+        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        // A layer covers the whole icon shape, so the body of the PNG is scaled up to fill it.
+        func layer(_ name: String, _ draw: (CGContext) -> Void) {
+            guard let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            let k = 1024 / body.width
+            ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -body.minX, y: -body.minY)
+            draw(ctx)
+            if let image = ctx.makeImage() { writePNG(image, to: assets.appendingPathComponent(name + ".png")) }
+        }
+        layer("shadow") { $0.draw(shadowed, in: artRect) }
+        layer("phone") { $0.draw(phone, in: artRect) }
+        layer("ring") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.ring], shadows: false) }
+        layer("glow") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.glow], shadows: false) }
+        layer("dot") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.dot], shadows: false) }
+        // A group's layers are (name, takes the glass look), front to back. An icon may have four groups.
+        func group(_ layers: [(String, Bool)], shadow: String) -> [String: Any] {
+            ["layers": layers.map { ["image-name": $0.0 + ".png", "name": $0.0, "glass": $0.1] as [String: Any] },
+             "shadow": ["kind": shadow, "opacity": 0.5],
+             "translucency": ["enabled": false, "value": 0.5]]
+        }
+        let document: [String: Any] = [
+            // The backdrop: the PNG's gradient, and a deeper one for the dark look.
+            "fill-specializations": [
+                ["value": ["linear-gradient": ["srgb:0.45000,0.50000,1.00000,1.00000", "srgb:0.14000,0.05000,0.34000,1.00000"]]],
+                ["appearance": "dark",
+                 "value": ["linear-gradient": ["srgb:0.20000,0.19000,0.52000,1.00000", "srgb:0.05000,0.03000,0.16000,1.00000"]]],
+            ],
+            // Front to back.
+            "groups": [
+                group([("dot", true)], shadow: "neutral"), group([("glow", false)], shadow: "none"),
+                group([("ring", true)], shadow: "neutral"), group([("phone", true), ("shadow", false)], shadow: "none"),
+            ],
+            "supported-platforms": ["squares": ["macOS"]],
+        ]
+        if let json = try? JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys]) {
+            try? json.write(to: doc.appendingPathComponent("icon.json"))
+        }
+    }
+
+    /// The phone screen in the icon: a pale screen with one play mark, simple enough to read small.
+    private static func iconScreen() -> CGImage {
+        let w = 390, h = 844
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let wash = CGGradient(colorsSpace: space,
+                              colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 1), CGColor(red: 0.87, green: 0.88, blue: 1, alpha: 1)] as CFArray,
+                              locations: [0, 1])!
+        ctx.drawLinearGradient(wash, start: CGPoint(x: 0, y: h), end: CGPoint(x: 0, y: 0), options: [])
+        let cx = 203.0, cy = Double(h) * 0.62
+        let corners = [CGPoint(x: cx - 80, y: cy + 112), CGPoint(x: cx - 80, y: cy - 112), CGPoint(x: cx + 112, y: cy)]
+        let mark = CGMutablePath()
+        mark.move(to: CGPoint(x: cx - 80, y: cy))
+        for i in 1...3 { mark.addArc(tangent1End: corners[i % 3], tangent2End: corners[(i + 1) % 3], radius: 30) }
+        mark.closeSubpath()
+        ctx.addPath(mark); ctx.clip()
+        let ink = CGGradient(colorsSpace: space,
+                             colors: [CGColor(red: 0.5, green: 0.52, blue: 1, alpha: 1), CGColor(red: 0.3, green: 0.27, blue: 0.85, alpha: 1)] as CFArray,
+                             locations: [0, 1])!
+        ctx.drawLinearGradient(ink, start: CGPoint(x: 0, y: cy + 112), end: CGPoint(x: 0, y: cy - 112), options: [])
+        return ctx.makeImage()!
+    }
+
+    /// The phone lifted off its backdrop, from the same render on black and on white: where the two
+    /// match the picture is solid, and the difference is how much backdrop shows through. Also gives
+    /// the backdrop as a mask (white where there is no phone).
+    private static func cutOut(onBlack: CGImage, onWhite: CGImage, side: Int) -> (image: CGImage, backdrop: CGImage)? {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func pixels(_ image: CGImage) -> [UInt8] {
+            var data = [UInt8](repeating: 0, count: side * side * 4)
+            data.withUnsafeMutableBytes { buffer in
+                let c = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                c?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            }
+            return data
+        }
+        let p = pixels(onBlack), q = pixels(onWhite)
+        var rgba = [UInt8](repeating: 0, count: side * side * 4), gray = [UInt8](repeating: 0, count: side * side)
+        for i in 0..<side * side {
+            let j = i * 4
+            let through = max(0, min(255, (Int(q[j]) - Int(p[j]) + Int(q[j + 1]) - Int(p[j + 1]) + Int(q[j + 2]) - Int(p[j + 2])) / 3))
+            let alpha = 255 - through
+            // On black the picture is already multiplied by its opacity.
+            rgba[j] = UInt8(min(Int(p[j]), alpha)); rgba[j + 1] = UInt8(min(Int(p[j + 1]), alpha))
+            rgba[j + 2] = UInt8(min(Int(p[j + 2]), alpha)); rgba[j + 3] = UInt8(alpha)
+            gray[i] = UInt8(through)
+        }
+        guard let colour = CGDataProvider(data: Data(rgba) as CFData), let mask = CGDataProvider(data: Data(gray) as CFData),
+              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: colour, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              let backdrop = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                     provider: mask, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return (image, backdrop)
+    }
+
+    private enum OrbitPart { case ring, glow, dot }
+
+    /// The orbit over the icon artwork: a ring round the phone (far half behind it) and a glowing dot.
+    private static func drawOrbit(_ ctx: CGContext, backdrop: CGImage, artRect: CGRect,
+                                  parts: Set<OrbitPart> = [.ring, .glow, .dot], shadows: Bool = true) {
+        let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let centre = CGPoint(x: 512, y: 552), a = 384.0, b = 142.0, tilt = -18.0 * .pi / 180
+        // Positions are in top-left coordinates; angles run clockwise from the right tip, so
+        // 0...π is the near half of the ring and π...2π the far half.
+        func point(_ t: Double) -> CGPoint {
+            let x = a * cos(t), y = b * sin(t)
+            return CGPoint(x: centre.x + x * cos(tilt) - y * sin(tilt), y: centre.y + x * sin(tilt) + y * cos(tilt))
+        }
+        func width(_ t: Double) -> Double { 33 + 15 * sin(t) }
+        // A band along the ring between two angles. `lo` and `hi` are its edges across the ring's
+        // width (−0.5 the outer edge, 0.5 the inner), so the whole ring is −0.5...0.5.
+        func band(_ from: Double, _ to: Double, lo: (Double) -> Double = { _ in -0.5 }, hi: (Double) -> Double = { _ in 0.5 }) -> CGPath {
+            let n = 240
+            var one: [CGPoint] = [], other: [CGPoint] = []
+            for i in 0...n {
+                let t = from + (to - from) * Double(i) / Double(n)
+                let p = point(t), q = point(t + 0.001)
+                let dx = q.x - p.x, dy = q.y - p.y, len = (dx * dx + dy * dy).squareRoot()
+                let nx = -dy / len, ny = dx / len, w = width(t)
+                one.append(CGPoint(x: p.x + nx * w * hi(t), y: p.y + ny * w * hi(t)))
+                other.append(CGPoint(x: p.x + nx * w * lo(t), y: p.y + ny * w * lo(t)))
+            }
+            let path = CGMutablePath()
+            path.addLines(between: one + other.reversed())
+            path.closeSubpath()
+            return path
+        }
+
+        if parts.contains(.ring) { drawRing() }
+        if parts.contains(.glow) || parts.contains(.dot) { drawDot() }
+
+        func drawRing() {
+            // The ring is a trail: warm behind the dot, fading to faint white round the far side.
+            let stops: [(CGFloat, CGColor)] = [
+                (0.00, CGColor(red: 1, green: 0.94, blue: 0.78, alpha: 0.96)),
+                (0.15, CGColor(red: 1, green: 0.8, blue: 0.42, alpha: 1)),
+                (0.37, CGColor(red: 1, green: 0.62, blue: 0.14, alpha: 1)),
+                (0.385, CGColor(red: 1, green: 1, blue: 1, alpha: 0.5)),
+                (0.50, CGColor(red: 1, green: 1, blue: 1, alpha: 0.5)),
+                (0.75, CGColor(red: 1, green: 1, blue: 1, alpha: 0.7)),
+                (1.00, CGColor(red: 1, green: 0.94, blue: 0.78, alpha: 0.96)),
+            ]
+            func colour(_ f: CGFloat) -> [CGFloat] {
+                let i = max(1, stops.firstIndex { $0.0 >= f } ?? stops.count - 1)
+                let (f0, c0) = stops[i - 1], (f1, c1) = stops[i]
+                let k = (f - f0) / (f1 - f0), p = c0.components!, q = c1.components!
+                return (0..<4).map { p[$0] + (q[$0] - p[$0]) * k }
+            }
+            // The colours round the ring as a picture (each pixel coloured by its angle), drawn through the ring's shape.
+            let lut = (0..<2048).map { colour(CGFloat($0) / 2047) }
+            var pixels = [UInt8](repeating: 0, count: 1024 * 1024 * 4)
+            for y in 0..<1024 {
+                for x in 0..<1024 {
+                    let dx = Double(x) + 0.5 - centre.x, dy = Double(y) + 0.5 - centre.y
+                    let u = (dx * cos(tilt) + dy * sin(tilt)) / a, v = (-dx * sin(tilt) + dy * cos(tilt)) / b
+                    var f = atan2(v, u) / (2 * .pi)
+                    if f < 0 { f += 1 }
+                    let c = lut[min(2047, Int(f * 2047))], i = (y * 1024 + x) * 4
+                    pixels[i] = UInt8(c[0] * c[3] * 255); pixels[i + 1] = UInt8(c[1] * c[3] * 255)
+                    pixels[i + 2] = UInt8(c[2] * c[3] * 255); pixels[i + 3] = UInt8(c[3] * 255)
+                }
+            }
+            guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                  let trail = CGImage(width: 1024, height: 1024, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4096, space: space,
+                                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+
+            // Where the ring may draw: anywhere on its near half, and on the backdrop (not the phone) on its far half.
+            let along = CGPoint(x: cos(tilt) * 1000, y: sin(tilt) * 1000), near = CGPoint(x: -sin(tilt) * 1000, y: cos(tilt) * 1000)
+            guard let g = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            g.setFillColor(gray: 0, alpha: 1); g.fill(full)
+            g.draw(backdrop, in: artRect)
+            g.translateBy(x: 0, y: 1024); g.scaleBy(x: 1, y: -1)
+            g.addLines(between: [
+                CGPoint(x: centre.x - along.x, y: centre.y - along.y), CGPoint(x: centre.x + along.x, y: centre.y + along.y),
+                CGPoint(x: centre.x + along.x + near.x, y: centre.y + along.y + near.y),
+                CGPoint(x: centre.x - along.x + near.x, y: centre.y - along.y + near.y),
+            ])
+            g.setFillColor(gray: 1, alpha: 1); g.fillPath()
+            guard let allowed = g.makeImage() else { return }
+
+            ctx.saveGState()
+            ctx.clip(to: full, mask: allowed)
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            if shadows {
+                ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 24, color: CGColor(red: 0.08, green: 0.04, blue: 0.3, alpha: 0.42))
+            }
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.saveGState()
+            ctx.addPath(band(0, 2 * .pi)); ctx.clip()
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(trail, in: full)
+            ctx.restoreGState()
+            // A highlight along the ring's upper edge, so it reads as a rounded tube lit from above.
+            ctx.addPath(band(0, 2 * .pi, lo: { sin($0) * 0.2 - abs(sin($0)) * 0.1 }, hi: { sin($0) * 0.2 + abs(sin($0)) * 0.1 }))
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.38)); ctx.fillPath()
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+
+        }
+
+        func drawDot() {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            let dot = point(0.74 * .pi), radius = 56.0
+            if parts.contains(.glow) {
+                let halo = CGGradient(colorsSpace: space, colors: [
+                    CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0.9), CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0.32),
+                    CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0),
+                ] as CFArray, locations: [0, 0.4, 1])!
+                ctx.drawRadialGradient(halo, startCenter: dot, startRadius: radius * 0.8, endCenter: dot, endRadius: radius * 2.2, options: [])
+            }
+            if parts.contains(.dot) {
+                ctx.addEllipse(in: CGRect(x: dot.x - radius, y: dot.y - radius, width: radius * 2, height: radius * 2)); ctx.clip()
+                let ball = CGGradient(colorsSpace: space, colors: [
+                    CGColor(red: 1, green: 0.98, blue: 0.84, alpha: 1), CGColor(red: 1, green: 0.74, blue: 0.24, alpha: 1),
+                    CGColor(red: 0.97, green: 0.48, blue: 0.06, alpha: 1),
+                ] as CFArray, locations: [0, 0.55, 1])!
+                ctx.drawRadialGradient(ball, startCenter: CGPoint(x: dot.x - 17, y: dot.y - 20), startRadius: 0,
+                                       endCenter: dot, endRadius: radius, options: [])
+            }
+            ctx.restoreGState()
         }
     }
 
@@ -58,6 +325,421 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        // DEMO_ANIMATOR_FEATURES=<video>: walks the lighting, post effects, motion blur,
+        // transitions and device moves in the real app, saving a window shot of each and
+        // printing preview render times.
+        if let video = env["DEMO_ANIMATOR_FEATURES"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .tiltSlide
+            let settle = min(model.preview.duration - 0.2, 3.0)
+            func still(_ name: String, at t: Double) async {
+                model.preview.pause()
+                model.preview.seek(to: t)
+                await shot(name)
+            }
+            await still("f01-default-soft", at: settle)
+            for studio in Studio.allCases where studio != .soft {
+                model.style.studio = studio
+                await still("f02-studio-\(studio)", at: settle)
+            }
+            model.style.studio = .rim
+            model.backgroundMode = .solid
+            model.color1 = Color(red: 0.05, green: 0.05, blue: 0.07)
+            model.style.screenLight = 0.6
+            model.style.bloom = 0.4
+            await still("f03-dark-rim-screenlight-bloom", at: settle)
+            model.style.screenLight = 0
+            model.style.bloom = 0
+            model.backgroundMode = .auto
+            model.style.studio = .soft
+            model.style.deviceYawDeg = 28
+            model.style.lensBlur = 0.8
+            await still("f04-lens-blur", at: settle)
+            model.style.lensBlur = 0
+            model.style.deviceYawDeg = 0
+
+            // Motion blur: a fast preset, paused mid-move, then timed playback.
+            model.motion = .spinReveal
+            model.style.motionBlur = 0
+            await still("f05-spin-no-blur", at: 0.45)
+            model.style.motionBlur = 0.5
+            await still("f06-spin-motion-blur", at: 0.45)
+            for blur: Float in [0, 0.5] {
+                model.style.motionBlur = blur
+                model.preview.seek(to: 0)
+                model.preview.play()
+                await wait(0.4)
+                let f0 = model.preview.framesRendered
+                await wait(2.0)
+                let fps = Double(model.preview.framesRendered - f0) / 2.0
+                print(String(format: "preview motion blur %.0f%%: %.1f ms/frame, %.0f fps", blur * 100, model.preview.renderMs, fps))
+                fflush(stdout)
+                model.preview.pause()
+            }
+
+            // A transition at a cut, then a device move.
+            model.motion = .static
+            let cut = min(3.0, model.preview.duration * 0.5)
+            model.preview.seek(to: cut)
+            model.splitAtPlayhead()
+            await wait(1.5)
+            model.setTransition(.flip, intoClip: 1)
+            await still("f07-flip-before-cut", at: cut - 0.2)
+            await still("f08-flip-after-cut", at: cut + 0.15)
+            model.setTransition(.push, intoClip: 1)
+            await still("f09-push-after-cut", at: cut + 0.2)
+            model.preview.seek(to: 0.5)
+            model.addDeviceMove()
+            await still("f10-device-move-mid", at: 0.5 + 1.5)
+            await still("f11-device-move-end", at: 0.5 + 2.9)
+
+            // Save and reopen.
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("features.demoanimator")
+            let before = model.snapshot
+            model.write(to: file)
+            model.open(file)
+            await wait(3.0)
+            let after = model.snapshot
+            print("reopened equal: \(before == after), transition \(model.transition(intoClip: 1).map { "\($0)" } ?? "none"), device moves \(model.shots.filter(\.isDevice).count), studio \(model.style.studio)")
+            if before != after {
+                print("diff: style \(before.style == after.style) shots \(before.shots == after.shots) edits \(before.edits == after.edits) motion \(before.motion == after.motion) bg \(before.backgroundMode == after.backgroundMode) c1 \(before.color1 == after.color1) c2 \(before.color2 == after.color2) titles \(before.titles == after.titles) censors \(before.censors == after.censors) audio \(before.audio == after.audio) touches \(before.touches == after.touches) cards \(before.cards == after.cards) crop \(before.crop == after.crop) clips \(before.clips == after.clips) aspect \(before.aspect == after.aspect)")
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_TEXT=<video>: a two-line title caught mid-entrance with several text
+        // animations, then an outro card in each layout. DEMO_ANIMATOR_LOGO=<png> adds a logo.
+        if let video = env["DEMO_ANIMATOR_TEXT"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .static
+            var t = Title()
+            t.text = "Ship faster\nwith less effort"
+            t.size = 0.08
+            t.y = 0.2
+            t.start = 0.5
+            t.duration = 4
+            for (name, anim, at) in [("cascade", TextAnim.cascade, 0.75), ("typewriter", .typewriter, 0.8), ("ascend", .ascend, 0.8),
+                                     ("wave", .wave, 0.75), ("tracking", .tracking, 0.65), ("words", .words, 0.8),
+                                     ("stack", .stack, 0.75), ("weave", .weave, 0.75), ("swing", .swing, 0.62),
+                                     ("streak", .streak, 0.62), ("flip", .flip, 0.75), ("tumble", .tumble, 0.75),
+                                     ("twirl", .twirl, 0.75), ("shuffle", .shuffle, 0.7), ("scatter", .scatter, 0.7),
+                                     ("rain", .rain, 0.8), ("bounce", .bounce, 0.65), ("punch", .punch, 0.58)] {
+                t.animIn = anim
+                model.titles = [t]
+                model.preview.pause()
+                model.preview.seek(to: model.preview.trimStart + at)
+                await shot("t-\(name)")
+            }
+            t.background = .pill
+            t.animIn = .words
+            model.titles = [t]
+            model.preview.seek(to: model.preview.trimStart + 0.8)
+            await shot("t-words-pill")
+            model.titles = []
+            model.cards.outro = true
+            model.cards.name = "Northwind"
+            model.cards.tagline = "Plan less. Ship more."
+            if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
+            for anim: TextAnim in [.orbit, .swoop] {
+                model.cards.layout = .logoTop
+                model.cards.logoAnim = anim
+                let cardStart = model.preview.trimEnd - model.cards.duration
+                model.preview.seek(to: cardStart + 0.25 + 0.3)
+                await shot("c-logo-\(anim)")
+            }
+            model.cards.logoAnim = .pop
+            for layout in CardLayout.allCases {
+                model.cards.layout = layout
+                model.cards.textAnim = .cascade
+                model.preview.seek(to: model.preview.trimEnd - 0.05)
+                await shot("c-\(layout.rawValue)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_PRESETS=<video> (with DEMO_ANIMATOR_PRESETS_FILE): saves a look and a
+        // motion, resets the project, applies them back and checks they match.
+        if let video = env["DEMO_ANIMATOR_PRESETS"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.style.studio = .rim
+            model.style.bloom = 0.3
+            model.style.deviceYawDeg = 18
+            model.backgroundMode = .gradient
+            model.color1 = Color(red: 0.1, green: 0.1, blue: 0.14)
+            model.color2 = Color(red: 0.0, green: 0.0, blue: 0.02)
+            model.motion = .float
+            model.style.motionSpeed = 1.4
+            model.style.motionBlur = 0.8
+            model.preview.seek(to: 1)
+            model.addDeviceMove()
+            let look = model.style, motionStyle = model.style, moves = model.shots.count
+            model.saveCurrentLook(named: "Night")
+            model.saveCurrentMotion(named: "Quick float", includeMoves: true)
+            // Back to defaults.
+            model.apply(Look.all[0])
+            model.style.motionSpeed = 1
+            model.style.motionBlur = 0.5
+            model.motion = .tiltSlide
+            model.shots = []
+            await wait(0.5)
+            let reloaded = PresetLibrary.load()
+            print("library: \(reloaded.looks.map(\.name)) \(reloaded.motions.map(\.summary))")
+            if let l = reloaded.looks.first { model.apply(l.look) }
+            if let m = reloaded.motions.first { model.apply(m) }
+            await wait(1.0)
+            var a = model.style, b = look
+            a.motionSpeed = 0; b.motionSpeed = 0; a.motionBlur = 0; b.motionBlur = 0
+            print("look back: \(a == b) (studio \(model.style.studio), bloom \(model.style.bloom), bg \(model.backgroundMode))")
+            print("motion back: \(model.motion == .float && model.style.motionSpeed == motionStyle.motionSpeed && model.style.motionBlur == motionStyle.motionBlur), moves \(model.shots.count)/\(moves)")
+            model.preview.seek(to: 2)
+            await shot("p-tray")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_DIRECT=<video>: runs the director and saves frames along its move.
+        if let video = env["DEMO_ANIMATOR_DIRECT"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .style)
+            model.motion = .static
+            model.directCamera()
+            await wait(0.5)
+            let directed = model.shots.first { !$0.isDevice }
+            print("director: taps \(model.editedTouches.tracks.count), keys \(directed?.keys.count ?? 0), length \(String(format: "%.1f", directed?.duration ?? 0))")
+            if let directed {
+                for (i, k) in directed.keys.enumerated() where i > 0 && i < directed.keys.count - 1 && i <= 5 {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + directed.start + k.at * directed.duration)
+                    await shot(String(format: "d-%d-zoom%.1f-pan%.2f,%.2f", i, k.zoom, k.panX, k.panY))
+                }
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_CLIPS=<video>: splits into three clips, trims and moves them, and prints
+        // the edit after each step.
+        if let video = env["DEMO_ANIMATOR_CLIPS"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            func dump(_ label: String) {
+                let segs = model.edits?.segments ?? []
+                let parts = segs.map { String(format: "[%.2f-%.2f]", $0.sourceStart, $0.sourceEnd) }.joined(separator: " ")
+                print(String(format: "%@: %d clips, %.2f s: %@", label, segs.count, model.edits?.duration ?? model.preview.duration, parts))
+                fflush(stdout)
+            }
+            model.preview.seek(to: 4); model.splitAtPlayhead(); await wait(1.2)
+            model.preview.seek(to: 9); model.splitAtPlayhead(); await wait(1.2)
+            dump("split")
+            let mid = model.edits!.starts[1] + model.edits!.segments[1].duration
+            model.trimClip(1, leading: false, toEdited: mid - 1); await wait(1.2)
+            dump("trim clip 2 end -1 s")
+            model.trimClip(1, leading: false, toEdited: mid + 5); await wait(1.2)
+            dump("grow clip 2 end +5 s (should stop at the next clip's start)")
+            model.moveClip(2, to: 0); await wait(1.2)
+            dump("move clip 3 first")
+            model.undo(); await wait(1.2)
+            dump("undo")
+            await shot("clips")
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_AUDIO=<video> with DEMO_ANIMATOR_MUSIC and DEMO_ANIMATOR_SOUND: adds a
+        // music clip and a sound on every tap, plays, and saves the timeline.
+        if let video = env["DEMO_ANIMATOR_AUDIO"], let music = env["DEMO_ANIMATOR_MUSIC"], let sound = env["DEMO_ANIMATOR_SOUND"] {
+            await appearance(true)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            var m = AudioClip(url: URL(fileURLWithPath: music), lane: .music)
+            m.loop = true; m.fadeIn = 0.5; m.fadeOut = 1.5; m.duck = true
+            var click = AudioClip(url: URL(fileURLWithPath: sound), lane: .effects, start: 0.2)
+            click.volume = 0.9
+            model.audio.clips = [m, click]
+            model.placeOnEveryTap(click.id)
+            await wait(2.0) // waveforms and the preview's mix
+            print("audio clips: \(model.audio.clips.count) (taps \(model.editedTouches.tracks.count)), lanes \(AudioTrack.lanes(model).map(\.title))")
+            model.preview.seek(to: model.preview.trimStart)
+            model.preview.play()
+            await wait(1.5)
+            print("preview audio playing: \(model.preview.isMusicPlaying)")
+            model.preview.pause()
+            model.select(.audio(m.id))
+            model.preview.seek(to: model.preview.trimStart + 3); await wait(0.5)
+            model.splitAtPlayhead()
+            let parts = model.audio.clips.filter { $0.url == m.url }.map { "\($0.start)+\($0.duration ?? -1)@\(String(format: "%.2f", $0.sourceIn))" }
+            print("music after split: \(parts)")
+            let before = model.audio.clips.count
+            model.importFiles([URL(fileURLWithPath: sound), URL(fileURLWithPath: music)]); await wait(1.5)
+            print("import media: +\(model.audio.clips.count - before), lanes \(model.audio.clips.suffix(2).map(\.lane.title))")
+            await shot("audio-timeline")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_TITLEBAR=<video>: a selected title left open for a window capture.
+        if let video = env["DEMO_ANIMATOR_TITLEBAR"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.seek(to: model.preview.trimStart + 1.5)
+            model.addTitle()
+            if env["DEMO_ANIMATOR_TITLE_TWO"] != nil, let i = model.titles.indices.last {
+                model.titles[i].text = "Ship demos\nin minutes"; model.titles[i].align = .left
+                TitlePreset.all[3].apply(&model.titles[i])
+                model.titles[i].size = 0.06
+            }
+            if let len = env["DEMO_ANIMATOR_STILL_LEN"].flatMap(Double.init) {
+                model.setStillLength(len); await wait(1.5)
+                print("still length: \(model.preview.duration), trim \(model.preview.trimStart)-\(model.preview.trimEnd)")
+            }
+            model.preview.pause()
+            model.preview.seek(to: model.preview.trimStart + 2.5)
+            print("titlebar ready")
+            fflush(stdout)
+            return
+        }
+        // DEMO_ANIMATOR_POLISH=<video> with DEMO_ANIMATOR_MUSIC: a busy timeline left open for a
+        // window capture (titles, moves, a device move with keyframes, a blur, audio, a group).
+        if let video = env["DEMO_ANIMATOR_POLISH"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            let t0 = model.preview.trimStart
+            model.preview.seek(to: t0 + 0.5); model.addTitle()
+            model.preview.seek(to: t0 + 2.5); model.addTitle()
+            model.preview.seek(to: t0 + 4); model.addShot(.orbit)
+            model.preview.seek(to: t0 + 1); model.motion = .grandEntrance; model.editMotionAsKeyframes()
+            model.censors.append(Censor(rect: [0.1, 0.2, 0.4, 0.05], start: t0 + 6, end: t0 + 9, label: "Email"))
+            if let music = env["DEMO_ANIMATOR_MUSIC"] { model.addAudio([URL(fileURLWithPath: music)], lane: .music) }
+            await wait(1.0)
+            model.setSelection([.title(model.titles[1].id), .shot(model.shots[0].id), .shot(model.shots[1].id)])
+            model.preview.seek(to: t0 + 3)
+            model.selectedKeyframe = model.shots.last?.keys[3].id
+            try? await Task.sleep(for: .seconds(1))
+            model.timelineNotice = "A screenshot has nothing to split. Split works on recordings and on audio clips."
+            print("polish ready")
+            fflush(stdout)
+            return
+        }
+        // DEMO_ANIMATOR_TIMELINE=<video> (and DEMO_ANIMATOR_STILL=<image>): copy, paste,
+        // duplicate, group delete, keyframe edits on the timeline, and the can't-do messages.
+        if let video = env["DEMO_ANIMATOR_TIMELINE"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            let t0 = model.preview.trimStart
+            model.preview.seek(to: t0 + 1); model.addTitle()
+            model.preview.seek(to: t0 + 2); model.addDeviceMove()
+            await wait(0.3)
+            let title = model.titles[0].id, move = model.shots[0].id
+            model.setSelection([.title(title), .shot(move)])
+            print("timeline: selected \(model.allSelected.count), tools shown \(model.hasTimelineSelection)")
+            model.copyTimelineSelection()
+            model.preview.seek(to: t0 + 6); model.pasteTimeline(); await wait(0.2)
+            print("paste: titles \(model.titles.map { String(format: "%.1f", $0.start) }), moves \(model.shots.map { String(format: "%.1f", $0.start) }), selected \(model.allSelected.count)")
+            model.duplicateTimelineSelection(); await wait(0.2)
+            print("duplicate: titles \(model.titles.map { String(format: "%.1f", $0.start) }), moves \(model.shots.map { String(format: "%.1f", $0.start) })")
+            model.deleteAllSelected(); await wait(0.2)
+            print("group delete: titles \(model.titles.count), moves \(model.shots.count), selection \(model.allSelected.count)")
+            await wait(1.2) // let the undo step settle
+            model.undo(); await wait(0.4)
+            print("undo: titles \(model.titles.count), moves \(model.shots.count)")
+            model.toggleInSelection(.title(title)); model.toggleInSelection(.title(title))
+            print("toggle twice: \(model.allSelected.count) selected")
+            // Keyframes: add at 0.5, move it, delete it, and refuse deleting below two.
+            var mv = model.shots.first { $0.id == move }!
+            let before = mv.keys.count
+            let j = mv.keyframe(at: 0.5, snap: 0.02)
+            model.shots[model.shots.firstIndex { $0.id == move }!] = mv
+            mv = model.shots.first { $0.id == move }!
+            print("keyframes: \(before) -> \(mv.keys.count), new at \(mv.keys[j].at)")
+            model.selectAllTimelineItems()
+            print("select all: \(model.allSelected.count)")
+            // Ripple: cut 3–5 s out; a title at 6 s should move to 4 s, one at 1 s stays.
+            model.titles = [model.titles[0]]; model.titles[0].start = 6; model.titles[0].duration = 2
+            var early = model.titles[0]; early.id = UUID(); early.start = 1; model.titles.append(early)
+            model.shots = []
+            await wait(1.2)
+            model.preview.seek(to: t0 + 3); model.splitAtPlayhead(); await wait(0.6)
+            model.preview.seek(to: t0 + 5); model.splitAtPlayhead(); await wait(0.6)
+            model.preview.seek(to: t0 + 4); model.select(nil); model.deleteClipAtPlayhead(); await wait(0.8)
+            print("ripple: titles at \(model.titles.map { String(format: "%.2f+%.2f", $0.start, $0.duration) }) (want 4.00+2.00, 1.00+2.00)")
+            model.titles[0].start = 4.5; await wait(1.2)
+            model.freezeAtPlayhead(seconds: 2); await wait(0.8)
+            print("ripple freeze 2 s at 4: titles at \(model.titles.map { String(format: "%.2f", $0.start) }) (want 6.50, 1.00)")
+            model.select(nil)
+            model.preview.seek(to: t0 + 0.0001); model.splitAtPlayhead()
+            print("split at the very start: notice '\(model.timelineNotice ?? "none")'")
+            if let still = env["DEMO_ANIMATOR_STILL"] {
+                model.open(URL(fileURLWithPath: still))
+                while model.preview.duration == 0 { await wait(0.1) }
+                await wait(0.5)
+                model.timelineNotice = nil
+                model.splitAtPlayhead()
+                print("split on a screenshot: notice '\(model.timelineNotice ?? "none")'")
+            }
+            await shot("timeline-edit")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_BAKE=<video>: turns motions into keyframes and checks the preview looks
+        // the same before and after (and that undo brings the preset back).
+        if let video = env["DEMO_ANIMATOR_BAKE"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            func pixels() -> [UInt8] {
+                guard let img = model.preview.lastFrameImage() else { return [] }
+                let (w, h) = (img.width, img.height)
+                var buf = [UInt8](repeating: 0, count: w * h * 4)
+                let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                ctx?.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                return buf
+            }
+            let times = [0.3, 0.8, 1.5, 2.5, 4.0]
+            func frames() async -> [[UInt8]] {
+                var out: [[UInt8]] = []
+                for t in times { model.preview.seek(to: model.preview.trimStart + t); await wait(0.5); out.append(pixels()) }
+                return out
+            }
+            for preset in [MotionPreset.rollUp, .doubleFlip, .grandEntrance, .tiltSlide, .spinReveal] {
+                model.shots = []
+                model.motion = preset
+                model.style.deviceYawDeg = preset == .tiltSlide ? 15 : 0
+                await wait(0.6)
+                let a = await frames()
+                model.editMotionAsKeyframes(); await wait(0.6)
+                let keys = model.shots.last?.keys.count ?? 0
+                let b = await frames()
+                let diffs = zip(a, b).map { x, y -> String in
+                    guard x.count == y.count, !x.isEmpty else { return "n/a" }
+                    let bad = stride(from: 0, to: x.count, by: 4).filter { i in (0..<3).contains { abs(Int(x[i + $0]) - Int(y[i + $0])) > 24 } }.count
+                    return String(format: "%.2f%%", 100 * Double(bad) / Double(x.count / 4))
+                }
+                let selected = model.selectedShot == model.shots.last?.id
+                model.undo(); await wait(0.4)
+                print("bake \(preset): keys \(keys), motion now static: \(keys > 0), selected: \(selected), pixels off: \(diffs), undo -> \(model.motion) shots \(model.shots.count)")
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_PROJECT"], let path = env["DEMO_ANIMATOR_OUT"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
@@ -101,7 +783,7 @@ enum ShotScript {
             model.exportMode = .batch
             model.batchPresets = ["web-1080", "reels", "gif", "poster"]
             model.exportFolder = URL(fileURLWithPath: folder)
-            model.showExport = true
+            model.switchMode(to: .share)
             await wait(0.8)
             model.startExport()
             while true {
@@ -113,6 +795,85 @@ enum ShotScript {
             while case .running = model.exportState { await wait(0.1) }
             await shot("33-export-batch-done")
             print("exported: \(model.exportedFiles.map(\.lastPathComponent))")
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_SKIM=<video>: skim the filmstrip, leave (back to the playhead), skim and commit.
+        if let video = env["DEMO_ANIMATOR_SKIM"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.preview.seek(to: 2)
+            await wait(0.5)
+            model.skim(to: 9)
+            await wait(0.6)
+            print(String(format: "skimming: preview %.2f anchor %.2f", model.preview.time, model.skimAnchor ?? -1))
+            await shot("46-skim")
+            model.skim(to: nil)
+            await wait(0.3)
+            print(String(format: "left: preview %.2f anchor %@", model.preview.time, model.skimAnchor == nil ? "nil" : "set"))
+            model.skim(to: 11)
+            model.commitSkim()
+            model.skim(to: nil)
+            await wait(0.3)
+            print(String(format: "committed: preview %.2f", model.preview.time))
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_COMMANDS=<video>: the ⌘K bar open, then running a command from it.
+        if let video = env["DEMO_ANIMATOR_COMMANDS"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.showCommands = true
+            await shot("44-commands")
+            model.showCommands = false
+            let cmds = model.paletteCommands
+            print("commands \(cmds.count), enabled \(cmds.filter(\.enabled).count)")
+            if let c = cmds.first(where: { $0.title == "Format: 9:16 Vertical" }) { c.run() }
+            if let c = cmds.first(where: { $0.title == "Add Title at Playhead" }) { c.run() }
+            await wait(0.8)
+            print("aspect \(model.aspect.rawValue), titles \(model.titles.count)")
+            await appearance(true)
+            model.showCommands = true
+            await shot("45-commands-dark")
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_AUTODIRECT=<video with taps>: suggested zooms, accepting one, Accept All, undo.
+        if let video = env["DEMO_ANIMATOR_AUTODIRECT"] {
+            await appearance(false)
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            model.preview.pause()
+            model.preview.seek(to: 1)
+            await wait(1.0)
+            print("taps \(model.touches.tracks.count), suggestions \(model.zoomSuggestions.map { String(format: "%.2f", $0) })")
+            await shot("40-autodirect-suggestions")
+            if let first = model.zoomSuggestions.first {
+                model.acceptSuggestion(first)
+                await wait(0.6)
+                print("after accept: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+                await shot("41-autodirect-accepted")
+            }
+            if model.zoomSuggestions.count > 1 {
+                model.dismissSuggestion(model.zoomSuggestions[0])
+                print("after dismiss: suggestions \(model.zoomSuggestions.count)")
+            }
+            model.acceptAllSuggestions()
+            await wait(0.6)
+            print("after accept all: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+            await shot("42-autodirect-all")
+            model.undo()
+            await wait(0.6)
+            print("after undo: shots \(model.shots.count), suggestions \(model.zoomSuggestions.count)")
+            await appearance(true)
+            await shot("43-autodirect-dark")
             NSApp.terminate(nil)
             return
         }
@@ -195,7 +956,7 @@ enum ShotScript {
             model.preview.pause()
             model.findPrivateInfo()
             await wait(1.5)
-            model.inspectorTab = .style
+            model.mode = .style
             model.apply(Look.all[4])
             await wait(1.5)
             await shot("28-stage-safezones-activity")
@@ -245,7 +1006,7 @@ enum ShotScript {
             print("privacy: \(model.privacyStatus), \(model.censors.count) regions")
             model.preview.seek(to: 1.0)
             await wait(1.2)
-            model.inspectorTab = .privacy
+            model.mode = .edit; model.inspectorTab = .blur
             await wait(0.4)
             await shot("27-privacy")
             NSApp.terminate(nil)
@@ -271,7 +1032,7 @@ enum ShotScript {
             }
             model.preview.seek(to: 6.4)
             await wait(1.2)
-            model.inspectorTab = .motion
+            model.mode = .edit; model.inspectorTab = .camera
             await wait(0.4)
             await shot("25-camera")
             NSApp.terminate(nil)
@@ -314,14 +1075,14 @@ enum ShotScript {
                 model.titles[i].animIn = .pop
             }
             model.preview.seek(to: 2.0)
-            model.inspectorTab = .overlays
+            model.mode = .edit; model.inspectorTab = .text
             await wait(1.2)
             scrollInspector(to: 0)
             await shot("22-text")
             model.selectedTitle = nil
             model.titles = []
             model.cards.intro = true
-            model.cards.name = "Demo Animator"
+            model.cards.name = "Orbito"
             model.cards.tagline = "Screen recordings, made beautiful"
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
             model.preview.seek(to: 1.2)
@@ -339,7 +1100,7 @@ enum ShotScript {
             model.motion = .float
             model.audio.music = URL(fileURLWithPath: music)
             await wait(1.5)
-            model.inspectorTab = .audio
+            model.mode = .edit; model.inspectorTab = .audio
             print("preview: recording audio \(model.preview.hasRecordingAudio), music playing \(model.preview.isMusicPlaying), playing \(model.preview.isPlaying)")
             scrollInspectorToBottom()
             await shot("21-audio")

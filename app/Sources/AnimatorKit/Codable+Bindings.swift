@@ -44,6 +44,9 @@ public protocol NamedEnumCodable: Codable {
 }
 
 extension NamedEnumCodable where Self: Equatable {
+    /// The value saved under `name`, if any.
+    public static func named(_ name: String) -> Self? { names.first { $0.0 == name }?.1 }
+
     public init(from d: Decoder) throws {
         let s = try d.singleValueContainer().decode(String.self)
         guard let v = Self.names.first(where: { $0.0 == s })?.1 else {
@@ -61,12 +64,21 @@ extension MotionPreset: NamedEnumCodable {
     public static var names: [(String, MotionPreset)] {
         [("tilt-slide", .tiltSlide), ("float", .float), ("parallax-tilt", .parallaxTilt), ("zoom-to-area", .zoomToArea),
          ("spin-reveal", .spinReveal), ("slide-in", .slideIn), ("static", .static)]
+            + motionPresets.dropFirst(7).map { ($0.name, $0.preset) }
     }
 }
 
 extension TextAnim: NamedEnumCodable {
     public static var names: [(String, TextAnim)] {
-        [("none", .none), ("fade", .fade), ("rise", .rise), ("pop", .pop), ("slide", .slide), ("focus", .focus), ("reveal", .reveal)]
+        [("none", .none), ("fade", .fade), ("rise", .rise), ("descend", .descend), ("pop", .pop), ("slide", .slide),
+         ("focus", .focus), ("zoom", .zoom), ("settle", .settle), ("squeeze", .squeeze), ("drift", .drift),
+         ("swing", .swing), ("streak", .streak), ("reveal", .reveal), ("typewriter", .typewriter), ("cascade", .cascade),
+         ("dissolve", .dissolve), ("ascend", .ascend), ("wave", .wave), ("tracking", .tracking), ("gather", .gather),
+         ("words", .words), ("pop-words", .popWords), ("stack", .stack), ("fade-lines", .fadeLines),
+         ("slide-lines", .slideLines), ("drop-lines", .dropLines), ("weave", .weave), ("slide-right", .slideRight),
+         ("bounce", .bounce), ("punch", .punch), ("pulse", .pulse), ("wobble", .wobble), ("flip", .flip),
+         ("tumble", .tumble), ("twirl", .twirl), ("shuffle", .shuffle), ("scatter", .scatter), ("rain", .rain),
+         ("orbit", .orbit), ("swoop", .swoop)]
     }
 }
 
@@ -76,14 +88,37 @@ extension LayerDepth: NamedEnumCodable {
 
 extension CameraMoveKind: NamedEnumCodable {
     public static var names: [(String, CameraMoveKind)] {
-        [("zoom", .zoomToArea), ("orbit", .orbit), ("push-in", .pushIn), ("pull-back", .pullBack), ("sweep", .sweep)]
+        [("zoom", .zoomToArea), ("orbit", .orbit), ("push-in", .pushIn), ("pull-back", .pullBack), ("sweep", .sweep), ("custom", .keyframes)]
+    }
+}
+
+extension TransitionKind: NamedEnumCodable {
+    public static var names: [(String, TransitionKind)] {
+        [("slide", .slide), ("flip", .flip), ("tumble", .tumble), ("drop", .drop), ("push", .push)]
+    }
+}
+
+extension BackgroundPattern: NamedEnumCodable {
+    public static var names: [(String, BackgroundPattern)] {
+        [("none", .none), ("dots", .dots), ("grid", .grid), ("lines", .lines), ("checks", .checks),
+         ("diagonal", .diagonal), ("waves", .waves)]
+    }
+}
+
+extension Studio: NamedEnumCodable {
+    public static var names: [(String, Studio)] {
+        [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
     }
 }
 
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, motionSpeed,
-             motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay
+             motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel,
+             studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
+             screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
+             bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -105,6 +140,33 @@ extension Style: Codable {
         s.hideIndicators = try b(.hideIndicators) ?? s.hideIndicators
         s.autoZoom = try f(.autoZoom) ?? s.autoZoom
         s.zoomHold = try f(.zoomHold) ?? s.zoomHold
+        s.deviceX = try f(.deviceX) ?? s.deviceX
+        s.deviceY = try f(.deviceY) ?? s.deviceY
+        s.deviceYawDeg = try f(.deviceYawDeg) ?? s.deviceYawDeg
+        s.devicePitchDeg = try f(.devicePitchDeg) ?? s.devicePitchDeg
+        s.deviceRollDeg = try f(.deviceRollDeg) ?? s.deviceRollDeg
+        s.deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel) ?? s.deviceModel
+        s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
+        s.envIntensity = try f(.envIntensity) ?? s.envIntensity
+        s.envYawDeg = try f(.envYawDeg) ?? s.envYawDeg
+        s.motionBlur = try f(.motionBlur) ?? s.motionBlur
+        s.lensBlur = try f(.lensBlur) ?? s.lensBlur
+        s.focusOffset = try f(.focusOffset) ?? s.focusOffset
+        s.bloom = try f(.bloom) ?? s.bloom
+        s.bloomThreshold = try f(.bloomThreshold) ?? s.bloomThreshold
+        s.bloomSpread = try f(.bloomSpread) ?? s.bloomSpread
+        s.screenLight = try f(.screenLight) ?? s.screenLight
+        s.pattern = try c.decodeIfPresent(BackgroundPattern.self, forKey: .pattern) ?? s.pattern
+        s.patternColor = try c.decodeIfPresent(Rgb.self, forKey: .patternColor) ?? s.patternColor
+        s.patternOpacity = try f(.patternOpacity) ?? s.patternOpacity
+        s.patternSize = try f(.patternSize) ?? s.patternSize
+        s.patternWeight = try f(.patternWeight) ?? s.patternWeight
+        s.patternRotationDeg = try f(.patternRotationDeg) ?? s.patternRotationDeg
+        s.bgVideoBlur = try f(.bgVideoBlur) ?? s.bgVideoBlur
+        s.bgVideoDim = try f(.bgVideoDim) ?? s.bgVideoDim
+        s.clay = try b(.clay) ?? s.clay
+        s.clayColor = try c.decodeIfPresent(Rgb.self, forKey: .clayColor) ?? s.clayColor
+        s.scrollScreen = try b(.scrollScreen) ?? s.scrollScreen
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -125,5 +187,36 @@ extension Style: Codable {
         try c.encode(hideIndicators, forKey: .hideIndicators)
         try c.encode(autoZoom, forKey: .autoZoom)
         try c.encode(zoomHold, forKey: .zoomHold)
+        try c.encode(deviceX, forKey: .deviceX)
+        try c.encode(deviceY, forKey: .deviceY)
+        try c.encode(deviceYawDeg, forKey: .deviceYawDeg)
+        try c.encode(devicePitchDeg, forKey: .devicePitchDeg)
+        try c.encode(deviceRollDeg, forKey: .deviceRollDeg)
+        if !deviceModel.isEmpty { try c.encode(deviceModel, forKey: .deviceModel) }
+        try c.encode(studio, forKey: .studio)
+        try c.encode(envIntensity, forKey: .envIntensity)
+        try c.encode(envYawDeg, forKey: .envYawDeg)
+        try c.encode(motionBlur, forKey: .motionBlur)
+        try c.encode(lensBlur, forKey: .lensBlur)
+        try c.encode(focusOffset, forKey: .focusOffset)
+        try c.encode(bloom, forKey: .bloom)
+        try c.encode(bloomThreshold, forKey: .bloomThreshold)
+        try c.encode(bloomSpread, forKey: .bloomSpread)
+        try c.encode(screenLight, forKey: .screenLight)
+        if pattern != .none {
+            try c.encode(pattern, forKey: .pattern)
+            try c.encode(patternColor, forKey: .patternColor)
+            try c.encode(patternOpacity, forKey: .patternOpacity)
+            try c.encode(patternSize, forKey: .patternSize)
+            try c.encode(patternWeight, forKey: .patternWeight)
+            try c.encode(patternRotationDeg, forKey: .patternRotationDeg)
+        }
+        try c.encode(bgVideoBlur, forKey: .bgVideoBlur)
+        try c.encode(bgVideoDim, forKey: .bgVideoDim)
+        if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }
+        if clay {
+            try c.encode(clay, forKey: .clay)
+            try c.encode(clayColor, forKey: .clayColor)
+        }
     }
 }

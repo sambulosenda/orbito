@@ -1,0 +1,273 @@
+import AnimatorKit
+import AppKit
+import SwiftUI
+
+/// A look you saved: the device's style (lighting, shadow, placement, lens effects; not its
+/// motion) and the background. Shown with the built-in looks and applied the same way.
+struct SavedLook: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var style: Style
+    var background: BackgroundMode
+    var color1: Rgb
+    var color2: Rgb
+    var backgroundImage: URL?
+
+    var look: Look {
+        let saved = style
+        return Look(name: name, summary: "Your look", background: background, colors: (color1, color2),
+                    adjust: { $0.copyLook(from: saved) }, userID: id, backgroundImage: backgroundImage)
+    }
+}
+
+/// Motion you saved: a motion preset with its speed, bounce and motion blur, and optionally the
+/// camera and device moves (at their times from the trim start).
+struct SavedMotion: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var motion: MotionPreset
+    var speed: Float
+    var bounce: Float
+    var blur: Float
+    var autoZoom: Float
+    var zoomHold: Float
+    /// Nil or empty: applying keeps the project's own moves.
+    var shots: [CameraShot]?
+
+    var summary: String {
+        let base = motionPresets.first { $0.preset == motion }?.title ?? "Motion"
+        let n = shots?.count ?? 0
+        return n > 0 ? "\(base) with \(n) move\(n == 1 ? "" : "s")" : base
+    }
+}
+
+extension Style {
+    /// Takes `other`'s look (device, light, shadow, placement and lens effects), keeping this
+    /// style's motion and tap settings.
+    mutating func copyLook(from o: Style) {
+        cornerRadius = o.cornerRadius
+        deviceScale = o.deviceScale
+        shadowSoftness = o.shadowSoftness
+        shadowOpacity = o.shadowOpacity
+        lightAngleDeg = o.lightAngleDeg
+        reflection = o.reflection
+        flat = o.flat
+        rippleSize = o.rippleSize
+        rippleColor = o.rippleColor
+        rippleAutoColor = o.rippleAutoColor
+        deviceX = o.deviceX
+        deviceY = o.deviceY
+        deviceYawDeg = o.deviceYawDeg
+        devicePitchDeg = o.devicePitchDeg
+        deviceRollDeg = o.deviceRollDeg
+        deviceModel = o.deviceModel
+        studio = o.studio
+        envIntensity = o.envIntensity
+        envYawDeg = o.envYawDeg
+        lensBlur = o.lensBlur
+        focusOffset = o.focusOffset
+        bloom = o.bloom
+        bloomThreshold = o.bloomThreshold
+        bloomSpread = o.bloomSpread
+        screenLight = o.screenLight
+        pattern = o.pattern
+        patternColor = o.patternColor
+        patternOpacity = o.patternOpacity
+        patternSize = o.patternSize
+        patternWeight = o.patternWeight
+        patternRotationDeg = o.patternRotationDeg
+        clay = o.clay
+        clayColor = o.clayColor
+    }
+}
+
+/// Saved looks and motions, kept for every project in Application Support.
+struct PresetLibrary: Codable {
+    var looks: [SavedLook] = []
+    var motions: [SavedMotion] = []
+
+    /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests).
+    static var url: URL {
+        if let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_PRESETS_FILE"] { return URL(fileURLWithPath: path) }
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Orbito", isDirectory: true)
+        return dir.appendingPathComponent("Presets.json")
+    }
+
+    static func load() -> PresetLibrary {
+        guard let data = try? Data(contentsOf: url) else { return PresetLibrary() }
+        do {
+            return try JSONDecoder().decode(PresetLibrary.self, from: data)
+        } catch {
+            // Keep the unreadable file rather than overwrite it on the next save.
+            let backup = url.deletingPathExtension().appendingPathExtension("unreadable.json")
+            try? FileManager.default.removeItem(at: backup)
+            try? FileManager.default.copyItem(at: url, to: backup)
+            NSLog("[presets] couldn't read \(url.path): \(error); kept a copy at \(backup.path)")
+            return PresetLibrary()
+        }
+    }
+
+    func save() {
+        do {
+            try FileManager.default.createDirectory(at: Self.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try enc.encode(self).write(to: Self.url, options: .atomic)
+        } catch {
+            NSLog("[presets] couldn't save: \(error)")
+        }
+    }
+}
+
+extension AppModel {
+    // MARK: Saving
+
+    /// Saves the project's look under a name you type. Returns false if cancelled.
+    @discardableResult
+    func saveCurrentLook(named given: String? = nil) -> Bool {
+        guard let name = given ?? askName(title: "Save Look", message: "Name this look to use it in any project.",
+                                          suggestion: "My Look \(presets.looks.count + 1)") else { return false }
+        presets.looks.append(SavedLook(name: name, style: style, background: backgroundMode,
+                                       color1: rgbColor(color1), color2: rgbColor(color2), backgroundImage: backgroundImage))
+        presets.save()
+        refreshLookImages()
+        return true
+    }
+
+    /// Saves the project's motion (and, if you choose, its camera and device moves).
+    @discardableResult
+    func saveCurrentMotion(named given: String? = nil, includeMoves: Bool? = nil) -> Bool {
+        var withMoves = includeMoves ?? false
+        let name: String
+        if let given {
+            name = given
+        } else {
+            let check = shots.isEmpty ? nil : "Include the \(shots.count) camera and device move\(shots.count == 1 ? "" : "s")"
+            guard let answer = askName(title: "Save Motion", message: "Name this motion to use it in any project.",
+                                       suggestion: "My Motion \(presets.motions.count + 1)", checkbox: check) else { return false }
+            name = answer
+            withMoves = lastNameCheckbox
+        }
+        presets.motions.append(SavedMotion(name: name, motion: motion, speed: style.motionSpeed, bounce: style.motionBounce,
+                                           blur: style.motionBlur, autoZoom: style.autoZoom, zoomHold: style.zoomHold,
+                                           shots: withMoves && !shots.isEmpty ? shots : nil))
+        presets.save()
+        return true
+    }
+
+    // MARK: Applying
+
+    func apply(_ saved: SavedMotion) {
+        checkpoint()
+        hoverResume = nil
+        livePreviewName = nil
+        motion = saved.motion
+        style.motionSpeed = saved.speed
+        style.motionBounce = saved.bounce
+        style.motionBlur = saved.blur
+        style.autoZoom = saved.autoZoom
+        style.zoomHold = saved.zoomHold
+        if let moves = saved.shots, !moves.isEmpty {
+            // Fresh ids, so the same motion applied twice doesn't share moves.
+            shots = moves.map { var s = $0; s.id = UUID(); return s }
+            selectedShot = nil
+        }
+    }
+
+    func isCurrent(_ saved: SavedMotion) -> Bool {
+        motion == saved.motion && style.motionSpeed == saved.speed && style.motionBounce == saved.bounce
+            && style.motionBlur == saved.blur
+    }
+
+    // MARK: Sharing
+
+    /// Writes looks and motions to a JSON file you can send to someone (or keep).
+    func exportPresets(looks: [SavedLook], motions: [SavedMotion], name: String) {
+        guard !looks.isEmpty || !motions.isEmpty else { NSSound.beep(); return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = name + ".json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try enc.encode(PresetLibrary(looks: looks, motions: motions)).write(to: url, options: .atomic)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    /// Adds the looks and motions from preset files. Each gets a new identity, so importing the
+    /// same file twice gives two copies rather than mixing them up.
+    func importPresets() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        var looks = 0, motions = 0, failed: [String] = []
+        for url in panel.urls {
+            guard let data = try? Data(contentsOf: url), let lib = try? JSONDecoder().decode(PresetLibrary.self, from: data) else {
+                failed.append(url.lastPathComponent)
+                continue
+            }
+            for var l in lib.looks { l.id = UUID(); presets.looks.append(l); looks += 1 }
+            for var m in lib.motions { m.id = UUID(); presets.motions.append(m); motions += 1 }
+        }
+        presets.save()
+        refreshLookImages()
+        let alert = NSAlert()
+        alert.messageText = "Imported \(looks) look\(looks == 1 ? "" : "s") and \(motions) motion\(motions == 1 ? "" : "s")"
+        if !failed.isEmpty { alert.informativeText = "Couldn't read: " + failed.joined(separator: ", ") }
+        alert.runModal()
+    }
+
+    // MARK: Library
+
+    func rename(look id: UUID) {
+        guard let i = presets.looks.firstIndex(where: { $0.id == id }),
+              let name = askName(title: "Rename Look", message: "", suggestion: presets.looks[i].name) else { return }
+        presets.looks[i].name = name
+        presets.save()
+    }
+
+    func rename(motion id: UUID) {
+        guard let i = presets.motions.firstIndex(where: { $0.id == id }),
+              let name = askName(title: "Rename Motion", message: "", suggestion: presets.motions[i].name) else { return }
+        presets.motions[i].name = name
+        presets.save()
+    }
+
+    func delete(look id: UUID) {
+        presets.looks.removeAll { $0.id == id }
+        presets.save()
+    }
+
+    func delete(motion id: UUID) {
+        presets.motions.removeAll { $0.id == id }
+        presets.save()
+    }
+
+    /// A small name prompt. Nil when cancelled or left empty. `checkbox` adds an option whose
+    /// answer is left in `lastNameCheckbox`.
+    private func askName(title: String, message: String, suggestion: String, checkbox: String? = nil) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = suggestion
+        alert.accessoryView = field
+        if let checkbox {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = checkbox
+            alert.suppressionButton?.state = .on
+        }
+        alert.window.initialFirstResponder = field
+        let ok = alert.runModal() == .alertFirstButtonReturn
+        lastNameCheckbox = alert.suppressionButton?.state == .on && checkbox != nil
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ok && !name.isEmpty ? name : nil
+    }
+}

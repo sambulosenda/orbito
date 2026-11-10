@@ -1,0 +1,123 @@
+import AnimatorKit
+import SwiftUI
+
+/// Auto-direct: a suggested zoom at each tap that doesn't already have a camera move near it.
+/// Suggestions are faint bars in the camera lane you accept (✓) or dismiss (×); nothing changes
+/// until you do.
+extension AppModel {
+    /// Edited-timeline times of taps worth a zoom, earliest first.
+    var zoomSuggestions: [Double] {
+        guard canEdit, !touches.isEmpty else { return [] }
+        let t0 = preview.trimStart, t1 = preview.trimEnd
+        let taken = shots.map { (preview.trimStart + $0.start - 0.8, preview.trimStart + $0.start + $0.duration + 0.8) }
+        var out: [Double] = []
+        for track in touches.tracks where !track.isDrag {
+            guard let t = editedTime(ofSource: track.begin), t >= t0 + 0.3, t <= t1 - 0.5 else { continue }
+            if dismissedSuggestions.contains(Self.suggestionKey(t)) { continue }
+            if taken.contains(where: { t >= $0.0 && t <= $0.1 }) { continue }
+            if let last = out.last, t - last < 2 { continue } // one per burst of taps
+            out.append(t)
+        }
+        return out
+    }
+
+    static func suggestionKey(_ t: Double) -> Int { Int((t * 100).rounded()) }
+
+    func acceptSuggestion(_ t: Double) {
+        zoomToTap(atEdited: t)
+    }
+
+    func dismissSuggestion(_ t: Double) {
+        dismissedSuggestions.insert(Self.suggestionKey(t))
+    }
+
+    /// Adds every suggested zoom as one undo step.
+    func acceptAllSuggestions() {
+        let all = zoomSuggestions
+        guard !all.isEmpty else { return }
+        checkpoint()
+        for t in all { addTapZoom(atEdited: t) }
+    }
+
+    func dismissAllSuggestions() {
+        for t in zoomSuggestions { dismissedSuggestions.insert(Self.suggestionKey(t)) }
+    }
+}
+
+/// The suggested zooms, laid over the camera lane (or on a row of their own until there is one).
+struct SuggestionTrack: View {
+    @Environment(AppModel.self) private var model
+    let scale: TimelineScale
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(model.zoomSuggestions, id: \.self) { t in
+                SuggestionPill(time: t, scale: scale)
+            }
+        }
+        .frame(width: scale.width, height: TimelineMetrics.eventRow, alignment: .topLeading)
+    }
+}
+
+private struct SuggestionPill: View {
+    @Environment(AppModel.self) private var model
+    let time: Double
+    let scale: TimelineScale
+
+    var body: some View {
+        let start = max(0, time - 0.6), end = time + 1.6
+        let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+        let tint = EventKind.camera.color
+        HStack(spacing: 4) {
+            Image(systemName: "sparkles").font(.system(size: 10, weight: .medium))
+            Text("Zoom to tap").font(.system(size: 12, weight: .medium)).lineLimit(1)
+            Spacer(minLength: 0)
+            Button { model.dismissSuggestion(time) } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 16, height: 16)
+            }
+            .buttonStyle(.plain)
+            .help("Dismiss this suggestion")
+            .accessibilityLabel("Dismiss suggested zoom at \(formatTime(time))")
+            Button { model.acceptSuggestion(time) } label: {
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
+                    .frame(width: 16, height: 16).background(Circle().fill(Color.accentColor))
+            }
+            .buttonStyle(.plain)
+            .help("Add this zoom")
+            .accessibilityLabel("Add suggested zoom at \(formatTime(time))")
+        }
+        .foregroundStyle(.secondary)
+        .padding(.leading, 7)
+        .padding(.trailing, 4)
+        .frame(width: max(64, scale.x(end) - scale.x(start)), height: TimelineMetrics.eventRow)
+        // A camera bar that isn't there yet: the same hue, fainter, with a broken edge.
+        .background(shape.fill(tint.opacity(0.1)))
+        .overlay(shape.strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        .offset(x: scale.x(start))
+        .help("Suggested: zoom in on the tap at \(formatTime(time))")
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// "3 suggested zooms" in the timeline header, with Accept All and Dismiss All.
+struct SuggestionChip: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let n = model.zoomSuggestions.count
+        if n > 0 {
+            Menu {
+                Button("Accept All") { model.acceptAllSuggestions() }
+                Button("Dismiss All") { model.dismissAllSuggestions() }
+            } label: {
+                Label(n == 1 ? "1 suggested zoom" : "\(n) suggested zooms", systemImage: "sparkles")
+                    .font(.system(size: 12))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.visible)
+            .fixedSize()
+            .foregroundStyle(.primary)
+            .help("Zooms suggested at your taps")
+        }
+    }
+}

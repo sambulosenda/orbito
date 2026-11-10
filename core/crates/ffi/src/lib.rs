@@ -8,7 +8,7 @@ use engine::wgpu;
 use engine::{Background, Engine, EngineConfig, Preset};
 
 /// Look controls that can change while rendering. All 0..1 except the angle.
-#[derive(Clone, Copy, Debug, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct Style {
     pub corner_radius: f32,
     /// Share of the frame height the resting phone fills (0.3..0.95).
@@ -38,6 +38,105 @@ pub struct Style {
     pub zoom_hold: f32,
     /// Seconds before the motion preset starts (an intro card covers the start).
     pub motion_delay: f32,
+    /// Resting device placement: centre offset as fractions of the frame (x right, y down).
+    pub device_x: f32,
+    pub device_y: f32,
+    /// Resting device turn in degrees, on top of the preset's motion.
+    pub device_yaw_deg: f32,
+    pub device_pitch_deg: f32,
+    pub device_roll_deg: f32,
+    /// A device model by id (`<file name>` without `.glb`, in the folder given to
+    /// `set_device_model_folder`), or empty for the procedural phone.
+    pub device_model: String,
+    /// The studio lighting the device and showing in its reflections.
+    pub studio: Studio,
+    /// Environment light multiplier (1 = as designed, 0..4).
+    pub env_intensity: f32,
+    /// Turns the studio around the vertical axis, degrees.
+    pub env_yaw_deg: f32,
+    /// Shutter as a share of the frame time: 0 off, 0.5 = 180 degree film shutter, 1 = smear.
+    /// Applies to `render_frame_blurred`.
+    pub motion_blur: f32,
+    /// Lens blur 0 (off) ..1; the focus is where the camera looks, moved by `focus_offset`
+    /// device heights (+ further away).
+    pub lens_blur: f32,
+    pub focus_offset: f32,
+    /// Glow around bright parts 0 (off) ..1, above `bloom_threshold` (linear, 1 = white),
+    /// `bloom_spread` 0 tight .. 1 wide.
+    pub bloom: f32,
+    pub bloom_threshold: f32,
+    pub bloom_spread: f32,
+    /// How much the screen lights its surroundings, 0 (off) ..1.
+    pub screen_light: f32,
+    /// A pattern over solid and gradient backgrounds.
+    pub pattern: BackgroundPattern,
+    pub pattern_color: Rgb,
+    pub pattern_opacity: f32,
+    /// Spacing between repeats (share of the frame height), line/dot weight (share of the
+    /// spacing), and rotation (degrees).
+    pub pattern_size: f32,
+    pub pattern_weight: f32,
+    pub pattern_rotation_deg: f32,
+    /// Background video: softening 0..1 and darkening 0..0.9.
+    pub bg_video_blur: f32,
+    pub bg_video_dim: f32,
+    /// Clay: the body in one matte colour; the screen still shows the video.
+    pub clay: bool,
+    pub clay_color: Rgb,
+    /// Scroll a long screenshot inside the screen (the switch); the host sets the travel (share
+    /// of the picture's height) and the start and length in output seconds.
+    pub scroll_screen: bool,
+    pub scroll_travel: f32,
+    pub scroll_start: f32,
+    pub scroll_duration: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BackgroundPattern {
+    None,
+    Dots,
+    Grid,
+    Lines,
+    Checks,
+    Diagonal,
+    Waves,
+}
+
+/// How the device leaves and the next shot's device arrives at a cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum TransitionKind {
+    Slide,
+    Flip,
+    Tumble,
+    Drop,
+    Push,
+}
+
+/// A transition centred on the cut at `at` (output seconds).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct Transition {
+    pub at: f64,
+    pub kind: TransitionKind,
+    pub duration: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Studio {
+    Soft,
+    Strips,
+    Ring,
+    Rim,
+    Bright,
+}
+
+fn map_studio(s: Studio) -> engine::envmap::Studio {
+    match s {
+        Studio::Soft => engine::envmap::Studio::Soft,
+        Studio::Strips => engine::envmap::Studio::Strips,
+        Studio::Ring => engine::envmap::Studio::Ring,
+        Studio::Rim => engine::envmap::Studio::Rim,
+        Studio::Bright => engine::envmap::Studio::Bright,
+    }
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -58,10 +157,52 @@ pub enum CameraMoveKind {
     PushIn,
     PullBack,
     Sweep,
+    /// Your own move: keyframes with easing.
+    Keyframes,
+}
+
+/// How a camera keyframe eases into the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum CameraEase {
+    Linear,
+    Ease,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Spring,
+    /// A curve through the neighbouring keyframes (speed carries across keyframes).
+    Smooth,
+    /// Uses the key's bezier control points (like CSS cubic-bezier).
+    Custom,
+}
+
+/// A camera pose at a moment (output seconds).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct CameraKey {
+    pub t: f64,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    /// 1 = resting distance; 2 = twice as close.
+    pub zoom: f32,
+    /// Where the camera looks, in device heights from its centre (x right, y down).
+    pub pan_x: f32,
+    pub pan_y: f32,
+    /// Focal length in mm (50 = neutral; longer is flatter, framing kept).
+    pub lens_mm: f32,
+    /// Moves the lens-blur focus (device heights, + further) and adds lens blur (0..1).
+    pub focus: f32,
+    pub blur: f32,
+    pub ease: CameraEase,
+    /// Bezier control points for `Custom`.
+    pub x1: f32,
+    pub y1: f32,
+    pub x2: f32,
+    pub y2: f32,
 }
 
 /// A camera move on the timeline (output seconds), layered over the motion preset.
-#[derive(Clone, Copy, Debug, uniffi::Record)]
+#[derive(Clone, Debug, uniffi::Record)]
 pub struct CameraMove {
     pub kind: CameraMoveKind,
     pub start: f64,
@@ -73,6 +214,11 @@ pub struct CameraMove {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Keyframes: the poses in time order.
+    pub keys: Vec<CameraKey>,
+    /// Keyframes: keep the last pose until the next keyframe move instead of easing back.
+    pub hold: bool,    /// Keyframes: seconds to blend in from rest before the first keyframe and out after the last.
+    pub blend: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -80,10 +226,44 @@ pub enum TextAnim {
     None,
     Fade,
     Rise,
+    Descend,
     Pop,
     Slide,
     Focus,
+    Zoom,
+    Settle,
+    Squeeze,
+    Drift,
+    Swing,
+    Streak,
     Reveal,
+    Typewriter,
+    Cascade,
+    Dissolve,
+    Ascend,
+    Wave,
+    Tracking,
+    Gather,
+    Words,
+    PopWords,
+    Stack,
+    FadeLines,
+    SlideLines,
+    DropLines,
+    Weave,
+    SlideRight,
+    Bounce,
+    Punch,
+    Pulse,
+    Wobble,
+    Flip,
+    Tumble,
+    Twirl,
+    Shuffle,
+    Scatter,
+    Rain,
+    Orbit,
+    Swoop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -112,6 +292,21 @@ pub struct OverlayLayer {
     pub dur_in: f64,
     pub dur_out: f64,
     pub depth: LayerDepth,
+    /// The picture cut into letters for staggered text animations (empty: one piece).
+    pub pieces: Vec<OverlayPiece>,
+}
+
+/// A part of an overlay's picture: x, y, w, h (0..1, y down) and the letter, word and line it
+/// belongs to (reading order). Pieces should tile the picture without overlapping.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct OverlayPiece {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub letter: u32,
+    pub word: u32,
+    pub line: u32,
 }
 
 fn map_anim(a: TextAnim) -> engine::Anim {
@@ -119,10 +314,44 @@ fn map_anim(a: TextAnim) -> engine::Anim {
         TextAnim::None => engine::Anim::None,
         TextAnim::Fade => engine::Anim::Fade,
         TextAnim::Rise => engine::Anim::Rise,
+        TextAnim::Descend => engine::Anim::Descend,
         TextAnim::Pop => engine::Anim::Pop,
         TextAnim::Slide => engine::Anim::Slide,
         TextAnim::Focus => engine::Anim::Focus,
+        TextAnim::Zoom => engine::Anim::Zoom,
+        TextAnim::Settle => engine::Anim::Settle,
+        TextAnim::Squeeze => engine::Anim::Squeeze,
+        TextAnim::Drift => engine::Anim::Drift,
+        TextAnim::Swing => engine::Anim::Swing,
+        TextAnim::Streak => engine::Anim::Streak,
         TextAnim::Reveal => engine::Anim::Reveal,
+        TextAnim::Typewriter => engine::Anim::Typewriter,
+        TextAnim::Cascade => engine::Anim::Cascade,
+        TextAnim::Dissolve => engine::Anim::Dissolve,
+        TextAnim::Ascend => engine::Anim::Ascend,
+        TextAnim::Wave => engine::Anim::Wave,
+        TextAnim::Tracking => engine::Anim::Tracking,
+        TextAnim::Gather => engine::Anim::Gather,
+        TextAnim::Words => engine::Anim::Words,
+        TextAnim::PopWords => engine::Anim::PopWords,
+        TextAnim::Stack => engine::Anim::Stack,
+        TextAnim::FadeLines => engine::Anim::FadeLines,
+        TextAnim::SlideLines => engine::Anim::SlideLines,
+        TextAnim::DropLines => engine::Anim::DropLines,
+        TextAnim::Weave => engine::Anim::Weave,
+        TextAnim::SlideRight => engine::Anim::SlideRight,
+        TextAnim::Bounce => engine::Anim::Bounce,
+        TextAnim::Punch => engine::Anim::Punch,
+        TextAnim::Pulse => engine::Anim::Pulse,
+        TextAnim::Wobble => engine::Anim::Wobble,
+        TextAnim::Flip => engine::Anim::Flip,
+        TextAnim::Tumble => engine::Anim::Tumble,
+        TextAnim::Twirl => engine::Anim::Twirl,
+        TextAnim::Shuffle => engine::Anim::Shuffle,
+        TextAnim::Scatter => engine::Anim::Scatter,
+        TextAnim::Rain => engine::Anim::Rain,
+        TextAnim::Orbit => engine::Anim::Orbit,
+        TextAnim::Swoop => engine::Anim::Swoop,
     }
 }
 
@@ -215,6 +444,43 @@ impl From<Style> for engine::Style {
             auto_zoom: s.auto_zoom,
             zoom_hold: s.zoom_hold,
             motion_delay: s.motion_delay,
+            device_x: s.device_x,
+            device_y: s.device_y,
+            device_yaw_deg: s.device_yaw_deg,
+            device_pitch_deg: s.device_pitch_deg,
+            device_roll_deg: s.device_roll_deg,
+            studio: map_studio(s.studio),
+            env_intensity: s.env_intensity,
+            env_yaw_deg: s.env_yaw_deg,
+            motion_blur: s.motion_blur,
+            lens_blur: s.lens_blur,
+            focus_offset: s.focus_offset,
+            bloom: s.bloom,
+            bloom_threshold: s.bloom_threshold,
+            bloom_spread: s.bloom_spread,
+            screen_light: s.screen_light,
+            pattern: match s.pattern {
+                BackgroundPattern::None => engine::Pattern::None,
+                BackgroundPattern::Dots => engine::Pattern::Dots,
+                BackgroundPattern::Grid => engine::Pattern::Grid,
+                BackgroundPattern::Lines => engine::Pattern::Lines,
+                BackgroundPattern::Checks => engine::Pattern::Checks,
+                BackgroundPattern::Diagonal => engine::Pattern::Diagonal,
+                BackgroundPattern::Waves => engine::Pattern::Waves,
+            },
+            pattern_color: [s.pattern_color.r, s.pattern_color.g, s.pattern_color.b],
+            pattern_opacity: s.pattern_opacity,
+            pattern_size: s.pattern_size,
+            pattern_weight: s.pattern_weight,
+            pattern_rotation_deg: s.pattern_rotation_deg,
+            bg_video_blur: s.bg_video_blur,
+            bg_video_dim: s.bg_video_dim,
+            clay: s.clay,
+            clay_color: [s.clay_color.r, s.clay_color.g, s.clay_color.b],
+            scroll_screen: s.scroll_screen,
+            scroll_travel: s.scroll_travel,
+            scroll_start: s.scroll_start,
+            scroll_duration: s.scroll_duration,
         }
     }
 }
@@ -228,10 +494,94 @@ fn map_preset(p: MotionPreset) -> Preset {
         MotionPreset::SpinReveal => Preset::SpinReveal,
         MotionPreset::SlideIn => Preset::SlideIn,
         MotionPreset::Static => Preset::Static,
+        MotionPreset::OrbitGlide => Preset::OrbitGlide,
+        MotionPreset::OrbitHigh => Preset::OrbitHigh,
+        MotionPreset::OrbitLow => Preset::OrbitLow,
+        MotionPreset::RiseUp => Preset::RiseUp,
+        MotionPreset::FlipForward => Preset::FlipForward,
+        MotionPreset::FlipBack => Preset::FlipBack,
+        MotionPreset::TurnAround => Preset::TurnAround,
+        MotionPreset::TurnFromSide => Preset::TurnFromSide,
+        MotionPreset::DropIn => Preset::DropIn,
+        MotionPreset::LiftUp => Preset::LiftUp,
+        MotionPreset::PushTop => Preset::PushTop,
+        MotionPreset::PushCenter => Preset::PushCenter,
+        MotionPreset::PushBottom => Preset::PushBottom,
+        MotionPreset::DriftAcross => Preset::DriftAcross,
+        MotionPreset::HoverIn => Preset::HoverIn,
+        MotionPreset::SweepUp => Preset::SweepUp,
+        MotionPreset::TwistIn => Preset::TwistIn,
+        MotionPreset::TiltPop => Preset::TiltPop,
+        MotionPreset::Showcase => Preset::Showcase,
+        MotionPreset::FlatGlide => Preset::FlatGlide,
+        MotionPreset::LeanIn => Preset::LeanIn,
+        MotionPreset::Dangle => Preset::Dangle,
+        MotionPreset::HoistDown => Preset::HoistDown,
+        MotionPreset::EdgeReveal => Preset::EdgeReveal,
+        MotionPreset::RollUp => Preset::RollUp,
+        MotionPreset::RiseFromAfar => Preset::RiseFromAfar,
+        MotionPreset::TipUp => Preset::TipUp,
+        MotionPreset::TurnAndSink => Preset::TurnAndSink,
+        MotionPreset::GrandEntrance => Preset::GrandEntrance,
+        MotionPreset::RiseAndGrow => Preset::RiseAndGrow,
+        MotionPreset::DoubleFlip => Preset::DoubleFlip,
+        MotionPreset::ZoomLookAround => Preset::ZoomLookAround,
     }
 }
 
 uniffi::setup_scaffolding!();
+
+fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
+    engine::CameraMove {
+        kind: match m.kind {
+            CameraMoveKind::ZoomToArea => engine::MoveKind::ZoomToArea,
+            CameraMoveKind::Orbit => engine::MoveKind::Orbit,
+            CameraMoveKind::PushIn => engine::MoveKind::PushIn,
+            CameraMoveKind::PullBack => engine::MoveKind::PullBack,
+            CameraMoveKind::Sweep => engine::MoveKind::Sweep,
+            CameraMoveKind::Keyframes => engine::MoveKind::Keyframes,
+        },
+        start: m.start,
+        end: m.end,
+        amount: m.amount,
+        rect: [m.x, m.y, m.w, m.h],
+        keys: m
+            .keys
+            .iter()
+            .map(|k| engine::CameraKey {
+                t: k.t,
+                yaw: k.yaw_deg.to_radians(),
+                pitch: k.pitch_deg.to_radians(),
+                roll: k.roll_deg.to_radians(),
+                zoom: k.zoom,
+                pan: [k.pan_x, k.pan_y],
+                lens: k.lens_mm,
+                focus: k.focus,
+                blur: k.blur,
+                ease: match k.ease {
+                    CameraEase::Linear => engine::Ease::Linear,
+                    CameraEase::Ease => engine::Ease::Ease,
+                    CameraEase::EaseIn => engine::Ease::EaseIn,
+                    CameraEase::EaseOut => engine::Ease::EaseOut,
+                    CameraEase::EaseInOut => engine::Ease::EaseInOut,
+                    CameraEase::Spring => engine::Ease::Spring,
+                    CameraEase::Smooth => engine::Ease::Smooth,
+                    CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
+                },
+            })
+            .collect(),
+        hold: m.hold,
+        blend: m.blend,
+    }
+}
+
+/// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting)].
+/// Used to turn a preset move into editable keyframes with the same shape.
+#[uniffi::export]
+pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
+    let o = engine::camera::offset_at(&[to_engine_move(&mv)], t);
+    vec![o.yaw.to_degrees(), o.pitch.to_degrees(), 1.0 / o.dist_scale.max(0.05)]
+}
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum RenderError {
@@ -250,6 +600,38 @@ pub enum MotionPreset {
     SpinReveal,
     SlideIn,
     Static,
+    OrbitGlide,
+    OrbitHigh,
+    OrbitLow,
+    RiseUp,
+    FlipForward,
+    FlipBack,
+    TurnAround,
+    TurnFromSide,
+    DropIn,
+    LiftUp,
+    PushTop,
+    PushCenter,
+    PushBottom,
+    DriftAcross,
+    HoverIn,
+    SweepUp,
+    TwistIn,
+    TiltPop,
+    Showcase,
+    FlatGlide,
+    LeanIn,
+    Dangle,
+    HoistDown,
+    EdgeReveal,
+    RollUp,
+    RiseFromAfar,
+    TipUp,
+    TurnAndSink,
+    GrandEntrance,
+    RiseAndGrow,
+    DoubleFlip,
+    ZoomLookAround,
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Record)]
@@ -269,6 +651,10 @@ pub enum BackgroundKind {
     Image { rgba: Vec<u8>, width: u32, height: u32 },
     /// The video itself, blurred and dimmed.
     BlurredVideo,
+    /// Nothing behind the scene: output keeps alpha (PNG, ProRes 4444).
+    Transparent,
+    /// A video behind the scene; pass its frame to `render_frame_with_background`.
+    Video,
 }
 
 /// Gradient colours [top, bottom] picked from a small RGBA8 thumbnail of the video (k-means).
@@ -338,6 +724,36 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 auto_zoom: d.auto_zoom,
                 zoom_hold: d.zoom_hold,
                 motion_delay: d.motion_delay,
+                device_x: d.device_x,
+                device_y: d.device_y,
+                device_yaw_deg: d.device_yaw_deg,
+                device_pitch_deg: d.device_pitch_deg,
+                device_roll_deg: d.device_roll_deg,
+                device_model: String::new(),
+                studio: Studio::Soft,
+                env_intensity: d.env_intensity,
+                env_yaw_deg: d.env_yaw_deg,
+                motion_blur: d.motion_blur,
+                lens_blur: d.lens_blur,
+                focus_offset: d.focus_offset,
+                bloom: d.bloom,
+                bloom_threshold: d.bloom_threshold,
+                bloom_spread: d.bloom_spread,
+                screen_light: d.screen_light,
+                pattern: BackgroundPattern::None,
+                pattern_color: Rgb { r: d.pattern_color[0], g: d.pattern_color[1], b: d.pattern_color[2] },
+                pattern_opacity: d.pattern_opacity,
+                pattern_size: d.pattern_size,
+                pattern_weight: d.pattern_weight,
+                pattern_rotation_deg: d.pattern_rotation_deg,
+                bg_video_blur: d.bg_video_blur,
+                bg_video_dim: d.bg_video_dim,
+                clay: d.clay,
+                clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
+                scroll_screen: d.scroll_screen,
+                scroll_travel: d.scroll_travel,
+                scroll_start: d.scroll_start,
+                scroll_duration: d.scroll_duration,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -358,6 +774,7 @@ impl FrameRenderer {
     pub fn new(settings: RenderSettings) -> Result<Arc<Self>, RenderError> {
         let mut cfg = EngineConfig::new(settings.width, settings.height, settings.screen_aspect);
         cfg.msaa = settings.msaa;
+        cfg.device_model = device_model(&settings.style.device_model);
         cfg.preset = map_preset(settings.preset);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
@@ -370,6 +787,8 @@ impl FrameRenderer {
                 Background::Image { width, height, rgba }
             }
             BackgroundKind::BlurredVideo => Background::BlurredVideo,
+            BackgroundKind::Transparent => Background::Transparent,
+            BackgroundKind::Video => Background::Video,
         };
         cfg.bg_top = [settings.bg_top.r, settings.bg_top.g, settings.bg_top.b];
         cfg.bg_bottom = [settings.bg_bottom.r, settings.bg_bottom.g, settings.bg_bottom.b];
@@ -384,7 +803,10 @@ impl FrameRenderer {
 
     /// Changes the look for subsequent frames without recreating the renderer.
     pub fn set_style(&self, style: Style) {
-        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_style(style.into());
+        let model = device_model(&style.device_model);
+        let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        engine.set_device_model(model);
+        engine.set_style(style.into());
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
@@ -400,6 +822,12 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).screen_point(t, x, y).map(|p| p.to_vec())
     }
 
+    /// Where a point of the device screen (normalized video coordinates) appears in the output
+    /// at time `t`, as 0..1 of the output; nil when it's behind the camera.
+    pub fn frame_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).frame_point(t, x, y).map(|p| p.to_vec())
+    }
+
     /// Replaces the blurred-out regions.
     pub fn set_censors(&self, regions: Vec<CensorRegion>) {
         let censors = regions
@@ -409,23 +837,78 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_censors(censors);
     }
 
+    /// Replaces the device moves: custom (keyframe) moves whose keys are the device's pose:
+    /// yaw/pitch/roll its turn, tilt and roll; pan_x/pan_y its offset in device heights (y down);
+    /// zoom its scale; lens_mm its depth as 50 * e^z (z in device heights, + toward the camera).
+    pub fn set_device_moves(&self, moves: Vec<CameraMove>) {
+        let moves = moves.iter().map(to_engine_move).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_device_moves(moves);
+    }
+
+    /// The motion preset (with the style's delay, speed and bounce) as a device move of Smooth
+    /// keyframes that looks the same, from output time 0 until it settles (at most `length`
+    /// seconds). Set the Static preset in its place.
+    pub fn bake_motion(&self, length: f64) -> CameraMove {
+        let m = self.engine.lock().unwrap_or_else(|e| e.into_inner()).bake_motion(length);
+        CameraMove {
+            kind: CameraMoveKind::Keyframes,
+            start: m.start,
+            end: m.end,
+            amount: m.amount,
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            keys: m
+                .keys
+                .iter()
+                .map(|k| CameraKey {
+                    t: k.t,
+                    yaw_deg: k.yaw.to_degrees(),
+                    pitch_deg: k.pitch.to_degrees(),
+                    roll_deg: k.roll.to_degrees(),
+                    zoom: k.zoom,
+                    pan_x: k.pan[0],
+                    pan_y: k.pan[1],
+                    lens_mm: k.lens,
+                    focus: k.focus,
+                    blur: k.blur,
+                    ease: CameraEase::Smooth,
+                    x1: 0.42,
+                    y1: 0.0,
+                    x2: 0.58,
+                    y2: 1.0,
+                })
+                .collect(),
+            hold: m.hold,
+            blend: m.blend,
+        }
+    }
+
+    /// Replaces the device transitions at cuts (output seconds).
+    pub fn set_transitions(&self, transitions: Vec<Transition>) {
+        let list = transitions
+            .into_iter()
+            .map(|t| engine::DeviceTransition {
+                at: t.at,
+                duration: t.duration.max(0.1),
+                kind: match t.kind {
+                    TransitionKind::Slide => engine::TransitionKind::Slide,
+                    TransitionKind::Flip => engine::TransitionKind::Flip,
+                    TransitionKind::Tumble => engine::TransitionKind::Tumble,
+                    TransitionKind::Drop => engine::TransitionKind::Drop,
+                    TransitionKind::Push => engine::TransitionKind::Push,
+                },
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_transitions(list);
+    }
+
     /// Replaces the camera moves on the timeline.
     pub fn set_camera_moves(&self, moves: Vec<CameraMove>) {
         let moves = moves
             .into_iter()
-            .map(|m| engine::CameraMove {
-                kind: match m.kind {
-                    CameraMoveKind::ZoomToArea => engine::MoveKind::ZoomToArea,
-                    CameraMoveKind::Orbit => engine::MoveKind::Orbit,
-                    CameraMoveKind::PushIn => engine::MoveKind::PushIn,
-                    CameraMoveKind::PullBack => engine::MoveKind::PullBack,
-                    CameraMoveKind::Sweep => engine::MoveKind::Sweep,
-                },
-                start: m.start,
-                end: m.end,
-                amount: m.amount,
-                rect: [m.x, m.y, m.w, m.h],
-            })
+            .map(|m| to_engine_move(&m))
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_camera_moves(moves);
     }
@@ -452,6 +935,11 @@ impl FrameRenderer {
                     LayerDepth::Back => engine::Depth::Back,
                     LayerDepth::Scene => engine::Depth::Scene,
                 },
+                pieces: l
+                    .pieces
+                    .iter()
+                    .map(|p| engine::Piece { rect: [p.x, p.y, p.w, p.h], letter: p.letter, word: p.word, line: p.line })
+                    .collect(),
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_overlays(layers);
@@ -460,6 +948,82 @@ impl FrameRenderer {
     /// Changes the motion preset for subsequent frames.
     pub fn set_preset(&self, preset: MotionPreset) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_preset(map_preset(preset));
+    }
+
+    /// Lights the device with a Radiance `.hdr` image instead of the style's studio; an empty
+    /// path goes back to the studio. Loaded files are cached for the process.
+    pub fn set_environment_hdr(&self, path: String) -> Result<(), RenderError> {
+        let env = if path.is_empty() { None } else { Some(environment_hdr(&path)?) };
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_environment_hdr(env);
+        Ok(())
+    }
+
+    /// `render_frame_blurred` with this frame of the background video (`BackgroundKind::Video`):
+    /// `background_surface` is an IOSurfaceRef (32BGRA), or 0 to show none.
+    pub fn render_frame_with_background(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        background_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let background = if background_surface == 0 {
+            None
+        } else {
+            Some(unsafe { apple::wrap_surface(&engine, background_surface, false)? })
+        };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let bg_view = background.as_ref().map(|b| b.create_view(&Default::default()));
+        let idx = engine.render_with_background(
+            t,
+            frame_duration,
+            max_samples,
+            &input.create_view(&Default::default()),
+            bg_view.as_ref(),
+            &output.create_view(&Default::default()),
+        );
+        engine.wait(idx);
+        Ok(())
+    }
+
+    /// `render_frame` with motion blur: sub-frames across the style's shutter share of
+    /// `frame_duration` (seconds) are averaged, up to `max_samples` (more only where things move).
+    pub fn render_frame_blurred(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let idx = engine.render_blurred(
+            t,
+            frame_duration,
+            max_samples,
+            &input.create_view(&Default::default()),
+            &output.create_view(&Default::default()),
+        );
+        engine.wait(idx);
+        Ok(())
     }
 
     /// Renders the frame at time `t` (seconds) and blocks until the GPU has finished writing it.
@@ -574,4 +1138,62 @@ mod apple {
             )
         })
     }
+}
+
+static DEVICE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+type ModelCache = std::collections::HashMap<String, Option<Arc<engine::model::DeviceModel>>>;
+static DEVICE_MODELS: Mutex<Option<ModelCache>> = Mutex::new(None);
+
+/// Where device models (`<id>.glb`) are found. Set once at launch, before renderers are made.
+#[uniffi::export]
+pub fn set_device_model_folder(path: String) {
+    *DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+    *DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// The model with this id, loaded once and shared by every renderer. None for an empty id, or
+/// when it can't be loaded (logged once); the procedural phone is drawn then.
+fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
+    if id.is_empty() {
+        return None;
+    }
+    let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    if let Some(m) = cache.get(id) {
+        return m.clone();
+    }
+    let folder = DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let loaded = match folder {
+        None => {
+            eprintln!("[device-model] no folder set; can't load {id}");
+            None
+        }
+        Some(dir) => {
+            let path = dir.join(format!("{id}.glb"));
+            match engine::model::DeviceModel::load(&path) {
+                Ok(m) => Some(Arc::new(m)),
+                Err(e) => {
+                    eprintln!("[device-model] {e}");
+                    None
+                }
+            }
+        }
+    };
+    cache.insert(id.to_string(), loaded.clone());
+    loaded
+}
+
+static HDR_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<engine::envmap::EnvMap>>>> = Mutex::new(None);
+
+fn environment_hdr(path: &str) -> Result<Arc<engine::envmap::EnvMap>, RenderError> {
+    let mut cache = HDR_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = cache.get_or_insert_with(Default::default);
+    if let Some(m) = cache.get(path) {
+        return Ok(m.clone());
+    }
+    let m = Arc::new(
+        engine::envmap::load_hdr(std::path::Path::new(path)).map_err(|message| RenderError::InvalidSurface { message })?,
+    );
+    cache.insert(path.to_string(), m.clone());
+    Ok(m)
 }

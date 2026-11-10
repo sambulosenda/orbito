@@ -1,4 +1,4 @@
-# Demo Animator (spike)
+# Orbito (spike)
 
 Turns a screen recording into a demo video: a brandless 3D phone with the recording on its screen,
 gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift host via UniFFI.
@@ -16,10 +16,10 @@ gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift 
 One window: motion presets and formats on the left, live 60 fps canvas with a filmstrip timeline and
 trim handles in the centre, an inspector (background, device, shadow and light, motion) on the right,
 and Export (⌘E) at the top right. Drop a video on the canvas or press ⌘O. Screenshots: docs/screenshots/.
-`./scripts/bundle-app.sh` builds build/DemoAnimator.app.
+`./scripts/bundle-app.sh` builds build/Orbito.app.
 
 Screenshots are produced by the app itself: `DEMO_ANIMATOR_SHOTS=docs/screenshots DEMO_ANIMATOR_INPUT=clip.mp4
-build/DemoAnimator.app/Contents/MacOS/DemoAnimator`.
+build/Orbito.app/Contents/MacOS/Orbito`.
 
 ## Build & run
     ./scripts/build-ffi.sh

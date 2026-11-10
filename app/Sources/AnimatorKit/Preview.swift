@@ -8,56 +8,62 @@ import SwiftUI
 /// Live preview: AVPlayer supplies frames, the Rust core renders them with the same
 /// `renderFrame(t:)` the exporter uses, and the result (an IOSurface) is shown in a CALayer.
 @MainActor
-public final class PreviewController: ObservableObject {
-    @Published public private(set) var duration: Double = 0
-    @Published public private(set) var isPlaying = false
+@Observable
+public final class PreviewController {
+    public private(set) var duration: Double = 0
+    public private(set) var isPlaying = false
     /// Current preview time in seconds. Updated every frame while playing.
-    @Published public var time: Double = 0
+    public var time: Double = 0
     /// Trim in and out points (seconds of the input). Playback loops between them.
-    @Published public private(set) var trimStart: Double = 0
-    @Published public private(set) var trimEnd: Double = 0
-    @Published public private(set) var renderMs: Double = 0
-    @Published public private(set) var error: String?
+    public private(set) var trimStart: Double = 0
+    public private(set) var trimEnd: Double = 0
+    /// Smoothed render time. Not observed: it changes every frame and nothing on screen reads it.
+    @ObservationIgnored public private(set) var renderMs: Double = 0
+    public private(set) var error: String?
     /// Gradient colours picked from the video (shown as swatches; used by the auto background).
-    @Published public private(set) var palette: [Rgb] = []
+    public private(set) var palette: [Rgb] = []
     /// Evenly spaced frames for the timeline.
-    @Published public private(set) var filmstrip: [CGImage] = []
+    public private(set) var filmstrip: [CGImage] = []
     /// A frame from the video, right way up, for preset thumbnails.
-    @Published public private(set) var poster: CGImage?
+    public private(set) var poster: CGImage?
     /// Display size of the input video.
-    @Published public private(set) var videoSize: CGSize = .zero
-    public private(set) var framesRendered = 0
-    private var lastOutput: CVPixelBuffer?
+    public private(set) var videoSize: CGSize = .zero
+    @ObservationIgnored public private(set) var framesRendered = 0
+    @ObservationIgnored private var lastOutput: CVPixelBuffer?
 
-    @Published public private(set) var width: Int
-    @Published public private(set) var height: Int
+    public private(set) var width: Int
+    public private(set) var height: Int
     let layer = CALayer()
 
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var media: MediaInput?
     /// For stills there is no player: playback runs on this clock.
-    private var stillClockStart: CFTimeInterval?
-    private var stillClockOrigin: Double = 0
+    @ObservationIgnored private var stillClockStart: CFTimeInterval?
+    @ObservationIgnored private var stillClockOrigin: Double = 0
     private var renderer: FrameRenderer?
     private var motion: MotionPreset = .tiltSlide
     private var style: Style = defaultStyle
     private var touches = TouchSet()
-    private var loadedURL: URL?
+    private var loadedFootage: Footage?
     private var audio = AudioSettings()
     private var titles: [Title] = []
     private var shots: [CameraShot] = []
+    /// The edit being shown (for its transitions at cuts).
+    private var edits: EditList?
     private var crop = CropSettings()
     private var censors: [CensorRegion] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
     /// The loaded video has a sound track.
-    @Published public private(set) var hasRecordingAudio = false
+    public private(set) var hasRecordingAudio = false
     private var backgroundChoice: BackgroundChoice = .auto
+    /// Frames of a video background, looped from the trim start (as exported).
+    @ObservationIgnored private var backgroundVideo: LoopingFrameSource?
     private var background: ResolvedBackground?
     private var outputPool: CVPixelBufferPool?
-    private var lastInput: CVPixelBuffer?
+    @ObservationIgnored private var lastInput: CVPixelBuffer?
     private var endObserver: NSObjectProtocol?
 
     public init(width: Int = 1280, height: Int = 720) {
@@ -99,13 +105,31 @@ public final class PreviewController: ObservableObject {
 
     /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
     /// the same file after an edit.
+    /// How long a screenshot plays (seconds), used the next time one loads.
+    public var stillDuration = MediaInput.defaultStillDuration
+
     public func load(_ url: URL, edits: EditList? = nil) async {
-        let resume = url == loadedURL ? min(time, edits?.duration ?? time) : nil
+        await load(Footage.single(url), edits: edits)
+    }
+
+    /// Turns a failure into the sentence shown over the canvas (the app supplies plain wording).
+    public var describeError: (Error) -> String = { "\($0)" }
+
+    /// Loads the project's clips, joined back to back (as edited, when `edits` is given).
+    public func load(_ footage: Footage, edits: EditList? = nil) async {
+        // Same files from the same points = a reload after an edit: keep the playhead and the trim.
+        // Durations are left out because a file is first loaded before its duration is known.
+        let sameSource = loadedFootage.map { old in
+            old.clips.map(\.url) == footage.clips.map(\.url) && old.clips.map(\.sourceIn) == footage.clips.map(\.sourceIn)
+        } ?? false
+        let resume = sameSource ? min(time, edits?.duration ?? time) : nil
+        let oldTrim = (start: trimStart, end: trimEnd, duration: duration)
         pause()
         error = nil
         do {
-            let media = try await MediaInput.load(url, edits: edits)
-            loadedURL = url
+            let media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            loadedFootage = footage
+            self.edits = edits
             self.media = media
             self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
             self.poster = media.poster
@@ -123,7 +147,8 @@ public final class PreviewController: ObservableObject {
                 let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
                 let shown = size.applying(transform)
                 self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
-                self.filmstrip = []
+                // After an edit, keep the old frames on screen until the new ones are ready.
+                if resume == nil { self.filmstrip = [] }
                 Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration) }
                 let item = AVPlayerItem(asset: asset)
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
@@ -146,28 +171,42 @@ public final class PreviewController: ObservableObject {
             self.duration = media.duration
             self.trimStart = 0
             self.trimEnd = media.duration
+            if resume != nil {
+                // An end trimmed to the very end stays at the (new) end.
+                let start = min(oldTrim.start, media.duration)
+                let end = oldTrim.end >= oldTrim.duration - 0.01 ? media.duration : min(oldTrim.end, media.duration)
+                if end - start > 0.1 { trimStart = start; trimEnd = end }
+            }
             self.time = 0
             try makeRenderer()
             scheduleMusicRebuild(delay: 0)
             if let resume {
                 seek(to: resume)
+            } else if reduceMotion {
+                showSettled()
             } else {
                 play()
             }
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
         }
     }
 
     public func setBackground(_ choice: BackgroundChoice) async {
         backgroundChoice = choice
+        if let url = choice.videoURL {
+            backgroundVideo = try? await LoopingFrameSource.open(url)
+            if backgroundVideo == nil { self.error = "Couldn't read the background video \(url.lastPathComponent)" }
+        } else {
+            backgroundVideo = nil
+        }
         guard let media else { return }
         do {
             background = try BackgroundResolver.resolve(choice, poster: media.poster)
             try makeRenderer()
             renderCurrent()
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
         }
     }
 
@@ -184,9 +223,25 @@ public final class PreviewController: ObservableObject {
         renderCurrent()
     }
 
+    /// Takes a changed edit whose footage is unchanged (transitions only): no reload.
+    public func setEdits(_ edits: EditList?) {
+        self.edits = edits
+        pushTransitions()
+        renderCurrent()
+    }
+
+    private func pushShots() {
+        renderer?.setCameraMoves(moves: shots.filter { !$0.isDevice }.map(\.move))
+        renderer?.setDeviceMoves(moves: shots.filter(\.isDevice).map(\.move))
+    }
+
+    private func pushTransitions() {
+        renderer?.setTransitions(transitions: edits?.deviceTransitions(from: trimStart, to: trimEnd) ?? [])
+    }
+
     public func setCameraShots(_ shots: [CameraShot]) {
         self.shots = shots
-        renderer?.setCameraMoves(moves: shots.map(\.move))
+        pushShots()
         renderCurrent()
     }
 
@@ -227,7 +282,7 @@ public final class PreviewController: ObservableObject {
             guard !Task.isCancelled else { return }
             musicPlayer?.pause()
             musicPlayer = nil
-            guard audio.music != nil, let media else { return }
+            guard !audio.allClips.isEmpty, let media else { return }
             var recording: AVAsset?
             if case .video(let asset, _) = media.kind { recording = asset }
             guard let mix = try? await AudioMixBuilder.build(recording: recording, start: trimStart,
@@ -268,6 +323,32 @@ public final class PreviewController: ObservableObject {
         return (p[0], p[1])
     }
 
+    /// Where a point of the device screen (normalized video coordinates) appears in the preview
+    /// (0..1), at the current time.
+    public func framePoint(x: Float, y: Float) -> CGPoint? {
+        guard let p = renderer?.framePoint(t: max(0, time - trimStart), x: x, y: y), p.count == 2 else { return nil }
+        return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
+    }
+
+    /// The motion preset as an editable device move (see `FrameRenderer.bakeMotion`): Smooth
+    /// keyframes from the start of the video that hold the settled pose. Nil without a renderer.
+    public func bakeMotion(length: Double) -> CameraShot? {
+        guard let m = renderer?.bakeMotion(length: length), let first = m.keys.first, let last = m.keys.last else { return nil }
+        let duration = max(last.t - first.t, 0.1)
+        var shot = CameraShot(kind: .keyframes, start: first.t, duration: duration)
+        shot.target = .device
+        shot.hold = true
+        shot.blend = 0
+        shot.keys = m.keys.map { k in
+            var key = CameraKeyframe(at: (k.t - first.t) / duration)
+            key.yaw = k.yawDeg; key.pitch = k.pitchDeg; key.roll = k.rollDeg
+            key.zoom = k.zoom; key.panX = k.panX; key.panY = k.panY; key.lens = k.lensMm
+            key.easing = .smooth
+            return key
+        }
+        return shot
+    }
+
     public func setMotion(_ preset: MotionPreset) {
         motion = preset
         renderer?.setPreset(preset: preset)
@@ -285,6 +366,7 @@ public final class PreviewController: ObservableObject {
 
     private func makeRenderer() throws {
         guard let media else { return }
+        DeviceModels.configure()
         var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
         settings.inputQuarterTurns = media.quarterTurns
         settings.apply(crop: crop, displayAspect: media.displayAspect)
@@ -292,10 +374,12 @@ public final class PreviewController: ObservableObject {
         background?.apply(to: &settings)
         settings.style = style
         settings.style.motionDelay = cards.motionDelay
+        settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
-        renderer?.setCameraMoves(moves: shots.map(\.move))
+        pushShots()
+        pushTransitions()
         renderer?.setCensors(regions: censors)
     }
 
@@ -320,6 +404,16 @@ public final class PreviewController: ObservableObject {
     }
 
     public func togglePlay() { isPlaying ? pause() : play() }
+
+    /// The system's Reduce Motion setting. When on, nothing starts playing by itself: a fresh
+    /// load or a new preset shows the settled pose instead.
+    public var reduceMotion = false
+
+    /// Pauses on a frame after the entrance has settled (and after any intro card).
+    public func showSettled() {
+        pause()
+        seek(to: min(trimEnd, trimStart + Double(style.motionDelay) + 2.5))
+    }
 
     public func seek(to seconds: Double) {
         time = max(0, min(seconds, duration))
@@ -366,6 +460,7 @@ public final class PreviewController: ObservableObject {
         trimStart = s
         trimEnd = e
         pushTouches()
+        pushTransitions()
         if cards.outro { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
         if time < s || time > e { seek(to: s) }
@@ -405,9 +500,15 @@ public final class PreviewController: ObservableObject {
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
         let start = CACurrentMediaTime()
         do {
-            try renderer.renderFrame(t: max(0, time - trimStart), inputSurface: ioSurfacePointer(input), outputSurface: ioSurfacePointer(out))
+            // Motion blur as exported (60 fps shutter), with fewer sub-frames to keep playback smooth.
+            let t = max(0, time - trimStart)
+            let bg = try backgroundVideo.map { try $0.frame(at: t) }
+            try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
+                                                   inputSurface: ioSurfacePointer(input),
+                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
+                                                   outputSurface: ioSurfacePointer(out))
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
             return
         }
         framesRendered += 1
@@ -421,18 +522,22 @@ public final class PreviewController: ObservableObject {
 }
 
 extension PreviewController {
-    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int = 14) async -> [CGImage] {
+    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int? = nil) async -> [CGImage] {
+        // About two frames a second, so a zoomed timeline still shows distinct frames.
+        let count = count ?? min(60, max(14, Int(duration * 2)))
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 120, height: 120)
         gen.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
         gen.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
-        var out: [CGImage] = []
-        for i in 0..<count {
-            let t = CMTime(seconds: duration * (Double(i) + 0.5) / Double(count), preferredTimescale: 600)
-            if let img = try? await gen.image(at: t).image { out.append(img) }
+        let times = (0..<count).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
+        // One batch request: the generator decodes in order instead of seeking per frame.
+        func key(_ t: CMTime) -> Int { Int((t.seconds * 1000).rounded()) }
+        var byTime: [Int: CGImage] = [:]
+        for await result in gen.images(for: times) {
+            if let img = try? result.image { byTime[key(result.requestedTime)] = img }
         }
-        return out
+        return times.compactMap { byTime[key($0)] }
     }
 
     /// The most recent preview frame as an image (debug snapshots).
@@ -462,11 +567,32 @@ final class PreviewNSView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    // Pin the render layer to the view on every layout. Autoresizing applies size changes as
+    // deltas, so a resize landing mid-animation (changing format) left it offset for good.
+    override func layout() {
+        super.layout()
+        guard let layer = controller?.layer, layer.superlayer === self.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = bounds
+        CATransaction.commit()
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate()
         link = nil
         guard window != nil else { return }
+        // The controller has one render layer. SwiftUI can make a second view that never reaches
+        // a window; taking the layer here (not in makeNSView) leaves it with the one on screen.
+        if let layer = controller?.layer, layer.superlayer !== self.layer {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer.removeFromSuperlayer()
+            layer.frame = bounds
+            self.layer?.addSublayer(layer)
+            CATransaction.commit()
+        }
         let link = displayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -478,16 +604,13 @@ final class PreviewNSView: NSView {
 }
 
 public struct PreviewView: NSViewRepresentable {
-    @ObservedObject var controller: PreviewController
+    let controller: PreviewController
 
     public init(controller: PreviewController) { self.controller = controller }
 
     public func makeNSView(context: Context) -> NSView {
         let view = PreviewNSView(frame: .zero)
-        view.controller = controller
-        controller.layer.frame = view.bounds
-        controller.layer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
-        view.layer?.addSublayer(controller.layer)
+        view.controller = controller // takes the render layer when it reaches a window
         return view
     }
 

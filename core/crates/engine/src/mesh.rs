@@ -7,6 +7,8 @@ use glam::{Vec2, Vec3};
 pub const MAT_FRAME: f32 = 0.0;
 pub const MAT_GLASS: f32 = 1.0;
 pub const MAT_BACK: f32 = 2.0;
+/// A loaded model's part: lit from the vertex's own `color` and `pbr`.
+pub const MAT_PBR: f32 = 3.0;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -15,6 +17,17 @@ pub struct Vertex {
     pub normal: [f32; 3],
     pub uv: [f32; 2],
     pub material: f32,
+    /// Linear base colour (MAT_PBR only).
+    pub color: [f32; 3],
+    /// Metallic, roughness, 0..1 (MAT_PBR only).
+    pub pbr: [f32; 2],
+}
+
+impl Vertex {
+    /// A vertex of the procedural phone (its material picks the look).
+    pub fn new(pos: [f32; 3], normal: [f32; 3], uv: [f32; 2], material: f32) -> Self {
+        Vertex { pos, normal, uv, material, color: [0.0; 3], pbr: [0.0; 2] }
+    }
 }
 
 pub struct Mesh {
@@ -32,6 +45,9 @@ pub struct PhoneDims {
     pub edge_r: f32,
     /// Distance from the body outline to the screen edge (frame + black bezel).
     pub screen_inset: f32,
+    /// Half width and height of the screen, and the depth of its surface.
+    pub screen: Vec2,
+    pub screen_z: f32,
 }
 
 impl PhoneDims {
@@ -44,18 +60,21 @@ impl PhoneDims {
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         let corner_r = if tablet { corner_r * 0.7 } else { corner_r };
+        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.042 };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
-            half_depth: if flat { 0.008 } else if tablet { 0.026 } else { 0.042 },
+            half_depth,
             edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.016 },
             screen_inset,
+            screen: Vec2::new(screen_half_w, screen_half_h),
+            screen_z: half_depth + 0.0008,
         }
     }
 
     pub fn screen_half(&self) -> Vec2 {
-        Vec2::new(self.half_w - self.screen_inset, self.half_h - self.screen_inset)
+        self.screen
     }
 
     pub fn screen_corner_r(&self) -> f32 {
@@ -90,9 +109,9 @@ fn outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
 
 fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32, uv_of: impl Fn(Vec2) -> [f32; 2], flip: bool) {
     let base = mesh.vertices.len() as u32;
-    mesh.vertices.push(Vertex { pos: [0.0, 0.0, z], normal: normal.into(), uv: uv_of(Vec2::ZERO), material });
+    mesh.vertices.push(Vertex::new([0.0, 0.0, z], normal.into(), uv_of(Vec2::ZERO), material));
     for p in ring {
-        mesh.vertices.push(Vertex { pos: [p.x, p.y, z], normal: normal.into(), uv: uv_of(*p), material });
+        mesh.vertices.push(Vertex::new([p.x, p.y, z], normal.into(), uv_of(*p), material));
     }
     let n = ring.len() as u32;
     for i in 0..n {
@@ -130,7 +149,7 @@ pub fn phone_body(d: &PhoneDims) -> Mesh {
         for (p, n) in &ring {
             let pos = *p - *n * *inset;
             let normal = Vec3::new(n.x * nxy, n.y * nxy, *nz).normalize();
-            mesh.vertices.push(Vertex { pos: [pos.x, pos.y, *z], normal: normal.into(), uv: [0.0, 0.0], material: MAT_FRAME });
+            mesh.vertices.push(Vertex::new([pos.x, pos.y, *z], normal.into(), [0.0, 0.0], MAT_FRAME));
         }
     }
     for j in 0..profile.len() as u32 - 1 {
@@ -157,7 +176,7 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     push_fan(
         &mut mesh,
         &ring,
-        d.half_depth + 0.0008,
+        d.screen_z,
         Vec3::Z,
         MAT_GLASS,
         |p| [(p.x + sh.x) / (2.0 * sh.x), 1.0 - (p.y + sh.y) / (2.0 * sh.y)],

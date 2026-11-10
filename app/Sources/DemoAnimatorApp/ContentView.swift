@@ -13,24 +13,48 @@ struct ProminentToolbarButton: ViewModifier {
 }
 
 struct ContentView: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var columns = NavigationSplitViewVisibility.all
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columns) {
-            PresetSidebar()
-                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
-        } detail: {
-            CanvasView(preview: model.preview)
-                .inspector(isPresented: $model.showInspector) {
-                    InspectorView(preview: model.preview)
-                        .inspectorColumnWidth(min: 280, ideal: 300, max: 380)
-                }
+        @Bindable var model = model
+        Group {
+            if model.mode == .style && model.input != nil {
+                StyleMode(preview: model.preview)
+            } else if model.mode == .share && model.input != nil {
+                ShareMode(preview: model.preview)
+            } else {
+                CanvasView(preview: model.preview)
+                    .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
+                    .modifier(SelectionKeys())
+                    .inspector(isPresented: $model.showInspector) {
+                        InspectorView(preview: model.preview)
+                            .inspectorColumnWidth(min: 280, ideal: 300, max: 380)
+                    }
+            }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.mode)
+        .overlay(alignment: .top) {
+            // (The screenshot harness pastes the preview frame on top of everything, so this
+            // can't be checked there; in the app it draws over the canvas like the toolbar.)
+            if model.showCommands {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.18)
+                        .contentShape(Rectangle())
+                        .onTapGesture { model.showCommands = false }
+                    CommandPalette()
+                        .padding(.top, 70)
+                }
+                .transition(.opacity)
+            }
+        }
+
         .navigationTitle(model.fileName)
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
+                HStack(spacing: 12) {
+                ModeSwitcher()
                 if let a = model.activity {
                     HStack(spacing: 8) {
                         if let p = a.progress {
@@ -52,10 +76,25 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
                 }
+                }
             }
             ToolbarItem(placement: .primaryAction) {
+                if model.input != nil { ImportMenu() }
+            }
+            // Each control on its own glass, with the system's gap between them: without the
+            // spacers the toolbar packs them edge to edge.
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            ToolbarItem(placement: .primaryAction) {
+                if model.input != nil && model.mode != .share { FormatMenu() }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                ExportStatusItem()
+            }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            ToolbarItem(placement: .primaryAction) {
+                if model.mode != .share {
                 Button {
-                    model.showExport = true
+                    model.switchMode(to: .share)
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                         .labelStyle(.titleAndIcon)
@@ -63,19 +102,12 @@ struct ContentView: View {
                 .modifier(ProminentToolbarButton())
                 .tint(.accentColor)
                 .disabled(model.input == nil)
-                .help("Export video (⌘E)")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    model.showInspector.toggle()
-                } label: {
-                    Label("Inspector", systemImage: "sidebar.trailing")
+                .help("Choose where it's going and export (⌘E)")
                 }
-                .help(model.showInspector ? "Hide inspector" : "Show inspector")
             }
         }
         .sheet(isPresented: $model.showExport) {
-            ExportSheet().environmentObject(model)
+            ExportSheet().environment(model)
         }
         .task {
             if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
@@ -89,5 +121,51 @@ struct ContentView: View {
     private var subtitle: String {
         guard model.input != nil else { return "No video" }
         return model.videoSummary.isEmpty ? "Loading…" : model.videoSummary
+    }
+}
+
+/// In Edit mode, the current motion and look; click to go back and change them.
+struct StyleChip: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let look = Look.all.first(where: { model.isCurrent($0) })?.name ?? "Custom look"
+        Button {
+            model.switchMode(to: .style)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "paintpalette")
+                Text("\(model.currentPreset.title) · \(look)")
+            }
+            .font(.callout)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .floatingGlass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .padding(14)
+        .help("Change the motion or look (⌘1)")
+    }
+}
+
+/// Import in the toolbar: clips and audio into the open project, from any tab.
+struct ImportMenu: View {
+    @Environment(AppModel.self) private var model
+    var body: some View {
+        Menu {
+            Button("Import Media…  (⌘I)") { model.importMedia() }
+            Divider()
+            Button("Add Clip at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
+            Button("Insert Clip at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
+            Divider()
+            Button("Music…") { model.addAudio(lane: .music) }
+            Button("Voice-over…") { model.addAudio(lane: .voice) }
+            Button("Sound…") { model.addAudio(lane: .effects) }
+        } label: {
+            Label("Import", systemImage: "square.and.arrow.down")
+                .labelStyle(.titleAndIcon)
+        }
+        .help("Import screenshots, recordings, music or sounds (⌘I, or drop files on the window)")
     }
 }

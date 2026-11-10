@@ -16,9 +16,58 @@ pub enum MoveKind {
     PullBack,
     /// Looks down from above the device's top and travels to below its bottom.
     Sweep,
+    /// The user's own move: camera keyframes with easing between them.
+    Keyframes,
 }
 
+/// How a keyframe eases into the next one.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ease {
+    Linear,
+    /// CSS `ease`.
+    Ease,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    /// Springs into the next keyframe with a little overshoot.
+    Spring,
+    /// A curve through the neighbouring keyframes, so speed carries smoothly across keyframes
+    /// (Catmull-Rom; it starts and ends at rest at the first and last keyframe).
+    Smooth,
+    /// A cubic bezier like CSS `cubic-bezier(x1, y1, x2, y2)`.
+    Bezier([f32; 4]),
+}
+
+/// A camera pose at a moment (output seconds).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraKey {
+    pub t: f64,
+    /// Orbit angles and roll, radians.
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    /// 1 = resting distance; 2 = twice as close.
+    pub zoom: f32,
+    /// Where the camera looks, offset from the device's centre in device heights (x right, y down).
+    pub pan: [f32; 2],
+    /// Focal length in mm (50 = neutral). Changes perspective, not framing: a longer lens backs
+    /// the camera away so the device stays the same size and looks flatter.
+    pub lens: f32,
+    /// Moves the lens-blur focus, in device heights (+ further away), on top of the style's.
+    pub focus: f32,
+    /// Adds lens blur (0..1) on top of the style's: pull focus or soften a shot during a move.
+    pub blur: f32,
+    /// Easing into the next keyframe.
+    pub ease: Ease,
+}
+
+impl CameraKey {
+    fn rest(t: f64) -> Self {
+        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::EaseInOut }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct CameraMove {
     pub kind: MoveKind,
     /// Output seconds.
@@ -28,6 +77,14 @@ pub struct CameraMove {
     pub amount: f32,
     /// ZoomToArea: the rectangle on the screen, 0..1 (x right, y down).
     pub rect: [f32; 4],
+    /// Keyframes: the poses, in time order.
+    pub keys: Vec<CameraKey>,
+    /// Keyframes: stay on the last pose after the move (until the next keyframe move starts)
+    /// instead of easing back to the resting view.
+    pub hold: bool,
+    /// Keyframes: seconds to blend from the resting view into the first keyframe (ending on it)
+    /// and from the last keyframe back to rest (or out of a hold into the next move).
+    pub blend: f64,
 }
 
 /// The combined effect of the moves active at one moment.
@@ -40,6 +97,15 @@ pub struct CameraOffset {
     /// Orbit angles in radians.
     pub yaw: f32,
     pub pitch: f32,
+    /// Camera roll, radians.
+    pub roll: f32,
+    /// Where the camera looks, in device heights from the device's centre (x right, y down).
+    pub pan: [f32; 2],
+    /// Lens relative to neutral (focal / 50): narrows the view and backs the camera away.
+    pub lens: f32,
+    /// Added to the style's focus offset (device heights) and lens blur.
+    pub focus: f32,
+    pub blur: f32,
 }
 
 const EASE: f64 = 0.6;
@@ -56,9 +122,151 @@ fn smooth(p: f64) -> f64 {
     p * p * (3.0 - 2.0 * p)
 }
 
+/// Default seconds a keyframe move takes to blend in from and back out to the resting view.
+pub const DEFAULT_BLEND: f64 = 0.8;
+
+/// 0..1 progress through an eased segment.
+fn eased(ease: Ease, u: f64, seconds: f64) -> f64 {
+    let u = u.clamp(0.0, 1.0);
+    let bez = |c: [f32; 4]| cubic_bezier(c, u);
+    match ease {
+        Ease::Linear => u,
+        Ease::Ease => bez([0.25, 0.1, 0.25, 1.0]),
+        Ease::EaseIn => bez([0.42, 0.0, 1.0, 1.0]),
+        Ease::EaseOut => bez([0.0, 0.0, 0.58, 1.0]),
+        Ease::EaseInOut => bez([0.42, 0.0, 0.58, 1.0]),
+        Ease::Bezier(c) => bez(c),
+        // Smooth isn't a time remap: keyframe_pose handles it with the neighbouring keyframes.
+        Ease::Smooth => u,
+        Ease::Spring => {
+            // Settles within the segment however long it is, overshooting a little.
+            let omega = 2.0 * PI * (1.6 / seconds.max(0.2));
+            if u >= 1.0 { 1.0 } else { spring(u * seconds, omega, 0.6) }
+        }
+    }
+}
+
+/// CSS-style cubic bezier from (0,0) to (1,1): y at x = `x`.
+fn cubic_bezier(c: [f32; 4], x: f64) -> f64 {
+    let (x1, y1, x2, y2) = (c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+    let bx = |s: f64| 3.0 * (1.0 - s) * (1.0 - s) * s * x1 + 3.0 * (1.0 - s) * s * s * x2 + s * s * s;
+    let by = |s: f64| 3.0 * (1.0 - s) * (1.0 - s) * s * y1 + 3.0 * (1.0 - s) * s * s * y2 + s * s * s;
+    // Bisection is plenty here: monotonic in s for x1, x2 in 0..1.
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for _ in 0..40 {
+        let mid = 0.5 * (lo + hi);
+        if bx(mid) < x { lo = mid } else { hi = mid }
+    }
+    by(0.5 * (lo + hi))
+}
+
+fn lerp_key(a: &CameraKey, b: &CameraKey, e: f64) -> CameraKey {
+    let l = |x: f32, y: f32| x + (y - x) * e as f32;
+    CameraKey {
+        t: a.t,
+        yaw: l(a.yaw, b.yaw),
+        pitch: l(a.pitch, b.pitch),
+        roll: l(a.roll, b.roll),
+        // Zoom feels even in log space (1x -> 2x -> 4x).
+        zoom: (a.zoom.max(0.05).ln() + (b.zoom.max(0.05).ln() - a.zoom.max(0.05).ln()) * e as f32).exp(),
+        pan: [l(a.pan[0], b.pan[0]), l(a.pan[1], b.pan[1])],
+        lens: (a.lens.max(1.0).ln() + (b.lens.max(1.0).ln() - a.lens.max(1.0).ln()) * e as f32).exp(),
+        focus: l(a.focus, b.focus),
+        blur: l(a.blur, b.blur),
+        ease: a.ease,
+    }
+}
+
+/// A keyframe move's pose at `t`, or None where it rests. A holding move lets go at `until`,
+/// blending out over `release` seconds while the next move blends in (offsets add, so the two
+/// halves cross-fade into one blend).
+fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<CameraKey> {
+    let keys = &m.keys;
+    let (first, last) = (keys.first()?, keys.last()?);
+    let blend = m.blend.max(0.0);
+    if t < first.t {
+        if blend < 1e-3 || t < first.t - blend {
+            return None;
+        }
+        let u = (t - (first.t - blend)) / blend;
+        return Some(lerp_key(&CameraKey::rest(t), first, eased(Ease::EaseInOut, u, blend)));
+    }
+    if t >= last.t {
+        if m.hold {
+            if t >= until {
+                return None;
+            }
+            let from = (until - release).max(last.t);
+            if t < from || until - from < 1e-3 {
+                return Some(*last);
+            }
+            let u = (t - from) / (until - from);
+            return Some(lerp_key(last, &CameraKey::rest(t), eased(Ease::EaseInOut, u, until - from)));
+        }
+        if blend < 1e-3 {
+            return None;
+        }
+        let u = (t - last.t) / blend;
+        if u >= 1.0 {
+            return None;
+        }
+        return Some(lerp_key(last, &CameraKey::rest(t), eased(Ease::EaseInOut, u, blend)));
+    }
+    let i = keys.windows(2).position(|w| t >= w[0].t && t < w[1].t)?;
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let span = (b.t - a.t).max(1e-6);
+    if a.ease == Ease::Smooth {
+        return Some(smooth_between(keys, i, (t - a.t) / span));
+    }
+    Some(lerp_key(a, b, eased(a.ease, (t - a.t) / span, span)))
+}
+
+/// Cubic Hermite between keys `i` and `i + 1` with Catmull-Rom slopes from the neighbours
+/// (zero at the first and last keyframe), so motion carries through keyframes without corners.
+fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
+    let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1], k.lens.max(1.0).ln(), k.focus, k.blur];
+    let slope = |j: usize| -> [f32; 9] {
+        if j == 0 || j + 1 >= keys.len() {
+            return [0.0; 9];
+        }
+        let (p, n) = (ch(&keys[j - 1]), ch(&keys[j + 1]));
+        let dt = (keys[j + 1].t - keys[j - 1].t).max(1e-6) as f32;
+        std::array::from_fn(|c| (n[c] - p[c]) / dt)
+    };
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let span = (b.t - a.t).max(1e-6) as f32;
+    let (pa, pb, ma, mb) = (ch(a), ch(b), slope(i), slope(i + 1));
+    let u = u.clamp(0.0, 1.0) as f32;
+    let (u2, u3) = (u * u, u * u * u);
+    let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
+    let v: [f32; 9] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
+    CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), focus: v[7], blur: v[8], ease: a.ease }
+}
+
 pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
-    let mut o = CameraOffset { dist_scale: 1.0, ..Default::default() };
-    for m in moves {
+    let mut o = CameraOffset { dist_scale: 1.0, lens: 1.0, ..Default::default() };
+    for m in moves.iter().filter(|m| m.kind == MoveKind::Keyframes) {
+        let first = m.keys.first().map_or(m.start, |k| k.t);
+        // A held pose lasts until the next keyframe move begins, and blends out as it blends in.
+        let (until, release) = moves
+            .iter()
+            .filter(|n| n.kind == MoveKind::Keyframes)
+            .filter_map(|n| n.keys.first().map(|k| (k.t, n.blend.max(0.0))))
+            .filter(|&(s, _)| s > first + 1e-6)
+            .fold((f64::INFINITY, 0.0), |a, b| if b.0 < a.0 { b } else { a });
+        if let Some(p) = keyframe_pose(m, t, until, release) {
+            o.yaw += p.yaw;
+            o.pitch += p.pitch;
+            o.roll += p.roll;
+            o.dist_scale /= p.zoom.max(0.05);
+            o.pan[0] += p.pan[0];
+            o.pan[1] += p.pan[1];
+            o.lens *= p.lens.max(1.0) / 50.0;
+            o.focus += p.focus;
+            o.blur += p.blur;
+        }
+    }
+    for m in moves.iter().filter(|m| m.kind != MoveKind::Keyframes) {
         if t < m.start - 0.01 || t > m.end + 1.5 || m.end <= m.start {
             continue;
         }
@@ -85,9 +293,71 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
                 o.pitch += (tilt * k) as f32;
                 o.dist_scale *= (1.0 - 0.2 * a * k) as f32;
             }
+            MoveKind::Keyframes => {}
         }
     }
     o
+}
+
+/// A device pose sample for `fit_keys`: turn, tilt, roll (radians, as a device move reads them),
+/// offset in device heights (x right, y down) and depth as a lens (50 * e^z).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseSample {
+    pub t: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub pan: [f32; 2],
+    pub lens: f32,
+}
+
+/// Turns sampled poses into as few Smooth keyframes as keep the move within about a degree
+/// (and 1% of a device height) of the samples: keys are added one at a time where the
+/// keyframed move strays furthest, up to `max_keys`. The move holds its last pose.
+pub fn fit_keys(samples: &[PoseSample], max_keys: usize) -> CameraMove {
+    let key = |s: &PoseSample| CameraKey {
+        t: s.t, yaw: s.yaw, pitch: s.pitch, roll: s.roll, zoom: 1.0, pan: s.pan, lens: s.lens,
+        focus: 0.0, blur: 0.0, ease: Ease::Smooth,
+    };
+    let (start, end) = (samples.first().map_or(0.0, |s| s.t), samples.last().map_or(0.0, |s| s.t));
+    let mut m = CameraMove {
+        kind: MoveKind::Keyframes, start, end, amount: 0.5, rect: [0.0; 4],
+        keys: vec![], hold: true, blend: 0.0,
+    };
+    if samples.is_empty() {
+        return m;
+    }
+    // Error in "degrees": angles as degrees, offsets and depth as if 1% of a device height were 1.
+    let err = |s: &PoseSample, o: &CameraOffset| -> f32 {
+        let deg = |a: f32, b: f32| (a - b).abs().to_degrees();
+        let z = (s.lens / 50.0).max(1e-3).ln() - o.lens.max(1e-3).ln();
+        deg(s.yaw, o.yaw)
+            .max(deg(s.pitch, o.pitch))
+            .max(deg(s.roll, o.roll))
+            .max((s.pan[0] - o.pan[0]).abs() * 100.0)
+            .max((s.pan[1] - o.pan[1]).abs() * 100.0)
+            .max(z.abs() * 100.0)
+    };
+    let mut picked = vec![0, samples.len() - 1];
+    picked.dedup();
+    loop {
+        m.keys = picked.iter().map(|&i| key(&samples[i])).collect();
+        if picked.len() >= max_keys {
+            break;
+        }
+        let one = std::slice::from_ref(&m);
+        let (worst, e) = samples
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (i, err(s, &offset_at(one, s.t))))
+            .fold((0, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+        if e < 1.0 || picked.contains(&worst) {
+            break;
+        }
+        picked.push(worst);
+        picked.sort_unstable();
+    }
+    m
 }
 
 #[cfg(test)]
@@ -95,7 +365,69 @@ mod tests {
     use super::*;
 
     fn mv(kind: MoveKind) -> CameraMove {
-        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3] }
+        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3], keys: vec![], hold: false, blend: DEFAULT_BLEND }
+    }
+
+    fn key(t: f64, yaw: f32, zoom: f32, ease: Ease) -> CameraKey {
+        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease }
+    }
+
+    #[test]
+    fn keyframes_interpolate_ease_back_and_hold() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Linear), key(4.0, 0.4, 2.0, Ease::Linear)];
+        let at = |m: &CameraMove, t| offset_at(std::slice::from_ref(m), t);
+        assert_eq!(at(&m, 1.0).yaw, 0.0);
+        assert!((at(&m, 3.0).yaw - 0.2).abs() < 1e-4, "linear halfway");
+        assert!((at(&m, 3.0).dist_scale - 1.0 / 2f32.sqrt()).abs() < 1e-3, "zoom halfway in log space");
+        assert!((at(&m, 4.0).yaw - 0.4).abs() < 1e-4);
+        assert!(at(&m, 4.4).yaw > 0.0 && at(&m, 4.4).yaw < 0.4, "easing back");
+        assert_eq!(at(&m, 5.0).yaw, 0.0, "back at rest");
+        m.hold = true;
+        assert!((at(&m, 9.0).yaw - 0.4).abs() < 1e-4, "held");
+        let mut next = mv(MoveKind::Keyframes);
+        next.keys = vec![key(10.0, 0.0, 1.0, Ease::Linear), key(11.0, -0.2, 1.0, Ease::Linear)];
+        let both = [m.clone(), next];
+        assert!((offset_at(&both, 9.1).yaw - 0.4).abs() < 1e-4, "held until the next move blends in");
+        assert!(offset_at(&both, 10.5).yaw < 0.0, "the next move takes over");
+        // The hold hands over smoothly: halfway through the next move's blend-in, halfway there.
+        assert!((offset_at(&both, 9.6).yaw - 0.2).abs() < 1e-3, "{}", offset_at(&both, 9.6).yaw);
+    }
+
+    #[test]
+    fn blends_into_a_first_keyframe_away_from_rest_and_lens_keeps_rest() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.4, 1.0, Ease::Linear), key(4.0, 0.4, 1.0, Ease::Linear)];
+        m.keys[1].lens = 100.0;
+        let at = |m: &CameraMove, t| offset_at(std::slice::from_ref(m), t);
+        assert_eq!(at(&m, 1.1).yaw, 0.0, "before the blend");
+        assert!((at(&m, 1.6).yaw - 0.2).abs() < 1e-3, "halfway through the blend");
+        assert!((at(&m, 2.0).yaw - 0.4).abs() < 1e-4, "on the first keyframe");
+        assert!((at(&m, 4.0).lens - 2.0).abs() < 1e-4 && (at(&m, 3.0).lens - 2f32.sqrt()).abs() < 1e-3);
+        assert_eq!(at(&m, 9.0).lens, 1.0);
+        m.blend = 0.0;
+        assert_eq!(at(&m, 1.9).yaw, 0.0, "no blend: cuts in");
+    }
+
+    #[test]
+    fn bezier_matches_endpoints_and_eases() {
+        for c in [[0.42, 0.0, 0.58, 1.0], [0.0, 0.0, 1.0, 1.0], [0.2, 0.9, 0.3, 1.0]] {
+            assert!(cubic_bezier(c, 0.0).abs() < 1e-6 && (cubic_bezier(c, 1.0) - 1.0).abs() < 1e-6);
+        }
+        assert!(cubic_bezier([0.42, 0.0, 0.58, 1.0], 0.25) < 0.25, "ease-in-out starts slow");
+        assert!((cubic_bezier([0.0, 0.0, 1.0, 1.0], 0.5) - 0.5).abs() < 1e-3);
+        assert!(eased(Ease::Spring, 0.6, 1.0) > 0.9);
+    }
+
+    #[test]
+    fn smooth_passes_through_keys_without_corners() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Smooth), key(3.0, 0.3, 1.0, Ease::Smooth), key(4.0, 0.5, 1.0, Ease::Smooth)];
+        let yaw = |t: f64| offset_at(std::slice::from_ref(&m), t).yaw;
+        assert!((yaw(3.0) - 0.3).abs() < 1e-4, "passes through the middle key");
+        // Speed just before and after the middle key matches (no corner).
+        let (before, after) = ((yaw(3.0) - yaw(2.99)) / 0.01, (yaw(3.01) - yaw(3.0)) / 0.01);
+        assert!((before - after).abs() < 0.02, "{before} vs {after}");
     }
 
     #[test]

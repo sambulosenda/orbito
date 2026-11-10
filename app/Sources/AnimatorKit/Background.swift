@@ -12,6 +12,12 @@ public enum BackgroundChoice: Equatable, @unchecked Sendable {
     case solid(Rgb)
     case image(URL)
     case blurredVideo
+    /// Nothing behind the device: exports keep alpha (PNG, ProRes 4444).
+    case transparent
+    /// A video playing (looped) behind the scene.
+    case video(URL)
+
+    public var videoURL: URL? { if case .video(let url) = self { return url }; return nil }
 
     public var name: String {
         switch self {
@@ -20,6 +26,8 @@ public enum BackgroundChoice: Equatable, @unchecked Sendable {
         case .solid: return "solid"
         case .image: return "image"
         case .blurredVideo: return "blur"
+        case .transparent: return "transparent"
+        case .video: return "video"
         }
     }
 }
@@ -100,6 +108,14 @@ public enum BackgroundResolver {
             let (px, w, h) = rgbaPixels(img, maxEdge: 3840)
             let (top, bottom) = paletteColors(img)
             return ResolvedBackground(kind: .image(rgba: px, width: UInt32(w), height: UInt32(h)), top: top, bottom: bottom)
+        case .video:
+            // The recording's palette tints reflections; the frames come with each render.
+            let (top, bottom) = paletteColors(poster)
+            return ResolvedBackground(kind: .video, top: top, bottom: bottom)
+        case .transparent:
+            // The palette still tints the device's reflections.
+            let (top, bottom) = paletteColors(poster)
+            return ResolvedBackground(kind: .transparent, top: top, bottom: bottom)
         case .auto, .blurredVideo:
             let (top, bottom) = paletteColors(poster)
             return ResolvedBackground(kind: choice == .auto ? .gradient : .blurredVideo, top: top, bottom: bottom)

@@ -5,21 +5,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let demoProject = UTType(exportedAs: "com.sambulosenda.demoanimator.project", conformingTo: .json)
+    static let demoProject = UTType(exportedAs: "com.sambulosenda.orbito.project", conformingTo: .json)
 }
 
 /// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
 struct ProjectFile: Codable {
-    var version = 1
-    /// Absolute path, and the path relative to the project file (used if the absolute one moved).
+    var version = 2
+    /// The first clip: absolute path, and the path relative to the project file (used if the
+    /// absolute one moved). Version 1 projects have only this.
     var video: String
     var videoRelative: String?
+    /// Every clip in order (version 2), each found the same way as `video`.
+    var clips: [ClipRef]?
     var motion: MotionPreset
     var aspect: OutputAspect
     var backgroundMode: BackgroundMode
     var color1: Rgb
     var color2: Rgb
     var backgroundImage: URL?
+    var backgroundVideo: URL?
     var style: Style
     var audio: AudioSettings
     var titles: [Title]
@@ -31,6 +35,16 @@ struct ProjectFile: Codable {
     var edits: EditList?
     var trimStart: Double
     var trimEnd: Double
+    /// How long a screenshot plays (nil: a recording, or the default length).
+    var stillDuration: Double? = nil
+}
+
+struct ClipRef: Codable {
+    var path: String
+    var relative: String?
+    var duration: Double
+    /// Seconds into the file where the clip starts (a recording split into clips).
+    var sourceIn: Double?
 }
 
 enum ProjectError: Error, CustomStringConvertible {
@@ -51,19 +65,23 @@ extension AppModel {
         guard input != nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.demoProject]
-        panel.nameFieldStringValue = fileName + ".demoanimator"
-        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? input?.deletingLastPathComponent()
+        panel.nameFieldStringValue = fileName + ".orbito"
+        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? workingFolder
         if panel.runModal() == .OK, let url = panel.url { write(to: url) }
     }
 
     func write(to url: URL) {
-        guard let input else { return }
+        guard let input, let footage else { return }
+        let dir = url.deletingLastPathComponent()
         let file = ProjectFile(
-            video: input.path, videoRelative: relativePath(from: url.deletingLastPathComponent(), to: input),
+            video: input.path, videoRelative: relativePath(from: dir, to: input),
+            clips: footage.clips.map { ClipRef(path: $0.url.path, relative: relativePath(from: dir, to: $0.url), duration: $0.duration,
+                                                sourceIn: $0.sourceIn > 0 ? $0.sourceIn : nil) },
             motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
-            backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
+            backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
-            trimStart: preview.trimStart, trimEnd: preview.trimEnd)
+            trimStart: preview.trimStart, trimEnd: preview.trimEnd,
+            stillDuration: preview.isStill ? preview.duration : nil)
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -75,14 +93,19 @@ extension AppModel {
     }
 
     func openProject(_ url: URL) {
+        mode = .edit // a saved project is mid-edit
         do {
             let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
-            var video = URL(fileURLWithPath: file.video)
-            if !FileManager.default.fileExists(atPath: video.path), let rel = file.videoRelative {
-                video = URL(fileURLWithPath: rel, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
+            let refs = file.clips ?? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)]
+            let clips = try refs.map { ref -> FootageClip in
+                var video = URL(fileURLWithPath: ref.path)
+                if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative {
+                    video = URL(fileURLWithPath: rel, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
+                }
+                guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
+                return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
             }
-            guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(file.video) }
-            loadProject(file, video: video, from: url)
+            loadProject(file, footage: Footage(clips), from: url)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"

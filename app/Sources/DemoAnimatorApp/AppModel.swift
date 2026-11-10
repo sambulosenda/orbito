@@ -1,12 +1,11 @@
 import AVFoundation
 import AnimatorKit
 import AppKit
-import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
 enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
-    case auto, gradient, solid, image, blur
+    case auto, gradient, solid, image, video, blur, transparent
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -15,6 +14,8 @@ enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
         case .solid: return "Solid Colour"
         case .image: return "Image"
         case .blur: return "Blurred Video"
+        case .video: return "Video"
+        case .transparent: return "Transparent"
         }
     }
 }
@@ -28,104 +29,253 @@ enum ExportState: Equatable {
 
 /// Everything the window shows and edits. Changes push straight into the live preview.
 @MainActor
-final class AppModel: ObservableObject {
+@Observable
+final class AppModel {
     let preview = PreviewController()
     let thumbnails = ThumbnailRenderer()
 
-    @Published private(set) var input: URL?
+    /// The project's recordings, played back to back (one clip for most projects).
+    private(set) var footage: Footage?
+    /// The first clip (names the project and its exports).
+    var input: URL? { footage?.first }
     /// The saved project file, once saved or opened.
-    @Published private(set) var projectURL: URL?
+    private(set) var projectURL: URL?
     private var savedSnapshot: Snapshot?
     /// The live model, for the app delegate (Finder opens, quitting).
     nonisolated(unsafe) static weak var shared: AppModel?
-    @Published var motion: MotionPreset = .tiltSlide {
+    var motion: MotionPreset = .tiltSlide {
         didSet {
             preview.setMotion(motion)
-            // Picking a preset plays it from the start, so you see what you chose.
+            // Picking a preset plays it from the start, so you see what you chose
+            // (with Reduce Motion: shows where it settles instead).
             if !restoring, input != nil, motion != oldValue {
-                preview.seek(to: preview.trimStart)
-                preview.play()
+                if preview.reduceMotion {
+                    preview.showSettled()
+                } else {
+                    preview.seek(to: preview.trimStart)
+                    preview.play()
+                }
             }
         }
     }
-    @Published var showSafeZones = false
+    var showSafeZones = false
     /// The clip picked in the timeline; edits act on it (else on the clip under the playhead).
-    @Published var selectedClip: Int?
-    @Published var inspectorTab: InspectorTab = .style
+    var selectedClip: Int?
+    var inspectorTab: InspectorTab = .text
+    /// Style (looks, motion, format), Edit (timeline and overlays). Share opens the export sheet.
+    var mode: AppMode = .style
+    /// The preset shown on the canvas while the pointer rests on its card; nothing is changed.
+    var livePreviewName: String?
+    /// Where playback was when a hover preview started, to put it back afterwards.
+    @ObservationIgnored var hoverResume: (time: Double, playing: Bool)?
+    /// Looks and motions you saved, for every project.
+    var presets = PresetLibrary.load()
+    /// The last name prompt's checkbox answer.
+    @ObservationIgnored var lastNameCheckbox = false
     /// Thumbnails for the Looks strip, rendered from the current recording.
-    @Published private(set) var lookImages: [String: CGImage] = [:]
-    private var lookPoster: CGImage?
+    private(set) var lookImages: [String: CGImage] = [:]
+    @ObservationIgnored private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
-    @Published private(set) var activity: (title: String, progress: Double?)?
-    private var activityTask: Task<Void, Never>?
-    @Published var aspect: OutputAspect = .landscape { didSet { preview.setAspect(aspect) } }
-    @Published var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
-    @Published var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
-    @Published var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
-    @Published var backgroundImage: URL? { didSet { pushBackground() } }
-    @Published var style: Style = defaultStyle {
+    private(set) var activity: (title: String, progress: Double?)?
+    @ObservationIgnored private var activityTask: Task<Void, Never>?
+    var aspect: OutputAspect = .landscape {
+        didSet {
+            preview.setAspect(aspect)
+            // App Store Connect only accepts H.264 at 30 fps previews.
+            if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
+        }
+    }
+    var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
+    var color1 = Color(red: 0.36, green: 0.42, blue: 0.98) { didSet { pushBackground() } }
+    var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
+    var backgroundImage: URL? { didSet { pushBackground() } }
+    var backgroundVideo: URL? { didSet { pushBackground() } }
+    var style: Style = defaultStyle {
         didSet {
             preview.setStyle(style)
             refreshThumbnails()
         }
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
-    @Published private(set) var videoSummary = ""
-    @Published var audio = AudioSettings() { didSet { preview.setAudio(audio) } }
-    @Published var titles: [Title] = [] { didSet { pushTitles() } }
-    @Published var cards = CardSettings() { didSet { pushTitles() } }
-    @Published var selectedTitle: UUID?
-    @Published var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
-    @Published var selectedShot: UUID?
+    private(set) var videoSummary = ""
+    var audio = AudioSettings() { didSet { preview.setAudio(audio); audio.clips.forEach { loadAudioInfo($0.url) } } }
+    /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
+    var audioLengths: [URL: Double] = [:]
+    var audioPeaks: [URL: [Float]] = [:]
+    var titles: [Title] = [] { didSet { pushTitles() } }
+    var cards = CardSettings() { didSet { pushTitles() } }
+    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
+    /// The keyframe being edited in the selected custom move (nil: its first).
+    var selectedKeyframe: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
-    @Published var drawingZoom = false
+    var drawingZoom = false
     /// While on, dragging on the preview draws an area to blur.
-    @Published var drawingCensor = false
-    @Published var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    var drawingCensor = false
+    var crop = CropSettings() { didSet { preview.setCrop(crop) } }
     /// Blurred areas, in recording time.
-    @Published var censors: [Censor] = [] { didSet { pushCensors() } }
-    @Published var selectedCensor: UUID?
-    @Published private(set) var scanningPrivacy = false
-    @Published private(set) var privacyStatus = ""
+    var censors: [Censor] = [] { didSet { pushCensors() } }
+    private(set) var scanningPrivacy = false
+    private(set) var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
-    var redrawShot: UUID?
+    @ObservationIgnored var redrawShot: UUID?
     /// Touches in recording time; shown on the edited timeline via `editedTouches`.
-    @Published private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
+    private(set) var touches = TouchSet() { didSet { preview.setTouches(editedTouches) } }
     /// Cuts, speed changes and freezes (nil: the recording as is).
-    @Published var edits: EditList?
+    var edits: EditList?
     var sourceDuration: Double = 0
     var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
-    @Published private(set) var detectingTaps = false
-    @Published private(set) var tapStatus = ""
+    private(set) var detectingTaps = false
+    private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
-    @Published var addingTaps = false
-    @Published var showInspector = true
-    @Published var showExport = false
+    var addingTaps = false
+    /// Edit mode's inspector starts hidden: the floating toolbar covers everyday edits.
+    var showInspector = false
+    /// The one thing selected on the canvas or timeline (see Selection.swift).
+    var selection: Selection? {
+        didSet { if !extendingSelection { alsoSelected = [] } }
+    }
+    /// More timeline items selected with the main one (shift- or ⌘-click, or a drag box).
+    var alsoSelected: [Selection] = []
+    /// Set while changing `selection` without dropping the rest of a group.
+    var extendingSelection = false
+    /// Timeline items copied with ⌘C or ⌘X, for ⌘V.
+    var timelineClipboard: [TimelineItem] = []
+    /// A short message over the timeline when something can't be done (cleared after a moment).
+    var timelineNotice: String?
+    var noticeTask: Task<Void, Never>?
+    /// True while a title or area is being dragged on the canvas, so the toolbar steps aside.
+    var canvasDragging = false
+    /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
+    var dismissedSuggestions: Set<Int> = []
+    /// While skimming the filmstrip: where the playhead really is (the preview shows the skimmed frame).
+    private(set) var skimAnchor: Double?
+    @ObservationIgnored private var skimWasPlaying = false
+    /// The title being typed into on the canvas (double-click a title).
+    var editingTitle: UUID?
+    /// ⌘K command bar is open.
+    var showCommands = false
+    /// Recordings and projects opened lately, newest first (File > Open Recent and the empty window).
+    private(set) var recentFiles: [URL] = []
+    // MARK: Live preview (hovering a preset card)
+
+    /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
+    func previewMotion(_ preset: MotionPreset?, name: String? = nil) {
+        if let preset {
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            livePreviewName = name
+            preview.setMotion(preset)
+            if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
+        } else {
+            livePreviewName = nil
+            preview.setMotion(motion)
+            restorePlayback()
+        }
+    }
+
+    /// Shows `look` on the canvas without changing the project; nil puts the saved look back.
+    func previewLook(_ look: Look?) {
+        if let look {
+            livePreviewName = look.name
+            preview.setStyle(look.style(from: style))
+            let choice: BackgroundChoice
+            switch (look.background, look.colors) {
+            case (.solid, let c?): choice = .solid(c.0)
+            case (.gradient, let c?): choice = .gradient(top: c.0, bottom: c.1)
+            default: choice = .auto
+            }
+            Task { await preview.setBackground(choice) }
+        } else {
+            livePreviewName = nil
+            preview.setStyle(style)
+            let choice = background
+            Task { await preview.setBackground(choice) }
+        }
+    }
+
+    /// Makes the previewed motion the project's: one undo step, and no jump back on leaving.
+    func applyMotion(_ preset: MotionPreset) {
+        hoverResume = nil
+        livePreviewName = nil
+        motion = preset
+    }
+
+    private func restorePlayback() {
+        guard let r = hoverResume else { return }
+        hoverResume = nil
+        preview.seek(to: r.time)
+        if r.playing { preview.play() } else { preview.pause() }
+    }
+
+    // MARK: Skimming
+
+    /// Shows the frame at `t` without moving the playhead; nil goes back to the playhead.
+    func skim(to t: Double?) {
+        if let t {
+            if skimAnchor == nil {
+                skimAnchor = preview.time
+                skimWasPlaying = preview.isPlaying
+                preview.pause()
+            }
+            preview.seek(to: t)
+        } else if let anchor = skimAnchor {
+            skimAnchor = nil
+            preview.seek(to: anchor)
+            if skimWasPlaying { preview.play() }
+        }
+    }
+
+    /// A click while skimming: the skimmed frame becomes the playhead.
+    func commitSkim() {
+        skimAnchor = nil
+        skimWasPlaying = false
+    }
+
+    /// Timeline zoom, 1 = whole video fits. Shared so the View menu can zoom too.
+    var timelineZoom: CGFloat = 1
+    func zoomTimeline(by factor: CGFloat) { timelineZoom = min(12, max(1, timelineZoom * factor)) }
+    var showExport = false
 
     // Export settings.
-    @Published var outputKind: OutputKind = .mp4 { didSet { exportURL = nil } }
-    @Published var gifFPS = 20
-    @Published var gifWidth = 800
+    var outputKind: OutputKind = .mp4 { didSet { exportURL = nil } }
+    var gifFPS = 20
+    var gifWidth = 800
     /// PNG: true captures the frame at the playhead instead of the final pose.
-    @Published var stillAtPlayhead = false
-    @Published var codec: OutputCodec = .hevc
-    @Published var tenBit = false
-    @Published var quality: OutputPreset = .uhd4k
-    @Published var fps = 60
-    @Published var exportURL: URL?
-    @Published var exportState: ExportState = .idle
+    var stillAtPlayhead = false
+    var codec: OutputCodec = .hevc
+    var tenBit = false
+    var quality: OutputPreset = .uhd4k
+    var fps = 60
+    var exportURL: URL?
+    var exportState: ExportState = .idle
     enum ExportMode { case single, batch }
-    @Published var exportMode: ExportMode = .single
-    @Published var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
-    @Published var exportFolder: URL?
+    var exportMode: ExportMode = .single
+    var batchPresets: Set<String> = ["youtube-4k", "reels", "app-store"]
+    var exportFolder: URL?
     /// "2 of 4 · Reels" while a batch runs.
-    @Published private(set) var exportLabel: String?
-    @Published private(set) var exportedFiles: [URL] = []
-    private var exporter: Exporter?
+    private(set) var exportLabel: String?
+    private(set) var exportedFiles: [URL] = []
+    /// While a batch runs: the presets it's exporting, in order, and which one is underway.
+    private(set) var exportJobIDs: [String] = []
+    private(set) var exportJobIndex = 0
+    /// Progress of the job underway, 0...1.
+    private(set) var exportJobProgress: Double = 0
+    /// The finished (or failed) export's popover in the toolbar.
+    var showExportResult = false
+    var isExporting: Bool { if case .running = exportState { return true }; return false }
+    @ObservationIgnored private var exporter: Exporter?
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
         Self.shared = self
+        preview.describeError = Self.friendly
+        recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
+        preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            }
+        }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             return MainActor.assumeIsolated { self.handleKey(event) } ? nil : event
@@ -137,7 +287,7 @@ final class AppModel: ObservableObject {
     }
 
     var fileName: String {
-        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Demo Animator"
+        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Orbito"
     }
 
     /// Changes since the last save (or since opening, for a project).
@@ -146,17 +296,64 @@ final class AppModel: ObservableObject {
         return savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)
     }
 
+    /// The recording shipped inside the app for trying it out, when the build has one.
+    static let sampleURL: URL? = Bundle.main.url(forResource: "Sample", withExtension: "mp4")
+
+    private func isBundled(_ url: URL) -> Bool { url.path.hasPrefix(Bundle.main.bundlePath + "/") }
+
+    /// Where exports and projects go by default: beside the recording, or Movies for the sample
+    /// (which lives inside the app).
+    var workingFolder: URL {
+        guard let dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
+        guard isBundled(dir.appendingPathComponent("x")) else { return dir }
+        return FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    func noteRecent(_ url: URL) {
+        guard !isBundled(url) else { return }
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        recentFiles = ([url] + recentFiles.filter { $0.standardizedFileURL != url.standardizedFileURL }).prefix(10).map { $0 }
+        // Kept here too: the system's list doesn't come back after a relaunch for this app.
+        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+    }
+
+    func clearRecents() {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        recentFiles = []
+        UserDefaults.standard.removeObject(forKey: "recentFiles")
+    }
+
+    /// With unsaved edits: asks to save them. False means stay (cancelled, or the save didn't happen).
+    func confirmDiscardingEdits() -> Bool {
+        guard isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes to “\(fileName)”?"
+        alert.informativeText = "Your edits will be lost if you don't save them."
+        alert.addButton(withTitle: "Save…")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don't Save")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            save()
+            return !isEdited
+        case .alertThirdButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
     func didSave(to url: URL) {
         projectURL = url
         savedSnapshot = snapshot
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        noteRecent(url)
         updateSummary()
     }
 
-    func loadProject(_ file: ProjectFile, video: URL, from url: URL) {
-        input = video
+    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL) {
+        footage = loaded
         exportURL = nil
-        exportState = .idle
+        if !isExporting { exportState = .idle }
         tapStatus = ""
         privacyStatus = ""
         addingTaps = false
@@ -164,10 +361,19 @@ final class AppModel: ObservableObject {
         videoSummary = ""
         edits = file.edits
         Task {
-            await preview.load(video, edits: file.edits)
-            sourceDuration = (try? await AVURLAsset(url: video).load(.duration).seconds) ?? preview.duration
-            restore(Snapshot(motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
+            // Older projects don't store clip lengths: read them.
+            var clips = loaded.clips
+            for i in clips.indices where clips[i].duration <= 0 {
+                clips[i].duration = (try? await AVURLAsset(url: clips[i].url).load(.duration).seconds) ?? 0
+            }
+            footage = Footage(clips)
+            preview.stillDuration = file.stillDuration ?? MediaInput.defaultStillDuration
+            await preview.load(Footage(clips), edits: file.edits)
+            sourceDuration = clips.count > 1 ? Footage(clips).duration
+                : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
+            restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
+                             backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
                              shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
                              edits: file.edits))
@@ -175,13 +381,13 @@ final class AppModel: ObservableObject {
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
             projectURL = url
-            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            noteRecent(url)
             try? await Task.sleep(for: .milliseconds(700))
             resetHistory()
             savedSnapshot = snapshot
             updateSummary()
             refreshThumbnails()
-            preview.play()
+            if preview.reduceMotion { preview.showSettled() } else { preview.play() }
         }
     }
     var currentPreset: MotionPresetInfo { motionPresets.first { $0.preset == motion } ?? motionPresets[0] }
@@ -192,7 +398,9 @@ final class AppModel: ObservableObject {
         case .gradient: return .gradient(top: rgb(color1), bottom: rgb(color2))
         case .solid: return .solid(rgb(color1))
         case .image: return backgroundImage.map { .image($0) } ?? .auto
+        case .video: return backgroundVideo.map { .video($0) } ?? .auto
         case .blur: return .blurredVideo
+        case .transparent: return .transparent
         }
     }
 
@@ -203,6 +411,27 @@ final class AppModel: ObservableObject {
             return (w, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
         }
         return aspect.size(quality)
+    }
+
+    /// Rough file size for a destination preset at the current trim.
+    func estimatedBytes(for spec: ExportPresetSpec) -> Double {
+        let size = spec.aspect.size(spec.quality)
+        let seconds = max(0, preview.trimEnd - preview.trimStart)
+        switch spec.kind {
+        case .png: return Double(size.width * size.height) * 1.2
+        case .gif:
+            let w = min(spec.gifWidth, spec.aspect.size(.hd1080).width)
+            let h = Double(w) * Double(size.height) / Double(size.width)
+            return min(15_000_000, Double(w) * h * 20 * seconds * 0.18)
+        case .mp4:
+            let bpp = spec.codec == .hevc ? 0.08 : 0.14
+            return Double(size.width * size.height * spec.fps) * bpp * seconds / 8
+        }
+    }
+
+    /// Share mode: shows a destination's shape on the canvas; nil goes back to the project's.
+    func previewDestination(_ spec: ExportPresetSpec?) {
+        preview.setAspect(spec?.aspect ?? aspect)
     }
 
     /// Rough output size from the encoder bitrate.
@@ -227,6 +456,15 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
 
+    func chooseBackgroundVideo() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie]
+        if panel.runModal() == .OK, let url = panel.url {
+            backgroundVideo = url
+            backgroundMode = .video
+        }
+    }
+
     func chooseBackgroundImage() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.image]
@@ -245,7 +483,9 @@ final class AppModel: ObservableObject {
     private func handleKey(_ e: NSEvent) -> Bool {
         guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
               e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
-        if let r = NSApp.keyWindow?.firstResponder, r is NSText || r is NSControl || r is NSTableView { return false }
+        // Typing, or a control focused with Full Keyboard Access, keeps its keys. A list (the
+        // sidebar takes focus when a tile is clicked) doesn't, so Space still plays after picking a preset.
+        if let r = NSApp.keyWindow?.firstResponder, r is NSText || (r is NSControl && !(r is NSTableView)) { return false }
         let shift = e.modifierFlags.contains(.shift)
         switch e.keyCode {
         case 49: preview.togglePlay()                           // space
@@ -296,11 +536,15 @@ final class AppModel: ObservableObject {
         if text.contains("e5rt") || text.contains("nilError") || text.contains("unknownError") {
             return "Couldn't read the screen text. Free a few GB of disk space (macOS needs room for its text model) and try again."
         }
+        if let e = error as? ClipCheck.Problem { return e.description }
+        if case BackgroundError.unreadableImage(let url) = error {
+            return "Couldn't read the background image “\(url.lastPathComponent)”."
+        }
         if let e = error as? ExportError {
             switch e {
             case .noVideoTrack: return "This file has no video in it."
             case .cancelled: return "Stopped."
-            case .reader(let m): return "Couldn't read the video (\(m))."
+            case .reader(let m): return "Couldn't read this file (\(m)). Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot."
             case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
             case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
             }
@@ -312,12 +556,14 @@ final class AppModel: ObservableObject {
 
     /// Everything the user edits: one value, so undo is a matter of keeping old ones.
     struct Snapshot: Equatable {
+        var clips: [FootageClip]
         var motion: MotionPreset
         var aspect: OutputAspect
         var backgroundMode: BackgroundMode
         var color1: Color
         var color2: Color
         var backgroundImage: URL?
+        var backgroundVideo: URL?
         var style: Style
         var audio: AudioSettings
         var titles: [Title]
@@ -330,33 +576,54 @@ final class AppModel: ObservableObject {
     }
 
     var snapshot: Snapshot {
-        Snapshot(motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
-                 backgroundImage: backgroundImage, style: style, audio: audio, titles: titles, cards: cards,
+        Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
+                 backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
     }
 
     private var history: [Snapshot] = []
     private(set) var historyIndex = 0
-    private var restoring = false
-    private var checkpointWatch: AnyCancellable?
+    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private var checkpointTask: Task<Void, Never>?
+    @ObservationIgnored private var reduceMotionWatch: NSObjectProtocol?
 
     /// Starts tracking changes; called once the model exists.
     func startUndo() {
         history = [snapshot]
         historyIndex = 0
-        // Changes settle for a moment before they become a step, so a slider drag is one undo.
-        checkpointWatch = objectWillChange
-            .debounce(for: .milliseconds(450), scheduler: RunLoop.main)
-            .sink { [weak self] in self?.checkpoint() }
+        watchSnapshot()
+    }
+
+    /// Re-arms on every change to anything in the snapshot. Changes settle for a moment
+    /// before they become a step, so a slider drag is one undo.
+    private func watchSnapshot() {
+        withObservationTracking { _ = snapshot } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                checkpointTask?.cancel()
+                checkpointTask = Task { [weak self] in
+                    try? await Task.sleep(for: .milliseconds(450))
+                    guard !Task.isCancelled else { return }
+                    self?.checkpoint()
+                }
+                watchSnapshot()
+            }
+        }
+    }
+
+    /// Folds the current state into the latest undo step, if that step already holds the
+    /// current clips (otherwise the pending checkpoint will record everything together).
+    private func amendLastStep() {
+        guard historyIndex > 0, history.indices.contains(historyIndex), history[historyIndex].clips == footage?.clips else { return }
+        history[historyIndex] = snapshot
     }
 
     func resetHistory() {
         history = [snapshot]
         historyIndex = 0
-        objectWillChange.send()
     }
 
-    private func checkpoint() {
+    func checkpoint() {
         guard !restoring, !history.isEmpty else { return }
         let now = snapshot
         guard now != history[historyIndex] else { return }
@@ -427,6 +694,7 @@ final class AppModel: ObservableObject {
         color1 = s.color1
         color2 = s.color2
         backgroundImage = s.backgroundImage
+        backgroundVideo = s.backgroundVideo
         style = s.style
         audio = s.audio
         titles = s.titles
@@ -435,31 +703,44 @@ final class AppModel: ObservableObject {
         crop = s.crop
         censors = s.censors
         touches = s.touches
-        if s.edits != edits { apply(s.edits ?? EditList(duration: sourceDuration)) }
+        let clipsChanged = !s.clips.isEmpty && s.clips != footage?.clips
+        if clipsChanged {
+            footage = Footage(s.clips)
+            sourceDuration = Footage(s.clips).duration
+            pauses = nil
+        }
+        if s.edits != edits || clipsChanged { apply(s.edits ?? EditList(duration: sourceDuration)) }
         // Stay out of history until this restore's own change notifications have settled.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.restoring = false }
     }
 
     func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "demoanimator" {
+        // Opening replaces what's in the window: offer to save it first.
+        guard confirmDiscardingEdits() else { return }
+        if ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) {
             openProject(url)
             return
         }
         projectURL = nil
         savedSnapshot = nil
-        input = url
+        mode = .style // a new recording starts by picking its look
+        dismissedSuggestions = []
+        footage = .single(url)
         exportURL = nil
-        exportState = .idle
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        if !isExporting { exportState = .idle }
+        noteRecent(url)
         videoSummary = ""
         touches = TouchSet()
+        pauses = nil
         edits = nil
         censors = []
         privacyStatus = ""
         addingTaps = false
+        preview.stillDuration = MediaInput.defaultStillDuration
         Task {
             await preview.load(url)
             sourceDuration = preview.duration
+            footage = .single(url, duration: preview.duration)
             resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()
@@ -478,12 +759,285 @@ final class AppModel: ObservableObject {
 
     private var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
 
+    /// Still the same clips (lengths may fill in after loading), so a finished scan applies.
+    private func sameFootage(_ f: Footage) -> Bool { footage?.clips.map(\.url) == f.clips.map(\.url) }
+
+    // MARK: Clips
+
+    /// Asks for recordings to add after the last clip.
+    func chooseClipsToAdd() {
+        guard footage != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose recordings or screenshots to add after the last clip"
+        if panel.runModal() == .OK { addClips(panel.urls) }
+    }
+
+    /// Adds recordings after the last clip, each as its own clip on the timeline, in one undo step.
+    /// They must share the first clip's shape; otherwise nothing is added and the reason is shown.
+    func addClips(_ urls: [URL]) {
+        guard let current = footage, !urls.isEmpty else { return }
+        Task {
+            do {
+                let added = try await checkedClips(urls, matching: shapeReference(current))
+                guard sameFootage(current) else { return }
+                checkpoint()
+                var e = workingEdits
+                var end = sourceDuration
+                for clip in added {
+                    e.segments.append(EditSegment(sourceStart: end, sourceEnd: end + clip.duration))
+                    end += clip.duration
+                }
+                footage = Footage((footage?.clips ?? []) + added)
+                sourceDuration = end
+                pauses = nil
+                reload(edits: e)
+                // Find taps in the new clips too (unless they were placed by hand or imported).
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                showClipProblem(error, count: urls.count)
+            }
+        }
+    }
+
+    /// Number of clips (recordings, or stretches of them) in the project.
+    var clipCount: Int { footage?.clips.count ?? 0 }
+
+    /// The clip (recording) under the playhead.
+    var recordingAtPlayhead: Int? { recordingIndex(atSource: workingEdits.sourceTime(at: preview.time)) }
+
+    /// The recording a timeline clip (edit segment) belongs to.
+    func recording(ofSegment i: Int) -> Int? {
+        let e = workingEdits
+        guard e.segments.indices.contains(i) else { return nil }
+        return recordingIndex(atSource: e.segments[i].sourceStart + 1e-4)
+    }
+
+    /// The name to show on timeline clip `i` if a recording starts there (only with several clips).
+    func recordingStartingAt(segment i: Int) -> String? {
+        guard clipCount > 1, let k = recording(ofSegment: i) else { return nil }
+        if i > 0, recording(ofSegment: i - 1) == k { return nil }
+        return recordingName(k)
+    }
+
+    func recordingName(_ k: Int) -> String {
+        guard let clips = footage?.clips, clips.indices.contains(k) else { return "" }
+        return clips[k].url.deletingPathExtension().lastPathComponent
+    }
+
+    private func recordingIndex(atSource t: Double) -> Int? {
+        guard let f = footage else { return nil }
+        let starts = f.starts
+        return starts.indices.last { starts[$0] <= t + 1e-6 }
+    }
+
+    /// Rebuilds the clip list as `clips` (`sources[i]`: the old clip new clip i came from, nil if
+    /// new) and moves edits, taps and blurs to match. One undo step unless `checkpointFirst` is off.
+    private func rearrange(_ clips: [FootageClip], sources: [Int?], checkpointFirst: Bool = true,
+                           adjust: (inout EditList) -> Void = { _ in }) {
+        guard let old = footage else { return }
+        let new = Footage(clips)
+        let remap = FootageRemap(old: old, new: new, sources: sources)
+        if checkpointFirst { checkpoint() }
+        var e = remap.edits(workingEdits)
+        adjust(&e)
+        touches = remap.touches(touches)
+        censors = remap.censors(censors)
+        footage = new
+        sourceDuration = new.duration
+        pauses = nil
+        selectedClip = nil
+        reload(edits: e)
+    }
+
+    func moveRecording(_ k: Int, by delta: Int) {
+        guard let clips = footage?.clips, clips.indices.contains(k), clips.indices.contains(k + delta) else { return }
+        var order = Array(clips.indices)
+        order.swapAt(k, k + delta)
+        rearrange(order.map { clips[$0] }, sources: order)
+    }
+
+    func removeRecording(_ k: Int) {
+        guard let clips = footage?.clips, clips.count > 1, clips.indices.contains(k) else { return }
+        let order = clips.indices.filter { $0 != k }
+        rearrange(order.map { clips[$0] }, sources: order)
+    }
+
+    /// Asks for recordings to put at the playhead (splitting the clip there if it's mid-clip).
+    func chooseClipsToInsert() {
+        guard footage != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose recordings to insert at the playhead"
+        if panel.runModal() == .OK { insertClips(panel.urls) }
+    }
+
+    func insertClips(_ urls: [URL]) {
+        guard let current = footage, !urls.isEmpty else { return }
+        let source = workingEdits.sourceTime(at: preview.time)
+        Task {
+            do {
+                let added = try await checkedClips(urls, matching: shapeReference(current))
+                guard sameFootage(current), var clips = footage?.clips, let k = recordingIndex(atSource: source) else { return }
+                checkpoint()
+                let local = source - Footage(clips).starts[k]
+                var at = k
+                if local > 0.1 && local < clips[k].duration - 0.1 {
+                    // Split the clip at the playhead; recording time doesn't move, so nothing else changes.
+                    let c = clips[k]
+                    clips.replaceSubrange(k...k, with: [
+                        FootageClip(url: c.url, duration: local, sourceIn: c.sourceIn),
+                        FootageClip(url: c.url, duration: c.duration - local, sourceIn: c.sourceIn + local),
+                    ])
+                    footage = Footage(clips)
+                    at = k + 1
+                } else if local >= clips[k].duration - 0.1 {
+                    at = k + 1
+                }
+                let sources: [Int?] = Array(clips.indices[..<at]).map { $0 } + added.map { _ in nil } + Array(clips.indices[at...]).map { $0 }
+                let newClips = Array(clips[..<at]) + added + Array(clips[at...])
+                rearrange(newClips, sources: sources, checkpointFirst: false)
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                showClipProblem(error, count: urls.count)
+            }
+        }
+    }
+
+    /// Swaps in another recording for clip `k` (a new take, say): edits, taps and blurs keep their
+    /// times where they still fit.
+    func chooseReplacement(for k: Int) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.message = "Choose the recording to use instead of “\(recordingName(k))”"
+        if panel.runModal() == .OK, let url = panel.url { replaceRecording(k, with: url) }
+    }
+
+    func replaceRecording(_ k: Int, with url: URL) {
+        guard let current = footage, current.clips.indices.contains(k) else { return }
+        Task {
+            do {
+                // Must fit the other clips (a project's only clip can be swapped for anything).
+                var others = current
+                others.clips.remove(at: k)
+                let new = try await checkedClips([url], matching: others.clips.isEmpty ? url : shapeReference(others))
+                guard sameFootage(current), var clips = footage?.clips else { return }
+                clips[k] = new[0]
+                rearrange(clips, sources: Array(clips.indices))
+                if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch {
+                showClipProblem(error, count: 1)
+            }
+        }
+    }
+
+    static let clipTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image]
+
+    /// The clip new ones must match: the first recording (screenshots are turned to fit it), else the first clip.
+    private func shapeReference(_ f: Footage) -> URL {
+        (f.clips.first { !MediaInput.isImage($0.url) } ?? f.clips[0]).url
+    }
+
+    func isScreenshot(_ k: Int) -> Bool {
+        guard let clips = footage?.clips, clips.indices.contains(k) else { return false }
+        return MediaInput.isImage(clips[k].url)
+    }
+
+    func hold(of k: Int) -> Double { footage?.clips.indices.contains(k) == true ? footage!.clips[k].duration : 0 }
+
+    /// How long a screenshot clip stays on screen. Its clip on the timeline grows or shrinks with it.
+    func setHold(_ k: Int, seconds: Double) {
+        guard isScreenshot(k), var clips = footage?.clips else { return }
+        let old = clips[k].duration
+        clips[k].duration = min(StillClip.maxHold, max(0.5, seconds))
+        let start = Footage(clips).starts[k], now = clips[k].duration
+        rearrange(clips, sources: Array(clips.indices)) { e in
+            // A clip that showed the whole screenshot keeps showing all of it.
+            for i in e.segments.indices where !e.segments[i].freeze
+                && abs(e.segments[i].sourceStart - start) < 1e-3 && abs(e.segments[i].sourceEnd - (start + min(old, now))) < 1e-3 {
+                e.segments[i].sourceEnd = start + now
+            }
+        }
+    }
+
+    /// Reads each file and checks it can share the device with `reference`.
+    private func checkedClips(_ urls: [URL], matching reference: URL) async throws -> [FootageClip] {
+        let ref = try await ClipCheck.info(reference)
+        var out: [FootageClip] = []
+        for url in urls {
+            let info = try await ClipCheck.info(url)
+            try ClipCheck.check(info, against: ref)
+            out.append(FootageClip(url: url, duration: info.duration))
+        }
+        return out
+    }
+
+    private func showClipProblem(_ error: Error, count: Int) {
+        let alert = NSAlert()
+        alert.messageText = count == 1 ? "Couldn't use that recording" : "Couldn't use those recordings"
+        alert.informativeText = (error as? ClipCheck.Problem)?.description ?? Self.friendly(error)
+        alert.runModal()
+    }
+
+    // MARK: Pauses
+
+    /// Still stretches of the recording (recording seconds), once found.
+    private(set) var pauses: [Pause]?
+    private(set) var findingPauses = false
+    /// While the Trim Pauses popover is open: how long each pause would keep (the timeline
+    /// highlights what would go).
+    var pausePreviewKeep: Double?
+
+    func findPauses() {
+        guard let footage, !preview.isStill, !findingPauses else { return }
+        findingPauses = true
+        let taps = touches.tracks.map(\.begin)
+        Task {
+            defer { findingPauses = false }
+            let found = (try? await IdleDetection.find(footage, breaks: taps)) ?? []
+            guard sameFootage(footage) else { return }
+            pauses = found
+        }
+    }
+
+    /// The recording time trimming would remove, keeping `keep` seconds of each pause.
+    func pauseCuts(keep: Double) -> [Pause] {
+        IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration)
+    }
+
+    /// The edited video's length after trimming.
+    func durationAfterTrimmingPauses(keep: Double) -> Double {
+        var e = workingEdits
+        e.removeSource(pauseCuts(keep: keep))
+        return e.duration
+    }
+
+    /// The edited timeline ranges trimming would remove (for highlighting).
+    func pauseHighlights(keep: Double) -> [ClosedRange<Double>] {
+        let e = workingEdits
+        return pauseCuts(keep: keep).compactMap { p in
+            guard let a = e.editedTime(ofSource: p.start), let b = e.editedTime(ofSource: max(p.start, p.end - 0.001)), b > a else { return nil }
+            return a...b
+        }
+    }
+
+    func trimPauses(keep: Double) {
+        let cuts = pauseCuts(keep: keep)
+        guard !cuts.isEmpty else { return }
+        var e = workingEdits
+        e.removeSource(cuts)
+        apply(e)
+    }
+
     /// Segments for the timeline: start, length and a badge ("2×", "Freeze").
-    var clipSegments: [(start: Double, duration: Double, label: String?)] {
+    /// The edited video's clips, each with its segment's id so views keep track of it across edits.
+    var clipSegments: [(id: UUID, start: Double, duration: Double, label: String?)] {
         guard let edits else { return [] }
         return zip(edits.segments, edits.starts).map { s, start in
             let label: String? = s.freeze ? "Freeze" : s.speed != 1 ? String(format: s.speed < 1 ? "%.2g×" : "%g×", s.speed) : nil
-            return (start, s.duration, label)
+            return (s.id, start, s.duration, label)
         }
     }
 
@@ -493,13 +1047,62 @@ final class AppModel: ObservableObject {
 
     private func apply(_ new: EditList) {
         checkpoint()
+        ripple(from: workingEdits, to: new)
+        reload(edits: new)
+    }
+
+    /// Keeps titles, moves and audio with the footage they sit on when clips are cut, moved,
+    /// sped up or frozen: each start and end follows its recording moment to where it now plays.
+    /// Something whose footage was deleted moves to where the cut is. (Blurs are kept in
+    /// recording time already.)
+    private func ripple(from old: EditList, to new: EditList) {
+        guard old != new else { return }
+        let t0 = preview.trimStart
+        let oldStarts = old.starts, newStarts = new.starts
+        func map(_ out: Double) -> Double {
+            let t = t0 + out
+            guard let i = old.segmentIndex(at: t) else { return out }
+            let seg = old.segments[i]
+            // The same clip (also a freeze, or a clip that only changed speed): same place in it.
+            if let j = new.segments.firstIndex(where: { $0.id == seg.id }) {
+                let n = new.segments[j]
+                if seg.freeze || n.freeze { return newStarts[j] + min(t - oldStarts[i], n.duration) - t0 }
+                let src = old.sourceTime(at: t)
+                if src >= n.sourceStart - 1e-6 && src <= n.sourceEnd + 1e-6 {
+                    return newStarts[j] + (src - n.sourceStart) / n.speed - t0
+                }
+            }
+            if let e = new.editedTime(ofSource: old.sourceTime(at: t)) { return e - t0 }
+            // Its footage is gone: go to where the next surviving clip now starts.
+            for k in (i + 1)..<old.segments.count {
+                if let j = new.segments.firstIndex(where: { $0.id == old.segments[k].id }) { return newStarts[j] - t0 }
+            }
+            return max(0, new.duration - t0)
+        }
+        for i in titles.indices {
+            let a = max(0, map(titles[i].start)), b = map(titles[i].start + titles[i].duration)
+            titles[i].start = a
+            titles[i].duration = b - a > 0.3 ? b - a : titles[i].duration
+        }
+        for i in shots.indices {
+            let a = max(0, map(shots[i].start)), b = map(shots[i].start + shots[i].duration)
+            shots[i].start = a
+            shots[i].duration = b - a > 0.8 ? b - a : shots[i].duration
+        }
+        for i in audio.clips.indices where audio.clips[i].lane != .music || audio.clips[i].start > 0.01 {
+            audio.clips[i].start = max(0, map(audio.clips[i].start))
+        }
+    }
+
+    /// Shows `new` (nil when it's the untouched recording) without recording an undo step.
+    private func reload(edits new: EditList) {
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
         if let i = selectedClip, (edits?.segments.count ?? 1) <= i { selectedClip = nil }
-        guard let input else { return }
+        guard let footage else { return }
         let target = edits
         Task {
-            await preview.load(input, edits: target)
+            await preview.load(footage, edits: target)
             preview.setTouches(editedTouches)
             pushCensors()
             updateSummary()
@@ -507,8 +1110,18 @@ final class AppModel: ObservableObject {
     }
 
     func splitAtPlayhead() {
+        // A selected audio clip under the playhead splits instead of the video.
+        if selectedAudio != nil, splitAudioAtPlayhead() { return }
+        guard canEdit else {
+            if splitAudioAtPlayhead() { return }
+            notify(preview.isStill ? "A screenshot has nothing to split. Split works on recordings and on audio clips."
+                                   : "Open a recording to split it.")
+            return
+        }
         var e = workingEdits
-        if e.split(at: preview.time) { apply(e) } else { NSSound.beep() }
+        if e.split(at: preview.time) { apply(e) } else if !splitAudioAtPlayhead() {
+            notify("Move the playhead inside a clip to split it (not on a cut or an end).")
+        }
     }
 
     /// The clip edits act on: the selected one, else the one under the playhead.
@@ -520,7 +1133,10 @@ final class AppModel: ObservableObject {
     func deleteClipAtPlayhead() {
         checkpoint()
         var e = workingEdits
-        guard let i = targetClip(in: e), e.segments.count > 1 else { NSSound.beep(); return }
+        guard let i = targetClip(in: e), e.segments.count > 1 else {
+            notify("There's only one clip, so there's nothing to delete. Split it first (⌘B), then delete a part.")
+            return
+        }
         e.delete(segment: i)
         apply(e)
     }
@@ -529,6 +1145,85 @@ final class AppModel: ObservableObject {
     func cutTrimmedRange() {
         var e = workingEdits
         e.cut(from: preview.trimStart, to: preview.trimEnd)
+        apply(e)
+    }
+
+    /// The transition into clip `i` (from the clip before it), nil for a plain cut.
+    func transition(intoClip i: Int) -> TransitionKind? {
+        guard let e = edits, e.segments.indices.contains(i), i > 0 else { return nil }
+        return e.segments[i].transition
+    }
+
+    /// Sets how the device leaves clip `i - 1` and arrives in clip `i` (nil: a plain cut).
+    /// Only the device moves, so the video isn't rebuilt.
+    func setTransition(_ kind: TransitionKind?, intoClip i: Int) {
+        guard var e = edits, e.segments.indices.contains(i), i > 0 else { NSSound.beep(); return }
+        checkpoint()
+        e.segments[i].transition = kind
+        edits = e
+        preview.setEdits(e)
+    }
+
+    /// How the device arrives at the start of the video (nil: as the motion preset brings it).
+    var entrance: TransitionKind? { edits?.segments.first?.transition }
+    /// How the device leaves at the end (nil: it stays).
+    var exitMove: TransitionKind? { edits?.exit }
+
+    func setEntrance(_ kind: TransitionKind?) {
+        checkpoint()
+        var e = workingEdits
+        guard !e.segments.isEmpty else { return }
+        e.segments[0].transition = kind
+        edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
+        preview.setEdits(edits)
+    }
+
+    func setExit(_ kind: TransitionKind?) {
+        checkpoint()
+        var e = workingEdits
+        e.exit = kind
+        edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
+        preview.setEdits(edits)
+    }
+
+    /// The same transition at every cut.
+    func setTransitionAtAllCuts(_ kind: TransitionKind?) {
+        guard var e = edits, e.segments.count > 1 else { NSSound.beep(); return }
+        checkpoint()
+        for i in e.segments.indices.dropFirst() { e.segments[i].transition = kind }
+        edits = e
+        preview.setEdits(e)
+    }
+
+    /// Moves clip `i`'s start (`leading`) or end to edited time `t`, as one undo step. For a
+    /// freeze, the end sets how long it holds. Beeps when the clip can't grow that way.
+    func trimClip(_ i: Int, leading: Bool, toEdited t: Double) {
+        var e = workingEdits
+        guard e.segments.indices.contains(i) else { return }
+        let seg = e.segments[i], start = e.starts[i], end = start + seg.duration
+        if seg.freeze {
+            guard !leading else { NSSound.beep(); return }
+            checkpoint()
+            e.setHold(t - start, segment: i)
+            apply(e)
+            return
+        }
+        // Edited seconds on the clip are recording seconds times its speed.
+        let changed = leading
+            ? e.trim(segment: i, sourceStart: seg.sourceStart + (t - start) * seg.speed, recordingLength: sourceDuration)
+            : e.trim(segment: i, sourceEnd: seg.sourceEnd + (t - end) * seg.speed, recordingLength: sourceDuration)
+        guard changed else { NSSound.beep(); return }
+        checkpoint()
+        apply(e)
+    }
+
+    /// Moves clip `from` to play before the clip at `to` (`to` = the clip count: last).
+    func moveClip(_ from: Int, to: Int) {
+        var e = workingEdits
+        guard e.segments.indices.contains(from), to != from, to != from + 1 else { return }
+        checkpoint()
+        e.move(segment: from, to: to)
+        selectedClip = e.segments.firstIndex { $0.id == edits?.segments[from].id }
         apply(e)
     }
 
@@ -551,21 +1246,35 @@ final class AppModel: ObservableObject {
         apply(e)
     }
 
+    /// How long a screenshot project plays. Titles and moves keep their times.
+    func setStillLength(_ seconds: Double) {
+        guard preview.isStill, let f = footage, f.clips.count == 1, abs(seconds - preview.duration) > 0.01 else { return }
+        let url = f.clips[0].url
+        preview.stillDuration = seconds
+        Task {
+            await preview.load(.single(url, duration: seconds), edits: nil)
+            sourceDuration = preview.duration
+            footage = .single(url, duration: preview.duration)
+        }
+    }
+
     func resetEdits() { apply(EditList(duration: sourceDuration)) }
 
-    func detectTaps() {
-        guard let input, !preview.isStill else { return }
+    /// `amendStep`: the result belongs to the change just made (adding clips), so it joins that
+    /// undo step instead of becoming one of its own.
+    func detectTaps(amendStep: Bool = false) {
+        guard let footage, !preview.isStill else { return }
         detectingTaps = true
         tapStatus = ""
         activity = ("Looking for taps", 0)
         activityTask = Task {
             defer { if detectingTaps { activity = nil }; detectingTaps = false }
             do {
-                let found = try await TouchDetection.detect(input) { p in
+                let found = try await TouchDetection.detect(footage) { p in
                     Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for taps", p) } }
                 }
                 try Task.checkCancellation()
-                guard self.input == input else { return }
+                guard self.sameFootage(footage) else { return }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
                 } else {
@@ -574,7 +1283,7 @@ final class AppModel: ObservableObject {
                     style.hideIndicators = !found.isEmpty
                     tapStatus = found.isEmpty ? "" : "Found \(found.tracks.count) tap\(found.tracks.count == 1 ? "" : "s") in the recording. Ripples added."
                     // Detection on open is part of loading, not a step to undo.
-                    if firstScan { resetHistory() }
+                    if firstScan { resetHistory() } else if amendStep { amendLastStep() }
                 }
             } catch {
                 tapStatus = error is CancellationError ? "" : Self.friendly(error)
@@ -623,9 +1332,19 @@ final class AppModel: ObservableObject {
     func clearTaps() {
         checkpoint()
         touches = TouchSet()
+        pauses = nil
     }
 
     // MARK: Camera moves
+
+    /// Turns a preset camera move into a custom move with the same shape (one undo step).
+    func editAsKeyframes(_ id: UUID) {
+        guard let i = shots.firstIndex(where: { $0.id == id }), shots[i].canEditAsKeyframes else { return }
+        checkpoint()
+        shots[i] = shots[i].asKeyframes()
+        selectedShot = id
+        inspectorTab = .camera
+    }
 
     func addShot(_ kind: CameraMoveKind) {
         checkpoint()
@@ -637,6 +1356,15 @@ final class AppModel: ObservableObject {
         }
         var s = CameraShot(kind: kind, start: max(0, preview.time - preview.trimStart))
         s.duration = min(3.5, max(1, preview.trimEnd - preview.trimStart - s.start))
+        shots.append(s)
+        selectedShot = s.id
+    }
+
+    /// Adds a device move (the device's own keyframed pose) at the playhead.
+    func addDeviceMove() {
+        checkpoint()
+        let start = max(0, preview.time - preview.trimStart)
+        let s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
         shots.append(s)
         selectedShot = s.id
     }
@@ -702,18 +1430,18 @@ final class AppModel: ObservableObject {
     }
 
     func findPrivateInfo() {
-        guard let input else { return }
+        guard let footage else { return }
         scanningPrivacy = true
         privacyStatus = ""
         activity = ("Finding private info", 0)
         activityTask = Task {
             defer { if scanningPrivacy { activity = nil }; scanningPrivacy = false }
             do {
-                let found = try await PrivacyScan.scan(input) { p in
+                let found = try await PrivacyScan.scan(footage) { p in
                     Task { @MainActor in if self.scanningPrivacy { self.activity = ("Finding private info", p) } }
                 }
                 try Task.checkCancellation()
-                guard self.input == input else { return }
+                guard self.sameFootage(footage) else { return }
                 censors.removeAll { $0.label != "Area" }
                 censors += found
                 let kinds = Set(found.map(\.label)).sorted().joined(separator: ", ")
@@ -741,16 +1469,19 @@ final class AppModel: ObservableObject {
         shots.map { (preview.trimStart + $0.start, preview.trimStart + $0.start + $0.duration, $0.id == selectedShot) }
     }
 
+    /// Re-renders the look thumbnails (after saving a look).
+    func refreshLookImages() { renderLooks() }
+
     private func renderLooks() {
         lookPoster = preview.poster
         let r = ThumbnailRenderer(width: 240, height: 160)
         var images: [String: CGImage] = [:]
-        for look in Look.all {
+        for look in Look.all + presets.looks.map(\.look) {
             let palette = look.colors.map { [$0.0, $0.1] } ?? preview.palette
             var s = look.style(from: defaultStyle)
             s.deviceScale = min(s.deviceScale, 0.8)
             r.configure(poster: preview.poster, palette: palette, style: s)
-            images[look.name] = r.image(.static, at: 1, cached: false)
+            images[look.id] = r.image(.static, at: 1, cached: false)
         }
         lookImages = images
     }
@@ -783,12 +1514,7 @@ final class AppModel: ObservableObject {
         if panel.runModal() == .OK, let url = panel.url { cards.logo = url }
     }
 
-    func chooseMusic() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
-        panel.message = "Choose a music track"
-        if panel.runModal() == .OK, let url = panel.url { audio.music = url }
-    }
+    func chooseMusic() { addAudio(lane: .music) }
 
     func updateSummary() {
         let s = preview.videoSize
@@ -824,9 +1550,10 @@ final class AppModel: ObservableObject {
     // MARK: Export
 
     func defaultExportURL() -> URL {
-        let base = input?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
+        let base = workingFolder
         let (w, h) = outputSize()
-        return base.appendingPathComponent("\(fileName) \(w)x\(h).\(outputKind.rawValue)")
+        let ext = outputKind == .mp4 ? codec.fileExtension : outputKind.rawValue
+        return base.appendingPathComponent("\(fileName) \(w)x\(h).\(ext)")
     }
 
     func chooseExportURL() {
@@ -863,6 +1590,8 @@ final class AppModel: ObservableObject {
         options.gifWidth = gifWidth
         if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
         if preview.isStill { options.stillDuration = preview.duration }
+        // Also covers an App Store aspect restored from a project or saved settings.
+        if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }
         return options
     }
 
@@ -872,7 +1601,7 @@ final class AppModel: ObservableObject {
         return ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map { spec in
             var o = baseOptions()
             spec.apply(to: &o)
-            let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : "mp4"
+            let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : spec.codec.fileExtension
             return (folder.appendingPathComponent("\(fileName) – \(spec.name).\(ext)"), o, spec.name)
         }
     }
@@ -887,15 +1616,21 @@ final class AppModel: ObservableObject {
     }
 
     func startExport() {
-        guard let input else { return }
+        guard let footage else { return }
         saveExportSettings()
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
             ? batchJobs
             : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
         guard !jobs.isEmpty else { return }
+        exportJobIDs = exportMode == .batch ? ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id) : []
+        exportJobIndex = 0
+        exportJobProgress = 0
+        // The jobs above hold a copy of every setting, so editing while this runs doesn't change it.
         exportedFiles = []
         exportState = .running(progress: 0, remaining: nil)
-        preview.pause()
+        showExportResult = false
+        showExport = false
+        ExportNotifier.prepare()
         let started = Date()
         Task {
             do {
@@ -903,9 +1638,12 @@ final class AppModel: ObservableObject {
                     let exporter = Exporter()
                     self.exporter = exporter
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
-                    _ = try await exporter.export(input: input, output: job.url, options: job.options) { p in
+                    exportJobIndex = i
+                    exportJobProgress = 0
+                    _ = try await exporter.export(footage: footage, output: job.url, options: job.options) { p in
                         Task { @MainActor in
                             guard case .running = self.exportState else { return }
+                            self.exportJobProgress = p
                             let overall = (Double(i) + p) / Double(jobs.count)
                             let elapsed = Date().timeIntervalSince(started)
                             let remaining = overall > 0.05 ? elapsed / overall * (1 - overall) : nil
@@ -914,12 +1652,17 @@ final class AppModel: ObservableObject {
                     }
                     exportedFiles.append(job.url)
                 }
+                exportJobIndex = jobs.count
                 exportLabel = nil
                 exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
+                showExportResult = true
+                ExportNotifier.finished(files: exportedFiles)
             } catch ExportError.cancelled {
                 exportState = .idle
             } catch {
                 exportState = .failed(Self.friendly(error))
+                showExportResult = true
+                ExportNotifier.failed(Self.friendly(error))
             }
             exportLabel = nil
             self.exporter = nil
@@ -952,10 +1695,15 @@ final class AppModel: ObservableObject {
         if d.object(forKey: "export.gifWidth") != nil { gifWidth = d.integer(forKey: "export.gifWidth") }
         if let b = d.array(forKey: "export.batch") as? [String], !b.isEmpty { batchPresets = Set(b) }
         exportMode = d.bool(forKey: "export.batchMode") ? .batch : .single
+        if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
     }
 
     func cancelExport() { exporter?.cancel() }
-    func resetExport() { exportState = .idle }
+    func resetExport() {
+        guard !isExporting else { return }
+        exportState = .idle
+        showExportResult = false
+    }
 
     // MARK: Colour helpers
 

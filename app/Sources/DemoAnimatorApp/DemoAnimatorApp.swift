@@ -5,20 +5,20 @@ import SwiftUI
 @main
 struct DemoAnimatorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var model = AppModel()
+    @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Demo Animator", id: "main") {
+        Window("Orbito", id: "main") {
             ContentView()
-                .environmentObject(model)
+                .environment(model)
                 .frame(minWidth: 1100, minHeight: 680)
         }
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About Demo Animator") {
+                Button("About Orbito") {
                     NSApp.orderFrontStandardAboutPanel(options: [
-                        .applicationName: "Demo Animator",
+                        .applicationName: "Orbito",
                         .credits: NSAttributedString(
                             string: "Turn screen recordings into polished device demos.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
@@ -54,15 +54,62 @@ struct DemoAnimatorApp: App {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
                 .disabled(!model.canRedo)
             }
+            // Cut, copy, paste and select all act on the timeline unless you're typing in a field.
+            CommandGroup(replacing: .pasteboard) {
+                Button("Cut") { if typing() { send(#selector(NSText.cut(_:))) } else { model.cutTimelineSelection() } }
+                    .keyboardShortcut("x")
+                Button("Copy") { if typing() { send(#selector(NSText.copy(_:))) } else { model.copyTimelineSelection() } }
+                    .keyboardShortcut("c")
+                Button("Paste") { if typing() || !model.canPasteTimeline { send(#selector(NSText.paste(_:))) } else { model.pasteTimeline() } }
+                    .keyboardShortcut("v")
+                Button("Duplicate") { model.duplicateTimelineSelection() }
+                    .keyboardShortcut("d")
+                    .disabled(!model.hasTimelineSelection)
+                Button("Delete") { if typing() { send(#selector(NSText.delete(_:))) } else { model.deleteAllSelected() } }
+                Button("Select All") { if typing() { send(#selector(NSText.selectAll(_:))) } else { model.selectAllTimelineItems() } }
+                    .keyboardShortcut("a")
+            }
+            CommandGroup(after: .pasteboard) {
+                Divider()
+                Button(model.styleTargetIsTitle ? "Copy Title Style" : "Copy Look") { model.copyStyle() }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
+                    .disabled(model.input == nil)
+                Button(model.styleTargetIsTitle ? "Paste Title Style" : "Paste Style or Look") { model.pasteStyle() }
+                    .keyboardShortcut("v", modifiers: [.command, .option])
+                    .disabled(model.input == nil)
+                Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
+                    .disabled(model.titles.isEmpty)
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")
+                Menu("Open Recent") {
+                    ForEach(model.recentFiles, id: \.self) { url in
+                        Button(url.lastPathComponent) { model.open(url) }
+                    }
+                    if !model.recentFiles.isEmpty { Divider() }
+                    Button("Clear Menu") { model.clearRecents() }
+                        .disabled(model.recentFiles.isEmpty)
+                }
             }
             CommandGroup(after: .newItem) {
+                Button("Import Media…") { model.importMedia() }
+                    .keyboardShortcut("i")
+                    .disabled(model.input == nil)
+                Button("Add Clip…") { model.chooseClipsToAdd() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(model.input == nil)
+                Button("Insert Clip at Playhead…") { model.chooseClipsToInsert() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift, .option])
+                    .disabled(model.input == nil)
                 Divider()
-                Button("Export…") { model.showExport = true }
+                Button("Export…") { model.switchMode(to: .share) }
                     .keyboardShortcut("e")
                     .disabled(model.input == nil)
+            }
+            // There's no help book; the action search is where to look something up.
+            CommandGroup(replacing: .help) {
+                Button("Search Actions…") { model.showCommands = true }
             }
             CommandMenu("Playback") {
                 // Single keys (Space, I, O, J, K, L, arrows) are handled by AppModel's key
@@ -97,10 +144,29 @@ struct DemoAnimatorApp: App {
                     .disabled(!model.hasEdits)
             }
             CommandGroup(after: .sidebar) {
+                Button("Search Actions…") { model.showCommands.toggle() }
+                    .keyboardShortcut("k")
+                Divider()
+                ForEach(AppMode.allCases) { mode in
+                    Button(mode.rawValue) { model.switchMode(to: mode) }
+                        .keyboardShortcut(mode.shortcut, modifiers: [.command])
+                        .disabled(model.input == nil)
+                }
+                Divider()
                 Toggle("Show Social Safe Zones", isOn: $model.showSafeZones)
                     .keyboardShortcut("'", modifiers: [.command])
                 Button(model.showInspector ? "Hide Inspector" : "Show Inspector") { model.showInspector.toggle() }
                     .keyboardShortcut("i", modifiers: [.command, .option])
+                Divider()
+                Button("Zoom In Timeline") { model.zoomTimeline(by: 1.5) }
+                    .keyboardShortcut("=", modifiers: [.command])
+                    .disabled(model.input == nil || model.timelineZoom >= 12)
+                Button("Zoom Out Timeline") { model.zoomTimeline(by: 1 / 1.5) }
+                    .keyboardShortcut("-", modifiers: [.command])
+                    .disabled(model.input == nil || model.timelineZoom <= 1.01)
+                Button("Fit Timeline") { model.timelineZoom = 1 }
+                    .keyboardShortcut("0", modifiers: [.command])
+                    .disabled(model.input == nil)
             }
         }
     }
@@ -123,24 +189,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            guard let model = AppModel.shared, model.isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else {
-                return .terminateNow
+            if let model = AppModel.shared, model.isExporting,
+               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+                let alert = NSAlert()
+                alert.messageText = "An export is still running"
+                alert.informativeText = "Quitting now stops it before the file is finished."
+                alert.addButton(withTitle: "Keep Exporting")
+                alert.addButton(withTitle: "Quit")
+                guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+                model.cancelExport()
             }
-            let alert = NSAlert()
-            alert.messageText = "Save changes to “\(model.fileName)”?"
-            alert.informativeText = "Your edits will be lost if you don't save them."
-            alert.addButton(withTitle: "Save…")
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Don't Save")
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                model.save()
-                return model.isEdited ? .terminateCancel : .terminateNow
-            case .alertThirdButtonReturn:
-                return .terminateNow
-            default:
-                return .terminateCancel
-            }
+            guard let model = AppModel.shared else { return .terminateNow }
+            return model.confirmDiscardingEdits() ? .terminateNow : .terminateCancel
         }
     }
 }
+
+/// True while a text field or text view has the keyboard, so edit commands go to it.
+@MainActor private func typing() -> Bool { NSApp.keyWindow?.firstResponder is NSText }
+
+/// Sends a standard edit action (cut, copy, paste…) to whatever has the keyboard.
+@MainActor private func send(_ action: Selector) { NSApp.sendAction(action, to: nil, from: nil) }
