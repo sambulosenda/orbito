@@ -278,9 +278,8 @@ do {
     }
     options.censors = censorRegions(manualCensors, edits: options.edits)
     if let log = tapsLog {
-        let media = try await MediaInput.load(input)
-        options.touches = try TouchImport.load(URL(fileURLWithPath: log),
-                                               videoSize: CGSize(width: media.poster.width, height: media.poster.height))
+        // The recording's own size: a log in pixels is in those, not in the poster thumbnail's.
+        options.touches = try TouchImport.load(URL(fileURLWithPath: log), videoSize: try await MediaInput.load(input).pixelSize())
         print("taps: \(options.touches.tracks.count) from \(log)")
     } else if detectTaps {
         let start = Date()
