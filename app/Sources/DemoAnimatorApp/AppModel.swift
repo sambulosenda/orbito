@@ -660,7 +660,7 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
-        if url.pathExtension.lowercased() == "demoanimator" {
+        if ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) {
             openProject(url)
             return
         }

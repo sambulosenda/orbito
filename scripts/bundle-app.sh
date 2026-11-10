@@ -53,7 +53,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.sambulosenda.demoanimator</string>
+    <key>CFBundleIdentifier</key><string>com.sambulosenda.orbito</string>
     <key>CFBundleName</key><string>Orbito</string>
     <key>CFBundleDisplayName</key><string>Orbito</string>
     <key>CFBundleExecutable</key><string>Orbito</string>
@@ -72,17 +72,17 @@ cat > "$APP/Contents/Info.plist" <<PLIST
             <key>CFBundleTypeName</key><string>Orbito Project</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Owner</string>
-            <key>LSItemContentTypes</key><array><string>com.sambulosenda.demoanimator.project</string></array>
+            <key>LSItemContentTypes</key><array><string>com.sambulosenda.orbito.project</string></array>
         </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>
     <array>
         <dict>
-            <key>UTTypeIdentifier</key><string>com.sambulosenda.demoanimator.project</string>
+            <key>UTTypeIdentifier</key><string>com.sambulosenda.orbito.project</string>
             <key>UTTypeDescription</key><string>Orbito Project</string>
             <key>UTTypeConformsTo</key><array><string>public.json</string></array>
             <key>UTTypeTagSpecification</key>
-            <dict><key>public.filename-extension</key><array><string>demoanimator</string></array></dict>
+            <dict><key>public.filename-extension</key><array><string>orbito</string><string>demoanimator</string></array></dict>
         </dict>
     </array>
 </dict>

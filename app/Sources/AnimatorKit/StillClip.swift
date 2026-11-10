@@ -19,7 +19,7 @@ public enum StillClip {
         let key = SHA256.hash(data: Data("\(image.path)|\(stamp)|\(quarterTurns)|v1".utf8))
             .map { String(format: "%02x", $0) }.joined().prefix(24)
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("DemoAnimator/Stills", isDirectory: true)
+            .appendingPathComponent("Orbito/Stills", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let out = dir.appendingPathComponent("\(key).mov")
         if FileManager.default.fileExists(atPath: out.path) { return out }

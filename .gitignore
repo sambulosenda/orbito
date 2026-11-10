@@ -14,6 +14,7 @@ samples/**/*.gif
 samples/**/*.png
 samples/**/*.heic
 samples/**/*.demoanimator
+samples/**/*.orbito
 
 # Downloaded device models: editorial licence, test only, never commit
 samples/models/

@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let demoProject = UTType(exportedAs: "com.sambulosenda.demoanimator.project", conformingTo: .json)
+    static let demoProject = UTType(exportedAs: "com.sambulosenda.orbito.project", conformingTo: .json)
 }
 
 /// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
@@ -65,7 +65,7 @@ extension AppModel {
         guard input != nil else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.demoProject]
-        panel.nameFieldStringValue = fileName + ".demoanimator"
+        panel.nameFieldStringValue = fileName + ".orbito"
         panel.directoryURL = projectURL?.deletingLastPathComponent() ?? input?.deletingLastPathComponent()
         if panel.runModal() == .OK, let url = panel.url { write(to: url) }
     }

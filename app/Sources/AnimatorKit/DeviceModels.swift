@@ -3,7 +3,7 @@ import Foundation
 
 /// Device models that can replace the generic phone. Each colour is a file `<family>-<colour>.glb`
 /// in the Devices folder: the app bundle's Resources/Devices, or
-/// ~/Library/Application Support/Demo Animator/Devices. `Style.deviceModel` holds the file's id
+/// ~/Library/Application Support/Orbito/Devices. `Style.deviceModel` holds the file's id
 /// (empty for the generic phone), so projects stay portable.
 public enum DeviceModels {
     public struct Family: Identifiable, Sendable {
@@ -24,7 +24,7 @@ public enum DeviceModels {
 
     public static let folder: URL? = {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Demo Animator/Devices")
+            .appendingPathComponent("Orbito/Devices")
         return [Bundle.main.resourceURL?.appendingPathComponent("Devices"), support]
             .compactMap { $0 }
             .first { FileManager.default.fileExists(atPath: $0.path) }

@@ -90,7 +90,7 @@ struct PresetLibrary: Codable {
     static var url: URL {
         if let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_PRESETS_FILE"] { return URL(fileURLWithPath: path) }
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Demo Animator", isDirectory: true)
+            .appendingPathComponent("Orbito", isDirectory: true)
         return dir.appendingPathComponent("Presets.json")
     }
 
