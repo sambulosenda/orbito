@@ -2,8 +2,7 @@ import AnimatorKit
 import SwiftUI
 
 /// The bottom of Style mode: templates, motion presets or looks as large cards. Resting the
-/// pointer on a motion or look card plays it on the real canvas; clicking applies it (a template
-/// sets several things at once, so it is applied on a click and taken back with Undo). With the tray focused, ← → preview the
+/// pointer on a card plays it on the real canvas; clicking applies it. With the tray focused, ← → preview the
 /// neighbouring card the same way, Return applies it and Esc puts things back.
 struct PresetTray: View {
     @Environment(AppModel.self) private var model
@@ -29,7 +28,7 @@ struct PresetTray: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
-                Text(tab == "Templates" ? "A template sets the look, motion, placement and ending together. Undo takes it back."
+                Text(tab == "Templates" ? "A template sets the look, motion, placement and ending together. Rest the pointer on one to preview it."
                                         : "Rest the pointer on a card to preview it on your recording")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -155,6 +154,7 @@ private struct TemplateCard: View {
             PresetCard(title: template.name, selected: false, image: still)
         }
         .buttonStyle(.plain)
+        .modifier(HoverPreview(start: { model.previewTemplate(template) }, stop: { model.previewTemplate(nil) }))
         .alert("What's your app called?", isPresented: $askingName) {
             TextField("App name", text: $name)
             Button("Use Template") { model.apply(template, cardName: name) }
@@ -168,22 +168,32 @@ private struct TemplateCard: View {
     }
 
     @ViewBuilder private var still: some View {
+        // A template made for a tall frame is shown as one, standing in the card.
+        let shape = template.aspect ?? .landscape
+        let frame = shape == .landscape ? CGSize(width: 176, height: 99) : CGSize(width: 56, height: 99)
         ZStack {
-            if let image {
-                SwiftUI.Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
-            } else {
-                Rectangle().fill(.quaternary)
-            }
-            if template.headline {
-                // Where the headline goes, on the side the device leaves free.
-                let x = template.headlinePosition(for: .landscape).x
-                VStack(alignment: .leading, spacing: 5) {
-                    Capsule().fill(.white.opacity(0.92)).frame(width: 58, height: 7)
-                    Capsule().fill(.white.opacity(0.92)).frame(width: 40, height: 7)
+            Rectangle().fill(.black.opacity(0.85))
+            ZStack {
+                if let image {
+                    SwiftUI.Image(decorative: image, scale: 2).resizable().aspectRatio(contentMode: .fill)
+                } else {
+                    Rectangle().fill(.quaternary)
                 }
-                .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
-                .position(x: 176 * CGFloat(x), y: 99 / 2)
+                if template.headline {
+                    // Bars where the words go: beside the device, or above it in a tall frame.
+                    let at = template.headlinePosition(for: shape)
+                    let k: CGFloat = shape == .landscape ? 1 : 0.5
+                    VStack(alignment: shape == .landscape ? .leading : .center, spacing: 5 * k) {
+                        Capsule().fill(.white.opacity(0.92)).frame(width: 58 * k, height: 7 * k)
+                        Capsule().fill(.white.opacity(template.subtitle ? 0.6 : 0.92))
+                            .frame(width: (template.subtitle ? 50 : 40) * k, height: (template.subtitle ? 4 : 7) * k)
+                    }
+                    .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+                    .position(x: frame.width * CGFloat(at.x), y: frame.height * CGFloat(at.y))
+                }
             }
+            .frame(width: frame.width, height: frame.height)
+            .clipped()
             if template.cards {
                 Label("Intro & outro", systemImage: "rectangle.on.rectangle")
                     .labelStyle(.iconOnly)

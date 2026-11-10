@@ -99,7 +99,7 @@ final class AppModel {
     var backgroundVideo: URL? { didSet { pushBackground() } }
     /// The device's resting size for an output shape. A wide frame takes a larger phone: at the
     /// usual 78% of the height, most of a 16:9 picture is backdrop.
-    static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
+    nonisolated static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
     /// The style a project starts from (and Reset All Styling returns to) at the current shape.
     var restingStyle: Style {
         var s = defaultStyle
@@ -219,6 +219,43 @@ final class AppModel {
             let choice = background
             Task { await preview.setBackground(choice) }
         }
+    }
+
+    /// Shows `template` on the canvas without changing the project: its look, motion, where the
+    /// device rests, its headline and (for a headline template) no zooms, played from the start.
+    /// nil puts the project back. The output shape, the ending and the cards aren't previewed.
+    func previewTemplate(_ template: Template?) {
+        if let template {
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            livePreviewName = template.name
+            preview.setStyle(template.style(from: style, aspect: aspect))
+            let choice: BackgroundChoice
+            switch (template.builtInLook?.background, template.builtInLook?.colors) {
+            case (.solid, let c?): choice = .solid(c.0)
+            case (.gradient, let c?): choice = .gradient(top: c.0, bottom: c.1)
+            default: choice = .auto
+            }
+            Task { await preview.setBackground(choice) }
+            preview.setMotion(template.motion)
+            preview.setTitles(template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart), cards: cards)
+            preview.setCameraShots(template.shots(from: shots))
+            if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
+        } else {
+            livePreviewName = nil
+            preview.setStyle(style)
+            let choice = background
+            Task { await preview.setBackground(choice) }
+            preview.setMotion(motion)
+            pushTitles()
+            preview.setCameraShots(shots)
+            restorePlayback()
+        }
+    }
+
+    /// A previewed template is being applied: no jump back to where the playhead was on leaving the card.
+    func endTemplatePreview() {
+        hoverResume = nil
+        livePreviewName = nil
     }
 
     /// Makes the previewed motion the project's: one undo step, and no jump back on leaving.
@@ -1607,13 +1644,15 @@ final class AppModel {
         lookImages = images
         var stills: [String: CGImage] = [:]
         let wide = ThumbnailRenderer(width: 352, height: 198)
+        let tall = ThumbnailRenderer(width: 112, height: 198)
         for template in Template.all {
-            guard let look = Look.all.first(where: { $0.name == template.look }) else { continue }
-            var s = look.style(from: defaultStyle)
-            template.wide.apply(to: &s)
-            if template.wide.scale == nil { s.deviceScale = Self.restingScale(for: .landscape) }
-            wide.configure(poster: preview.poster, palette: look.colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
-            stills[template.id] = wide.image(.static, at: 1, cached: false)
+            // At the shape the template is made for (a wide frame, unless it sets one).
+            let shape = template.aspect ?? .landscape
+            let r = shape == .landscape ? wide : tall
+            let colors = template.builtInLook?.colors
+            r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette,
+                        style: template.style(from: defaultStyle, aspect: shape))
+            stills[template.id] = r.image(.static, at: 1, cached: false)
         }
         templateImages = stills
     }

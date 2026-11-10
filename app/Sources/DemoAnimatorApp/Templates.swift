@@ -18,74 +18,123 @@ struct Template: Identifiable {
     /// there it sits low with the headline above (centred when there's no headline).
     let wide: Placement
     let headline: Bool
+    /// A smaller second line under the headline.
+    var subtitle = false
     /// How the device leaves. Beside a headline it drops away: a slide would carry it across the words.
     let exit: TransitionKind?
-    /// Opens on an intro card and closes on an outro card with the project's name.
-    let cards: Bool
+    /// Opens on an intro card and closes on an outro card with the app's name.
+    var cards = false
+    /// The output shape the template is made for (nil: whatever the project has).
+    var aspect: OutputAspect? = nil
 
     var id: String { name }
 
     static let all: [Template] = [
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and a clean exit. Nothing but the app.",
-                 look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: .drop, cards: false),
+                 look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: .drop),
         Template(name: "Headline", summary: "The device on the right, turned toward a headline on the left.",
-                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: .drop, cards: false),
+                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: .drop),
+        Template(name: "Feature", summary: "The device on the left, with a headline and a second line on the right to say what it does.",
+                 look: "Studio", motion: .riseUp, wide: .left, headline: true, subtitle: true, exit: .drop),
         Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
-                 look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: .drop, cards: false),
+                 look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: .drop),
+        Template(name: "Midnight", summary: "The device centred on a dark stage with a floor reflection. Nothing but the app.",
+                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: .drop),
+        Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.",
+                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: .drop, aspect: .portrait),
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright background between.",
                  look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true),
     ]
+
+    var builtInLook: Look? { Look.all.first { $0.name == look } }
 
     /// Where the device rests at an output shape.
     func placement(for aspect: OutputAspect) -> Placement {
         aspect == .landscape ? wide : headline ? .low : .center
     }
 
-    /// The headline's centre (0...1 of the frame) and alignment at an output shape: on the free
-    /// side of a wide frame, above the device in a tall one.
-    func headlinePosition(for aspect: OutputAspect) -> (x: Float, y: Float, align: TitleAlign) {
-        guard aspect == .landscape else { return (0.5, 0.1, .center) }
-        let deviceX = wide.pose.0
-        return deviceX > 0 ? (0.27, 0.5, .left) : (0.73, 0.5, .left)
+    /// The headline's centre (0...1 of the frame) at an output shape: on the free side of a wide
+    /// frame, above the device in a tall one.
+    func headlinePosition(for aspect: OutputAspect) -> (x: Float, y: Float) {
+        guard aspect == .landscape else { return (0.5, 0.1) }
+        return wide.pose.0 > 0 ? (0.27, 0.5) : (0.73, 0.5)
+    }
+
+    /// The device style the template leaves, from the project's.
+    func style(from base: Style, aspect: OutputAspect) -> Style {
+        var s = builtInLook?.style(from: base) ?? base
+        let placement = placement(for: aspect)
+        let resting = AppModel.restingScale(for: aspect)
+        placement.apply(to: &s, resting: resting)
+        // A basic placement keeps whatever size is set: start it from the shape's own, smaller
+        // in a tall frame so the words have room above.
+        if placement.scale == nil { s.deviceScale = aspect != .landscape && headline ? (subtitle ? 0.6 : 0.64) : resting }
+        return s
+    }
+
+    /// The titles the template leaves: the project's, with its first as the headline (and its
+    /// second as the second line), placed and sized, keeping their words. New ones are added
+    /// where the project has none. `length` is the video's, in seconds.
+    func titles(from existing: [Title], aspect: OutputAspect, length: Double) -> [Title] {
+        guard headline else { return existing }
+        var out = existing
+        let at = headlinePosition(for: aspect)
+        let wideFrame = aspect == .landscape
+        // On screen for the whole video, clear of the entrance and the exit.
+        let start = min(0.8, max(0, length - 2))
+        let duration = max(1, length - start - 0.9)
+        func placed(_ title: Title, y: Float, size: Float) -> Title {
+            var t = title
+            (t.x, t.y, t.size) = (at.x, y, size)
+            t.align = wideFrame ? .left : .center
+            // Behind the device, so its motion passes in front of the words.
+            t.depth = .back
+            (t.start, t.duration) = (start, duration)
+            return t
+        }
+        // With a second line the pair is centred on the headline's spot (stacked from it in a tall frame).
+        let headlineY = subtitle && wideFrame ? at.y - 0.05 : at.y
+        let first = placed(out.first ?? Title(), y: headlineY, size: 0.085)
+        if out.isEmpty { out.append(first) } else { out[0] = first }
+        if subtitle {
+            var second = out.count > 1 ? out[1] : Title()
+            if out.count < 2 {
+                second.text = "A second line about it"
+                second.weight = .medium
+                second.start += 0.25 // arrives just after the headline
+            }
+            second = placed(second, y: headlineY + (wideFrame ? 0.115 : 0.075), size: 0.042)
+            if out.count > 1 { out[1] = second } else { out.append(second) }
+        }
+        return out
+    }
+
+    /// The camera and device moves the template leaves: with a headline, only the device's.
+    func shots(from existing: [CameraShot]) -> [CameraShot] {
+        headline ? existing.filter(\.isDevice) : existing
     }
 }
 
 extension AppModel {
     /// Applies a template in one undo step. It keeps the recording and its cuts, and the words of
-    /// a headline that is already there. A template with a headline removes the camera's moves.
+    /// titles that are already there. A template with a headline removes the camera's moves.
     /// `cardName` is the app's name for a template with cards, when the cards don't have one yet;
     /// without a name there are no cards (they would be blank).
     func apply(_ template: Template, cardName: String? = nil) {
         checkpoint()
-        if let look = Look.all.first(where: { $0.name == template.look }) { apply(look) }
+        endTemplatePreview()
+        if let shape = template.aspect { aspect = shape }
+        if let look = template.builtInLook { apply(look) }
         motion = template.motion
-        let placement = template.placement(for: aspect)
-        var s = style
-        placement.apply(to: &s, resting: Self.restingScale(for: aspect))
-        // A basic placement keeps whatever size is set: start it from the shape's own, smaller
-        // in a tall frame so the headline has room above.
-        if placement.scale == nil {
-            s.deviceScale = aspect != .landscape && template.headline ? 0.64 : Self.restingScale(for: aspect)
-        }
-        style = s
+        style = template.style(from: style, aspect: aspect)
+        shots = template.shots(from: shots)
 
         if template.headline {
-            shots.removeAll { !$0.isDevice }
             let new = titles.isEmpty
-            var title = titles.first ?? Title()
-            let at = template.headlinePosition(for: aspect)
-            (title.x, title.y, title.align) = (at.x, at.y, at.align)
-            title.size = 0.085
-            // Behind the device, so its motion passes in front of the words.
-            title.depth = .back
-            // On screen for the whole video, clear of the entrance and the exit.
-            let length = preview.trimEnd - preview.trimStart
-            title.start = min(0.8, max(0, length - 2))
-            title.duration = max(1, length - title.start - 0.9)
-            if new { titles.append(title) } else { titles[0] = title }
+            titles = template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart)
             // New words are a placeholder: put the cursor in them, so they get replaced.
-            selectedTitle = title.id
-            if new { editingTitle = title.id }
+            selectedTitle = titles.first?.id
+            if new { editingTitle = titles.first?.id }
         }
 
         setExit(template.exit, step: false)

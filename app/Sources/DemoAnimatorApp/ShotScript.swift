@@ -927,6 +927,25 @@ enum ShotScript {
                 CGImageDestinationAddImage(dest, image, nil)
                 CGImageDestinationFinalize(dest)
             }
+            // Resting the pointer on a card: the canvas shows the template, the project doesn't change,
+            // and leaving puts the canvas back.
+            if let headline = Template.all.first(where: { $0.name == "Headline" }) {
+                let project = model.snapshot
+                func centre() async -> Double {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + 2.0)
+                    await wait(0.6)
+                    return model.preview.framePoint(x: 0.5, y: 0.5).map { Double($0.x) } ?? -1
+                }
+                let rest = await centre()
+                model.previewTemplate(headline)
+                let shown = await centre()
+                save("preview-Headline")
+                let untouched = model.snapshot == project
+                model.previewTemplate(nil)
+                let back = await centre()
+                print(String(format: "preview: device centre %.2f -> %.2f while previewing -> %.2f after; project unchanged: %@", rest, shown, back, "\(untouched && model.snapshot == project)"))
+            }
             for template in Template.all {
                 let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
                 let was = model.snapshot
