@@ -147,12 +147,14 @@ pub enum DeviceColor {
 pub enum DeviceSize {
     Pro,
     ProMax,
+    Android,
 }
 
 fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
     match s {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
+        DeviceSize::Android => engine::mesh::DeviceSize::Android,
     }
 }
 

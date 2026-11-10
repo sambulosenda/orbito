@@ -10,7 +10,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Mat3, Mat4, Vec2, Vec3};
 
-use crate::mesh::{is_tablet, outline, DeviceColor, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR};
+use crate::mesh::{is_tablet, outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR};
 
 /// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
 #[derive(Clone, Copy)]
@@ -388,7 +388,14 @@ fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32)> {
 }
 
 pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
-    let pal = Palette::of(color);
+    let mut pal = Palette::of(color);
+    let tablet = is_tablet(d.screen.x / d.screen.y);
+    let android = !tablet && d.model == DeviceSize::Android;
+    if android {
+        // Its frame is polished, where the others' is blasted.
+        pal.body = metal(pal.body.color, 0.2);
+        pal.button = metal(pal.button.color, 0.16);
+    }
     let mut b = Builder { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, pal, occ: 0.0, glazed: false, xf: Mat4::IDENTITY };
 
     // Shell: the frame swept round the outline, the glass front and the metal back.
@@ -397,14 +404,20 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     // corner SEGS + 1 points; a landscape phone's bottom is the outline's right-hand edge.)
     const SEGS: usize = 24;
     let ring = outline(d.half_w, d.half_h, d.corner_r, SEGS);
-    let tablet = is_tablet(d.screen.x / d.screen.y);
     // The same goes for the two long sides, where the buttons sit in cut recesses.
     let span = |corner: usize| (corner * (SEGS + 1) - 1) as u32;
     let (right_span, left_span, bottom_span, top_span) =
         if d.half_w > d.half_h { (span(1), span(3), span(4), span(2)) } else { (span(4), span(2), span(3), span(1)) };
     // A tablet has its buttons on the top and right edges, and grilles top and bottom.
-    let open = if tablet { [top_span, right_span, bottom_span] } else { [right_span, left_span, bottom_span] };
-    b.sweep_leaving(&ring, &shell_profile(d), pal.body, &open);
+    // The Android phone has both buttons on the right, and nothing on the left.
+    let open: &[u32] = if tablet {
+        &[top_span, right_span, bottom_span]
+    } else if android {
+        &[right_span, bottom_span]
+    } else {
+        &[right_span, left_span, bottom_span]
+    };
+    b.sweep_leaving(&ring, &shell_profile(d), pal.body, open);
     // Front glass: it rises a hair proud of the frame on a rounded edge. (No gasket line
     // between the two: anything that fine only shimmers at video sizes.)
     let round = 0.003;
@@ -417,6 +430,10 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
 
     if tablet {
         tablet_hardware(&mut b, d, logo);
+        return b.mesh;
+    }
+    if android {
+        android_hardware(&mut b, d);
         return b.mesh;
     }
 
@@ -774,6 +791,8 @@ fn bottom_hardware(b: &mut Builder, run: f32, half_t: f32) {
 enum Cut {
     Hole { x: f32, r: f32 },
     Port { x: f32, half_len: f32, half_h: f32 },
+    /// A plain slot, such as a speaker's.
+    Slot { x: f32, half_len: f32, half_h: f32 },
     Button { x: f32, half_len: f32, half_t: f32, height: f32, finish: Finish },
 }
 
@@ -789,6 +808,7 @@ fn edge(b: &mut Builder, run: f32, flat: f32, cuts: &[Cut]) {
         .map(|cut| match *cut {
             Cut::Hole { x, r } => (x, circle(r, 16), r * 0.18, r * 2.2),
             Cut::Port { x, half_len, half_h } => (x, outline(half_len, half_h, half_h * 0.995, 10), half_h * 0.2, half_len * 0.6),
+            Cut::Slot { x, half_len, half_h } => (x, outline(half_len, half_h, half_h * 0.995, 8), half_h * 0.2, half_h * 2.4),
             Cut::Button { x, half_len, half_t, .. } => {
                 let gap = half_t * 0.3;
                 (x, outline(half_len + gap, half_t + gap, (half_t + gap) * 0.98, 8), half_t * 0.12, half_t)
@@ -801,7 +821,7 @@ fn edge(b: &mut Builder, run: f32, flat: f32, cuts: &[Cut]) {
     for (cut, (x, ring, lip, depth)) in cuts.iter().zip(&wells) {
         let (lip, depth) = (*lip, *depth);
         b.at(translate(*x, 0.0, 0.0), |b| match *cut {
-            Cut::Hole { .. } => b.recess(ring, lip, depth, pal.body, pal.body),
+            Cut::Hole { .. } | Cut::Slot { .. } => b.recess(ring, lip, depth, pal.body, pal.body),
             Cut::Port { half_len, half_h, .. } => {
                 // A polished lip, a bright shell, and the contact tongue standing in the middle.
                 b.recess(ring, lip, depth, pal.lens_ring, pal.screw);
@@ -927,6 +947,134 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
     });
 }
 
+/// An Android phone's hardware, laid out for one held upright, 2 units tall (about 153 mm): a
+/// raised camera bar across the upper back holding three lenses under one pane of glass, with
+/// the flash and a sensor beside it; power and volume on the right edge; a port, a speaker slot
+/// and a microphone on the bottom; a punch-hole camera at the top of the screen. It carries no
+/// maker's mark.
+fn android_hardware(b: &mut Builder, d: &PhoneDims) {
+    let pal = b.pal;
+    let landscape = d.half_w > d.half_h;
+    let (short, long) = if landscape { (d.half_h, d.half_w) } else { (d.half_w, d.half_h) };
+    let frame = if landscape {
+        Mat4::from_rotation_z(FRAC_PI_2) * Mat4::from_scale(Vec3::new(long, long, 1.0))
+    } else {
+        Mat4::from_scale(Vec3::new(long, long, 1.0))
+    };
+    let (w, corner, hd) = (short / long, d.corner_r / long, d.half_depth);
+    let flat = hd - d.edge_r;
+    let (side_run, end_run) = (1.0 - corner, w - corner);
+
+    b.at(frame, |b| {
+        // ----- back (local +X is the viewer's right when looking at the back) -----
+        b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
+            // The back is one sheet of frosted glass inside the polished frame.
+            let inset = d.edge_r / long + 0.004;
+            let sheet = outline(w - inset, 1.0 - inset, (corner - inset).max(0.02), 20);
+            b.skirt(&sheet, 0.003, DECAL, pal.body, 0.5);
+            b.cap(&sheet, 0.0, DECAL, pal.back_glass);
+
+            // Camera bar: a long rounded bar standing off the back, clear of both sides.
+            let (bar_len, bar_h, lift) = ((w - 0.085).max(0.2), 0.118, 0.03);
+            let bar_y = 1.0 - 0.15 - bar_h;
+            b.at(translate(0.0, bar_y, DECAL), |b| {
+                let bar = outline(bar_len, bar_h, bar_h * 0.995, 16);
+                b.skirt(&bar, 0.014, DECAL, pal.back_glass, 0.45);
+                // A hollow foot, a polished wall, a rounded shoulder.
+                let (foot, shoulder) = (0.006, 0.01);
+                let mut rise = Vec::new();
+                arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
+                b.shaded(0.16, |b| b.sweep(&bar, &rise, pal.lens_ring));
+                let mut top = vec![(0.0, foot)];
+                arc(&mut top, -shoulder, lift - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
+                b.sweep(&bar, &top, pal.lens_ring);
+                b.cap(&bar, -shoulder, lift, pal.body);
+
+                // One pane of black glass over the three lenses, towards the left; the flash and
+                // a sensor share the metal to its right.
+                let aux = 0.105; // room kept at the right for the flash
+                let (pane_len, pane_h) = (bar_len - 0.016 - aux * 0.5, bar_h - 0.02);
+                let pane_x = -aux * 0.5;
+                b.at(translate(pane_x, 0.0, lift), |b| {
+                    let pane = outline(pane_len, pane_h, pane_h * 0.995, 14);
+                    b.sweep(&pane, &[(0.003, DECAL), (0.0, DECAL)], LENS_TRIM);
+                    b.cap(&pane, 0.0, DECAL, LENS_GLASS);
+                    // The lenses lie flush under the glass.
+                    let lens_r = pane_h * 0.78;
+                    let reach = pane_len - pane_h; // centres of the pane's round ends
+                    b.glazed = true;
+                    for (x, element) in [(-reach, 0.46), (0.0, 0.56), (reach, 0.4)] {
+                        b.at(translate(x, 0.0, 2.0 * DECAL), |b| {
+                            let ring = circle(lens_r, 48);
+                            let o = |share: f32| lens_r * (share - 1.0);
+                            b.sweep(&ring, &[(0.0, 0.0), (o(0.9), 0.0)], LENS_TRIM);
+                            b.cap(&ring, o(0.9), 0.0, LENS_BARREL);
+                            b.cap(&ring, o(element * 1.35), DECAL * 0.4, LENS_STOP);
+                            b.cap(&ring, o(element * 1.15), DECAL * 0.8, LENS_TINT);
+                            b.cap(&ring, o(element), DECAL * 1.2, LENS_COATING);
+                            b.cap(&ring, o(element * 0.34), DECAL * 1.6, LENS_GLASS);
+                        });
+                    }
+                    b.glazed = false;
+                });
+                let aux_x = bar_len - 0.016 - aux * 0.45;
+                b.at(translate(aux_x, bar_h * 0.36, lift), |b| {
+                    let ring = circle(0.026, 28);
+                    b.sweep(&ring, &[(0.003, DECAL), (0.0, DECAL)], LENS_TRIM);
+                    b.cap(&ring, 0.0, DECAL, FLASH_DIFFUSER);
+                    b.cap(&ring, -0.016, 2.0 * DECAL, FLASH_LED);
+                });
+                b.at(translate(aux_x, -bar_h * 0.4, lift), |b| b.cap(&circle(0.019, 24), 0.0, DECAL, SENSOR));
+            });
+        });
+
+        // ----- edges -----
+        let out = Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long));
+        let half_t = flat * 0.42;
+        // Right edge (local X runs up the phone): the volume rocker, and power above it.
+        let power = (0.42f32).min(side_run - 0.07);
+        let right = [
+            Cut::Button { x: power - 0.21, half_len: 0.1, half_t, height: 0.006, finish: pal.button },
+            Cut::Button { x: power, half_len: 0.05, half_t, height: 0.006, finish: pal.button },
+        ];
+        let side = translate(w, 0.0, 0.0) * Mat4::from_rotation_y(FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
+        b.at(side * out, |b| edge(b, side_run, flat, &right));
+
+        // Bottom edge: a microphone, the port, the speaker slot.
+        let slot_x = (0.19f32).min(end_run - 0.085);
+        let bottom = [
+            Cut::Hole { x: -slot_x, r: 0.006 },
+            Cut::Port { x: 0.0, half_len: 0.056, half_h: (0.0165f32).min(flat * 0.5) },
+            Cut::Slot { x: slot_x, half_len: 0.065, half_h: 0.0075 },
+        ];
+        b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2) * out, |b| edge(b, end_run, flat, &bottom));
+
+        // ----- front: the earpiece slit, and the camera in a hole punched in the screen -----
+        let screen_top = d.screen.x.max(d.screen.y) / long;
+        let glass_top = 1.0 - d.edge_r / long;
+        b.at(translate(0.0, (screen_top + glass_top) * 0.5, hd + GLASS_PROUD + DECAL), |b| {
+            let half = ((glass_top - screen_top) * 0.16).max(0.0015);
+            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
+        });
+        b.at(translate(0.0, screen_top - 0.05, d.screen_z + 0.0012), |b| {
+            b.cap(&circle(0.017, 28), 0.0, 0.0, BLACK_GLASS);
+            b.cap(&circle(0.0085, 20), 0.0, 0.0004, LENS_GLASS);
+            b.cap(&circle(0.004, 14), 0.0, 0.0007, LENS_COATING);
+        });
+    });
+
+    // Antenna lines across the frame, in the device's own units so they follow its edge.
+    let turn = if landscape { Mat4::from_rotation_z(FRAC_PI_2) } else { Mat4::IDENTITY };
+    b.at(turn, |b| {
+        let profile = shell_profile(d);
+        let half_band = 0.006 * long;
+        let side_y = (side_run * long - 0.05 * long).min(0.82 * long);
+        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            antenna_band(b, &profile, Vec3::new(sx * short, sy * side_y, 0.0), Vec3::new(sx, 0.0, 0.0), Vec3::Y * half_band);
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1036,6 +1184,25 @@ mod tests {
             let mark: usize = crate::logo::OUTLINES.iter().map(|o| o.len()).sum();
             assert_eq!(with.vertices.len() - without.vertices.len(), mark);
         }
+    }
+
+    #[test]
+    fn an_android_phone_has_its_own_hardware() {
+        for aspect in [1280.0 / 2856.0, 2856.0 / 1280.0, 0.5625] {
+            let d = PhoneDims::for_device(aspect, 0.134, false, DeviceSize::Android);
+            let m = detailed_body(&d, DeviceColor::Black, true);
+            assert_sound(&m);
+            let (lo, hi) = bounds(&m);
+            // The camera bar stands off the back; nothing else leaves the body by more than a button.
+            assert!(lo.z < -d.half_depth - 0.025 && lo.z > -d.half_depth - 0.05, "bar depth {}", lo.z);
+            assert!(hi.x <= d.half_w + 0.01 && lo.x >= -d.half_w - 0.01 && hi.y <= d.half_h + 0.01 && lo.y >= -d.half_h - 0.01);
+            // It carries no maker's mark, whatever the switch says.
+            assert_eq!(m.vertices.len(), detailed_body(&d, DeviceColor::Black, false).vertices.len());
+        }
+        // Only an antenna line stands off its left edge: both buttons are on the right.
+        let d = PhoneDims::for_device(0.448, 0.134, false, DeviceSize::Android);
+        let (lo, hi) = bounds(&detailed_body(&d, DeviceColor::Silver, true));
+        assert!(lo.x >= -d.half_w - 1.5 * DECAL && hi.x > d.half_w + 0.003, "{} .. {}", lo.x + d.half_w, hi.x - d.half_w);
     }
 
     #[test]
