@@ -734,11 +734,28 @@ enum ShotScript {
             let turned = await measure()
             print(String(format: "pose turn: drag right -> Turn %+.1f, left edge / right edge %.3f (rest %.3f; above rest = screen faces right)",
                          model.shots[s].keys[1].yaw, turned.lean, rest.lean))
+            model.shots[s].keys[1] = CanvasCamera.dragged(from, dx: 0.1, dy: 0, aspect: aspect, panning: false, rolling: true, device: true, unit: unit)
+            await wait(0.3)
+            if let top = model.preview.framePoint(x: 0.5, y: 0), let centre = model.preview.framePoint(x: 0.5, y: 0.5) {
+                print(String(format: "pose roll: shift-drag right -> Roll %+.1f, top of the screen %+.3f across from its centre (right of it = clockwise)",
+                             model.shots[s].keys[1].roll, top.x - centre.x))
+            }
+            // The path the canvas draws: the device's centre through the move, start to end.
+            model.shots[s].keys[1] = CanvasCamera.dragged(from, dx: 0.1, dy: 0.1, aspect: aspect, panning: true, device: true, unit: unit)
+            await wait(0.3)
+            let shot = model.shots[s]
+            if let a = model.preview.framePoint(at: shot.start, x: 0.5, y: 0.5),
+               let b = model.preview.framePoint(at: shot.start + shot.duration, x: 0.5, y: 0.5) {
+                print(String(format: "pose path: centre goes from %.3f, %.3f to %.3f, %.3f (the end is where the playhead shows it: %.3f, %.3f)",
+                             a.x, a.y, b.x, b.y, moved.x, moved.y))
+            }
             var wide = from
             wide.yaw = 170; wide.pitch = 80; wide.panX = 1.2
             let kept = CanvasCamera.clamped(wide, device: true), camera = CanvasCamera.clamped(wide, device: false)
             print("pose limits: device keeps \(kept.yaw), \(kept.pitch), \(kept.panX); a camera move is held to \(camera.yaw), \(camera.pitch), \(camera.panX)")
             fflush(stdout)
+            // DEMO_ANIMATOR_HOLD=<seconds>: keep the posed move on screen, to look at the canvas.
+            if let hold = env["DEMO_ANIMATOR_HOLD"].flatMap(Double.init) { await wait(hold) }
             NSApp.terminate(nil)
             return
         }
