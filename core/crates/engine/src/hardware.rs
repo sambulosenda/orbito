@@ -846,12 +846,26 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
             b.at(translate(-w + inset, 1.0 - inset, 0.0), |b| {
                 let ring = outline(half, half, half * 0.36, 14);
                 b.skirt(&ring, 0.012, DECAL, pal.body, 0.4);
-                b.pad(&ring, lift, 0.0045, pal.back_glass);
+                // Like the phone's plateau, it grows out of the back: a hollow curve at its
+                // foot, a metal wall and a rounded shoulder, with a face of glass.
+                let (foot, shoulder) = (0.0035, 0.0045);
+                let mut rise = Vec::new();
+                arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 5);
+                b.shaded(0.16, |b| b.sweep(&ring, &rise, pal.body));
+                let mut top = vec![(0.0, foot)];
+                arc(&mut top, -shoulder, lift - shoulder, shoulder, 0.0, FRAC_PI_2, 6);
+                b.sweep(&ring, &top, pal.body);
+                b.cap(&ring, -shoulder, lift, pal.back_glass);
                 // The lens is built to a phone's measure, where a millimetre is larger.
-                b.at(translate(-half * 0.36, half * 0.36, lift) * Mat4::from_scale(Vec3::splat(0.6)), |b| {
-                    lens(b, 0.064, 0.56, 0.30, false, pal.back_glass);
+                b.at(translate(-half * 0.32, half * 0.32, lift) * Mat4::from_scale(Vec3::splat(0.6)), |b| {
+                    lens(b, 0.074, 0.56, 0.30, false, pal.back_glass);
                 });
-                b.at(translate(half * 0.42, -half * 0.42, lift), |b| b.cap(&circle(0.021, 28), 0.0, DECAL, SENSOR));
+                // Depth sensor: black glass in a thin trim ring.
+                b.at(translate(half * 0.42, -half * 0.42, lift), |b| {
+                    let window = circle(0.021, 28);
+                    b.sweep(&window, &[(0.0028, DECAL), (0.0, DECAL)], LENS_TRIM);
+                    b.cap(&window, 0.0, DECAL, SENSOR);
+                });
                 b.at(translate(half * 0.46, half * 0.46, lift), |b| {
                     let ring = circle(0.012, 24);
                     b.pad(&ring, 0.0014, 0.001, pal.lens_ring);
@@ -870,7 +884,13 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
             }
             // Three contacts for a keyboard, by the edge opposite the front camera.
             for y in [-0.04, 0.0, 0.04] {
-                b.at(translate(w - 0.055, y, 0.0), |b| b.cap(&circle(0.0075, 14), 0.0, DECAL, pal.screw));
+                b.at(translate(w - 0.055, y, 0.0), |b| {
+                    // Each a metal pad set in a dark ring.
+                    let pad = circle(0.0068, 16);
+                    b.skirt(&pad, 0.004, DECAL, pal.body, 0.35);
+                    b.sweep(&pad, &[(0.0018, 2.0 * DECAL), (0.0, 2.0 * DECAL)], HOLE);
+                    b.cap(&pad, 0.0, 2.0 * DECAL, pal.lens_ring);
+                });
             }
         });
 
