@@ -25,6 +25,24 @@ struct DemoAnimatorApp: App {
                     ])
                 }
             }
+            CommandGroup(after: .newItem) {
+                if model.simulatorRecording != nil {
+                    Button("Stop Recording and Open") { model.stopRecording() }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                } else if model.simulators.count > 1 {
+                    Menu("Record Simulator") {
+                        ForEach(model.simulators) { device in
+                            Button(device.name) { model.recordSimulator(device) }
+                        }
+                    }
+                } else {
+                    Button("Record Simulator") {
+                        if let device = model.simulators.first { model.recordSimulator(device) }
+                    }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(model.simulators.isEmpty || model.startingRecording)
+                }
+            }
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.save() }
                     .keyboardShortcut("s")
