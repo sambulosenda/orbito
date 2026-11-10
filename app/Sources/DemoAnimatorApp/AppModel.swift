@@ -283,7 +283,7 @@ final class AppModel {
     }
 
     var fileName: String {
-        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Demo Animator"
+        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Orbito"
     }
 
     /// Changes since the last save (or since opening, for a project).

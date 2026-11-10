@@ -10,13 +10,27 @@ enum ShotScript {
     /// DEMO_ANIMATOR_ICON=<png>: renders the 1024 px app icon with the engine and quits.
     static func renderIcon(to url: URL) {
         let side = 1024
-        let thumbs = ThumbnailRenderer(width: side, height: side)
         var style = defaultStyle
-        style.deviceScale = 0.74
+        style.deviceScale = 0.7
         style.shadowSoftness = 0.65
         style.cornerRadius = 0.5
-        thumbs.configure(poster: nil, palette: [Rgb(r: 0.45, g: 0.5, b: 1.0), Rgb(r: 0.14, g: 0.05, b: 0.34)], style: style)
-        guard let art = thumbs.image(.float, at: 2.4, cached: false) else { return }
+        let screen = iconScreen()
+        func render(_ top: Rgb, _ bottom: Rgb, shadow: Bool = true) -> CGImage? {
+            var style = style
+            if !shadow { style.shadowOpacity = 0 }
+            let thumbs = ThumbnailRenderer(width: side, height: side)
+            thumbs.configure(poster: screen, palette: [top, bottom], style: style)
+            return thumbs.image(.float, at: 2.4, cached: false)
+        }
+        // The same picture on black and on white gives the phone cut out of its backdrop (the
+        // phone is the part that doesn't change), so the ring can pass behind it whatever the pose.
+        let black = Rgb(r: 0, g: 0, b: 0), white = Rgb(r: 1, g: 1, b: 1)
+        guard let art = render(Rgb(r: 0.45, g: 0.5, b: 1.0), Rgb(r: 0.14, g: 0.05, b: 0.34)),
+              let a = render(black, black, shadow: false), let b = render(white, white, shadow: false),
+              let phone = cutOut(onBlack: a, onWhite: b, side: side),
+              let c = render(black, black), let d = render(white, white),
+              let shadowed = cutOut(onBlack: c, onWhite: d, side: side) else { return }
+        let backdrop = phone.backdrop
         let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
@@ -28,10 +42,263 @@ enum ShotScript {
         ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
         ctx.restoreGState()
         ctx.addPath(path); ctx.clip()
-        ctx.draw(art, in: body.insetBy(dx: -40, dy: -40))
-        if let img = ctx.makeImage(), let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) {
-            CGImageDestinationAddImage(dest, img, nil)
-            CGImageDestinationFinalize(dest)
+        let artRect = body.insetBy(dx: -40, dy: -40)
+        ctx.draw(art, in: artRect)
+        drawOrbit(ctx, backdrop: backdrop, artRect: artRect)
+        // A light rim along the top edge of the body.
+        ctx.saveGState()
+        ctx.addPath(path); ctx.setLineWidth(8); ctx.replacePathWithStrokedPath(); ctx.clip()
+        let rim = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                             colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 0.32), CGColor(red: 1, green: 1, blue: 1, alpha: 0)] as CFArray,
+                             locations: [0, 1])!
+        ctx.drawLinearGradient(rim, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.midY + 120), options: [])
+        ctx.restoreGState()
+        if let img = ctx.makeImage() { writePNG(img, to: url) }
+        writeLayeredIcon(to: url.deletingPathExtension().appendingPathExtension("icon"), phone: phone.image,
+                         shadowed: shadowed.image, backdrop: backdrop, body: body, artRect: artRect)
+    }
+
+    private static func writePNG(_ image: CGImage, to url: URL) {
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
+    /// The same icon as an Icon Composer document beside the PNG, one picture per layer, so macOS
+    /// gives it the system glass and its dark, tinted and clear looks. The fill is the backdrop.
+    private static func writeLayeredIcon(to doc: URL, phone: CGImage, shadowed: CGImage, backdrop: CGImage,
+                                         body: CGRect, artRect: CGRect) {
+        let assets = doc.appendingPathComponent("Assets")
+        try? FileManager.default.removeItem(at: doc)
+        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        // A layer covers the whole icon shape, so the body of the PNG is scaled up to fill it.
+        func layer(_ name: String, _ draw: (CGContext) -> Void) {
+            guard let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            let k = 1024 / body.width
+            ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -body.minX, y: -body.minY)
+            draw(ctx)
+            if let image = ctx.makeImage() { writePNG(image, to: assets.appendingPathComponent(name + ".png")) }
+        }
+        layer("shadow") { $0.draw(shadowed, in: artRect) }
+        layer("phone") { $0.draw(phone, in: artRect) }
+        layer("ring") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.ring], shadows: false) }
+        layer("glow") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.glow], shadows: false) }
+        layer("dot") { drawOrbit($0, backdrop: backdrop, artRect: artRect, parts: [.dot], shadows: false) }
+        // A group's layers are (name, takes the glass look), front to back. An icon may have four groups.
+        func group(_ layers: [(String, Bool)], shadow: String) -> [String: Any] {
+            ["layers": layers.map { ["image-name": $0.0 + ".png", "name": $0.0, "glass": $0.1] as [String: Any] },
+             "shadow": ["kind": shadow, "opacity": 0.5],
+             "translucency": ["enabled": false, "value": 0.5]]
+        }
+        let document: [String: Any] = [
+            // The backdrop: the PNG's gradient, and a deeper one for the dark look.
+            "fill-specializations": [
+                ["value": ["linear-gradient": ["srgb:0.45000,0.50000,1.00000,1.00000", "srgb:0.14000,0.05000,0.34000,1.00000"]]],
+                ["appearance": "dark",
+                 "value": ["linear-gradient": ["srgb:0.20000,0.19000,0.52000,1.00000", "srgb:0.05000,0.03000,0.16000,1.00000"]]],
+            ],
+            // Front to back.
+            "groups": [
+                group([("dot", true)], shadow: "neutral"), group([("glow", false)], shadow: "none"),
+                group([("ring", true)], shadow: "neutral"), group([("phone", true), ("shadow", false)], shadow: "none"),
+            ],
+            "supported-platforms": ["squares": ["macOS"]],
+        ]
+        if let json = try? JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys]) {
+            try? json.write(to: doc.appendingPathComponent("icon.json"))
+        }
+    }
+
+    /// The phone screen in the icon: a pale screen with one play mark, simple enough to read small.
+    private static func iconScreen() -> CGImage {
+        let w = 390, h = 844
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let wash = CGGradient(colorsSpace: space,
+                              colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 1), CGColor(red: 0.87, green: 0.88, blue: 1, alpha: 1)] as CFArray,
+                              locations: [0, 1])!
+        ctx.drawLinearGradient(wash, start: CGPoint(x: 0, y: h), end: CGPoint(x: 0, y: 0), options: [])
+        let cx = 203.0, cy = Double(h) * 0.62
+        let corners = [CGPoint(x: cx - 80, y: cy + 112), CGPoint(x: cx - 80, y: cy - 112), CGPoint(x: cx + 112, y: cy)]
+        let mark = CGMutablePath()
+        mark.move(to: CGPoint(x: cx - 80, y: cy))
+        for i in 1...3 { mark.addArc(tangent1End: corners[i % 3], tangent2End: corners[(i + 1) % 3], radius: 30) }
+        mark.closeSubpath()
+        ctx.addPath(mark); ctx.clip()
+        let ink = CGGradient(colorsSpace: space,
+                             colors: [CGColor(red: 0.5, green: 0.52, blue: 1, alpha: 1), CGColor(red: 0.3, green: 0.27, blue: 0.85, alpha: 1)] as CFArray,
+                             locations: [0, 1])!
+        ctx.drawLinearGradient(ink, start: CGPoint(x: 0, y: cy + 112), end: CGPoint(x: 0, y: cy - 112), options: [])
+        return ctx.makeImage()!
+    }
+
+    /// The phone lifted off its backdrop, from the same render on black and on white: where the two
+    /// match the picture is solid, and the difference is how much backdrop shows through. Also gives
+    /// the backdrop as a mask (white where there is no phone).
+    private static func cutOut(onBlack: CGImage, onWhite: CGImage, side: Int) -> (image: CGImage, backdrop: CGImage)? {
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        func pixels(_ image: CGImage) -> [UInt8] {
+            var data = [UInt8](repeating: 0, count: side * side * 4)
+            data.withUnsafeMutableBytes { buffer in
+                let c = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                c?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            }
+            return data
+        }
+        let p = pixels(onBlack), q = pixels(onWhite)
+        var rgba = [UInt8](repeating: 0, count: side * side * 4), gray = [UInt8](repeating: 0, count: side * side)
+        for i in 0..<side * side {
+            let j = i * 4
+            let through = max(0, min(255, (Int(q[j]) - Int(p[j]) + Int(q[j + 1]) - Int(p[j + 1]) + Int(q[j + 2]) - Int(p[j + 2])) / 3))
+            let alpha = 255 - through
+            // On black the picture is already multiplied by its opacity.
+            rgba[j] = UInt8(min(Int(p[j]), alpha)); rgba[j + 1] = UInt8(min(Int(p[j + 1]), alpha))
+            rgba[j + 2] = UInt8(min(Int(p[j + 2]), alpha)); rgba[j + 3] = UInt8(alpha)
+            gray[i] = UInt8(through)
+        }
+        guard let colour = CGDataProvider(data: Data(rgba) as CFData), let mask = CGDataProvider(data: Data(gray) as CFData),
+              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: colour, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              let backdrop = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                     provider: mask, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return (image, backdrop)
+    }
+
+    private enum OrbitPart { case ring, glow, dot }
+
+    /// The orbit over the icon artwork: a ring round the phone (far half behind it) and a glowing dot.
+    private static func drawOrbit(_ ctx: CGContext, backdrop: CGImage, artRect: CGRect,
+                                  parts: Set<OrbitPart> = [.ring, .glow, .dot], shadows: Bool = true) {
+        let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let centre = CGPoint(x: 512, y: 552), a = 384.0, b = 142.0, tilt = -18.0 * .pi / 180
+        // Positions are in top-left coordinates; angles run clockwise from the right tip, so
+        // 0...π is the near half of the ring and π...2π the far half.
+        func point(_ t: Double) -> CGPoint {
+            let x = a * cos(t), y = b * sin(t)
+            return CGPoint(x: centre.x + x * cos(tilt) - y * sin(tilt), y: centre.y + x * sin(tilt) + y * cos(tilt))
+        }
+        func width(_ t: Double) -> Double { 33 + 15 * sin(t) }
+        // A band along the ring between two angles. `lo` and `hi` are its edges across the ring's
+        // width (−0.5 the outer edge, 0.5 the inner), so the whole ring is −0.5...0.5.
+        func band(_ from: Double, _ to: Double, lo: (Double) -> Double = { _ in -0.5 }, hi: (Double) -> Double = { _ in 0.5 }) -> CGPath {
+            let n = 240
+            var one: [CGPoint] = [], other: [CGPoint] = []
+            for i in 0...n {
+                let t = from + (to - from) * Double(i) / Double(n)
+                let p = point(t), q = point(t + 0.001)
+                let dx = q.x - p.x, dy = q.y - p.y, len = (dx * dx + dy * dy).squareRoot()
+                let nx = -dy / len, ny = dx / len, w = width(t)
+                one.append(CGPoint(x: p.x + nx * w * hi(t), y: p.y + ny * w * hi(t)))
+                other.append(CGPoint(x: p.x + nx * w * lo(t), y: p.y + ny * w * lo(t)))
+            }
+            let path = CGMutablePath()
+            path.addLines(between: one + other.reversed())
+            path.closeSubpath()
+            return path
+        }
+
+        if parts.contains(.ring) { drawRing() }
+        if parts.contains(.glow) || parts.contains(.dot) { drawDot() }
+
+        func drawRing() {
+            // The ring is a trail: warm behind the dot, fading to faint white round the far side.
+            let stops: [(CGFloat, CGColor)] = [
+                (0.00, CGColor(red: 1, green: 0.94, blue: 0.78, alpha: 0.96)),
+                (0.15, CGColor(red: 1, green: 0.8, blue: 0.42, alpha: 1)),
+                (0.37, CGColor(red: 1, green: 0.62, blue: 0.14, alpha: 1)),
+                (0.385, CGColor(red: 1, green: 1, blue: 1, alpha: 0.5)),
+                (0.50, CGColor(red: 1, green: 1, blue: 1, alpha: 0.5)),
+                (0.75, CGColor(red: 1, green: 1, blue: 1, alpha: 0.7)),
+                (1.00, CGColor(red: 1, green: 0.94, blue: 0.78, alpha: 0.96)),
+            ]
+            func colour(_ f: CGFloat) -> [CGFloat] {
+                let i = max(1, stops.firstIndex { $0.0 >= f } ?? stops.count - 1)
+                let (f0, c0) = stops[i - 1], (f1, c1) = stops[i]
+                let k = (f - f0) / (f1 - f0), p = c0.components!, q = c1.components!
+                return (0..<4).map { p[$0] + (q[$0] - p[$0]) * k }
+            }
+            // The colours round the ring as a picture (each pixel coloured by its angle), drawn through the ring's shape.
+            let lut = (0..<2048).map { colour(CGFloat($0) / 2047) }
+            var pixels = [UInt8](repeating: 0, count: 1024 * 1024 * 4)
+            for y in 0..<1024 {
+                for x in 0..<1024 {
+                    let dx = Double(x) + 0.5 - centre.x, dy = Double(y) + 0.5 - centre.y
+                    let u = (dx * cos(tilt) + dy * sin(tilt)) / a, v = (-dx * sin(tilt) + dy * cos(tilt)) / b
+                    var f = atan2(v, u) / (2 * .pi)
+                    if f < 0 { f += 1 }
+                    let c = lut[min(2047, Int(f * 2047))], i = (y * 1024 + x) * 4
+                    pixels[i] = UInt8(c[0] * c[3] * 255); pixels[i + 1] = UInt8(c[1] * c[3] * 255)
+                    pixels[i + 2] = UInt8(c[2] * c[3] * 255); pixels[i + 3] = UInt8(c[3] * 255)
+                }
+            }
+            guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+                  let trail = CGImage(width: 1024, height: 1024, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4096, space: space,
+                                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                      provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
+
+            // Where the ring may draw: anywhere on its near half, and on the backdrop (not the phone) on its far half.
+            let along = CGPoint(x: cos(tilt) * 1000, y: sin(tilt) * 1000), near = CGPoint(x: -sin(tilt) * 1000, y: cos(tilt) * 1000)
+            guard let g = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            g.setFillColor(gray: 0, alpha: 1); g.fill(full)
+            g.draw(backdrop, in: artRect)
+            g.translateBy(x: 0, y: 1024); g.scaleBy(x: 1, y: -1)
+            g.addLines(between: [
+                CGPoint(x: centre.x - along.x, y: centre.y - along.y), CGPoint(x: centre.x + along.x, y: centre.y + along.y),
+                CGPoint(x: centre.x + along.x + near.x, y: centre.y + along.y + near.y),
+                CGPoint(x: centre.x - along.x + near.x, y: centre.y - along.y + near.y),
+            ])
+            g.setFillColor(gray: 1, alpha: 1); g.fillPath()
+            guard let allowed = g.makeImage() else { return }
+
+            ctx.saveGState()
+            ctx.clip(to: full, mask: allowed)
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            if shadows {
+                ctx.setShadow(offset: CGSize(width: 0, height: -14), blur: 24, color: CGColor(red: 0.08, green: 0.04, blue: 0.3, alpha: 0.42))
+            }
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.saveGState()
+            ctx.addPath(band(0, 2 * .pi)); ctx.clip()
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(trail, in: full)
+            ctx.restoreGState()
+            // A highlight along the ring's upper edge, so it reads as a rounded tube lit from above.
+            ctx.addPath(band(0, 2 * .pi, lo: { sin($0) * 0.2 - abs(sin($0)) * 0.1 }, hi: { sin($0) * 0.2 + abs(sin($0)) * 0.1 }))
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.38)); ctx.fillPath()
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+
+        }
+
+        func drawDot() {
+            ctx.saveGState()
+            ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
+            let dot = point(0.74 * .pi), radius = 56.0
+            if parts.contains(.glow) {
+                let halo = CGGradient(colorsSpace: space, colors: [
+                    CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0.9), CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0.32),
+                    CGColor(red: 1, green: 0.76, blue: 0.32, alpha: 0),
+                ] as CFArray, locations: [0, 0.4, 1])!
+                ctx.drawRadialGradient(halo, startCenter: dot, startRadius: radius * 0.8, endCenter: dot, endRadius: radius * 2.2, options: [])
+            }
+            if parts.contains(.dot) {
+                ctx.addEllipse(in: CGRect(x: dot.x - radius, y: dot.y - radius, width: radius * 2, height: radius * 2)); ctx.clip()
+                let ball = CGGradient(colorsSpace: space, colors: [
+                    CGColor(red: 1, green: 0.98, blue: 0.84, alpha: 1), CGColor(red: 1, green: 0.74, blue: 0.24, alpha: 1),
+                    CGColor(red: 0.97, green: 0.48, blue: 0.06, alpha: 1),
+                ] as CFArray, locations: [0, 0.55, 1])!
+                ctx.drawRadialGradient(ball, startCenter: CGPoint(x: dot.x - 17, y: dot.y - 20), startRadius: 0,
+                                       endCenter: dot, endRadius: radius, options: [])
+            }
+            ctx.restoreGState()
         }
     }
 
@@ -815,7 +1082,7 @@ enum ShotScript {
             model.selectedTitle = nil
             model.titles = []
             model.cards.intro = true
-            model.cards.name = "Demo Animator"
+            model.cards.name = "Orbito"
             model.cards.tagline = "Screen recordings, made beautiful"
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
             model.preview.seek(to: 1.2)

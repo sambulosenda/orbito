@@ -8,7 +8,7 @@ struct DemoAnimatorApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        Window("Demo Animator", id: "main") {
+        Window("Orbito", id: "main") {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 1100, minHeight: 680)
@@ -16,9 +16,9 @@ struct DemoAnimatorApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About Demo Animator") {
+                Button("About Orbito") {
                     NSApp.orderFrontStandardAboutPanel(options: [
-                        .applicationName: "Demo Animator",
+                        .applicationName: "Orbito",
                         .credits: NSAttributedString(
                             string: "Turn screen recordings into polished device demos.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
