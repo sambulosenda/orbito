@@ -81,6 +81,11 @@ final class AppModel {
     var aspect: OutputAspect = .landscape {
         didSet {
             preview.setAspect(aspect)
+            // The resting size follows the shape, unless it has been set by hand or by a framing
+            // (and not while a project or an undo step is being put back: that brings its own size).
+            if !restoring, abs(style.deviceScale - Self.restingScale(for: oldValue)) < 0.001 {
+                style.deviceScale = Self.restingScale(for: aspect)
+            }
             // App Store Connect only accepts H.264 at 30 fps previews.
             if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
         }
@@ -90,7 +95,16 @@ final class AppModel {
     var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
     var backgroundImage: URL? { didSet { pushBackground() } }
     var backgroundVideo: URL? { didSet { pushBackground() } }
-    var style: Style = defaultStyle {
+    /// The device's resting size for an output shape. A wide frame takes a larger phone: at the
+    /// usual 78% of the height, most of a 16:9 picture is backdrop.
+    static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
+    /// The style a project starts from (and Reset All Styling returns to) at the current shape.
+    var restingStyle: Style {
+        var s = defaultStyle
+        s.deviceScale = Self.restingScale(for: aspect)
+        return s
+    }
+    var style: Style = { var s = defaultStyle; s.deviceScale = AppModel.restingScale(for: .landscape); return s }() {
         didSet {
             preview.setStyle(style)
             refreshThumbnails()
