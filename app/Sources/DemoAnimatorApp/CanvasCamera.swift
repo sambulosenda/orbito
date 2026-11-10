@@ -5,12 +5,15 @@ import SwiftUI
 /// While a custom camera move is selected and the playhead is inside it, the canvas poses the
 /// camera: drag to turn round the device, Option-drag to look across it, pinch to zoom. Edits the
 /// keyframe at the playhead, adding one there if there isn't one. A device move is posed the same
-/// way, but it's the device that turns, moves (Option-drag) and scales, within its own limits.
+/// way, but it's the device that turns, moves (Option-drag), rolls (Shift-drag or a two-finger
+/// twist) and scales, within its own limits, and the canvas draws the path its centre takes.
 struct CanvasCamera: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     @State private var start: CameraKeyframe?
     @State private var panning = false
+    @State private var rolling = false
+    @State private var rollStart: Float?
     @State private var zoomStart: Float?
     /// Device moves: how much of the canvas height one unit of Move covers, measured when a drag starts.
     @State private var moveUnit: Float = 0.7
@@ -21,6 +24,9 @@ struct CanvasCamera: View {
 
     var body: some View {
         GeometryReader { geo in
+            if let shot = selectedShot, shot.isDevice {
+                DevicePath(preview: preview, shot: shot, size: geo.size)
+            }
             Color.clear
                 .contentShape(Rectangle())
                 .onHover { inside in
@@ -32,7 +38,10 @@ struct CanvasCamera: View {
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { v in magnify(Float(v.magnification)) }
                     .onEnded { _ in zoomStart = nil })
-                .help(isDevice ? "Drag to turn the device, Option-drag to move it, pinch to scale. Sets the keyframe at the playhead"
+                .simultaneousGesture(RotateGesture()
+                    .onChanged { v in twist(Float(v.rotation.degrees)) }
+                    .onEnded { _ in rollStart = nil })
+                .help(isDevice ? "Drag to turn the device, Option-drag to move it, Shift-drag or twist to roll it, pinch to scale. Sets the keyframe at the playhead"
                                : "Drag to turn the camera, Option-drag to look across, pinch to zoom. Sets the keyframe at the playhead")
                 .accessibilityElement()
                 .accessibilityLabel(isDevice ? "Device" : "Camera")
@@ -56,7 +65,7 @@ struct CanvasCamera: View {
     }
 
     private var hint: String {
-        let (move, zoom) = isDevice ? ("⌥-drag to move", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
+        let (move, zoom) = isDevice ? ("⌥-drag to move · ⇧-drag to roll", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
         guard let shot = selectedShot, let i = keyIndex(in: shot) else {
             return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
         }
@@ -92,6 +101,7 @@ struct CanvasCamera: View {
             model.preview.pause()
             start = shot.keys[i]
             panning = NSEvent.modifierFlags.contains(.option)
+            rolling = shot.isDevice && !panning && NSEvent.modifierFlags.contains(.shift)
             model.selectedKeyframe = shot.keys[i].id
             if shot.isDevice { moveUnit = Self.moveUnit(preview, scale: shot.keys[i].zoom) }
         }
@@ -107,6 +117,7 @@ struct CanvasCamera: View {
         func keep(_ v: Float, _ r: ClosedRange<Float>) -> Float { min(max(v, r.lowerBound), r.upperBound) }
         k.yaw = keep(k.yaw, device ? -180...180 : -60...60)
         k.pitch = keep(k.pitch, device ? -90...90 : -45...45)
+        k.roll = keep(k.roll, device ? -180...180 : -30...30)
         k.zoom = keep(k.zoom, device ? 0.3...2.5 : 0.5...4)
         k.panX = keep(k.panX, device ? -1.5...1.5 : -0.5...0.5)
         k.panY = keep(k.panY, device ? -1...1 : -0.5...0.5)
@@ -118,9 +129,12 @@ struct CanvasCamera: View {
     /// and moves with the pointer, so the two read the same keyframe fields with opposite signs.
     /// `unit` is the canvas height one unit of the device's Move covers.
     static func dragged(_ from: CameraKeyframe, dx: Float, dy: Float, aspect: Float, panning: Bool,
-                        device: Bool, unit: Float) -> CameraKeyframe {
+                        rolling: Bool = false, device: Bool, unit: Float) -> CameraKeyframe {
         var k = from
-        if panning {
+        if rolling {
+            // Drag right and the device rolls clockwise.
+            k.roll = ((from.roll + dx * turnPerWidth) * 2).rounded() / 2
+        } else if panning {
             if device {
                 k.panX = from.panX + dx * aspect / max(unit, 0.05)
                 k.panY = from.panY + dy / max(unit, 0.05)
@@ -152,7 +166,7 @@ struct CanvasCamera: View {
         let device = isDevice, unit = moveUnit
         editKey { k, from in
             k = Self.dragged(from, dx: dx, dy: dy, aspect: Float(size.width / size.height), panning: panning,
-                             device: device, unit: unit)
+                             rolling: rolling, device: device, unit: unit)
         }
     }
 
@@ -168,6 +182,18 @@ struct CanvasCamera: View {
         start = nil
     }
 
+    /// A two-finger twist rolls the device with the fingers (clockwise is positive, as Roll is).
+    private func twist(_ degrees: Float) {
+        guard isDevice, let s = shotIndex else { return }
+        if rollStart == nil {
+            let shot = model.shots[s]
+            rollStart = shot.poseKey(at: min(max(local(shot), 0), 1)).roll
+        }
+        guard let r0 = rollStart else { return }
+        editKey { k, _ in k.roll = ((r0 + degrees) * 2).rounded() / 2 }
+        start = nil
+    }
+
     private func nudge(_ change: @escaping (inout CameraKeyframe) -> Void) {
         editKey { k, _ in change(&k) }
         start = nil
@@ -175,10 +201,57 @@ struct CanvasCamera: View {
 }
 
 private extension CameraShot {
-    /// The zoom a new keyframe at `local` would start from.
-    func keyframeZoom(at local: Double) -> Float {
+    /// The pose a new keyframe at `local` would start from.
+    func poseKey(at local: Double) -> CameraKeyframe {
         var copy = self
-        return copy.keys[copy.keyframe(at: local, snap: 0)].zoom
+        return copy.keys[copy.keyframe(at: local, snap: 0)]
+    }
+
+    /// The zoom a new keyframe at `local` would start from.
+    func keyframeZoom(at local: Double) -> Float { poseKey(at: local).zoom }
+}
+
+/// A device move's path on the canvas: where the device's centre travels through the move, with
+/// a dot at each keyframe (the selected one in the accent colour). Hidden when the device only
+/// turns on the spot.
+private struct DevicePath: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let shot: CameraShot
+    let size: CGSize
+
+    var body: some View {
+        let line = (0...48).compactMap { point(at: Double($0) / 48) }
+        let (xs, ys) = (line.map(\.x), line.map(\.y))
+        ZStack {
+            if line.count > 2, let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max(),
+               max(x1 - x0, y1 - y0) > 12 {
+                // White dots on a dark casing, so the path reads over a white screen and a dark backdrop alike.
+                let path = Path { $0.addLines(line) }
+                path.stroke(.black.opacity(0.55), style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round, dash: [0.1, 7]))
+                path.stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [0.1, 7]))
+                ForEach(Array(shot.keys.sorted { $0.at < $1.at }.enumerated()), id: \.element.id) { n, key in
+                    if let p = point(at: key.at) {
+                        let selected = key.id == model.selectedKeyframe
+                        Circle()
+                            .fill(selected ? Color.accentColor : .white)
+                            .overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
+                            .frame(width: selected ? 14 : 11, height: selected ? 14 : 11)
+                            .position(p)
+                            .accessibilityHidden(true)
+                            .help("Keyframe \(n + 1)")
+                    }
+                }
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .allowsHitTesting(false)
+    }
+
+    /// The device's centre in the canvas at `local` (0...1 through the move).
+    private func point(at local: Double) -> CGPoint? {
+        guard let f = preview.framePoint(at: shot.start + local * shot.duration, x: 0.5, y: 0.5) else { return nil }
+        return CGPoint(x: f.x * size.width, y: f.y * size.height)
     }
 }
 

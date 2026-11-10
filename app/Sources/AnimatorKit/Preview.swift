@@ -325,6 +325,13 @@ public final class PreviewController {
 
     /// Where a point of the device screen (normalized video coordinates) appears in the preview
     /// (0..1), at the current time.
+    /// Where a point of the device's screen (0...1) lands in the frame (0...1) at `t` output
+    /// seconds from the trim start, whatever the playhead shows.
+    public func framePoint(at t: Double, x: Float, y: Float) -> CGPoint? {
+        guard let p = renderer?.framePoint(t: max(0, t), x: x, y: y), p.count == 2 else { return nil }
+        return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
+    }
+
     public func framePoint(x: Float, y: Float) -> CGPoint? {
         guard let p = renderer?.framePoint(t: max(0, time - trimStart), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
