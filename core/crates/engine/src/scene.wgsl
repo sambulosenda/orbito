@@ -552,6 +552,11 @@ fn phone_color(in: VOut) -> vec3<f32> {
     let r = reflect(-v, n);
     let ndl = max(dot(n, l), 0.0);
     let ndv = max(dot(n, v), 0.0);
+    // The metal's grain, in cells fixed to the surface, and how finely the pixel resolves them.
+    // Screen-space derivatives are only defined outside branches that differ pixel to pixel, so
+    // this is worked out here, before the materials part ways.
+    let grain_cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
+    let grain_fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(grain_cell)));
 
     var c: vec3<f32>;
     if (g.clay.w > 0.5) {
@@ -587,14 +592,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
         // Blasted metal: a fine grain fixed to the surface. It fades out before its cells get
         // smaller than a pixel, so it shows in a close-up and never shimmers at a distance.
-        if (in.uv.y > 0.0) {
-            let cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
-            let fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(cell)));
-            if (fine > 0.0) {
-                let id = floor(cell);
-                let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
-                c *= 1.0 + speck * 0.09 * fine * in.uv.y;
-            }
+        if (in.uv.y > 0.0 && grain_fine > 0.0) {
+            let id = floor(grain_cell);
+            let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
+            c *= 1.0 + speck * 0.09 * grain_fine * in.uv.y;
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
