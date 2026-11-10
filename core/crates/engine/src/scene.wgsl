@@ -622,8 +622,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         c = albedo * env_lod_at(r, env_lod(0.32)) + albedo * irradiance(n) * 0.05;
     } else if (in.material < 1.5) {
         // Black front glass (bezel).
+        // The reflection is held down: over a black border, a full-strength one reads as grey
+        // glass, most of all on a tablet's wide bezel.
         let f = fresnel(ndv, 0.04);
-        c = vec3<f32>(0.004) + env(r) * f;
+        c = vec3<f32>(0.004) + min(env(r) * f * 0.5, vec3<f32>(0.28));
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);

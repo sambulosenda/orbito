@@ -141,10 +141,8 @@ struct DeviceSection: View {
                         Text("Blue").tag(DeviceColor.blue)
                         Text("Orange").tag(DeviceColor.orange)
                     }
-                    if preview.deviceName != "Tablet" {
-                        Toggle("Logo", isOn: $model.style.deviceLogo)
-                            .help("The Apple logo on the back of the phone. It is Apple's trademark: turn it off for a plain back.")
-                    }
+                    Toggle("Logo", isOn: $model.style.deviceLogo)
+                        .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
                 }
                 Picker("Look", selection: $model.style.flat) {
                     Text("Realistic").tag(false)
@@ -1100,7 +1098,7 @@ private struct DeviceModelPicker: View {
         let tablet = genericName == "Tablet"
         // A tablet-shaped recording has one built-in device; a phone-shaped one has the two phones.
         if tablet && families.isEmpty {
-            LabeledContent("Model", value: "Tablet")
+            LabeledContent("Model", value: "iPad Pro")
         } else {
             Picker("Model", selection: Binding(
                 get: {
@@ -1118,7 +1116,7 @@ private struct DeviceModelPicker: View {
                     }
                 })) {
                 if tablet {
-                    Text("Tablet").tag("tablet")
+                    Text("iPad Pro").tag("tablet")
                 } else {
                     ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
                 }
