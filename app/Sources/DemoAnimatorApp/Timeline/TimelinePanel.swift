@@ -13,11 +13,12 @@ struct TimelinePanel: View {
     @State private var scrollBox = ScrollViewBox()
 
     var body: some View {
-        let rows = (EventTrack.events(model, preview: preview).map(\.row).max() ?? -1) + 1
-        let suggest = model.zoomSuggestions.isEmpty ? 0 : TimelineMetrics.eventRow + TimelineMetrics.eventGap
+        let events = EventTrack.events(model, preview: preview)
+        let rows = (events.map(\.row).max() ?? -1) + 1
+        let suggest = EventTrack.suggestionsNeedRow(model, events) ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
         let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + AudioTrack.height(model)
-            + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 12
-        let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + TimelineMetrics.minVideo
+            + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 24 // and room under the last lane
+        let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + (preview.isStill ? 40 : TimelineMetrics.minVideo)
         // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
         let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
         let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + maxVideo
@@ -61,8 +62,11 @@ struct TimelinePanel: View {
         .frame(height: height)
         .background(.bar)
         .overlay(alignment: .top) { Divider() }
-        // Over the ruler, just under the tools, so it never covers the canvas or its toolbar.
-        .overlay(alignment: .top) { TimelineNoticeView().offset(y: TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + 2) }
+        // Just above the panel's left corner: clear of every track, the ruler and the canvas's toolbar.
+        .overlay(alignment: .topLeading) {
+            TimelineNoticeView().fixedSize().padding(.leading, TimelineMetrics.horizontalInset)
+                .alignmentGuide(.top) { $0[.bottom] + 8 }
+        }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
     }
 
@@ -97,7 +101,7 @@ struct TrackLabels: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let videoHeight: CGFloat
-    static let width: CGFloat = 80
+    static let width: CGFloat = 96
 
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
@@ -105,14 +109,14 @@ struct TrackLabels: View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: TimelineMetrics.rulerHeight + TimelineMetrics.trackGap)
             if kinds.isEmpty {
-                label("Overlays", symbol: "plus.square.dashed", color: .secondary)
+                label("Overlays", symbol: "square.stack", color: .secondary)
                     .frame(height: TimelineMetrics.eventRow)
             }
             ForEach(Array(kinds.enumerated()), id: \.offset) { r, kind in
                 Group {
                     // Name the first row of each kind; extra rows of the same kind stay blank.
                     if r == 0 || kinds[r - 1] != kind {
-                        label(kind.lane, symbol: kind.symbol, color: kind.color)
+                        label(kind.lane, symbol: kind.symbol, color: .secondary)
                     } else {
                         Color.clear
                     }
@@ -120,15 +124,24 @@ struct TrackLabels: View {
                 .frame(height: TimelineMetrics.eventRow)
                 .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
             }
-            if !model.zoomSuggestions.isEmpty {
-                label("Suggested", symbol: "sparkles", color: .secondary)
+            if EventTrack.suggestionsNeedRow(model, events) {
+                label("Camera", symbol: EventKind.camera.symbol, color: .secondary)
                     .frame(height: TimelineMetrics.eventRow)
                     .padding(.top, TimelineMetrics.eventGap)
             }
             Color.clear.frame(height: TimelineMetrics.trackGap)
-            label("Video", symbol: "film", color: .primary)
+            label("Video", symbol: "film", color: .secondary)
                 .frame(height: videoHeight)
-            Color.clear.frame(height: TimelineMetrics.tapOverhang + TimelineMetrics.trackGap)
+            // The strip of tap markers under the video, named when there are any.
+            Group {
+                if model.editedTouches.tracks.isEmpty { Color.clear } else { label("Taps", symbol: "hand.tap", color: .secondary) }
+            }
+            .frame(height: TimelineMetrics.tapOverhang)
+            Color.clear.frame(height: TimelineMetrics.trackGap)
+            if AudioTrack.lanes(model).isEmpty {
+                label("Audio", symbol: "waveform", color: .secondary)
+                    .frame(height: TimelineMetrics.audioHeight)
+            }
             ForEach(AudioTrack.lanes(model), id: \.self) { lane in
                 label(lane.title, symbol: lane == .music ? "music.note" : lane == .voice ? "mic" : "speaker.wave.2", color: .secondary)
                     .frame(height: TimelineMetrics.audioHeight)
@@ -141,9 +154,9 @@ struct TrackLabels: View {
     }
 
     private func label(_ text: String, symbol: String, color: Color) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(color)
-            Text(text).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(color).frame(width: 16)
+            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -159,9 +172,10 @@ struct TimelineContent: View {
 
     var body: some View {
         let gap = TimelineMetrics.trackGap
-        let rows = (EventTrack.events(model, preview: preview).map(\.row).max() ?? -1) + 1
-        let hasSuggestions = !model.zoomSuggestions.isEmpty
-        let suggest = hasSuggestions ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
+        let events = EventTrack.events(model, preview: preview)
+        let rows = (events.map(\.row).max() ?? -1) + 1
+        let ownRow = EventTrack.suggestionsNeedRow(model, events)
+        let suggest = ownRow ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
         let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
             + videoHeight + TimelineMetrics.tapOverhang + gap + AudioTrack.height(model)
         ZStack(alignment: .topLeading) {
@@ -169,7 +183,14 @@ struct TimelineContent: View {
                 TimelineRuler(preview: preview, scale: scale)
                 VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
                     EventTrack(preview: preview, scale: scale)
-                    if hasSuggestions { SuggestionTrack(scale: scale) }
+                        // Suggested zooms sit in the camera lane, where accepting one puts its move.
+                        .overlay(alignment: .topLeading) {
+                            if let r = EventTrack.cameraRow(events), !model.zoomSuggestions.isEmpty {
+                                SuggestionTrack(scale: scale)
+                                    .offset(y: CGFloat(r) * (TimelineMetrics.eventRow + TimelineMetrics.eventGap))
+                            }
+                        }
+                    if ownRow { SuggestionTrack(scale: scale) }
                 }
                 VideoTrack(preview: preview, scale: scale, height: videoHeight)
                 AudioTrack(preview: preview, scale: scale)
@@ -199,35 +220,56 @@ struct EnclosingScrollView: NSViewRepresentable {
     }
 }
 
-/// Clip tools on the left, transport in the middle, zoom and Add Clip on the right.
+/// Add and the clip tools on the left, transport in the middle, zoom on the right: three groups
+/// on glass, like the window's toolbar and the canvas's.
 struct TimelineHeader: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
 
     var body: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                AddMenu()
-                Divider().frame(height: 16)
-                ClipTools()
-                SelectionTools()
+            // Names beside the icons while there's room; icons alone when there isn't.
+            ViewThatFits(in: .horizontal) {
+                tools(labels: 2)
+                tools(labels: 1)
+                tools(labels: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Transport(preview: preview)
+                .padding(.leading, 4).padding(.trailing, 10)
+                .frame(height: 34)
+                .floatingGlass(in: Capsule())
             ZoomControls()
+                .padding(.horizontal, 10)
+                .frame(height: 34)
+                .floatingGlass(in: Capsule())
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
+    }
+
+    /// 2: every tool named. 1: Split, Speed and Freeze named. 0: icons alone.
+    private func tools(labels: Int) -> some View {
+        HStack(spacing: 6) {
+            AddMenu()
+            Divider().frame(height: 16)
+            ClipTools(labels: labels)
+            SelectionTools()
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 34)
+        .floatingGlass(in: Capsule())
     }
 }
 
 /// Icon-only tools, one style: split, speed, freeze, delete, pauses.
 struct ClipTools: View {
     @Environment(AppModel.self) private var model
+    var labels = 0
 
     var body: some View {
         HStack(spacing: 2) {
             // Split stays clickable: on a screenshot it explains why it can't, and it splits audio.
-            ToolButton(symbol: "scissors", help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
+            ToolButton(symbol: "scissors", title: labels > 0 ? "Split" : nil, help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
             // Speed, freeze, delete clip and pauses only mean something for recordings.
             if !model.preview.isStill {
             Group {
@@ -238,7 +280,7 @@ struct ClipTools: View {
                         set: { _ in model.setClipSpeed(x) }))
                 }
             } label: {
-                ToolIcon(symbol: "gauge.with.dots.needle.67percent")
+                ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -250,20 +292,29 @@ struct ClipTools: View {
                     Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
                 }
             } label: {
-                ToolIcon(symbol: "snowflake")
+                ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Hold the frame at the playhead (⇧⌘F)")
             .accessibilityLabel("Freeze frame")
-            ToolButton(symbol: "film.stack", help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
+            ToolButton(symbol: "rectangle.badge.minus", title: labels > 1 ? "Delete Clip" : nil, help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
                 .disabled(!model.canDeleteClip)
-            TrimPausesButton()
-                .labelStyle(.iconOnly)
-                .buttonStyle(.borderless)
-                .font(.system(size: 14))
-                .frame(width: 30, height: 26)
+            if labels > 1 {
+                TrimPausesButton()
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 12))
+                    .padding(.horizontal, 5)
+                    .frame(height: 26)
+            } else {
+                TrimPausesButton()
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 14))
+                    .frame(width: 30, height: 26)
+            }
             }
             .disabled(!model.canEdit)
             }
@@ -322,20 +373,20 @@ struct SelectionTools: View {
         if model.hasTimelineSelection {
             let n = model.allSelected.count
             HStack(spacing: 0) {
-                Text(n == 1 ? "1 selected" : "\(n) selected")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .padding(.leading, 10)
-                    .padding(.trailing, 2)
+                Divider().frame(height: 16).padding(.horizontal, 4)
+                if n > 1 {
+                    Text("\(n) selected")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 2)
+                }
                 ToolButton(symbol: "doc.on.doc", help: "Copy (⌘C); ⌘V pastes at the playhead") { model.copyTimelineSelection() }
                 ToolButton(symbol: "plus.square.on.square", help: "Duplicate (⌘D)") { model.duplicateTimelineSelection() }
-                ToolButton(symbol: "xmark.bin", help: "Delete the selected items (⌫)") { model.deleteAllSelected() }
+                ToolButton(symbol: "trash", help: "Delete the selected items (⌫)") { model.deleteAllSelected() }
                 ToolButton(symbol: "xmark", help: "Deselect (Esc)") { model.select(nil) }
                     .font(.system(size: 10))
             }
             .foregroundStyle(.primary)
-            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
-            .padding(.leading, 6)
             .fixedSize()
             .transition(.opacity)
         }
@@ -372,20 +423,26 @@ struct TimelineNoticeView: View {
 
 struct ToolIcon: View {
     let symbol: String
+    var title: String?
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 14))
-            .frame(width: 30, height: 26)
-            .contentShape(Rectangle())
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 14))
+            if let title { Text(title).font(.system(size: 12)) }
+        }
+        .padding(.horizontal, title == nil ? 0 : 5)
+        .frame(minWidth: 30)
+        .frame(height: 26)
+        .contentShape(Rectangle())
     }
 }
 
 struct ToolButton: View {
     let symbol: String
+    var title: String?
     let help: String
     let action: () -> Void
     var body: some View {
-        Button(action: action) { ToolIcon(symbol: symbol) }
+        Button(action: action) { ToolIcon(symbol: symbol, title: title) }
             .buttonStyle(.borderless)
             .help(help)
             .accessibilityLabel(help)
@@ -409,7 +466,7 @@ struct Transport: View {
                 Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 13, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(width: 32, height: 32)
+                    .frame(width: 28, height: 28)
                     .background(Circle().fill(.primary.opacity(0.1)))
                     .contentShape(Circle())
             }
@@ -434,7 +491,7 @@ struct TimeReadout: View {
                 .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(.secondary)
         }
-        .frame(minWidth: 120, alignment: .leading)
+        .frame(minWidth: 112, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Time \(formatTime(preview.time)) of \(formatTime(preview.duration))")
     }
@@ -452,15 +509,7 @@ struct ZoomControls: View {
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom timeline out")
-            ViewThatFits(in: .horizontal) {
-                Slider(value: $model.timelineZoom, in: 1...12)
-                    .controlSize(.small)
-                    .frame(width: 80)
-                    // The system track is nearly invisible on the dark bar: draw a clearer one under it.
-                    .background(Capsule().fill(Color.primary.opacity(0.25)).frame(height: 3))
-                Color.clear.frame(width: 0)
-            }
-            .accessibilityLabel("Timeline zoom")
+            ZoomSlider(value: $model.timelineZoom)
             Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(model.timelineZoom >= 12)
                 .help("Zoom in (⌘=, or pinch)")
@@ -469,32 +518,38 @@ struct ZoomControls: View {
                 .controlSize(.small)
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Fit the whole video (⌘0)")
-            Divider().frame(height: 16).padding(.horizontal, 4)
-            AddClipMenu()
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
     }
 }
 
-/// Add recordings or screenshots, at the end or at the playhead.
-struct AddClipMenu: View {
-    @Environment(AppModel.self) private var model
+/// The zoom slider, drawn here: the system one's track all but disappears on dark glass.
+struct ZoomSlider: View {
+    @Binding var value: CGFloat
+    private let width: CGFloat = 84
+    private let knob: CGFloat = 12
 
     var body: some View {
-        Menu {
-            Button("Add at End…") { model.chooseClipsToAdd() }
-            Button("Insert at Playhead…") { model.chooseClipsToInsert() }
-        } label: {
-            ToolIcon(symbol: "plus.rectangle.on.rectangle")
+        let f = min(1, max(0, (value - 1) / 11))
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color.primary.opacity(0.2)).frame(height: 4)
+            Capsule().fill(Color.primary.opacity(0.6)).frame(width: knob / 2 + f * (width - knob), height: 4)
+            Circle().fill(.white)
+                .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                .frame(width: knob, height: knob)
+                .offset(x: f * (width - knob))
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .foregroundStyle(.primary)
-        .disabled(model.input == nil)
-        .help("Add recordings or screenshots at the end (⇧⌘O) or at the playhead (⌥⇧⌘O)")
-        .accessibilityLabel("Add clip")
+        .frame(width: width, height: 22)
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+            value = 1 + 11 * min(1, max(0, (v.location.x - knob / 2) / (width - knob)))
+        })
+        .help("Zoom the timeline")
+        .accessibilityElement()
+        .accessibilityLabel("Timeline zoom")
+        .accessibilityValue("\(Int((value * 100).rounded())) percent")
+        .accessibilityAdjustableAction { dir in value = min(12, max(1, value * (dir == .increment ? 1.5 : 1 / 1.5))) }
     }
 }
 

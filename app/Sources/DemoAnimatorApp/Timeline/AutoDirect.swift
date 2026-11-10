@@ -2,7 +2,8 @@ import AnimatorKit
 import SwiftUI
 
 /// Auto-direct: a suggested zoom at each tap that doesn't already have a camera move near it.
-/// Suggestions are dashed pills you accept (✓) or dismiss (×); nothing changes until you do.
+/// Suggestions are faint bars in the camera lane you accept (✓) or dismiss (×); nothing changes
+/// until you do.
 extension AppModel {
     /// Edited-timeline times of taps worth a zoom, earliest first.
     var zoomSuggestions: [Double] {
@@ -43,7 +44,7 @@ extension AppModel {
     }
 }
 
-/// The suggestions row under the event track.
+/// The suggested zooms, laid over the camera lane (or on a row of their own until there is one).
 struct SuggestionTrack: View {
     @Environment(AppModel.self) private var model
     let scale: TimelineScale
@@ -63,14 +64,13 @@ private struct SuggestionPill: View {
     let time: Double
     let scale: TimelineScale
 
-    private let orange = Color(red: 0.86, green: 0.47, blue: 0.0)
-
     var body: some View {
         let start = max(0, time - 0.6), end = time + 1.6
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+        let tint = EventKind.camera.color
         HStack(spacing: 4) {
-            Image(systemName: "sparkles").font(.system(size: 9, weight: .semibold))
-            Text("Zoom to tap").font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            Image(systemName: "sparkles").font(.system(size: 10, weight: .medium))
+            Text("Zoom to tap").font(.system(size: 12, weight: .medium)).lineLimit(1)
             Spacer(minLength: 0)
             Button { model.dismissSuggestion(time) } label: {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 16, height: 16)
@@ -80,18 +80,19 @@ private struct SuggestionPill: View {
             .accessibilityLabel("Dismiss suggested zoom at \(formatTime(time))")
             Button { model.acceptSuggestion(time) } label: {
                 Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 16, height: 16).background(Circle().fill(orange))
+                    .frame(width: 16, height: 16).background(Circle().fill(Color.accentColor))
             }
             .buttonStyle(.plain)
             .help("Add this zoom")
             .accessibilityLabel("Add suggested zoom at \(formatTime(time))")
         }
-        .foregroundStyle(orange)
+        .foregroundStyle(.secondary)
         .padding(.leading, 7)
         .padding(.trailing, 4)
         .frame(width: max(64, scale.x(end) - scale.x(start)), height: TimelineMetrics.eventRow)
-        .background(shape.fill(orange.opacity(0.1)))
-        .overlay(shape.strokeBorder(orange, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+        // A camera bar that isn't there yet: the same hue, fainter, with a broken edge.
+        .background(shape.fill(tint.opacity(0.1)))
+        .overlay(shape.strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
         .offset(x: scale.x(start))
         .help("Suggested: zoom in on the tap at \(formatTime(time))")
         .accessibilityElement(children: .contain)
@@ -110,12 +111,12 @@ struct SuggestionChip: View {
                 Button("Dismiss All") { model.dismissAllSuggestions() }
             } label: {
                 Label(n == 1 ? "1 suggested zoom" : "\(n) suggested zooms", systemImage: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 12))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.visible)
             .fixedSize()
-            .foregroundStyle(Color(red: 0.86, green: 0.47, blue: 0.0))
+            .foregroundStyle(.primary)
             .help("Zooms suggested at your taps")
         }
     }

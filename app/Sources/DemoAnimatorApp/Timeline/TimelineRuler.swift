@@ -10,24 +10,28 @@ struct TimelineRuler: View {
     /// Labelled step: the smallest that leaves room for a label.
     private var labelStep: Double {
         let steps: [Double] = [0.5, 1, 2, 5, 10, 15, 30, 60, 120]
-        return steps.first { CGFloat($0) * scale.pointsPerSecond >= 52 } ?? 300
+        return steps.first { CGFloat($0) * scale.pointsPerSecond >= 58 } ?? 300
     }
 
     var body: some View {
         let step = labelStep
-        let minor = step / 2
+        // Small ticks at round times between the labels.
+        let parts: Int = [0.5: 5, 5: 5, 10: 5, 15: 3, 30: 6, 60: 6, 300: 5][step] ?? 4
+        let minor = step / Double(parts)
         Canvas { ctx, size in
             let count = Int(scale.duration / minor) + 1
             for i in 0...count {
                 let t = Double(i) * minor
                 guard t <= scale.duration + 0.0001 else { break }
                 let x = scale.x(t)
-                let major = i % 2 == 0
-                let h: CGFloat = major ? 7 : 4
-                ctx.fill(Path(CGRect(x: x, y: size.height - h, width: 1, height: h)), with: .color(.secondary.opacity(0.55)))
+                let major = i % parts == 0
+                // Short ticks only, no rules: each label sits centred over its own tick.
+                let h: CGFloat = major ? 6 : 3
+                ctx.fill(Path(CGRect(x: x, y: size.height - h - 2, width: 1, height: h)), with: .color(.secondary.opacity(major ? 0.6 : 0.3)))
                 if major {
-                    let label = Text(rulerLabel(t, step: step)).font(.system(size: 10).monospacedDigit()).foregroundStyle(.secondary)
-                    ctx.draw(label, at: CGPoint(x: x + 3, y: 1), anchor: .topLeading)
+                    let label = Text(rulerLabel(t, step: step)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                    let anchor: UnitPoint = x < 14 ? .topLeading : x > size.width - 14 ? .topTrailing : .top
+                    ctx.draw(label, at: CGPoint(x: x, y: 1), anchor: anchor)
                 }
             }
         }
@@ -49,15 +53,13 @@ struct TimelineRuler: View {
     }
 }
 
-/// The playhead: an accent line across every track, with a head in the ruler. Drag the head to
-/// scrub; click it for things to add at the playhead. Only this view reads `time`, so a playing
-/// frame redraws it and nothing else.
+/// The playhead: a line in the text colour (the accent is kept for selection) across every track, with a head in the ruler you drag to scrub.
+/// Only this view reads `time`, so a playing frame redraws it and nothing else.
 struct TimelinePlayhead: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let scale: TimelineScale
     let height: CGFloat
-    @State private var showingAdd = false
 
     var body: some View {
         // While skimming, the playhead stays where it was; the preview shows the skimmed frame.
@@ -66,99 +68,46 @@ struct TimelinePlayhead: View {
         let headTop = TimelineMetrics.rulerHeight - head
         ZStack(alignment: .top) {
             Rectangle()
-                .fill(Color.accentColor)
-                .frame(width: 2, height: max(0, height - TimelineMetrics.rulerHeight + 2))
+                .fill(Color.primary)
+                .frame(width: 1.5, height: max(0, height - TimelineMetrics.rulerHeight + 2))
+                .shadow(color: .black.opacity(0.5), radius: 1) // or it's lost on a white screen's frames
                 .offset(y: TimelineMetrics.rulerHeight - 2)
                 .allowsHitTesting(false)
-            Image(systemName: "plus")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: head, height: head)
-                .background(Circle().fill(Color.accentColor))
-                .shadow(color: .black.opacity(0.3), radius: 2, y: 1)
-                .contentShape(Circle().inset(by: -4))
+            PlayheadHead()
+                .fill(Color.primary)
+                .frame(width: 11, height: head)
+                .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+                .contentShape(Rectangle().inset(by: -4))
                 .padding(.top, headTop) // below the labels; the padding itself doesn't take clicks
-                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .named("timelineContent"))
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineContent"))
                     .onChanged { v in
                         preview.pause()
                         preview.seek(to: scale.t(v.location.x))
                     })
-                .onTapGesture { showingAdd = true } // not toggle: a menu closed some other way leaves it stale
-                .popover(isPresented: $showingAdd, arrowEdge: .top) {
-                    AddAtPlayheadMenu(time: preview.time) { showingAdd = false }
-                        .environment(model)
-                }
-                .help("Drag to scrub. Click to add a title, zoom, blur, tap or freeze here.")
+                .help("Drag to scrub")
                 .accessibilityElement()
                 .accessibilityLabel("Playhead")
                 .accessibilityValue(formatTime(preview.time))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Adds something at the playhead")
-                .accessibilityAction { showingAdd = true }
         }
         .frame(width: 20, height: height, alignment: .top)
         .offset(x: x - 10)
     }
 }
 
-/// What the playhead's "+" adds, each at the playhead.
-struct AddAtPlayheadMenu: View {
-    @Environment(AppModel.self) private var model
-    let time: Double
-    let done: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Add at \(formatTime(time))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 2)
-            item("Title", symbol: "textformat", color: EventKind.title.color) { model.addTitle(); model.inspectorTab = .text }
-            item("Zoom Here", symbol: "plus.viewfinder", color: EventKind.camera.color) { model.addShot(.zoomToArea) }
-                .disabled(!model.canEdit && model.input == nil)
-            item("Blur Area", symbol: "eye.slash", color: EventKind.blur.color) { model.drawCensor() }
-            item("Tap", symbol: "hand.tap", color: .orange) { model.addingTaps = true; model.inspectorTab = .taps }
-            item("Freeze Frame", symbol: "snowflake", color: .cyan) { model.freezeAtPlayhead(seconds: 2) }
-                .disabled(!model.canEdit)
-        }
-        .padding(6)
-        .frame(width: 200)
-    }
-
-    private func item(_ title: String, symbol: String, color: Color, action: @escaping () -> Void) -> some View {
-        Button {
-            done()
-            action()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).foregroundStyle(color).frame(width: 18)
-                Text(title)
-                Spacer()
-            }
-            .contentShape(Rectangle())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-        }
-        .buttonStyle(MenuRowButtonStyle())
-    }
-}
-
-/// A plain row that highlights on hover, like a menu item.
-struct MenuRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HoverRow(pressed: configuration.isPressed) { configuration.label }
-    }
-}
-
-private struct HoverRow<Content: View>: View {
-    let pressed: Bool
-    @ViewBuilder let content: Content
-    @State private var hovering = false
-
-    var body: some View {
-        content
-            .background(RoundedRectangle(cornerRadius: 5).fill(hovering || pressed ? Color.accentColor.opacity(0.18) : .clear))
-            .onHover { hovering = $0 }
+/// The playhead's head: a rounded tab that comes to a point on the line.
+struct PlayheadHead: Shape {
+    func path(in r: CGRect) -> Path {
+        let tip = r.height * 0.36, c: CGFloat = 2.5
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + c, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - c, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY + c), control: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - tip))
+        p.addLine(to: CGPoint(x: r.midX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.maxY - tip))
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
+        p.addQuadCurve(to: CGPoint(x: r.minX + c, y: r.minY), control: CGPoint(x: r.minX, y: r.minY))
+        p.closeSubpath()
+        return p
     }
 }

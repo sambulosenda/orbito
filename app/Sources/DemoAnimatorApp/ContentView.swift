@@ -81,12 +81,16 @@ struct ContentView: View {
             ToolbarItem(placement: .primaryAction) {
                 if model.input != nil { ImportMenu() }
             }
+            // Each control on its own glass, with the system's gap between them: without the
+            // spacers the toolbar packs them edge to edge.
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
                 if model.input != nil && model.mode != .share { FormatMenu() }
             }
             ToolbarItem(placement: .primaryAction) {
                 ExportStatusItem()
             }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
                 if model.mode != .share {
                 Button {

@@ -154,6 +154,8 @@ final class AppModel {
     var editingTitle: UUID?
     /// ⌘K command bar is open.
     var showCommands = false
+    /// Recordings and projects opened lately, newest first (File > Open Recent and the empty window).
+    private(set) var recentFiles: [URL] = []
     // MARK: Live preview (hovering a preset card)
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
@@ -265,6 +267,8 @@ final class AppModel {
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
         Self.shared = self
+        preview.describeError = Self.friendly
+        recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
         preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -292,10 +296,57 @@ final class AppModel {
         return savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)
     }
 
+    /// The recording shipped inside the app for trying it out, when the build has one.
+    static let sampleURL: URL? = Bundle.main.url(forResource: "Sample", withExtension: "mp4")
+
+    private func isBundled(_ url: URL) -> Bool { url.path.hasPrefix(Bundle.main.bundlePath + "/") }
+
+    /// Where exports and projects go by default: beside the recording, or Movies for the sample
+    /// (which lives inside the app).
+    var workingFolder: URL {
+        guard let dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
+        guard isBundled(dir.appendingPathComponent("x")) else { return dir }
+        return FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    func noteRecent(_ url: URL) {
+        guard !isBundled(url) else { return }
+        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        recentFiles = ([url] + recentFiles.filter { $0.standardizedFileURL != url.standardizedFileURL }).prefix(10).map { $0 }
+        // Kept here too: the system's list doesn't come back after a relaunch for this app.
+        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+    }
+
+    func clearRecents() {
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        recentFiles = []
+        UserDefaults.standard.removeObject(forKey: "recentFiles")
+    }
+
+    /// With unsaved edits: asks to save them. False means stay (cancelled, or the save didn't happen).
+    func confirmDiscardingEdits() -> Bool {
+        guard isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Save changes to “\(fileName)”?"
+        alert.informativeText = "Your edits will be lost if you don't save them."
+        alert.addButton(withTitle: "Save…")
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Don't Save")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            save()
+            return !isEdited
+        case .alertThirdButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
     func didSave(to url: URL) {
         projectURL = url
         savedSnapshot = snapshot
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        noteRecent(url)
         updateSummary()
     }
 
@@ -330,7 +381,7 @@ final class AppModel {
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
             projectURL = url
-            NSDocumentController.shared.noteNewRecentDocumentURL(url)
+            noteRecent(url)
             try? await Task.sleep(for: .milliseconds(700))
             resetHistory()
             savedSnapshot = snapshot
@@ -485,11 +536,15 @@ final class AppModel {
         if text.contains("e5rt") || text.contains("nilError") || text.contains("unknownError") {
             return "Couldn't read the screen text. Free a few GB of disk space (macOS needs room for its text model) and try again."
         }
+        if let e = error as? ClipCheck.Problem { return e.description }
+        if case BackgroundError.unreadableImage(let url) = error {
+            return "Couldn't read the background image “\(url.lastPathComponent)”."
+        }
         if let e = error as? ExportError {
             switch e {
             case .noVideoTrack: return "This file has no video in it."
             case .cancelled: return "Stopped."
-            case .reader(let m): return "Couldn't read the video (\(m))."
+            case .reader(let m): return "Couldn't read this file (\(m)). Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot."
             case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
             case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
             }
@@ -660,6 +715,8 @@ final class AppModel {
     }
 
     func open(_ url: URL) {
+        // Opening replaces what's in the window: offer to save it first.
+        guard confirmDiscardingEdits() else { return }
         if ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) {
             openProject(url)
             return
@@ -671,7 +728,7 @@ final class AppModel {
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
+        noteRecent(url)
         videoSummary = ""
         touches = TouchSet()
         pauses = nil
@@ -1493,7 +1550,7 @@ final class AppModel {
     // MARK: Export
 
     func defaultExportURL() -> URL {
-        let base = input?.deletingLastPathComponent() ?? FileManager.default.homeDirectoryForCurrentUser
+        let base = workingFolder
         let (w, h) = outputSize()
         let ext = outputKind == .mp4 ? codec.fileExtension : outputKind.rawValue
         return base.appendingPathComponent("\(fileName) \(w)x\(h).\(ext)")

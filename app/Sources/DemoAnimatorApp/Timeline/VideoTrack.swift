@@ -1,14 +1,13 @@
 import AnimatorKit
 import SwiftUI
 
-/// The video: a filmstrip at the recording's own shape, clips (click to select), badges,
-/// detected taps along the bottom, and trim handles that turn yellow when you reach for them.
+/// The video: a filmstrip, clips (click to select), badges, tap markers in their own strip
+/// underneath, and trim handles that turn yellow while you drag them.
 struct VideoTrack: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let scale: TimelineScale
     let height: CGFloat
-    @State private var hovering = false
     @State private var trimming: Bool? // true: start handle, false: end handle
     /// A clip edge being dragged: which clip, which edge, and the edited time it's at.
     @State private var edgeDrag: (index: Int, leading: Bool, t: Double)?
@@ -18,7 +17,8 @@ struct VideoTrack: View {
 
     var body: some View {
         let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
-        let reach = hovering || trimming != nil
+        let reach = trimming != nil
+        let r = TimelineMetrics.radius
         ZStack(alignment: .topLeading) {
             Group {
                 if preview.isStill {
@@ -28,7 +28,12 @@ struct VideoTrack: View {
                     Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+            .overlay(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                    .frame(width: scale.width, height: height)
+                    .allowsHitTesting(false)
+            }
 
             // Outside the trim: dimmed.
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
@@ -50,9 +55,9 @@ struct VideoTrack: View {
             if let d = edgeDrag, segs.indices.contains(d.index) {
                 let seg = segs[d.index]
                 let a = d.leading ? d.t : seg.start, b = d.leading ? seg.start + seg.duration : d.t
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(Color.yellow, lineWidth: 2.5)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.yellow.opacity(0.12)))
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2)
+                    .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.yellow.opacity(0.12)))
                     .frame(width: max(4, scale.x(b) - scale.x(a)), height: height)
                     .offset(x: scale.x(min(a, b)))
                     .allowsHitTesting(false)
@@ -76,8 +81,8 @@ struct VideoTrack: View {
             PauseHighlights(x: scale.x, height: height)
 
             if reach {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.yellow, lineWidth: 3)
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2)
                     .frame(width: max(handleWidth * 2, x1 - x0), height: height)
                     .offset(x: x0)
                     .allowsHitTesting(false)
@@ -106,7 +111,6 @@ struct VideoTrack: View {
         }
         .frame(width: scale.width, height: height + TimelineMetrics.tapOverhang, alignment: .topLeading)
         .coordinateSpace(.named("videoTrack"))
-        .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
         // Skim: the preview follows the pointer; the playhead stays until you click.
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
@@ -167,8 +171,8 @@ struct VideoTrack: View {
 
     private func trimHandle(start: Bool, reach: Bool) -> some View {
         UnevenRoundedRectangle(
-            topLeadingRadius: start ? 8 : 0, bottomLeadingRadius: start ? 8 : 0,
-            bottomTrailingRadius: start ? 0 : 8, topTrailingRadius: start ? 0 : 8)
+            topLeadingRadius: start ? TimelineMetrics.radius : 0, bottomLeadingRadius: start ? TimelineMetrics.radius : 0,
+            bottomTrailingRadius: start ? 0 : TimelineMetrics.radius, topTrailingRadius: start ? 0 : TimelineMetrics.radius)
             .fill(reach ? Color.yellow : Color.white.opacity(0.0))
             .overlay {
                 if reach {
@@ -213,13 +217,14 @@ private struct SkimLine: View {
     var body: some View {
         let x = scale.x(preview.time)
         ZStack(alignment: .top) {
-            Rectangle().fill(Color.orange).frame(width: 1.5, height: height)
+            Rectangle().fill(Color.white.opacity(0.7)).frame(width: 1, height: height)
+                .shadow(color: .black.opacity(0.6), radius: 1)
             Text(formatTime(preview.time))
-                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.black)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Capsule().fill(Color.orange))
+                .background(Capsule().fill(Color.white))
                 .fixedSize()
                 .offset(y: -16)
         }
@@ -268,6 +273,8 @@ struct StillStrip: View {
     }
 }
 
+/// Frames as wide tiles: a tall phone screen is cropped to its top part, so each tile is big
+/// enough to recognise instead of a sliver.
 struct Filmstrip: View {
     let frames: [CGImage]
     let width: CGFloat
@@ -276,21 +283,25 @@ struct Filmstrip: View {
     var body: some View {
         Canvas { ctx, size in
             ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-            // Until frames arrive, empty tiles at a phone's shape so the track never looks broken.
             let aspect = frames.first.map { CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 0.46
-            let tile = max(12, (height - 4) * aspect)
+            // At least nearly square; wider recordings keep their own shape.
+            let tile = max(12, height * aspect, min(height * 1.1, 80))
             let count = Int(ceil(size.width / (tile + 1)))
             let n = frames.count
             for i in 0..<max(count, 0) {
                 let x = CGFloat(i) * (tile + 1)
-                let rect = CGRect(x: x, y: 2, width: tile, height: height - 4)
+                let rect = CGRect(x: x, y: 0, width: tile, height: height)
                 guard n > 0 else {
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(.white.opacity(0.1)))
+                    // Until frames arrive, empty tiles so the track never looks broken.
+                    ctx.fill(Path(rect), with: .color(.white.opacity(0.1)))
                     continue
                 }
                 let centre = (x + tile / 2) / max(size.width, 1)
                 let img = frames[min(n - 1, max(0, Int(centre * CGFloat(n))))]
-                ctx.draw(Image(decorative: img, scale: 1), in: rect)
+                // Fill the tile's width, from the top of the frame, and cut off what hangs below.
+                var cell = ctx
+                cell.clip(to: Path(rect))
+                cell.draw(Image(decorative: img, scale: 1), in: CGRect(x: x, y: 0, width: tile, height: max(height, tile / aspect)))
             }
         }
         .frame(width: width, height: height)
@@ -298,7 +309,7 @@ struct Filmstrip: View {
     }
 }
 
-/// Detected and added taps, as dots along the bottom edge of the video. Click one to jump to it.
+/// Detected and added taps, as markers in a thin strip under the video. Click one to jump to it.
 struct TapMarks: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -312,10 +323,10 @@ struct TapMarks: View {
             let selected = model.selection == .tap(track.begin)
             Capsule()
                 .fill(Color.orange)
-                .overlay { Capsule().strokeBorder(selected ? .white : .black.opacity(0.35), lineWidth: selected ? 2 : 1) }
-                .frame(width: max(10, b - a), height: 10)
-                .contentShape(Capsule().inset(by: -4))
-                .offset(x: a - 5, y: height - 5)
+                .overlay { Capsule().strokeBorder(.white.opacity(selected ? 1 : 0), lineWidth: 1.5) }
+                .frame(width: max(8, b - a), height: 8)
+                .contentShape(Capsule().inset(by: -3))
+                .offset(x: a - 4, y: height + 4)
                 .onTapGesture { jump(to: track) }
                 .help("\(label). Click to jump there.")
                 .accessibilityElement()
@@ -351,10 +362,9 @@ struct ClipCell: View {
             .overlay {
                 if model.selectedClip == index {
                     // Accent, not white: recordings of light screens would hide a white outline.
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 3)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-                        .padding(1.5)
+                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                        .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.accentColor.opacity(0.12)))
                 }
             }
             .overlay(alignment: .leading) {
@@ -437,17 +447,17 @@ struct ClipCell: View {
     @ViewBuilder private var badges: some View {
         if let label {
             Text(label)
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 1)
-                .background { Capsule().fill(label == "Freeze" ? Color.cyan.opacity(0.85) : Color.black.opacity(0.75)) }
+                .background { Capsule().fill(Color.black.opacity(0.75)) }
                 .padding(5)
                 .allowsHitTesting(false)
         }
         if let recording {
             Text(recording)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -461,7 +471,7 @@ struct ClipCell: View {
     }
 }
 
-/// Music with its fades, or a way to add some.
+/// A lane per kind of audio, or one empty lane with a way to add some.
 struct AudioTrack: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -472,10 +482,10 @@ struct AudioTrack: View {
         AudioLane.allCases.filter { lane in model.audio.clips.contains { $0.lane == lane } }
     }
 
-    /// Height of the lanes plus the row of add buttons.
+    /// Height of the lanes (one empty lane when there's no audio yet).
     static func height(_ model: AppModel) -> CGFloat {
-        let n = CGFloat(lanes(model).count)
-        return (n + 1) * TimelineMetrics.audioHeight + n * TimelineMetrics.eventGap
+        let n = CGFloat(max(lanes(model).count, 1))
+        return n * TimelineMetrics.audioHeight + (n - 1) * TimelineMetrics.eventGap
     }
 
     var body: some View {
@@ -483,40 +493,35 @@ struct AudioTrack: View {
         VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
             ForEach(Self.lanes(model), id: \.self) { lane in
                 ZStack(alignment: .topLeading) {
-                    Rectangle().fill(Color.primary.opacity(0.04)).frame(width: scale.width, height: h)
+                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.primary.opacity(0.04)).frame(width: scale.width, height: h)
                     ForEach(model.audio.clips.filter { $0.lane == lane }) { clip in
                         AudioClipBar(clip: clip, preview: preview, scale: scale)
                     }
                 }
                 .frame(width: scale.width, height: h, alignment: .topLeading)
             }
-            HStack(spacing: 8) {
-                addButton("Add Music…", "music.note", .music)
-                addButton("Add Voice…", "mic", .voice)
-                addButton("Add Sound…", "speaker.wave.2", .effects)
-                if !preview.isStill {
-                    Text(preview.hasRecordingAudio ? "The recording's own sound plays too" : "The recording has no sound")
+            if Self.lanes(model).isEmpty {
+                // No audio yet: one quiet lane that says how to add some.
+                Menu {
+                    Button("Music…") { model.addAudio(lane: .music) }
+                    Button("Voice-over…") { model.addAudio(lane: .voice) }
+                    Button("Sound…") { model.addAudio(lane: .effects) }
+                } label: {
+                    Label("Add music, a voice-over or a sound", systemImage: "plus")
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .padding(.leading, 4)
+                .frame(width: scale.width, height: h, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .disabled(model.input == nil)
+                .help("Music plays under the whole video; a voice-over or a sound starts at the playhead")
             }
-            .frame(height: h)
         }
         .frame(width: scale.width, alignment: .leading)
-    }
-
-    private func addButton(_ title: String, _ symbol: String, _ lane: AudioLane) -> some View {
-        Button { model.addAudio(lane: lane) } label: {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 11))
-                .padding(.horizontal, 10)
-                .frame(height: TimelineMetrics.audioHeight - 4)
-                .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(.secondary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])) }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(lane == .music ? "Music under the whole video (loops, fades, lowers under speech)"
-              : lane == .voice ? "A voice-over at the playhead" : "A sound effect at the playhead")
     }
 }
 
@@ -532,11 +537,8 @@ private struct AudioClipBar: View {
     @State private var dragTail: Double?
 
     private var colour: Color {
-        switch clip.lane {
-        case .music: return Color(red: 0.141, green: 0.541, blue: 0.239)
-        case .voice: return Color(red: 0.75, green: 0.42, blue: 0.10)
-        case .effects: return Color(red: 0.55, green: 0.30, blue: 0.70)
-        }
+        // One green for all audio: the lane's label says which kind it is.
+        Color(red: 0.25, green: 0.72, blue: 0.42)
     }
 
     var body: some View {
@@ -546,31 +548,32 @@ private struct AudioClipBar: View {
         let width = max(6, scale.x(len - (dragLead ?? 0) + (dragTail ?? 0)))
         let selected = model.isSelected(.audio(clip.id))
         ZStack(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(colour.opacity(0.85))
+            // Tinted like the bars above: a wash of green, the waveform in it.
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(colour.opacity(selected ? 0.36 : 0.22))
             Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: len,
                      loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(colour.opacity(0.7))
                 .padding(.vertical, 3)
             // Fades as darkened ramps at the ends.
             if clip.fadeIn > 0 {
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing)
                     .frame(width: min(width, scale.x(clip.fadeIn)))
             }
             if clip.fadeOut > 0 {
-                LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.clear, .black.opacity(0.3)], startPoint: .leading, endPoint: .trailing)
                     .frame(width: min(width, scale.x(clip.fadeOut)))
                     .offset(x: width - min(width, scale.x(clip.fadeOut)))
             }
             Text(clip.name + (clip.loop ? " ↻" : ""))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
                 .lineLimit(1)
-                .padding(.leading, 6)
-                .shadow(color: .black.opacity(0.4), radius: 1)
+                .padding(.leading, 7)
         }
         .frame(width: width, height: h)
-        .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(.white, lineWidth: selected ? 2 : 0) }
+        .clipShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).strokeBorder(selected ? Color.accentColor : colour.opacity(0.6), lineWidth: selected ? 2 : 1) }
         .overlay(alignment: .leading) { edge(leading: true) }
         .overlay(alignment: .trailing) { edge(leading: false) }
         .offset(x: scale.x(preview.trimStart + start))
@@ -583,9 +586,9 @@ private struct AudioClipBar: View {
             model.inspectorTab = .audio
         }
         .gesture(DragGesture(minimumDistance: 4)
-            .onChanged { v in dragMove = max(-clip.start, scale.seconds(v.translation.width)) }
+            .onChanged { v in dragMove = snappedMove(v.translation.width) }
             .onEnded { v in
-                let d = max(-clip.start, scale.seconds(v.translation.width))
+                let d = snappedMove(v.translation.width)
                 dragMove = nil
                 model.updateAudio(clip.id) { $0.start += d }
             })
@@ -611,6 +614,14 @@ private struct AudioClipBar: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(clip.lane.title): \(clip.name)")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// How far a drag moves the clip, with its start snapping to the playhead and the taps.
+    private func snappedMove(_ dx: CGFloat) -> Double {
+        let t0 = preview.trimStart
+        let raw = clip.start + scale.seconds(dx)
+        let targets = [0, preview.time - t0] + model.tapTimes.map { $0 - t0 }
+        return max(-clip.start, scale.snap(raw, to: targets) - clip.start)
     }
 
     /// A grab strip on an edge: the start trims into the file; the end sets the clip's length.

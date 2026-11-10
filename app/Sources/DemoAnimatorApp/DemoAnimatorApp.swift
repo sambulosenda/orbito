@@ -83,6 +83,14 @@ struct DemoAnimatorApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")
+                Menu("Open Recent") {
+                    ForEach(model.recentFiles, id: \.self) { url in
+                        Button(url.lastPathComponent) { model.open(url) }
+                    }
+                    if !model.recentFiles.isEmpty { Divider() }
+                    Button("Clear Menu") { model.clearRecents() }
+                        .disabled(model.recentFiles.isEmpty)
+                }
             }
             CommandGroup(after: .newItem) {
                 Button("Import Media…") { model.importMedia() }
@@ -98,6 +106,10 @@ struct DemoAnimatorApp: App {
                 Button("Export…") { model.switchMode(to: .share) }
                     .keyboardShortcut("e")
                     .disabled(model.input == nil)
+            }
+            // There's no help book; the action search is where to look something up.
+            CommandGroup(replacing: .help) {
+                Button("Search Actions…") { model.showCommands = true }
             }
             CommandMenu("Playback") {
                 // Single keys (Space, I, O, J, K, L, arrows) are handled by AppModel's key
@@ -187,24 +199,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
                 model.cancelExport()
             }
-            guard let model = AppModel.shared, model.isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else {
-                return .terminateNow
-            }
-            let alert = NSAlert()
-            alert.messageText = "Save changes to “\(model.fileName)”?"
-            alert.informativeText = "Your edits will be lost if you don't save them."
-            alert.addButton(withTitle: "Save…")
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Don't Save")
-            switch alert.runModal() {
-            case .alertFirstButtonReturn:
-                model.save()
-                return model.isEdited ? .terminateCancel : .terminateNow
-            case .alertThirdButtonReturn:
-                return .terminateNow
-            default:
-                return .terminateCancel
-            }
+            guard let model = AppModel.shared else { return .terminateNow }
+            return model.confirmDiscardingEdits() ? .terminateNow : .terminateCancel
         }
     }
 }

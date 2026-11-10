@@ -4,13 +4,14 @@ import SwiftUI
 enum EventKind {
     case title, camera, device, blur
 
-    /// Dark enough for white 11 pt text to pass 4.5:1 in both appearances.
+    /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
+    /// brightest thing on the timeline; names are in the text colour.
     var color: Color {
         switch self {
-        case .title: return Color(red: 0.145, green: 0.388, blue: 0.851)
-        case .camera: return Color(red: 0.486, green: 0.302, blue: 0.859)
-        case .device: return Color(red: 0.055, green: 0.475, blue: 0.435)
-        case .blur: return Color(red: 0.345, green: 0.345, blue: 0.365)
+        case .title: return Color(red: 0.30, green: 0.55, blue: 1.0)
+        case .camera: return Color(red: 0.62, green: 0.48, blue: 1.0)
+        case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
+        case .blur: return Color(red: 0.60, green: 0.60, blue: 0.64)
         }
     }
 
@@ -113,6 +114,16 @@ struct EventTrack: View {
         return (0..<rows).map { r in events.first { $0.row == r }?.kind ?? .title }
     }
 
+    /// The camera lane's row, if there is one. Suggested zooms sit in it.
+    static func cameraRow(_ events: [TimelineEvent]) -> Int? {
+        events.first { $0.kind == .camera }?.row
+    }
+
+    /// Suggested zooms need a row of their own only while there's no camera lane yet.
+    static func suggestionsNeedRow(_ model: AppModel, _ events: [TimelineEvent]) -> Bool {
+        !model.zoomSuggestions.isEmpty && cameraRow(events) == nil
+    }
+
     static func height(rows: Int) -> CGFloat {
         let n = max(rows, 1)
         return CGFloat(n) * TimelineMetrics.eventRow + CGFloat(n - 1) * TimelineMetrics.eventGap
@@ -155,15 +166,6 @@ struct EventTrack: View {
                         if marquee == nil { model.select(nil) }
                         marquee = nil
                     })
-            // A faint band per row, so each kind's lane reads as its own track.
-            let kinds = Self.rowKinds(events)
-            ForEach(Array(kinds.enumerated()), id: \.offset) { r, kind in
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(kind.color.opacity(r % 2 == 0 ? 0.06 : 0.04))
-                    .frame(width: scale.width, height: TimelineMetrics.eventRow)
-                    .offset(y: CGFloat(r) * Self.rowStep)
-                    .allowsHitTesting(false)
-            }
             if events.isEmpty {
                 Text("Titles, moves and blurs appear here. Use Add on the playhead, or ⌘V to paste.")
                     .font(.system(size: 11))
@@ -392,6 +394,9 @@ struct EventPill: View {
     @State private var dragOrigin: (start: Double, end: Double)?
     /// Whether the last drag step landed on a snap target, so the tick plays once per snap.
     @State private var snapped = false
+    /// The time an edge has snapped to, for the guide line.
+    @State private var snapAt: Double?
+    @State private var hovering = false
     /// The keyframe being dragged and where it started (0...1).
     @State private var keyDrag: (id: UUID, at: Double, moved: Bool)?
     private let handle: CGFloat = 6
@@ -406,24 +411,26 @@ struct EventPill: View {
     var body: some View {
         let a = scale.x(event.start), b = scale.x(event.end)
         let width = max(14, b - a)
-        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
         HStack(spacing: 5) {
-            Image(systemName: event.kind.symbol).font(.system(size: 9, weight: .semibold))
-            Text(event.label).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+            Image(systemName: event.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            Text(event.label).font(.system(size: 12, weight: .medium)).lineLimit(1)
             Spacer(minLength: 0)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 7)
-        .offset(y: keys == nil ? 0 : -3)
+        .offset(y: keys != nil && selected ? -3 : 0)
         .frame(width: width, height: TimelineMetrics.eventRow)
-        .background(shape.fill(event.kind.color))
-        .overlay { shape.strokeBorder(.white, lineWidth: selected ? 2 : 0) }
-        // A ring outside the pill too, so the selection reads at a glance.
-        .overlay { if selected { shape.inset(by: -3).strokeBorder(event.kind.color, lineWidth: 1.5) } }
-        .shadow(color: .black.opacity(selected || dragOrigin != nil ? 0.3 : 0), radius: 4, y: 2)
+        // A wash of the kind's colour with an edge of it. Selected: the accent outline, as
+        // everywhere else on the timeline. Lifted only while it's dragged.
+        .background(shape.fill(event.kind.color.opacity(selected ? 0.5 : hovering ? 0.34 : 0.26)))
+        .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+        .overlay { shape.strokeBorder(selected ? Color.accentColor : event.kind.color.opacity(0.6), lineWidth: selected ? 2 : 1) }
+        .shadow(color: .black.opacity(dragOrigin != nil ? 0.3 : 0), radius: 4, y: 2)
         .overlay(alignment: .leading) { if event.movable { edgeHandle(left: true) } }
         .overlay(alignment: .trailing) { if event.movable { edgeHandle(left: false) } }
         .contentShape(shape)
+        .onHover { hovering = $0 }
         .gesture(event.movable ? moveGesture : nil)
         .gesture(SpatialTapGesture().onEnded { v in
             // ⌥-click on a custom move adds a keyframe there.
@@ -441,7 +448,28 @@ struct EventPill: View {
                 .frame(width: width, height: TimelineMetrics.eventRow, alignment: .leading)
             }
         }
+        // While dragging: the bar's times above it, and a guide line where an edge snaps.
+        .overlay(alignment: .topLeading) {
+            if dragOrigin != nil || keyDrag?.moved == true {
+                Text("\(formatTime(event.start)) – \(formatTime(event.end))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(y: -20)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let snapAt {
+                Color.yellow.frame(width: 1, height: 1200)
+                    .offset(x: scale.x(snapAt) - a - 0.5, y: -600)
+                    .allowsHitTesting(false)
+            }
+        }
         .offset(x: a)
+        .zIndex(dragOrigin != nil ? 1 : 0)
         .help(help)
         .accessibilityElement()
         .accessibilityLabel("\(event.label), \(formatTime(event.start)) to \(formatTime(event.end))")
@@ -465,9 +493,9 @@ struct EventPill: View {
         // Along the bottom edge, inside the bar, so the name above stays readable.
         let x = min(max(CGFloat(m.at) * width, 4), width - 4)
         return Image(systemName: "diamond.fill")
-            .font(.system(size: isSel ? 9 : 6))
-            .foregroundStyle(isSel ? Color.yellow : Color.white.opacity(0.9))
-            .shadow(color: .black.opacity(0.4), radius: 0.5)
+            // Small dots until the bar is selected, so twenty of them don't crowd its name.
+            .font(.system(size: isSel ? 9 : selected ? 5 : 4))
+            .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(selected ? 0.9 : 0.6))
             .frame(width: 12, height: 10)
             .contentShape(Rectangle())
             .frame(height: TimelineMetrics.eventRow, alignment: .bottom)
@@ -483,12 +511,13 @@ struct EventPill: View {
                     let raw = event.start + (o.at + Double(v.translation.width / width)) * length
                     let t = snap(raw)
                     noteSnap(raw, t)
+                    snapAt = abs(raw - t) > 1e-6 ? t : nil
                     keys.move(m.id, (t - event.start) / max(length, 1e-6))
                 }
                 .onEnded { _ in
                     if keyDrag?.moved != true { keys?.select(m.id) }
                     keyDrag = nil
-                    snapped = false
+                    snapped = false; snapAt = nil
                 })
             .contextMenu {
                 Button("Edit Keyframe") { keys?.select(m.id) }
@@ -512,13 +541,16 @@ struct EventPill: View {
                 let length = o.end - o.start
                 let raw = o.start + scale.seconds(v.translation.width)
                 var s = snap(raw)
+                let startSnapped = abs(s - raw) > 1e-6
                 let e = snap(s + length)
-                if abs(e - (s + length)) > 1e-6 { s = e - length }
+                let endSnapped = abs(e - (s + length)) > 1e-6
+                if endSnapped { s = e - length }
                 noteSnap(raw, s)
                 s = min(max(0, s), scale.duration - length)
+                snapAt = endSnapped ? s + length : startSnapped ? s : nil
                 onChange(s, s + length, true)
             }
-            .onEnded { _ in dragOrigin = nil; snapped = false; onEnded() }
+            .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() }
     }
 
     private func edgeHandle(left: Bool) -> some View {
@@ -537,13 +569,15 @@ struct EventPill: View {
                     if left {
                         let raw = o.start + dt, s = snap(raw)
                         noteSnap(raw, s)
+                        snapAt = abs(raw - s) > 1e-6 ? s : nil
                         onChange(max(0, min(s, o.end - 0.3)), o.end, false)
                     } else {
                         let raw = o.end + dt, e = snap(raw)
                         noteSnap(raw, e)
+                        snapAt = abs(raw - e) > 1e-6 ? e : nil
                         onChange(o.start, min(scale.duration, max(e, o.start + 0.3)), false)
                     }
                 }
-                .onEnded { _ in dragOrigin = nil; snapped = false; onEnded() })
+                .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() })
     }
 }

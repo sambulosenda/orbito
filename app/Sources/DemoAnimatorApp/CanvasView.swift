@@ -129,6 +129,11 @@ struct EmptyCanvas: View {
     @Environment(AppModel.self) private var model
     let targeted: Bool
 
+    /// The last few files opened that are still where they were.
+    private var recents: [URL] {
+        Array(model.recentFiles.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5))
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             ZStack {
@@ -149,10 +154,29 @@ struct EmptyCanvas: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            Button("Choose File…") { model.chooseVideo() }
-                .controlSize(.large)
-                .keyboardShortcut("o")
-            Text("or press ⌘O").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+                Button("Choose File…") { model.chooseVideo() }
+                    .keyboardShortcut("o")
+                    .help("Open a recording, a screenshot or a project (⌘O)")
+                if let sample = AppModel.sampleURL {
+                    Button("Try the Sample") { model.open(sample) }
+                        .help("Open a short recording that comes with the app")
+                }
+            }
+            .controlSize(.large)
+            Text("Nothing to drop yet? In Simulator, press ⌘R to record. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if !recents.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Recent").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .padding(.leading, 8).padding(.bottom, 2)
+                    ForEach(recents, id: \.self) { url in RecentRow(url: url) }
+                }
+                .frame(width: 340)
+                .padding(.top, 8)
+            }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -164,6 +188,37 @@ struct EmptyCanvas: View {
         }
         .animation(.snappy(duration: 0.2), value: targeted)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// A recently opened recording or project in the empty window: its name and folder; click to open.
+private struct RecentRow: View {
+    @Environment(AppModel.self) private var model
+    let url: URL
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            model.open(url)
+        } label: {
+            HStack(spacing: 8) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable().frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(url.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 8)
+                Text(url.deletingLastPathComponent().lastPathComponent)
+                    .foregroundStyle(.secondary).lineLimit(1)
+            }
+            .font(.callout)
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(url.path)
+        .accessibilityLabel("Open \(url.lastPathComponent)")
     }
 }
 

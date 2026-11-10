@@ -27,14 +27,17 @@ struct TimelineScale {
 /// Fixed sizes shared by the timeline's tracks.
 enum TimelineMetrics {
     /// Labels in the top 12 pt, ticks and the playhead's head below them.
-    static let rulerHeight: CGFloat = 30
+    static let rulerHeight: CGFloat = 28
     static let headSize: CGFloat = 16
     static let eventRow: CGFloat = 24
     static let eventGap: CGFloat = 4
     static let audioHeight: CGFloat = 24
     static let trackGap: CGFloat = 8
-    static let tapOverhang: CGFloat = 6
-    static let minVideo: CGFloat = 40
+    /// Room under the video for the tap markers, clear of the filmstrip.
+    static let tapOverhang: CGFloat = 16
+    static let minVideo: CGFloat = 64
+    /// One corner radius for every bar, clip and outline on the timeline.
+    static let radius: CGFloat = 5
     static let maxVideo: CGFloat = 140
     static let headerHeight: CGFloat = 44
     static let gripHeight: CGFloat = 8

@@ -104,18 +104,23 @@ struct FineTunePanel: View {
             ShadowLightSection()
             CardsSection()
             ResetStylingSection()
-            Section {
-                Button {
-                    model.switchMode(to: .edit)
-                } label: {
-                    Text("Next: Edit").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .keyboardShortcut(.return, modifiers: [.command])
-                .help("Add titles, zooms and blurs on the timeline (⌘2)")
-            }
         }
         .formStyle(.grouped)
+        // The next step stays in view however far the settings are scrolled.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button {
+                model.switchMode(to: .edit)
+            } label: {
+                Text("Next: Edit").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.return, modifiers: [.command])
+            .help("Add titles, zooms and blurs on the timeline (⌘2)")
+            .padding(12)
+            .background(.bar)
+            // (A Divider here draws upright.)
+            .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 1) }
+        }
     }
 }

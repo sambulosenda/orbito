@@ -112,6 +112,9 @@ public final class PreviewController {
         await load(Footage.single(url), edits: edits)
     }
 
+    /// Turns a failure into the sentence shown over the canvas (the app supplies plain wording).
+    public var describeError: (Error) -> String = { "\($0)" }
+
     /// Loads the project's clips, joined back to back (as edited, when `edits` is given).
     public func load(_ footage: Footage, edits: EditList? = nil) async {
         // Same files from the same points = a reload after an edit: keep the playhead and the trim.
@@ -185,7 +188,7 @@ public final class PreviewController {
                 play()
             }
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
         }
     }
 
@@ -203,7 +206,7 @@ public final class PreviewController {
             try makeRenderer()
             renderCurrent()
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
         }
     }
 
@@ -505,7 +508,7 @@ public final class PreviewController {
                                                    backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
                                                    outputSurface: ioSurfacePointer(out))
         } catch {
-            self.error = "\(error)"
+            self.error = describeError(error)
             return
         }
         framesRendered += 1

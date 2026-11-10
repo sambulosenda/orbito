@@ -66,7 +66,7 @@ extension AppModel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.demoProject]
         panel.nameFieldStringValue = fileName + ".orbito"
-        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? input?.deletingLastPathComponent()
+        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? workingFolder
         if panel.runModal() == .OK, let url = panel.url { write(to: url) }
     }
 
