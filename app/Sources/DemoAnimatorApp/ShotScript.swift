@@ -872,6 +872,40 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_FRAMINGS=<video> DEMO_ANIMATOR_OUT=<folder>: the settled frame of every
+        // device placement at the current aspect, as PNGs named after the placement.
+        if let video = env["DEMO_ANIMATOR_FRAMINGS"], let folder = env["DEMO_ANIMATOR_OUT"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
+            model.preview.pause()
+            for placement in Placement.allCases {
+                placement.apply(to: &model.style)
+                model.preview.seek(to: model.preview.trimStart + 2.5)
+                await wait(0.7)
+                if let image = model.preview.lastFrameImage(),
+                   let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent("\(placement.rawValue).png") as CFURL, "public.png" as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dest, image, nil)
+                    CGImageDestinationFinalize(dest)
+                }
+                print("framing \(placement.rawValue): size \(model.style.deviceScale)")
+            }
+            // DEMO_ANIMATOR_SIZES=0.78,0.9: the centred device at each size too.
+            for size in (env["DEMO_ANIMATOR_SIZES"] ?? "").split(separator: ",").compactMap({ Float($0) }) {
+                Placement.center.apply(to: &model.style)
+                model.style.deviceScale = size
+                model.preview.seek(to: model.preview.trimStart + 2.5)
+                await wait(0.7)
+                if let image = model.preview.lastFrameImage(),
+                   let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent("size-\(size).png") as CFURL, "public.png" as CFString, 1, nil) {
+                    CGImageDestinationAddImage(dest, image, nil)
+                    CGImageDestinationFinalize(dest)
+                }
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_BATCH"], let folder = env["DEMO_ANIMATOR_OUT"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))

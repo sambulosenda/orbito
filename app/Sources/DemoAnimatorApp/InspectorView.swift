@@ -235,7 +235,7 @@ struct ResetStylingSection: View {
 
     var body: some View {
         Section {
-            Button("Reset All Styling") { model.style = defaultStyle }
+            Button("Reset All Styling") { model.style = model.restingStyle }
                 .frame(maxWidth: .infinity)
         }
     }

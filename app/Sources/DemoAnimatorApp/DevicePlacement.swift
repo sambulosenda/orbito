@@ -85,13 +85,14 @@ enum Placement: String, CaseIterable, Identifiable {
         }
     }
 
-    func apply(to s: inout Style) {
+    /// `resting` is the size that fits the frame at the output's shape.
+    func apply(to s: inout Style, resting: Float = defaultStyle.deviceScale) {
         (s.deviceX, s.deviceY, s.deviceYawDeg, s.devicePitchDeg, s.deviceRollDeg) = pose
         if let scale {
             s.deviceScale = scale
         } else if s.deviceScale > 0.95 {
             // Back from a framing: a size that fits the frame again.
-            s.deviceScale = defaultStyle.deviceScale
+            s.deviceScale = resting
         }
     }
 
@@ -131,7 +132,7 @@ struct DevicePlacementControls: View {
             HStack(spacing: 4) {
                 ForEach(items) { p in
                     Button {
-                        withAnimation(.snappy) { p.apply(to: &model.style) }
+                        withAnimation(.snappy) { p.apply(to: &model.style, resting: AppModel.restingScale(for: model.aspect)) }
                     } label: {
                         Image(systemName: p.symbol)
                             .font(.system(size: 14))
