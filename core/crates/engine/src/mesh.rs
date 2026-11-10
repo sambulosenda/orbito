@@ -86,7 +86,8 @@ impl PhoneDims {
             edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.02 },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
-            screen_z: half_depth + 0.0008,
+            // Just above the front glass, which on the detailed device stands proud of the frame.
+            screen_z: half_depth + if flat { 0.0008 } else { crate::hardware::GLASS_PROUD + 0.0008 },
             flat,
         }
     }
