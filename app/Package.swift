@@ -30,5 +30,7 @@ let package = Package(
         .target(name: "AnimatorKit", dependencies: ["AnimatorBindings"]),
         .executableTarget(name: "demo-animator-cli", dependencies: ["AnimatorKit"]),
         .executableTarget(name: "DemoAnimatorApp", dependencies: ["AnimatorKit"]),
+        // `swift test`. The CLI is a dependency so its end-to-end checks always run the build under test.
+        .testTarget(name: "AnimatorKitTests", dependencies: ["AnimatorKit", "demo-animator-cli"]),
     ]
 )

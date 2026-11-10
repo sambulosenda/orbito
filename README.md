@@ -27,6 +27,13 @@ build/Orbito.app/Contents/MacOS/Orbito`.
     .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc --preset spin-reveal
     .build/release/DemoAnimatorApp [clip.mov]      # live preview, motion picker, export
 
+## Test
+    ./scripts/test.sh
+
+Runs the engine's tests (`cargo test`) and the Swift package's (`swift test`). The Swift tests
+make their own recordings and include end-to-end runs of the command-line tool, comparing
+rendered stills; they need a Mac with a GPU and take about a quarter of a minute.
+
 Motion presets (all springs, pure functions of t): tilt-slide, float, parallax-tilt, zoom-to-area,
 spin-reveal, slide-in, static. Portrait recordings with a rotation flag are displayed upright.
 
