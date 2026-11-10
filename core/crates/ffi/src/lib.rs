@@ -845,8 +845,8 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_device_moves(moves);
     }
 
-    /// The motion preset (with the style's delay, speed and bounce) as a device move of Smooth
-    /// keyframes that looks the same, from output time 0 until it settles (at most `length`
+    /// The motion preset (with the style's delay, speed and bounce) as a device move of
+    /// keyframes (Smooth, or Custom with a fitted curve) that looks the same, from output time 0 until it settles (at most `length`
     /// seconds). Set the Static preset in its place.
     pub fn bake_motion(&self, length: f64) -> CameraMove {
         let m = self.engine.lock().unwrap_or_else(|e| e.into_inner()).bake_motion(length);
@@ -862,22 +862,28 @@ impl FrameRenderer {
             keys: m
                 .keys
                 .iter()
-                .map(|k| CameraKey {
-                    t: k.t,
-                    yaw_deg: k.yaw.to_degrees(),
-                    pitch_deg: k.pitch.to_degrees(),
-                    roll_deg: k.roll.to_degrees(),
-                    zoom: k.zoom,
-                    pan_x: k.pan[0],
-                    pan_y: k.pan[1],
-                    lens_mm: k.lens,
-                    focus: k.focus,
-                    blur: k.blur,
-                    ease: CameraEase::Smooth,
-                    x1: 0.42,
-                    y1: 0.0,
-                    x2: 0.58,
-                    y2: 1.0,
+                .map(|k| {
+                    let (ease, c) = match k.ease {
+                        engine::Ease::Bezier(c) => (CameraEase::Custom, c),
+                        _ => (CameraEase::Smooth, [0.42, 0.0, 0.58, 1.0]),
+                    };
+                    CameraKey {
+                        t: k.t,
+                        yaw_deg: k.yaw.to_degrees(),
+                        pitch_deg: k.pitch.to_degrees(),
+                        roll_deg: k.roll.to_degrees(),
+                        zoom: k.zoom,
+                        pan_x: k.pan[0],
+                        pan_y: k.pan[1],
+                        lens_mm: k.lens,
+                        focus: k.focus,
+                        blur: k.blur,
+                        ease,
+                        x1: c[0],
+                        y1: c[1],
+                        x2: c[2],
+                        y2: c[3],
+                    }
                 })
                 .collect(),
             hold: m.hold,

@@ -343,7 +343,9 @@ public final class PreviewController {
             var key = CameraKeyframe(at: (k.t - first.t) / duration)
             key.yaw = k.yawDeg; key.pitch = k.pitchDeg; key.roll = k.rollDeg
             key.zoom = k.zoom; key.panX = k.panX; key.panY = k.panY; key.lens = k.lensMm
-            key.easing = .smooth
+            // A stretch the engine fitted a curve to comes back as Custom with that curve.
+            key.easing = k.ease == .custom ? .custom : .smooth
+            if k.ease == .custom { key.curve = [k.x1, k.y1, k.x2, k.y2] }
             return key
         }
         return shot

@@ -322,14 +322,20 @@ private struct ShotTools: View {
         if let i = model.shots.firstIndex(where: { $0.id == id }) {
             let shot = $model.shots[i]
             let kind = shot.wrappedValue.kind
-            BarMenu(label: kind.title, help: "Kind of camera move") {
-                Picker("Move", selection: shot.kind) {
-                    ForEach(CameraMoveKind.choices.filter { $0.kind != .keyframes || kind == .keyframes }, id: \.name) {
-                        Label($0.name, systemImage: $0.symbol).tag($0.kind)
+            let device = shot.wrappedValue.isDevice
+            if device {
+                // A device move is always keyframes: nothing to switch between.
+                BarTitle(symbol: shot.wrappedValue.displaySymbol, text: shot.wrappedValue.displayTitle)
+            } else {
+                BarMenu(label: kind.title, help: "Kind of camera move") {
+                    Picker("Move", selection: shot.kind) {
+                        ForEach(CameraMoveKind.choices.filter { $0.kind != .keyframes || kind == .keyframes }, id: \.name) {
+                            Label($0.name, systemImage: $0.symbol).tag($0.kind)
+                        }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
-                .pickerStyle(.inline)
-                .labelsHidden()
             }
             BarDivider()
             switch kind {
@@ -345,7 +351,7 @@ private struct ShotTools: View {
                     }
                 }
             }
-            BarButton(symbol: "trash", help: "Delete camera move (⌫)", role: .destructive) { model.deleteSelection() }
+            BarButton(symbol: "trash", help: device ? "Delete device move (⌫)" : "Delete camera move (⌫)", role: .destructive) { model.deleteSelection() }
         }
     }
 }

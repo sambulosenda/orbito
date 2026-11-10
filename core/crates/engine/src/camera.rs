@@ -360,6 +360,175 @@ pub fn fit_keys(samples: &[PoseSample], max_keys: usize) -> CameraMove {
     m
 }
 
+/// A sample in `fit_keys`' error units, in the form keyframes blend linearly: angles in degrees,
+/// offsets and depth with 1% of a device height as 1.
+fn fit_units(s: &PoseSample) -> [f32; 6] {
+    [
+        s.yaw.to_degrees(), s.pitch.to_degrees(), s.roll.to_degrees(),
+        s.pan[0] * 100.0, s.pan[1] * 100.0, (s.lens / 50.0).max(1e-3).ln() * 100.0,
+    ]
+}
+
+/// Control-point x values tried for a fitted easing curve, and the progress points its shape is tabled at.
+const CURVE_XS: usize = 9;
+const CURVE_US: usize = 65;
+
+/// For every pair of control-point x values and every tabled progress u: the bezier parameter
+/// there. With it the curve's height is linear in the two y values, so they can be solved for.
+fn curve_table() -> &'static Vec<[f32; CURVE_US]> {
+    static TABLE: std::sync::OnceLock<Vec<[f32; CURVE_US]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut rows = Vec::with_capacity(CURVE_XS * CURVE_XS);
+        for a in 0..CURVE_XS {
+            for b in 0..CURVE_XS {
+                let (x1, x2) = (a as f64 / (CURVE_XS - 1) as f64, b as f64 / (CURVE_XS - 1) as f64);
+                rows.push(std::array::from_fn(|n| {
+                    let x = n as f64 / (CURVE_US - 1) as f64;
+                    let bx = |s: f64| 3.0 * (1.0 - s) * (1.0 - s) * s * x1 + 3.0 * (1.0 - s) * s * s * x2 + s * s * s;
+                    let (mut lo, mut hi) = (0.0, 1.0);
+                    for _ in 0..30 {
+                        let mid = 0.5 * (lo + hi);
+                        if bx(mid) < x { lo = mid } else { hi = mid }
+                    }
+                    (0.5 * (lo + hi)) as f32
+                }));
+            }
+        }
+        rows
+    })
+}
+
+/// The easing curve that best carries samples `i..=j` from the first pose straight to the last,
+/// and how far off the worst sample is (`fit_keys`' units). Heights stay within what the curve
+/// editor shows (-0.5...1.5), so an overshoot fits but the result is still editable.
+fn fit_stretch(units: &[[f32; 6]], times: &[f64], i: usize, j: usize) -> ([f32; 4], f32) {
+    let linear = [0.0, 0.0, 1.0, 1.0];
+    if j <= i + 1 {
+        return (linear, 0.0);
+    }
+    let (a, b) = (units[i], units[j]);
+    let d: [f32; 6] = std::array::from_fn(|c| b[c] - a[c]);
+    let travel: f32 = d.iter().map(|v| v * v).sum();
+    let off = |k: usize, e: f32| (0..6).map(|c| (a[c] + d[c] * e - units[k][c]).abs()).fold(0.0f32, f32::max);
+    if travel < 1e-6 {
+        return (linear, (i + 1..j).map(|k| off(k, 0.0)).fold(0.0, f32::max));
+    }
+    let span = (times[j] - times[i]).max(1e-9);
+    // A spread of the samples between the ends: where each is, and the progress that suits it best.
+    let step = ((j - i) / 32).max(1);
+    let inner: Vec<(usize, f32, f32)> = (i + 1..j)
+        .step_by(step)
+        .map(|k| {
+            let want: f32 = (0..6).map(|c| d[c] * (units[k][c] - a[c])).sum::<f32>() / travel;
+            (k, ((times[k] - times[i]) / span) as f32, want)
+        })
+        .collect();
+    let table = curve_table();
+    let mut best = (linear, f32::INFINITY);
+    for (n, row) in table.iter().enumerate() {
+        let (x1, x2) = ((n / CURVE_XS) as f32 / (CURVE_XS - 1) as f32, (n % CURVE_XS) as f32 / (CURVE_XS - 1) as f32);
+        let terms: Vec<(usize, f32, f32, f32, f32)> = inner
+            .iter()
+            .map(|&(k, x, want)| {
+                let at = x * (CURVE_US - 1) as f32;
+                let lo = (at.floor() as usize).min(CURVE_US - 2);
+                let s = row[lo] + (row[lo + 1] - row[lo]) * (at - lo as f32);
+                (k, 3.0 * (1.0 - s) * (1.0 - s) * s, 3.0 * (1.0 - s) * s * s, s * s * s, want)
+            })
+            .collect();
+        // Least squares for the two heights.
+        let (mut aa, mut ab, mut bb, mut ra, mut rb) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for &(_, p, q, r, want) in &terms {
+            aa += p * p;
+            ab += p * q;
+            bb += q * q;
+            ra += p * (want - r);
+            rb += q * (want - r);
+        }
+        let det = aa * bb - ab * ab;
+        let (y1, y2) = if det.abs() < 1e-9 { (x1, x2) } else { ((ra * bb - rb * ab) / det, (rb * aa - ra * ab) / det) };
+        let (y1, y2) = (y1.clamp(-0.5, 1.5), y2.clamp(-0.5, 1.5));
+        let worst = terms.iter().map(|&(k, p, q, r, _)| off(k, p * y1 + q * y2 + r)).fold(0.0f32, f32::max);
+        if worst < best.1 {
+            best = ([x1, y1, x2, y2], worst);
+        }
+    }
+    // Judge the winner on every sample, with the curve as the move will play it.
+    let curve = best.0;
+    let worst = (i + 1..j)
+        .map(|k| off(k, cubic_bezier(curve, (times[k] - times[i]) / span) as f32))
+        .fold(0.0f32, f32::max);
+    (curve, worst)
+}
+
+/// Like `fit_keys`, to the same closeness, but every stretch between two keyframes gets an
+/// easing curve of its own (a Custom ease), and each stretch runs as far as one curve can carry
+/// it. An ease-out slide is then two keyframes, not a row of Smooth ones. None if it would
+/// take more than `max_keys`.
+pub fn fit_keys_curved(samples: &[PoseSample], max_keys: usize) -> Option<CameraMove> {
+    let (first, last) = (samples.first()?, samples.last()?);
+    let units: Vec<[f32; 6]> = samples.iter().map(fit_units).collect();
+    let times: Vec<f64> = samples.iter().map(|s| s.t).collect();
+    let key = |s: &PoseSample, ease: Ease| CameraKey {
+        t: s.t, yaw: s.yaw, pitch: s.pitch, roll: s.roll, zoom: 1.0, pan: s.pan, lens: s.lens,
+        focus: 0.0, blur: 0.0, ease,
+    };
+    let fits = |i: usize, j: usize| -> Option<[f32; 4]> {
+        let (curve, worst) = fit_stretch(&units, &times, i, j);
+        (worst < 1.0).then_some(curve)
+    };
+    let end = samples.len() - 1;
+    let mut keys = Vec::new();
+    let mut i = 0;
+    while i < end {
+        // The furthest sample one curve reaches from here: stride out, then close in.
+        let (mut reach, mut curve) = (i + 1, [0.0, 0.0, 1.0, 1.0]);
+        let (mut stride, mut limit) = (1, None);
+        while reach < end {
+            let j = (reach + stride).min(end);
+            match fits(i, j) {
+                Some(c) => {
+                    (reach, curve) = (j, c);
+                    stride *= 2;
+                }
+                None => {
+                    limit = Some(j);
+                    break;
+                }
+            }
+        }
+        if let Some(mut limit) = limit {
+            while limit - reach > 1 {
+                let mid = (reach + limit) / 2;
+                match fits(i, mid) {
+                    Some(c) => (reach, curve) = (mid, c),
+                    None => limit = mid,
+                }
+            }
+        }
+        keys.push(key(&samples[i], Ease::Bezier(curve)));
+        if keys.len() >= max_keys {
+            return None;
+        }
+        i = reach;
+    }
+    keys.push(key(last, Ease::Smooth));
+    Some(CameraMove {
+        kind: MoveKind::Keyframes, start: first.t, end: last.t, amount: 0.5, rect: [0.0; 4],
+        keys, hold: true, blend: 0.0,
+    })
+}
+
+/// Sampled poses as the fewest keyframes: `fit_keys_curved` when it needs fewer than the
+/// Smooth keyframes of `fit_keys`.
+pub fn fit_keys_fewest(samples: &[PoseSample], max_keys: usize) -> CameraMove {
+    let smooth = fit_keys(samples, max_keys);
+    match fit_keys_curved(samples, max_keys) {
+        Some(curved) if curved.keys.len() >= 2 && curved.keys.len() < smooth.keys.len() => curved,
+        _ => smooth,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,6 +539,26 @@ mod tests {
 
     fn key(t: f64, yaw: f32, zoom: f32, ease: Ease) -> CameraKey {
         CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease }
+    }
+
+    #[test]
+    fn an_eased_slide_bakes_to_two_keyframes() {
+        // Two seconds of ease-out across and down: Smooth keyframes need a row of them, one curve doesn't.
+        let samples: Vec<PoseSample> = (0..=120)
+            .map(|i| {
+                let e = cubic_bezier([0.0, 0.0, 0.58, 1.0], i as f64 / 120.0) as f32;
+                PoseSample { t: i as f64 / 60.0, yaw: 0.6 * e, pitch: 0.0, roll: 0.0, pan: [0.5 * e, -0.2 * e], lens: 50.0 }
+            })
+            .collect();
+        let smooth = fit_keys(&samples, 30);
+        let fewest = fit_keys_fewest(&samples, 30);
+        assert!(smooth.keys.len() > 2, "smooth: {} keys", smooth.keys.len());
+        assert_eq!(fewest.keys.len(), 2);
+        assert!(matches!(fewest.keys[0].ease, Ease::Bezier(_)));
+        for s in &samples {
+            let o = offset_at(std::slice::from_ref(&fewest), s.t);
+            assert!((o.yaw - s.yaw).abs().to_degrees() < 1.0 && (o.pan[0] - s.pan[0]).abs() < 0.01, "at {}", s.t);
+        }
     }
 
     #[test]
