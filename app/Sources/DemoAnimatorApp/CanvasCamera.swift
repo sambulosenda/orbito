@@ -24,9 +24,6 @@ struct CanvasCamera: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let shot = selectedShot, shot.isDevice {
-                DevicePath(preview: preview, shot: shot, size: geo.size)
-            }
             Color.clear
                 .contentShape(Rectangle())
                 .onHover { inside in
@@ -52,6 +49,10 @@ struct CanvasCamera: View {
                 .accessibilityAction(named: "Tilt Down") { nudge { $0.pitch -= 5 } }
                 .accessibilityAction(named: "Zoom In") { nudge { $0.zoom *= 1.1 } }
                 .accessibilityAction(named: "Zoom Out") { nudge { $0.zoom /= 1.1 } }
+            // Over the posing layer, so a keyframe's dot takes the click; the rest lets drags through.
+            if let shot = selectedShot, shot.isDevice {
+                DevicePath(preview: preview, shot: shot, size: geo.size)
+            }
         }
         .overlay(alignment: .bottom) {
             Label(hint, systemImage: isDevice ? "iphone.gen3" : "video.fill")
@@ -212,8 +213,8 @@ private extension CameraShot {
 }
 
 /// A device move's path on the canvas: where the device's centre travels through the move, with
-/// a dot at each keyframe (the selected one in the accent colour). Hidden when the device only
-/// turns on the spot.
+/// a dot at each keyframe (the selected one in the accent colour). Click a dot to go to that
+/// keyframe. Hidden when the device only turns on the spot.
 private struct DevicePath: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -229,7 +230,9 @@ private struct DevicePath: View {
                 // White dots on a dark casing, so the path reads over a white screen and a dark backdrop alike.
                 let path = Path { $0.addLines(line) }
                 path.stroke(.black.opacity(0.55), style: StrokeStyle(lineWidth: 4.5, lineCap: .round, lineJoin: .round, dash: [0.1, 7]))
+                    .allowsHitTesting(false)
                 path.stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [0.1, 7]))
+                    .allowsHitTesting(false)
                 ForEach(Array(shot.keys.sorted { $0.at < $1.at }.enumerated()), id: \.element.id) { n, key in
                     if let p = point(at: key.at) {
                         let selected = key.id == model.selectedKeyframe
@@ -237,15 +240,27 @@ private struct DevicePath: View {
                             .fill(selected ? Color.accentColor : .white)
                             .overlay(Circle().strokeBorder(.black.opacity(0.6), lineWidth: 1.5))
                             .frame(width: selected ? 14 : 11, height: selected ? 14 : 11)
+                            .frame(width: 24, height: 24) // a comfortable target round the dot
+                            .contentShape(Circle())
+                            .onTapGesture { go(to: key) }
                             .position(p)
-                            .accessibilityHidden(true)
-                            .help("Keyframe \(n + 1)")
+                            .help("Keyframe \(n + 1): click to go to it")
+                            .accessibilityElement()
+                            .accessibilityLabel("Keyframe \(n + 1)")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { go(to: key) }
                     }
                 }
             }
         }
         .frame(width: size.width, height: size.height)
-        .allowsHitTesting(false)
+    }
+
+    /// Selects the keyframe and shows its pose.
+    private func go(to key: CameraKeyframe) {
+        model.selectedKeyframe = key.id
+        preview.pause()
+        preview.seek(to: preview.trimStart + shot.start + key.at * shot.duration)
     }
 
     /// The device's centre in the canvas at `local` (0...1 through the move).
