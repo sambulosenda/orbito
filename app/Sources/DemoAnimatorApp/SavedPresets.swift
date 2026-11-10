@@ -61,6 +61,7 @@ extension Style {
         devicePitchDeg = o.devicePitchDeg
         deviceRollDeg = o.deviceRollDeg
         deviceModel = o.deviceModel
+        deviceColor = o.deviceColor
         studio = o.studio
         envIntensity = o.envIntensity
         envYawDeg = o.envYawDeg

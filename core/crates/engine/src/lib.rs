@@ -5,6 +5,7 @@
 
 pub mod camera;
 pub mod envmap;
+mod hardware;
 pub mod mesh;
 pub mod model;
 pub mod motion;
@@ -104,6 +105,8 @@ pub struct Style {
     pub device_yaw_deg: f32,
     pub device_pitch_deg: f32,
     pub device_roll_deg: f32,
+    /// The colour of the procedural device (a loaded model keeps its own).
+    pub device_color: mesh::DeviceColor,
     /// The studio that lights the device and shows in its reflections (unless an HDR file is set
     /// with [`Engine::set_environment_hdr`]).
     pub studio: envmap::Studio,
@@ -203,6 +206,7 @@ impl Default for Style {
             device_yaw_deg: 0.0,
             device_pitch_deg: 0.0,
             device_roll_deg: 0.0,
+            device_color: mesh::DeviceColor::Silver,
             studio: envmap::Studio::Soft,
             env_intensity: 1.0,
             env_yaw_deg: 0.0,
@@ -830,7 +834,7 @@ impl Engine {
         let (body, screen) = match &cfg.device_model {
             Some(m) => (upload_mesh(&device, &m.body, "body"), upload_mesh(&device, &m.screen, "screen")),
             None => (
-                upload_mesh(&device, &mesh::phone_body(&dims), "body"),
+                upload_mesh(&device, &mesh::phone_body(&dims, cfg.style.device_color), "body"),
                 upload_mesh(&device, &mesh::phone_screen(&dims), "screen"),
             ),
         };
@@ -1031,13 +1035,15 @@ impl Engine {
         &self.cfg
     }
 
-    /// Changes the look without rebuilding pipelines; the phone mesh is rebuilt only when the
-    /// corner radius changes.
+    /// Changes the look without rebuilding pipelines; the phone mesh is rebuilt only when its
+    /// shape or colour changes.
     pub fn set_style(&mut self, style: Style) {
-        let changed = style.corner_r() != self.cfg.style.corner_r() || style.flat != self.cfg.style.flat;
+        let changed = style.corner_r() != self.cfg.style.corner_r()
+            || style.flat != self.cfg.style.flat
+            || style.device_color != self.cfg.style.device_color;
         if changed && self.cfg.device_model.is_none() {
             self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r(), style.flat);
-            self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims), "body");
+            self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color), "body");
             self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
         }
         let studio_changed = style.studio != self.env_studio;
@@ -1087,7 +1093,7 @@ impl Engine {
             None => {
                 let style = self.cfg.style;
                 self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r(), style.flat);
-                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims), "body");
+                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
         }

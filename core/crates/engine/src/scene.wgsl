@@ -573,6 +573,32 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
         let diffuse = in.color * (1.0 - metal) * irradiance(n);
         c = diffuse + env_lod_at(r, env_lod(rough)) * f;
+        // Light falls off across the device (the key is near, not at infinity), so a flat face
+        // shades gently from the lit end to the far one instead of being one even tone.
+        let size = length(g.model[1].xyz) * max(g.phone.x, g.phone.y);
+        let along = dot(in.world - g.model[3].xyz, l) / max(size, 1e-4);
+        c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
+        // Blasted metal: a fine grain fixed to the surface. It fades out before its cells get
+        // smaller than a pixel, so it shows in a close-up and never shimmers at a distance.
+        if (in.uv.y > 0.0) {
+            let cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
+            let fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(cell)));
+            if (fine > 0.0) {
+                let id = floor(cell);
+                let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
+                c *= 1.0 + speck * 0.09 * fine * in.uv.y;
+            }
+        }
+        // Contact shadows baked into the mesh where parts meet.
+        c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        // Behind glass: the flat pane over a camera reflects the studio sharply, in one
+        // unbroken sweep across the ring of cover glass and the opening inside it.
+        if (in.material > 3.5) {
+            var pane = normalize(g.model[2].xyz);
+            if (dot(pane, v) < 0.0) { pane = -pane; }
+            let fp = 0.014 + 0.946 * pow(1.0 - max(dot(pane, v), 0.0), 5.0);
+            c = c * (1.0 - fp) + env_lod_at(reflect(-v, pane), env_lod(0.04)) * fp;
+        }
     } else if (in.material < 0.5) {
         // Brushed metal frame.
         let albedo = vec3<f32>(0.62, 0.63, 0.66);

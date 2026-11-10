@@ -36,6 +36,10 @@ if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remov
 // --device ID (e.g. iphone18promax-silver) with --device-folder PATH (where <id>.glb files are).
 if let folder = take("--device-folder") { setDeviceModelFolder(path: folder) }
 if let id = take("--device") { options.style.deviceModel = id }
+if let v = take("--device-color") {
+    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, blue or orange"); exit(2) }
+    options.style.deviceColor = c
+}
 if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
 if let v = take("--clay-color") { guard let c = Rgb(hex: v) else { print("--clay-color needs #RRGGBB"); exit(2) }; options.style.clayColor = c }
 if let v = float("--reflection") { options.style.reflection = v }

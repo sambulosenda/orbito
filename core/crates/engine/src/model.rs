@@ -98,7 +98,9 @@ impl DeviceModel {
                     target.vertices.push(Vertex {
                         pos: p.into(),
                         normal: n.into(),
-                        uv: uvs[i],
+                        // The body's UV carries occlusion (none for a loaded model); only the
+                        // screen uses it as a texture coordinate.
+                        uv: if is_screen { uvs[i] } else { [0.0, 0.0] },
                         material: if is_screen { MAT_GLASS } else { MAT_PBR },
                         color: [r, g, b],
                         pbr: [pbr.metallic_factor(), pbr.roughness_factor()],
@@ -151,6 +153,7 @@ impl DeviceModel {
             screen_inset: half_h - screen_half.y,
             screen: screen_half,
             screen_z: s_max.z,
+            flat: false,
         };
         Ok(DeviceModel { body, screen, dims, screen_aspect: screen_half.x / screen_half.y })
     }

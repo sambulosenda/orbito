@@ -134,6 +134,14 @@ struct DeviceSection: View {
         Section {
             DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
             if model.style.deviceModel.isEmpty {
+                if !model.style.flat && !model.style.clay {
+                    Picker("Colour", selection: $model.style.deviceColor) {
+                        Text("Silver").tag(DeviceColor.silver)
+                        Text("Black").tag(DeviceColor.black)
+                        Text("Blue").tag(DeviceColor.blue)
+                        Text("Orange").tag(DeviceColor.orange)
+                    }
+                }
                 Picker("Look", selection: $model.style.flat) {
                     Text("Realistic").tag(false)
                     Text("Flat").tag(true)
