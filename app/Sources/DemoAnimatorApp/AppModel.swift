@@ -128,6 +128,16 @@ final class AppModel {
     /// Where the screen changes in a recording without taps (the Simulator's): what zooms are
     /// suggested from then. Found on open, not saved.
     private(set) var activities: [Activity] = []
+    /// Whether opening a recording runs the first pass (see `directFirstPass`). The screenshot
+    /// harness turns it off, so its checks start from the plain recording.
+    @ObservationIgnored var directsOnOpen = true
+    /// Set when a new recording is opened: once its taps or moments are found, the first pass runs.
+    @ObservationIgnored private var directsAfterScan = false
+    /// What the first pass did to a newly opened recording (shown in the toolbar with Undo, for a while).
+    private(set) var directedSummary: String?
+    @ObservationIgnored private var directedSummaryTask: Task<Void, Never>?
+    /// The project as the first pass left it, so its Undo only acts while that is still what's open.
+    @ObservationIgnored private var directedState: Snapshot?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
@@ -728,6 +738,8 @@ final class AppModel {
         savedSnapshot = nil
         mode = .style // a new recording starts by picking its look
         dismissedSuggestions = []
+        directsAfterScan = directsOnOpen
+        directedSummary = nil
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
@@ -1099,13 +1111,15 @@ final class AppModel {
     }
 
     /// Shows `new` (nil when it's the untouched recording) without recording an undo step.
-    private func reload(edits new: EditList) {
+    /// Returns the task that rebuilds the preview, for a caller that has to wait for it.
+    @discardableResult
+    private func reload(edits new: EditList) -> Task<Void, Never>? {
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
         if let i = selectedClip, (edits?.segments.count ?? 1) <= i { selectedClip = nil }
-        guard let footage else { return }
+        guard let footage else { return nil }
         let target = edits
-        Task {
+        return Task {
             await preview.load(footage, edits: target)
             preview.setTouches(editedTouches)
             pushCensors()
@@ -1272,7 +1286,8 @@ final class AppModel {
         tapStatus = ""
         activity = ("Looking for taps", 0)
         activityTask = Task {
-            defer { if detectingTaps { activity = nil }; detectingTaps = false }
+            // The first pass belongs to the scan a new recording opens with, whether or not it got to run.
+            defer { if detectingTaps { activity = nil }; detectingTaps = false; directsAfterScan = false }
             do {
                 let found = try await TouchDetection.detect(footage) { p in
                     Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for taps", p) } }
@@ -1300,11 +1315,84 @@ final class AppModel {
                     tapStatus = found.isEmpty ? "" : "Found \(found.tracks.count) tap\(found.tracks.count == 1 ? "" : "s") in the recording. Ripples added."
                     // Detection on open is part of loading, not a step to undo.
                     if firstScan { resetHistory() } else if amendStep { amendLastStep() }
+                    // (Not `firstScan`: the backdrop picked from the video can settle into an undo
+                    // step of its own while the scan runs.)
+                    if directsAfterScan {
+                        directsAfterScan = false
+                        activity = ("Directing the video", nil)
+                        await directFirstPass(footage)
+                    }
                 }
             } catch {
                 tapStatus = error is CancellationError ? "" : Self.friendly(error)
             }
         }
+    }
+
+    /// The first pass over a newly opened recording, so its first export already moves: long
+    /// pauses are shortened, the suggested zooms are added and the device leaves at the end.
+    /// Together they are one undo step: Undo brings back the plain recording.
+    private func directFirstPass(_ footage: Footage) async {
+        let still = (try? await IdleDetection.find(footage, breaks: touches.tracks.map(\.begin))) ?? []
+        // Only on the recording as it was opened: not if it was swapped, cut or given moves meanwhile.
+        guard sameFootage(footage), !Task.isCancelled, edits == nil, shots.isEmpty else { return }
+        // Whatever settled while scanning (the backdrop picked from the video, a look chosen
+        // already) is the plain recording that Undo returns to; nothing below adds a step.
+        checkpoint()
+        let plain = historyIndex
+        pauses = still
+        // A second of each pause stays: longer than Trim Pauses keeps by default, since nobody asked.
+        // The ending needs room: time for the camera to pull back from a last zoom, a beat on
+        // the result, and the device leaving.
+        let tail = 2.6
+        let cuts = pauseCuts(keep: 1.0).compactMap { cut -> Pause? in
+            guard cut.end >= sourceDuration - 0.05 else { return cut }
+            let from = cut.start + (tail - 1.0)
+            return from < cut.end - 0.1 ? Pause(start: from, end: cut.end) : nil
+        }
+        var e = workingEdits
+        e.removeSource(cuts)
+        e.exit = .drop
+        await reload(edits: e)?.value
+        guard sameFootage(footage), !Task.isCancelled else { return }
+        let zooms = zoomSuggestions
+        for t in zooms { addTapZoom(atEdited: t) }
+        // No zoom runs into the ending: each is over a second before the device leaves.
+        let last = preview.trimEnd - preview.trimStart - 1.0
+        for i in shots.indices where shots[i].start + shots[i].duration > last {
+            shots[i].duration = max(1.2, last - shots[i].start)
+        }
+        var did: [String] = []
+        if !cuts.isEmpty { did.append("shortened \(cuts.count) pause\(cuts.count == 1 ? "" : "s")") }
+        if !zooms.isEmpty { did.append("added \(zooms.count) zoom\(zooms.count == 1 ? "" : "s")") }
+        // One step, even if part of it settled into history while the preview was rebuilt.
+        if history.count > plain + 1 {
+            history.removeSubrange((plain + 1)...)
+            historyIndex = plain
+        }
+        checkpoint()
+        guard !did.isEmpty else { return }
+        let text = did.joined(separator: " and ")
+        directedSummary = text.prefix(1).uppercased() + text.dropFirst()
+        directedState = snapshot
+        directedSummaryTask?.cancel()
+        directedSummaryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard !Task.isCancelled else { return }
+            self?.directedSummary = nil
+        }
+    }
+
+    /// Takes the first pass back (while nothing else has been done since), and hides its summary.
+    func undoFirstPass() {
+        if snapshot == directedState, canUndo { undo() }
+        dismissDirectedSummary()
+    }
+
+    func dismissDirectedSummary() {
+        directedSummaryTask?.cancel()
+        directedSummary = nil
+        directedState = nil
     }
 
     func importTapLog() {

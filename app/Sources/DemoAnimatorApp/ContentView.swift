@@ -75,6 +75,27 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
+                } else if let done = model.directedSummary {
+                    // What opening the recording did on its own, with a way back.
+                    HStack(spacing: 8) {
+                        // (A Label in a toolbar shows only its icon.)
+                        Image(systemName: "sparkles").foregroundStyle(.secondary).accessibilityHidden(true)
+                        Text(done).font(.callout).foregroundStyle(.secondary)
+                        Button("Undo") { model.undoFirstPass() }
+                            .buttonStyle(.borderless)
+                            .help("Bring back the plain recording: no trims, zooms or exit")
+                        Button {
+                            model.dismissDirectedSummary()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Hide")
+                        .accessibilityLabel("Hide this message")
+                    }
+                    .padding(.horizontal, 10)
+                    .accessibilityElement(children: .contain)
                 }
                 }
             }
