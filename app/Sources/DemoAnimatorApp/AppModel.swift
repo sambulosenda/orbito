@@ -817,6 +817,9 @@ final class AppModel {
             await preview.load(url)
             sourceDuration = preview.duration
             footage = .single(url, duration: preview.duration)
+            // A new recording starts on the phone it was made on (before history, so it's the
+            // starting point, not a step to undo). The Model picker changes it from there.
+            style.deviceSize = .matching(pixels: preview.videoSize)
             resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()

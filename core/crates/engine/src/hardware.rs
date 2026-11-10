@@ -390,13 +390,21 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let w = short / long; // half width of the upright phone, its half height being 1
     let corner = d.corner_r / long;
     let hd = d.half_depth;
+    let k = d.hardware_scale;
     // Straight run of each edge, clear of the corners.
     let side_run = 1.0 - corner;
     let end_run = w - corner;
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
-        b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| back_hardware(b, w, corner));
+        // The hardware is the same size in millimetres on every phone, so on a larger body it is
+        // built `k` times smaller, and the layout measures the body in the hardware's units.
+        b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
+            // Shrunk about the top edge, which the camera is set against.
+            b.at(translate(0.0, 1.0, 0.0) * Mat4::from_scale(Vec3::splat(k)) * translate(0.0, -1.0, 0.0), |b| {
+                back_hardware(b, w / k, corner / k, 2.0 / k);
+            });
+        });
 
         // ----- sides: local +Z out of the side, local X up the phone -----
         // Each side's flat wall is a panel with a recess cut for every button; the button
@@ -404,9 +412,10 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         let half_t = (hd - d.edge_r) * 0.5; // half thickness of a button
         // The camera control: a flush strip of dark sapphire in a polished surround.
         let sapphire = metal(pal.camera_control.color.map(|c| c * 0.55), 0.05);
-        let right: [(f32, f32, f32, Finish); 2] = [(-0.33, 0.078, 0.0006, sapphire), (0.36, 0.115, 0.0062, pal.button)];
-        let left: [(f32, f32, f32, Finish); 3] =
-            [(0.25, 0.066, 0.0062, pal.button), (0.43, 0.066, 0.0062, pal.button), (0.615, 0.036, 0.0062, pal.button)];
+        // Placed by their distance from the top edge, which is the same on every phone.
+        let at = |y: f32, half_len: f32, height: f32, f: Finish| (1.0 - (1.0 - y) * k, half_len * k, height, f);
+        let right = [at(-0.33, 0.078, 0.0006, sapphire), at(0.36, 0.115, 0.0062, pal.button)];
+        let left = [at(0.25, 0.066, 0.0062, pal.button), at(0.43, 0.066, 0.0062, pal.button), at(0.615, 0.036, 0.0062, pal.button)];
         for (side, buttons) in [(1.0, &right[..]), (-1.0, &left[..])] {
             let frame = translate(side * w, 0.0, 0.0) * Mat4::from_rotation_y(side * FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
             // The frame scales local Z here (it's the phone's X), so undo it: buttons stand the
@@ -438,7 +447,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
 
         // ----- bottom edge: local +Z out of the bottom, local X along it, local Y front to back -----
         b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2), |b| {
-            b.at(Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long)), |b| bottom_hardware(b, end_run, hd - d.edge_r));
+            b.at(Mat4::from_scale(Vec3::new(k, k, k / long)), |b| bottom_hardware(b, end_run / k, (hd - d.edge_r) / k));
         });
 
         // ----- front: the earpiece slit in the bezel above the screen -----
@@ -452,8 +461,9 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         // ----- front: the camera pill over the screen -----
         if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
-            let (half_w, half_h) = (0.311 * sw, 0.0423 * sh);
-            b.at(translate(0.0, sh * (1.0 - 0.0743), d.screen_z + 0.0012), |b| {
+            // The pill is the same size on every phone, so smaller against a larger screen.
+            let (half_w, half_h) = (0.311 * sw * k, 0.0423 * sh * k);
+            b.at(translate(0.0, sh * (1.0 - 0.0743 * k), d.screen_z + 0.0012), |b| {
                 b.cap(&outline(half_w, half_h, half_h * 0.995, 12), 0.0, 0.0, BLACK_GLASS);
                 // Front camera, faintly visible in the pill.
                 b.at(translate(half_w * 0.58, 0.0, 0.0004), |b| {
@@ -506,8 +516,9 @@ fn antenna_band(b: &mut Builder, profile: &[(f32, f32)], at: Vec3, out: Vec3, ha
 }
 
 /// Everything on the back: the glass panel, the camera plateau, lenses, flash, sensor, mic.
-/// `w` is the phone's half width (its half height is 1) and `corner` its corner radius.
-fn back_hardware(b: &mut Builder, w: f32, corner: f32) {
+/// `w` is the phone's half width, `corner` its corner radius and `tall` its height, its top
+/// edge being at y = 1.
+fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32) {
     let pal = b.pal;
     // Camera plateau: a raised bar across the top, its corners concentric with the body's.
     let margin = 0.038;
@@ -532,7 +543,7 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32) {
 
     // Glass panel set into the lower back.
     let top = plat_y - plat_h - 0.05;
-    let bottom = -1.0 + 0.075;
+    let bottom = 1.0 - tall + 0.075;
     let glass_w = w - 0.05;
     b.at(translate(0.0, (top + bottom) * 0.5, 0.0), |b| {
         let r = (corner - 0.05).clamp(0.05, glass_w * 0.6);
@@ -770,6 +781,24 @@ mod tests {
             assert!(m.vertices.iter().zip(&silver.vertices).all(|(a, b)| a.pos == b.pos));
             assert!(m.vertices.iter().zip(&silver.vertices).any(|(a, b)| a.color != b.color));
         }
+    }
+
+    #[test]
+    fn a_larger_phone_carries_the_same_hardware_smaller() {
+        use crate::mesh::DeviceSize;
+        let pro = PhoneDims::for_device(0.46, 0.134, false, DeviceSize::Pro);
+        let max = PhoneDims::for_device(0.46, 0.134, false, DeviceSize::ProMax);
+        let (a, b) = (detailed_body(&pro, DeviceColor::Silver), detailed_body(&max, DeviceColor::Silver));
+        assert_sound(&b);
+        assert_eq!(a.indices.len(), b.indices.len(), "same parts on both");
+        // Thinner, and its camera stands less far off the back, by the ratio of the two heights.
+        let k = 150.0 / 163.4;
+        assert!((max.half_depth / pro.half_depth - k).abs() < 1e-4);
+        let stand = |m: &Mesh, d: &PhoneDims| -bounds(m).0.z - d.half_depth;
+        assert!((stand(&b, &max) / stand(&a, &pro) - k).abs() < 0.01, "{} vs {}", stand(&b, &max), stand(&a, &pro));
+        // Still inside its own body.
+        let (lo, hi) = bounds(&b);
+        assert!(hi.x <= max.half_w + 0.01 && lo.x >= -max.half_w - 0.01 && lo.y >= -max.half_h - 0.003);
     }
 
     #[test]

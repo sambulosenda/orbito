@@ -1082,34 +1082,53 @@ struct LookTile: View {
 /// Generic phone (shaped to the recording) or an installed device model, and its colour.
 private struct DeviceModelPicker: View {
     @Environment(AppModel.self) private var model
-    /// The generic device's automatic description, when there's a recording.
+    /// What the recording's shape says the device is ("Phone" or "Tablet"), when there's one.
     let genericName: String?
+
+    /// The built-in phones, by the tag the picker uses for them.
+    private static let phones: [(tag: String, name: String, size: DeviceSize)] =
+        [("pro", "iPhone 17 Pro", .pro), ("pro-max", "iPhone 17 Pro Max", .proMax)]
 
     var body: some View {
         @Bindable var model = model
         let families = DeviceModels.installed
         let current = DeviceModels.parse(model.style.deviceModel)
-        if families.isEmpty {
-            if let genericName { LabeledContent("Model", value: "\(genericName) (automatic)") }
+        let tablet = genericName == "Tablet"
+        // A tablet-shaped recording has one built-in device; a phone-shaped one has the two phones.
+        if tablet && families.isEmpty {
+            LabeledContent("Model", value: "Tablet")
         } else {
             Picker("Model", selection: Binding(
-                get: { current?.family.id ?? "" },
-                set: { id in
-                    guard let family = families.first(where: { $0.id == id }) else {
+                get: {
+                    if let current { return "file:" + current.family.id }
+                    return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
+                },
+                set: { tag in
+                    if let phone = Self.phones.first(where: { $0.tag == tag }) {
                         model.style.deviceModel = ""
-                        return
+                        model.style.deviceSize = phone.size
+                    } else if let family = families.first(where: { "file:" + $0.id == tag }) {
+                        model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
+                    } else {
+                        model.style.deviceModel = ""
                     }
-                    model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
                 })) {
-                Text(genericName.map { "Generic \($0)" } ?? "Generic").tag("")
-                ForEach(families) { Text($0.name).tag($0.id) }
+                if tablet {
+                    Text("Tablet").tag("tablet")
+                } else {
+                    ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
+                }
+                if !families.isEmpty {
+                    Divider()
+                    ForEach(families) { Text($0.name).tag("file:" + $0.id) }
+                }
             }
-            .help("Generic takes the recording's shape. A device model crops the recording to its screen.")
-            if let current, let family = families.first(where: { $0.id == current.family.id }) {
+            .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
+            if let current, current.family.colors.count > 1 {
                 Picker("Colour", selection: Binding(
                     get: { current.color },
-                    set: { model.style.deviceModel = DeviceModels.id(family: family.id, color: $0) })) {
-                    ForEach(family.colors, id: \.id) { Text($0.name).tag($0.id) }
+                    set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
+                    ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
                 }
             }
         }

@@ -24,6 +24,27 @@ pub enum DeviceColor {
     Orange,
 }
 
+/// Which phone the procedural device is. The screen always takes the recording's shape; this
+/// sets how large the phone is around it, and so how its hardware sits on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DeviceSize {
+    /// 150.0 mm tall.
+    #[default]
+    Pro,
+    /// 163.4 mm tall: the same hardware on a larger body, so it all sits smaller on it.
+    ProMax,
+}
+
+impl DeviceSize {
+    /// The size of the hardware against the body, the Pro being 1.
+    fn hardware_scale(self) -> f32 {
+        match self {
+            DeviceSize::Pro => 1.0,
+            DeviceSize::ProMax => 150.0 / 163.4,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Vertex {
@@ -64,31 +85,42 @@ pub struct PhoneDims {
     pub screen_z: f32,
     /// The flat look: a thin slab with no hardware on it.
     pub flat: bool,
+    /// The size of a phone's hardware against its body (1 on the Pro, smaller on a larger phone).
+    pub hardware_scale: f32,
 }
 
 impl PhoneDims {
     /// Sizes the device so its screen has exactly `screen_aspect` (width / height), so the video
     /// fills the screen without cropping. Screens near 4:3 get tablet proportions.
     pub fn for_screen_aspect(screen_aspect: f32, corner_r: f32, flat: bool) -> Self {
+        Self::for_device(screen_aspect, corner_r, flat, DeviceSize::Pro)
+    }
+
+    /// As `for_screen_aspect`, for a given phone. A tablet or the flat look is the same whichever.
+    pub fn for_device(screen_aspect: f32, corner_r: f32, flat: bool, size: DeviceSize) -> Self {
         let tablet = is_tablet(screen_aspect);
+        // The bezel, thickness and edge are the same in millimetres on every phone, so they are
+        // smaller against a larger body.
+        let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
         let half_h = 1.0;
-        let screen_inset = if tablet { 0.05 } else if flat { 0.042 } else { 0.036 };
+        let screen_inset = if tablet { 0.05 } else if flat { 0.042 } else { 0.036 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         let corner_r = if tablet { corner_r * 0.7 } else { corner_r };
         // A phone is 8.75 mm thick to its 150 mm of height.
-        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.058 };
+        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.058 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.02 },
+            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.02 * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
             screen_z: half_depth + if flat { 0.0008 } else { crate::hardware::GLASS_PROUD + 0.0008 },
             flat,
+            hardware_scale: k,
         }
     }
 

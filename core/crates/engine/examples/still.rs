@@ -60,6 +60,10 @@ fn main() {
     if let Some(v) = knob("PITCH") { cfg.style.device_pitch_deg = v; }
     if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
+    // SIZE=max: the larger phone.
+    if std::env::var("SIZE").as_deref() == Ok("max") {
+        cfg.style.device_size = engine::mesh::DeviceSize::ProMax;
+    }
     // COLOR=silver|black|blue|orange: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
