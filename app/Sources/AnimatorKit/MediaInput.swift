@@ -27,6 +27,19 @@ public struct MediaInput: @unchecked Sendable {
         return a < 1.7 ? "Tablet" : "Phone"
     }
 
+    /// The recording's size in pixels, as displayed. (`poster` is no guide: a video's is a small
+    /// thumbnail.)
+    public func pixelSize() async throws -> CGSize {
+        switch kind {
+        case .still(let image):
+            return CGSize(width: image.width, height: image.height)
+        case .video(_, let track):
+            let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+            let shown = size.applying(transform)
+            return CGSize(width: abs(shown.width), height: abs(shown.height))
+        }
+    }
+
     public static let defaultStillDuration = 6.0
 
     public static func isImage(_ url: URL) -> Bool {

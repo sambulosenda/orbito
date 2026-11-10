@@ -45,8 +45,12 @@ public enum DeviceModels {
 
     /// The models in the folder, grouped into families by the part of the name before the last
     /// dash. Read once: a model added while the app is running shows up at the next launch.
-    public static let installed: [Family] = {
-        guard let folder, let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
+    public static let installed: [Family] = folder.map(families(in:)) ?? []
+
+    /// The models in a folder: every `.glb`, grouped into families by the part of its name before
+    /// the last dash, in name order.
+    public static func families(in folder: URL) -> [Family] {
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else { return [] }
         let ids = files.filter { $0.pathExtension.lowercased() == "glb" }.map { $0.deletingPathExtension().lastPathComponent }.sorted()
         var families: [(id: String, colors: [(id: String, name: String)])] = []
         for id in ids {
@@ -59,7 +63,7 @@ public enum DeviceModels {
             }
         }
         return families.map { Family(id: $0.id, name: $0.id, colors: $0.colors) }
-    }()
+    }
 }
 
 extension DeviceSize {

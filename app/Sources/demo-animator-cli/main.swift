@@ -34,15 +34,30 @@ if let v = float("--gif-width") { options.gifWidth = Int(v) }
 if let i = args.firstIndex(of: "--ten-bit") { options.tenBit = true; args.remove(at: i) }
 if let i = args.firstIndex(of: "--flat") { options.style.flat = true; args.remove(at: i) }
 // --device ID with --device-folder PATH: a model file <id>.glb in that folder, in place of the built-in phone.
-if let folder = take("--device-folder") { setDeviceModelFolder(path: folder) }
+let deviceFolder = take("--device-folder")
+if let deviceFolder { setDeviceModelFolder(path: deviceFolder) }
+// --list-devices: the model files in --device-folder (or the app's own Devices folder), and the
+// ids to give --device.
+if args.contains("--list-devices") {
+    let folder = deviceFolder.map { URL(fileURLWithPath: $0) } ?? DeviceModels.folder
+    let families = folder.map(DeviceModels.families(in:)) ?? []
+    if families.isEmpty { print("no device models in \(folder?.path ?? "the Devices folder (it doesn't exist)")") }
+    for f in families {
+        print("\(f.name): " + f.colors.map { DeviceModels.id(family: f.id, color: $0.id) }.joined(separator: ", "))
+    }
+    exit(0)
+}
 if let id = take("--device") { options.style.deviceModel = id }
 if let v = take("--device-color") {
     guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, blue or orange"); exit(2) }
     options.style.deviceColor = c
 }
+// --device-size pro|pro-max. Without it the phone is chosen from the recording's pixel size, as in the app.
+var deviceSizeGiven = false
 if let v = take("--device-size") {
     guard let s = DeviceSize.named(v) else { print("unknown device size \(v); use pro or pro-max"); exit(2) }
     options.style.deviceSize = s
+    deviceSizeGiven = true
 }
 if let i = args.firstIndex(of: "--no-logo") { options.style.deviceLogo = false; args.remove(at: i) }
 if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
@@ -275,6 +290,9 @@ do {
         for tr in options.touches.tracks {
             print(String(format: "  %.2f-%.2f s  (%.2f, %.2f)%@", tr.begin, tr.end, tr.points[0].x, tr.points[0].y, tr.isDrag ? " drag" : ""))
         }
+    }
+    if !deviceSizeGiven {
+        options.style.deviceSize = .matching(pixels: try await MediaInput.load(input).pixelSize())
     }
     let stats = try await Exporter().export(input: input, output: output, options: options)
     print(stats)
