@@ -311,7 +311,7 @@ enum ShotScript {
         }
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
         // Every run but the export one checks a plain recording, without the first pass on open.
-        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -843,6 +843,12 @@ enum ShotScript {
             await wait(1.0)
             print("first pass: \(model.directedSummary ?? "nothing"); exit \(model.exitMove.map { "\($0)" } ?? "none"), can undo \(model.canUndo)")
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
+            // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied.
+            if let name = env["DEMO_ANIMATOR_TEMPLATE"], let template = Template.all.first(where: { $0.name == name }) {
+                model.apply(template, cardName: "Orbito")
+                await wait(1.0)
+                print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
+            }
             // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
             if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
                 await wait(1.0)
@@ -901,6 +907,70 @@ enum ShotScript {
                     CGImageDestinationAddImage(dest, image, nil)
                     CGImageDestinationFinalize(dest)
                 }
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_TEMPLATES=<video> DEMO_ANIMATOR_OUT=<folder>: every template on a freshly
+        // opened recording (first pass included): frames near the start, in the middle and before
+        // the end as PNGs, and whether one Undo takes the template back.
+        if let video = env["DEMO_ANIMATOR_TEMPLATES"], let folder = env["DEMO_ANIMATOR_OUT"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
+            await wait(1.2) // let the first pass settle into its undo step
+            model.preview.pause()
+            func save(_ name: String) {
+                guard let image = model.preview.lastFrameImage(),
+                      let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent(name + ".png") as CFURL, "public.png" as CFString, 1, nil) else { return }
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+            }
+            // Resting the pointer on a card: the canvas shows the template, the project doesn't change,
+            // and leaving puts the canvas back.
+            if let headline = Template.all.first(where: { $0.name == "Headline" }) {
+                let project = model.snapshot
+                func centre() async -> Double {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + 2.0)
+                    await wait(0.6)
+                    return model.preview.framePoint(x: 0.5, y: 0.5).map { Double($0.x) } ?? -1
+                }
+                let rest = await centre()
+                model.previewTemplate(headline)
+                let shown = await centre()
+                save("preview-Headline")
+                let untouched = model.snapshot == project
+                model.previewTemplate(nil)
+                let back = await centre()
+                print(String(format: "preview: device centre %.2f -> %.2f while previewing -> %.2f after; project unchanged: %@", rest, shown, back, "\(untouched && model.snapshot == project)"))
+            }
+            for template in Template.all {
+                let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
+                let was = model.snapshot
+                model.apply(template, cardName: "Orbito")
+                await wait(1.2)
+                let length = model.preview.trimEnd - model.preview.trimStart
+                for (label, t) in [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)] {
+                    model.preview.seek(to: model.preview.trimStart + t)
+                    await wait(0.8)
+                    save("\(template.name)-\(label)")
+                }
+                // Where the device's centre is across the frame through the whole video (0 left, 1 right).
+                var track: [String] = []
+                var t = 0.0
+                while t <= length + 0.001 {
+                    if let p = model.preview.framePoint(at: t, x: 0.5, y: 0.5) { track.append(String(format: "%.1f:%.2f", t, p.x)) } else { track.append(String(format: "%.1f:--", t)) }
+                    t += 0.5
+                }
+                print("  centre across: \(track.joined(separator: " "))")
+                print("template \(template.name): motion \(model.motion), device x \(model.style.deviceX) size \(model.style.deviceScale), titles \(model.titles.count), moves \(model.shots.count), exit \(model.exitMove.map { "\($0)" } ?? "none"), cards \(model.cards.intro)")
+                // (A template that matches what is already there changes nothing, so there is nothing to undo.)
+                guard model.snapshot != was else { print("  changed nothing"); continue }
+                model.undo(); await wait(0.9)
+                let after = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
+                print("  one undo puts it back: \(before == after)")
             }
             fflush(stdout)
             NSApp.terminate(nil)
