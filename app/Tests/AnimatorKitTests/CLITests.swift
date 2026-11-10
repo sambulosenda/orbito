@@ -1,0 +1,74 @@
+import XCTest
+
+/// End-to-end checks of the command-line tool: each renders a still (one frame, no encoding) and
+/// compares pictures. They guard the places where the tool and the app once disagreed.
+final class CLITests: XCTestCase {
+    /// Renders one frame of `input` to a PNG with the given extra arguments.
+    private func still(_ input: URL, _ name: String, in folder: URL, _ extra: [String] = []) throws -> URL {
+        let out = folder.appendingPathComponent(name + ".png")
+        let run = try runCLI([input.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", "0.4"] + extra)
+        XCTAssertEqual(run.status, 0, run.output)
+        return out
+    }
+
+    func testTheToolPicksThePhoneFromTheRecordingAsTheAppDoes() async throws {
+        let folder = try scratchFolder(self)
+        // (the recording's size, the phone it should come out on, a phone it should not)
+        for (w, h, expected, other) in [(1080, 2400, "android", "pro"), (1320, 2868, "pro-max", "pro"), (1206, 2622, "pro", "pro-max")] {
+            let clip = folder.appendingPathComponent("\(w)x\(h).mp4")
+            try await writeVideo(width: w, height: h, to: clip)
+            let auto = try still(clip, "\(w)-auto", in: folder)
+            let same = try still(clip, "\(w)-\(expected)", in: folder, ["--device-size", expected])
+            let different = try still(clip, "\(w)-\(other)", in: folder, ["--device-size", other])
+            XCTAssertLessThan(try difference(auto, same), 0.0005, "\(w)×\(h) should come out on \(expected)")
+            XCTAssertGreaterThan(try difference(auto, different), 0.002, "\(w)×\(h): \(expected) and \(other) look the same")
+        }
+    }
+
+    func testATapLogInPixelsLandsWhereItWasRecorded() async throws {
+        let folder = try scratchFolder(self)
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try await writeVideo(width: 1206, height: 2622, to: clip)
+        let pixelLog = folder.appendingPathComponent("pixels.json"), unitLog = folder.appendingPathComponent("units.json")
+        try Data(#"[{"t":0.3,"x":603,"y":1311,"phase":"began"},{"t":0.55,"x":603,"y":1311,"phase":"ended"}]"#.utf8).write(to: pixelLog)
+        try Data(#"[{"t":0.3,"x":0.5,"y":0.5,"phase":"began"},{"t":0.55,"x":0.5,"y":0.5,"phase":"ended"}]"#.utf8).write(to: unitLog)
+        let plain = try still(clip, "plain", in: folder)
+        let inPixels = try still(clip, "pixels", in: folder, ["--taps", pixelLog.path])
+        let inUnits = try still(clip, "units", in: folder, ["--taps", unitLog.path])
+        XCTAssertLessThan(try difference(inPixels, inUnits), 0.0005, "the same tap, written two ways, should draw the same")
+        XCTAssertGreaterThan(try difference(inPixels, plain), 0.0005, "the tap's ripple isn't drawn at all")
+    }
+
+    func testTheLogoSwitchAndColourChangeThePicture() async throws {
+        let folder = try scratchFolder(self)
+        let shot = folder.appendingPathComponent("shot.png")
+        try writePNG(testImage(width: 1206, height: 2622), to: shot)
+        // Turned to show the back.
+        let back = ["--yaw", "180"]
+        let silver = try still(shot, "silver", in: folder, back)
+        let plain = try still(shot, "plain", in: folder, back + ["--no-logo"])
+        let orange = try still(shot, "orange", in: folder, back + ["--device-color", "orange"])
+        XCTAssertGreaterThan(try difference(silver, plain), 0.0003, "--no-logo changed nothing")
+        XCTAssertGreaterThan(try difference(silver, orange), 0.02, "--device-color changed nothing")
+    }
+
+    func testABadChoiceIsRefusedWithTheChoicesListed() throws {
+        let folder = try scratchFolder(self)
+        let shot = folder.appendingPathComponent("shot.png")
+        try writePNG(testImage(width: 600, height: 1300), to: shot)
+        let size = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-size", "huge"])
+        XCTAssertEqual(size.status, 2)
+        XCTAssertTrue(size.output.contains("pro, pro-max or android"), size.output)
+        let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "pink"])
+        XCTAssertEqual(colour.status, 2)
+        XCTAssertTrue(colour.output.contains("silver, black, blue or orange"), colour.output)
+    }
+
+    func testListingDevicesPrintsTheIdsToUse() throws {
+        let folder = try scratchFolder(self)
+        for name in ["pixel-black.glb", "pixel-white.glb"] { try Data().write(to: folder.appendingPathComponent(name)) }
+        let run = try runCLI(["--list-devices", "--device-folder", folder.path])
+        XCTAssertEqual(run.status, 0)
+        XCTAssertTrue(run.output.contains("pixel: pixel-black, pixel-white"), run.output)
+    }
+}
