@@ -487,7 +487,16 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32) {
     b.at(translate(0.0, plat_y, 0.0), |b| {
         let ring = outline(plat_w, plat_h, plat_r, 20);
         b.skirt(&ring, 0.016, DECAL, pal.body, 0.4);
-        b.pad(&ring, plat_z, 0.011, pal.body);
+        // The plateau grows out of the back: a hollow curve at its foot, a wall, a rounded
+        // shoulder, a flat top.
+        let (foot, shoulder) = (0.007, 0.011);
+        let mut rise = Vec::new();
+        arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
+        b.shaded(0.16, |b| b.sweep(&ring, &rise, pal.body));
+        let mut top = vec![(0.0, foot)];
+        arc(&mut top, -shoulder, plat_z - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
+        b.sweep(&ring, &top, pal.body);
+        b.cap(&ring, -shoulder, plat_z, pal.body);
     });
 
     // Glass panel set into the lower back.
