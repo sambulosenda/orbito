@@ -774,6 +774,32 @@ enum ShotScript {
             NSApp.terminate(nil)
             return
         }
+        // DEMO_ANIMATOR_EXPORT=<video> DEMO_ANIMATOR_OUT=<folder>: what a first-time user gets.
+        // Opens the recording, changes nothing, and exports the 1080p web video.
+        if let video = env["DEMO_ANIMATOR_EXPORT"], let folder = env["DEMO_ANIMATOR_OUT"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(1.0)
+            print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
+            // DEMO_ANIMATOR_ACCEPT=1: with every suggested zoom accepted.
+            print("moments: \(model.activities.map { String(format: "%.1f %@", $0.start, "\($0.kind)") }), suggested zooms at \(model.zoomSuggestions.map { String(format: "%.1f", $0) })")
+            if env["DEMO_ANIMATOR_ACCEPT"] != nil {
+                model.acceptAllSuggestions()
+                print("accepted: \(model.shots.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) })")
+            }
+            model.exportMode = .batch
+            model.batchPresets = ["web-1080"]
+            model.exportFolder = URL(fileURLWithPath: folder)
+            model.switchMode(to: .share)
+            await wait(0.8)
+            model.startExport()
+            await wait(0.5)
+            while case .running = model.exportState { await wait(0.1) }
+            print("exported: \(model.exportedFiles.map(\.lastPathComponent))")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_BATCH"], let folder = env["DEMO_ANIMATOR_OUT"] {
             await appearance(false)
             model.open(URL(fileURLWithPath: video))
