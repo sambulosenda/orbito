@@ -843,6 +843,12 @@ enum ShotScript {
             await wait(1.0)
             print("first pass: \(model.directedSummary ?? "nothing"); exit \(model.exitMove.map { "\($0)" } ?? "none"), can undo \(model.canUndo)")
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
+            // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied.
+            if let name = env["DEMO_ANIMATOR_TEMPLATE"], let template = Template.all.first(where: { $0.name == name }) {
+                model.apply(template, cardName: "Orbito")
+                await wait(1.0)
+                print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
+            }
             // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
             if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
                 await wait(1.0)
@@ -932,6 +938,14 @@ enum ShotScript {
                     await wait(0.8)
                     save("\(template.name)-\(label)")
                 }
+                // Where the device's centre is across the frame through the whole video (0 left, 1 right).
+                var track: [String] = []
+                var t = 0.0
+                while t <= length + 0.001 {
+                    if let p = model.preview.framePoint(at: t, x: 0.5, y: 0.5) { track.append(String(format: "%.1f:%.2f", t, p.x)) } else { track.append(String(format: "%.1f:--", t)) }
+                    t += 0.5
+                }
+                print("  centre across: \(track.joined(separator: " "))")
                 print("template \(template.name): motion \(model.motion), device x \(model.style.deviceX) size \(model.style.deviceScale), titles \(model.titles.count), moves \(model.shots.count), exit \(model.exitMove.map { "\($0)" } ?? "none"), cards \(model.cards.intro)")
                 // (A template that matches what is already there changes nothing, so there is nothing to undo.)
                 guard model.snapshot != was else { print("  changed nothing"); continue }

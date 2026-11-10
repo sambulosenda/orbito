@@ -18,6 +18,7 @@ struct Template: Identifiable {
     /// there it sits low with the headline above (centred when there's no headline).
     let wide: Placement
     let headline: Bool
+    /// How the device leaves. Beside a headline it drops away: a slide would carry it across the words.
     let exit: TransitionKind?
     /// Opens on an intro card and closes on an outro card with the project's name.
     let cards: Bool
@@ -28,9 +29,9 @@ struct Template: Identifiable {
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and a clean exit. Nothing but the app.",
                  look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: .drop, cards: false),
         Template(name: "Headline", summary: "The device on the right, turned toward a headline on the left.",
-                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: .slide, cards: false),
-        Template(name: "Spotlight", summary: "A tall device on the left under a low, hard light, with a headline on the right.",
-                 look: "Dramatic", motion: .riseUp, wide: .towerLeft, headline: true, exit: .drop, cards: false),
+                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: .drop, cards: false),
+        Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
+                 look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: .drop, cards: false),
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright background between.",
                  look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true),
     ]
