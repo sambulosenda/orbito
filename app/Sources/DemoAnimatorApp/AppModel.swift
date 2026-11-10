@@ -1786,8 +1786,43 @@ final class AppModel {
         if panel.runModal() == .OK { exportFolder = panel.url }
     }
 
+    /// Titles still showing the words they were made with ("Your headline", a template's second
+    /// line): stand-ins that were meant to be replaced.
+    var standInTitles: [Title] {
+        let standIns: Set<String> = [Title().text, Template.secondLine]
+        return titles.filter { standIns.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Before exporting with a stand-in title still in the video: offers to go and edit it.
+    /// False means don't export. (The screenshot harness exports without asking.)
+    private func confirmStandInTitles() -> Bool {
+        let found = standInTitles
+        guard let first = found.first, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
+        let alert = NSAlert()
+        alert.messageText = found.count == 1 ? "A title still says “\(first.text)”" : "\(found.count) titles still have their stand-in words"
+        alert.informativeText = found.count == 1 ? "It will appear in the video as it is."
+                                                 : "“\(found.map(\.text).joined(separator: "” and “"))” will appear in the video as they are."
+        alert.addButton(withTitle: found.count == 1 ? "Edit Title" : "Edit Titles")
+        alert.addButton(withTitle: "Export Anyway")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            // Show the title on the canvas with the cursor in it.
+            showExport = false
+            preview.pause()
+            preview.seek(to: preview.trimStart + first.start + min(0.6, first.duration / 2))
+            selectedTitle = first.id
+            editingTitle = first.id
+            return false
+        case .alertSecondButtonReturn:
+            return true
+        default:
+            return false
+        }
+    }
+
     func startExport() {
-        guard let footage else { return }
+        guard let footage, confirmStandInTitles() else { return }
         saveExportSettings()
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
             ? batchJobs
