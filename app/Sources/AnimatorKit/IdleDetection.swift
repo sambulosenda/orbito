@@ -6,6 +6,11 @@ public struct Pause: Equatable, Sendable {
     public var start: Double
     public var end: Double
     public var duration: Double { end - start }
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
 }
 
 public enum IdleDetection {

@@ -310,6 +310,8 @@ enum ShotScript {
             return
         }
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
+        // Every run but the export one checks a plain recording, without the first pass on open.
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -839,7 +841,18 @@ enum ShotScript {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
             await wait(1.0)
+            print("first pass: \(model.directedSummary ?? "nothing"); exit \(model.exitMove.map { "\($0)" } ?? "none"), can undo \(model.canUndo)")
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
+            // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
+            if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
+                await wait(1.0)
+                model.undoFirstPass()
+                await wait(1.5)
+                print("after undo: moves \(model.shots.count), exit \(model.exitMove.map { "\($0)" } ?? "none"), length \(String(format: "%.1f", model.outputLength))s, can redo \(model.canRedo), summary \(model.directedSummary ?? "hidden")")
+                fflush(stdout)
+                NSApp.terminate(nil)
+                return
+            }
             // DEMO_ANIMATOR_ACCEPT=1: with every suggested zoom accepted.
             print("moments: \(model.activities.map { String(format: "%.1f %@", $0.start, "\($0.kind)") }), suggested zooms at \(model.zoomSuggestions.map { String(format: "%.1f", $0) })")
             if env["DEMO_ANIMATOR_ACCEPT"] != nil {
