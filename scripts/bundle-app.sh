@@ -17,11 +17,9 @@ cp "$REPO_ROOT/app/.build/release/DemoAnimatorApp" "$APP/Contents/MacOS/Orbito"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
     -output "$APP/Contents/MacOS/Orbito" "$APP/Contents/MacOS/Orbito"
-# Device models (<family>-<colour>.glb), when present. They aren't in git (licences vary).
-if compgen -G "$REPO_ROOT/samples/models/*.glb" >/dev/null; then
-    mkdir -p "$APP/Contents/Resources/Devices"
-    cp "$REPO_ROOT"/samples/models/*.glb "$APP/Contents/Resources/Devices/"
-fi
+# Device models are never bundled: the downloaded ones in samples/models are licensed for testing
+# only, and the app's own phone is generated in code. To try a model locally, copy its .glb into
+# ~/Library/Application Support/Orbito/Devices, which the app also reads.
 # A recording to try the app with ("Try the Sample" in the empty window), when present. It isn't
 # in git (samples/ is ignored).
 if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
