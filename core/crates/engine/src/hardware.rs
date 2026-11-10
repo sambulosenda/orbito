@@ -1,0 +1,786 @@
+//! The detailed procedural phone: the body shell plus its hardware, all generated (no model
+//! file). Everything is built from two primitives: an outline swept along a profile (walls,
+//! fillets, rings, lens barrels) and a flat cap.
+//!
+//! Parts are built in a local frame where +Z points out of the surface they sit on, then placed
+//! with a transform: the back, a side, the bottom edge. Sizes are in body units (the body is 2
+//! tall, about 150 mm, so 1 mm is about 0.0133).
+
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use glam::{Mat3, Mat4, Vec2, Vec3};
+
+use crate::mesh::{is_tablet, outline, DeviceColor, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR};
+
+/// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
+#[derive(Clone, Copy)]
+struct Finish {
+    kind: f32,
+    color: [f32; 3],
+    pbr: [f32; 2],
+    /// Fine surface grain, 0 (none) to 1: the sparkle of blasted metal in a close-up.
+    grain: f32,
+}
+
+/// Blasted, anodised metal: mostly a reflection, with some of the matte body the texture gives
+/// it, so it keeps its colour in a dark studio instead of going black.
+const fn satin(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [0.62, rough], grain: 1.0 }
+}
+
+const fn metal(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [1.0, rough], grain: 0.0 }
+}
+
+const fn plain(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [0.0, rough], grain: 0.0 }
+}
+
+/// Black front glass (the bezel shader): also the camera pill over the screen.
+const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
+/// Cover glass over a black interior: a faint, sharp reflection (kept as a dark mirror so it
+/// reads black, not grey, under a bright studio).
+const LENS_GLASS: Finish = metal([0.014, 0.014, 0.016], 0.04);
+const LENS_BARREL: Finish = metal([0.018, 0.018, 0.02], 0.3);
+/// Thin polished ring at the mouth of the barrel.
+const LENS_TRIM: Finish = metal([0.17, 0.17, 0.18], 0.16);
+/// The anti-reflection coating seen at an angle, round the front element.
+const LENS_TINT: Finish = metal([0.04, 0.014, 0.06], 0.12);
+const LENS_STOP: Finish = plain([0.003, 0.003, 0.003], 0.9);
+/// Coated front element: a mirror with a blue-violet cast.
+const LENS_COATING: Finish = metal([0.010, 0.014, 0.045], 0.06);
+const FLASH_DIFFUSER: Finish = plain([0.92, 0.88, 0.74], 0.55);
+const FLASH_RING: Finish = plain([0.70, 0.66, 0.54], 0.5);
+const FLASH_LED: Finish = plain([0.95, 0.78, 0.30], 0.4);
+const SENSOR: Finish = metal([0.012, 0.012, 0.014], 0.06);
+const HOLE: Finish = plain([0.004, 0.004, 0.004], 0.8);
+const PORT_TONGUE: Finish = plain([0.10, 0.10, 0.11], 0.5);
+
+/// The parts that take the device's colour.
+#[derive(Clone, Copy)]
+struct Palette {
+    /// Blasted aluminium: the frame, the back and the camera plateau are one piece.
+    body: Finish,
+    button: Finish,
+    /// Polished ring around each lens.
+    lens_ring: Finish,
+    /// The glass panel set into the lower back.
+    back_glass: Finish,
+    antenna: Finish,
+    screw: Finish,
+    camera_control: Finish,
+}
+
+impl Palette {
+    fn of(color: DeviceColor) -> Self {
+        // Linear colours: the metal, and the back glass (a touch lighter and cleaner).
+        let (metal_c, glass_c): ([f32; 3], [f32; 3]) = match color {
+            DeviceColor::Silver => ([0.50, 0.505, 0.52], [0.60, 0.60, 0.595]),
+            DeviceColor::Black => ([0.034, 0.035, 0.038], [0.046, 0.047, 0.05]),
+            DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.062, 0.092, 0.18]),
+            DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.84, 0.34, 0.15]),
+        };
+        let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
+        // Antenna lines: plastic matched to the metal, a little duller and greyer.
+        let grey = (metal_c[0] + metal_c[1] + metal_c[2]) / 3.0;
+        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.62 + 0.012);
+        Palette {
+            body: satin(metal_c, 0.46),
+            button: satin(scaled(metal_c, 1.03), 0.36),
+            lens_ring: metal(scaled(metal_c, 1.0), 0.2),
+            // Frosted, colour-matched glass: softer and less mirror-like than the metal, with a
+            // finer frost. Its reflection keeps some of the colour, or a dark panel would wash
+            // out to grey under a bright studio.
+            back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [0.42, 0.36], grain: 0.4 },
+            antenna: plain(antenna, 0.6),
+            screw: metal(scaled(metal_c, 0.85), 0.3),
+            camera_control: metal(scaled(metal_c, 0.78), 0.12),
+        }
+    }
+}
+
+/// How far the front glass stands proud of the frame.
+pub(crate) const GLASS_PROUD: f32 = 0.0022;
+
+/// How far a decal (a flat mark with no depth of its own) sits above its surface.
+const DECAL: f32 = 0.0007;
+
+struct Builder {
+    mesh: Mesh,
+    pal: Palette,
+    /// Occlusion of the vertices being added, 0 (open) to 1 (black): the soft darkening where
+    /// parts meet. Carried in the body's otherwise unused UV.
+    occ: f32,
+    /// The parts being added sit behind a pane of glass.
+    glazed: bool,
+    /// Local frame to the device's frame.
+    xf: Mat4,
+}
+
+impl Builder {
+    fn vert(&mut self, p: Vec3, n: Vec3, f: Finish) -> u32 {
+        // Inverse transpose, so normals stay right under the landscape frame's uneven scale.
+        let nm = Mat3::from_mat4(self.xf).inverse().transpose();
+        self.mesh.vertices.push(Vertex {
+            pos: self.xf.transform_point3(p).into(),
+            normal: (nm * n).normalize_or_zero().into(),
+            uv: [self.occ, f.grain],
+            material: if self.glazed && f.kind == MAT_PBR { MAT_GLAZED } else { f.kind },
+            color: f.color,
+            pbr: f.pbr,
+        });
+        self.mesh.vertices.len() as u32 - 1
+    }
+
+    /// A triangle wound counter-clockwise seen from outside (the side its normals face), whatever
+    /// order it's given in. Degenerate triangles are dropped.
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        let v = |i: u32| &self.mesh.vertices[i as usize];
+        let (pa, pb, pc) = (Vec3::from(v(a).pos), Vec3::from(v(b).pos), Vec3::from(v(c).pos));
+        let face = (pb - pa).cross(pc - pa);
+        if face.length_squared() < 1e-16 {
+            return;
+        }
+        let facing = Vec3::from(v(a).normal) + Vec3::from(v(b).normal) + Vec3::from(v(c).normal);
+        if face.dot(facing) >= 0.0 {
+            self.mesh.indices.extend_from_slice(&[a, b, c]);
+        } else {
+            self.mesh.indices.extend_from_slice(&[a, c, b]);
+        }
+    }
+
+    /// Sweeps an outline along a profile. Each profile point is (offset, z): the outline moved
+    /// outward by `offset` (negative is inward) at height `z`. The surface faces right of the
+    /// direction of travel, so: up an outer wall, inward across a top, down an inner wall.
+    /// Neighbouring segments within 40 degrees are shaded as one curve; sharper joins stay crisp.
+    fn sweep(&mut self, ring: &[(Vec2, Vec2)], path: &[(f32, f32)], f: Finish) {
+        self.sweep_leaving(ring, path, f, &[]);
+    }
+
+    /// A sweep that leaves the upright wall open over some spans of the outline (each from the
+    /// point given to the next), for panels with openings to fill.
+    fn sweep_leaving(&mut self, ring: &[(Vec2, Vec2)], path: &[(f32, f32)], f: Finish, gaps: &[u32]) {
+        // Each segment: its two ends and its normal in profile space.
+        let segs: Vec<(Vec2, Vec2, Vec2)> = path
+            .windows(2)
+            .filter_map(|w| {
+                let (p0, p1) = (Vec2::from(w[0]), Vec2::from(w[1]));
+                let t = p1 - p0;
+                (t.length_squared() > 1e-14).then(|| (p0, p1, Vec2::new(t.y, -t.x).normalize()))
+            })
+            .collect();
+        let smooth = |a: Vec2, b: Vec2| if a.dot(b) > 0.766 { (a + b).normalize() } else { a };
+        let n = ring.len() as u32;
+        for (j, &(p0, p1, normal)) in segs.iter().enumerate() {
+            let n0 = if j > 0 { smooth(normal, segs[j - 1].2) } else { normal };
+            let n1 = if j + 1 < segs.len() { smooth(normal, segs[j + 1].2) } else { normal };
+            let base = self.mesh.vertices.len() as u32;
+            for (at, pn) in [(p0, n0), (p1, n1)] {
+                for (p, rn) in ring {
+                    let q = *p + *rn * at.x;
+                    self.vert(Vec3::new(q.x, q.y, at.y), Vec3::new(rn.x * pn.x, rn.y * pn.x, pn.y), f);
+                }
+            }
+            for i in 0..n {
+                if normal.x > 0.999 && gaps.contains(&i) {
+                    continue;
+                }
+                let (a, b) = (base + i, base + (i + 1) % n);
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
+        }
+    }
+
+    /// A flat panel at z = 0 filling the rectangle `lo`..`hi`, with an opening for each hole:
+    /// (centre x, outline). Holes are in order of x, each convex and clear of its neighbours.
+    fn panel_with_holes(&mut self, lo: Vec2, hi: Vec2, holes: &[(f32, Vec<Vec2>)], f: Finish) {
+        // One cell of the panel per hole, the cells meeting midway between holes.
+        for (k, (cx, hole)) in holes.iter().enumerate() {
+            let x0 = if k == 0 { lo.x } else { (holes[k - 1].0 + cx) * 0.5 };
+            let x1 = if k + 1 == holes.len() { hi.x } else { (cx + holes[k + 1].0) * 0.5 };
+            let centre = Vec2::new(*cx, 0.0);
+            // Where the ray from the hole's centre through each of its points meets the cell's
+            // edge, and which edge: 0 right, 1 top, 2 left, 3 bottom.
+            let reach = |p: Vec2| -> (Vec2, usize) {
+                let dir = p - centre;
+                let mut best = (f32::MAX, 0);
+                for (side, t) in [(x1 - cx) / dir.x, (hi.y) / dir.y, (x0 - cx) / dir.x, (lo.y) / dir.y].into_iter().enumerate() {
+                    if t.is_finite() && t > 0.0 && t < best.0 {
+                        best = (t, side);
+                    }
+                }
+                (centre + dir * best.0, best.1)
+            };
+            let corners = [Vec2::new(x1, hi.y), Vec2::new(x0, hi.y), Vec2::new(x0, lo.y), Vec2::new(x1, lo.y)];
+            let v = |b: &mut Builder, p: Vec2| b.vert(Vec3::new(p.x, p.y, 0.0), Vec3::Z, f);
+            let n = hole.len();
+            for i in 0..n {
+                let (h0, h1) = (hole[i], hole[(i + 1) % n]);
+                let ((e0, s0), (e1, s1)) = (reach(h0), reach(h1));
+                // The fan h0, e0, any corners passed on the way round, e1, h1.
+                let mut rim = vec![e0];
+                let mut side = s0;
+                while side != s1 {
+                    rim.push(corners[side]);
+                    side = (side + 1) % 4;
+                }
+                rim.push(e1);
+                rim.push(h1);
+                let apex = v(self, h0);
+                let ids: Vec<u32> = rim.iter().map(|p| v(self, *p)).collect();
+                for pair in ids.windows(2) {
+                    self.tri(apex, pair[0], pair[1]);
+                }
+            }
+        }
+    }
+
+    /// An opening sunk into the surface: a chamfered lip, walls going dark with depth, and a
+    /// floor. The panel's hole is the outline moved out by `lip`.
+    fn recess(&mut self, ring: &[(Vec2, Vec2)], lip: f32, depth: f32, lip_finish: Finish, wall: Finish) {
+        self.sweep(ring, &[(lip, 0.0), (0.0, -lip)], lip_finish);
+        self.shaded(0.45, |b| b.sweep(ring, &[(0.0, -lip), (0.0, -depth * 0.4)], wall));
+        self.shaded(0.8, |b| b.sweep(ring, &[(0.0, -depth * 0.4), (0.0, -depth)], wall));
+        self.cap(ring, 0.0, -depth, HOLE);
+    }
+
+    /// A flat face filling the outline (moved outward by `offset`) at height `z`, facing +Z.
+    fn cap(&mut self, ring: &[(Vec2, Vec2)], offset: f32, z: f32, f: Finish) {
+        self.cap_facing(ring, offset, z, Vec3::Z, f);
+    }
+
+    fn cap_facing(&mut self, ring: &[(Vec2, Vec2)], offset: f32, z: f32, normal: Vec3, f: Finish) {
+        let centre = self.vert(Vec3::new(0.0, 0.0, z), normal, f);
+        let first = self.mesh.vertices.len() as u32;
+        for (p, rn) in ring {
+            let q = *p + *rn * offset;
+            self.vert(Vec3::new(q.x, q.y, z), normal, f);
+        }
+        let n = ring.len() as u32;
+        for i in 0..n {
+            self.tri(centre, first + i, first + (i + 1) % n);
+        }
+    }
+
+    /// A raised pad: a wall up from z = 0 to `height`, a rounded top edge, and a flat top.
+    fn pad(&mut self, ring: &[(Vec2, Vec2)], height: f32, fillet: f32, f: Finish) {
+        let fillet = fillet.min(height);
+        let mut path = vec![(0.0, 0.0)];
+        arc(&mut path, -fillet, height - fillet, fillet, 0.0, FRAC_PI_2, 6);
+        self.sweep(ring, &path, f);
+        self.cap(ring, -fillet, height, f);
+    }
+
+    /// A contact shadow on the surface around a part: a band `width` wide outside the outline, in
+    /// the surface's own finish, darkest against the part and fading to nothing.
+    fn skirt(&mut self, ring: &[(Vec2, Vec2)], width: f32, z: f32, f: Finish, strength: f32) {
+        let rows = [(0.0, 1.0), (0.22, 0.55), (0.5, 0.22), (0.78, 0.06), (1.0, 0.0)];
+        let n = ring.len() as u32;
+        let base = self.mesh.vertices.len() as u32;
+        let open = self.occ;
+        for (at, shade) in rows {
+            self.occ = strength * shade;
+            for (p, rn) in ring {
+                let q = *p + *rn * (width * at);
+                self.vert(Vec3::new(q.x, q.y, z), Vec3::Z, f);
+            }
+        }
+        self.occ = open;
+        for j in 0..rows.len() as u32 - 1 {
+            for i in 0..n {
+                let (a, b) = (base + j * n + i, base + j * n + (i + 1) % n);
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
+        }
+    }
+
+    /// Runs `build` with `occlusion` on everything it adds (a recess that sees little light).
+    fn shaded(&mut self, occlusion: f32, build: impl FnOnce(&mut Builder)) {
+        let open = self.occ;
+        self.occ = occlusion;
+        build(self);
+        self.occ = open;
+    }
+
+    /// Runs `build` with the local frame moved by `local` (applied inside the current frame).
+    fn at(&mut self, local: Mat4, build: impl FnOnce(&mut Builder)) {
+        let outer = self.xf;
+        self.xf = outer * local;
+        build(self);
+        self.xf = outer;
+    }
+}
+
+/// Appends a circular arc in profile space: centre (co, cz), radius r, from angle a0 to a1
+/// (0 points outward, a quarter turn points up).
+fn arc(path: &mut Vec<(f32, f32)>, co: f32, cz: f32, r: f32, a0: f32, a1: f32, steps: usize) {
+    for k in 0..=steps {
+        let a = a0 + (a1 - a0) * k as f32 / steps as f32;
+        path.push((co + r * a.cos(), cz + r * a.sin()));
+    }
+}
+
+fn circle(r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
+    (0..segs)
+        .map(|i| {
+            let a = i as f32 / segs as f32 * 2.0 * PI;
+            let n = Vec2::new(a.cos(), a.sin());
+            (n * r, n)
+        })
+        .collect()
+}
+
+fn translate(x: f32, y: f32, z: f32) -> Mat4 {
+    Mat4::from_translation(Vec3::new(x, y, z))
+}
+
+/// The edge profile of the body from the back face round to the front face.
+fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32)> {
+    let e = d.edge_r;
+    let mut path = Vec::new();
+    arc(&mut path, -e, -d.half_depth + e, e, -FRAC_PI_2, 0.0, 8);
+    arc(&mut path, -e, d.half_depth - e, e, 0.0, FRAC_PI_2, 8);
+    path
+}
+
+pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
+    let pal = Palette::of(color);
+    let mut b = Builder { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, pal, occ: 0.0, glazed: false, xf: Mat4::IDENTITY };
+
+    // Shell: the frame swept round the outline, the glass front and the metal back.
+    // On a phone the bottom edge's flat wall is left open: a panel with the port and speaker
+    // openings cut in it goes there instead. (The outline runs right, top, left, bottom, each
+    // corner SEGS + 1 points; a landscape phone's bottom is the outline's right-hand edge.)
+    const SEGS: usize = 24;
+    let ring = outline(d.half_w, d.half_h, d.corner_r, SEGS);
+    let tablet = is_tablet(d.screen.x / d.screen.y);
+    // The same goes for the two long sides, where the buttons sit in cut recesses.
+    let span = |corner: usize| (corner * (SEGS + 1) - 1) as u32;
+    let (right_span, left_span, bottom_span) =
+        if d.half_w > d.half_h { (span(1), span(3), span(4)) } else { (span(4), span(2), span(3)) };
+    let open: &[u32] = if tablet { &[] } else { &[right_span, left_span, bottom_span] };
+    b.sweep_leaving(&ring, &shell_profile(d), pal.body, open);
+    // Front glass: it rises a hair proud of the frame on a rounded edge. (No gasket line
+    // between the two: anything that fine only shimmers at video sizes.)
+    let round = 0.003;
+    let glass_z = d.half_depth + GLASS_PROUD;
+    let mut edge = Vec::new();
+    arc(&mut edge, -d.edge_r - round, glass_z - round, round, 0.0, FRAC_PI_2, 6);
+    b.sweep(&ring, &edge, BLACK_GLASS);
+    b.cap(&ring, -d.edge_r - round, glass_z, BLACK_GLASS);
+    b.cap_facing(&ring, -d.edge_r, -d.half_depth, -Vec3::Z, pal.body);
+
+    if tablet {
+        tablet_hardware(&mut b, d);
+        return b.mesh;
+    }
+
+    // Hardware is laid out for an upright phone 2 units tall. A landscape phone is the same
+    // phone on its side, and larger (its short side is the 2 units), so turn and scale the
+    // layout in the plane of the screen; depth stays as it is.
+    let landscape = d.half_w > d.half_h;
+    let (short, long) = if landscape { (d.half_h, d.half_w) } else { (d.half_w, d.half_h) };
+    let frame = if landscape {
+        Mat4::from_rotation_z(FRAC_PI_2) * Mat4::from_scale(Vec3::new(long, long, 1.0))
+    } else {
+        Mat4::from_scale(Vec3::new(long, long, 1.0))
+    };
+    let w = short / long; // half width of the upright phone, its half height being 1
+    let corner = d.corner_r / long;
+    let hd = d.half_depth;
+    // Straight run of each edge, clear of the corners.
+    let side_run = 1.0 - corner;
+    let end_run = w - corner;
+
+    b.at(frame, |b| {
+        // ----- back (local +X is the viewer's right when looking at the back) -----
+        b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| back_hardware(b, w, corner));
+
+        // ----- sides: local +Z out of the side, local X up the phone -----
+        // Each side's flat wall is a panel with a recess cut for every button; the button
+        // stands in its recess with a gap all round. (centre, half length, height, finish)
+        let half_t = (hd - d.edge_r) * 0.5; // half thickness of a button
+        // The camera control: a flush strip of dark sapphire in a polished surround.
+        let sapphire = metal(pal.camera_control.color.map(|c| c * 0.55), 0.05);
+        let right: [(f32, f32, f32, Finish); 2] = [(-0.33, 0.078, 0.0006, sapphire), (0.36, 0.115, 0.0062, pal.button)];
+        let left: [(f32, f32, f32, Finish); 3] =
+            [(0.25, 0.066, 0.0062, pal.button), (0.43, 0.066, 0.0062, pal.button), (0.615, 0.036, 0.0062, pal.button)];
+        for (side, buttons) in [(1.0, &right[..]), (-1.0, &left[..])] {
+            let frame = translate(side * w, 0.0, 0.0) * Mat4::from_rotation_y(side * FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
+            // The frame scales local Z here (it's the phone's X), so undo it: buttons stand the
+            // same height off the frame on any phone.
+            b.at(frame * Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long)), |b| {
+                let (gap, lip, depth) = (0.0022, 0.001, 0.007);
+                let placed: Vec<(f32, f32, f32, Finish)> = buttons
+                    .iter()
+                    .map(|&(y, half_len, height, f)| (y.clamp(-side_run + half_len + 0.01, side_run - half_len - 0.01), half_len, height, f))
+                    .collect();
+                let well = |half_len: f32| outline(half_len + gap, half_t + gap, (half_t + gap) * 0.98, 8);
+                let cut: Vec<(f32, Vec<Vec2>)> = placed
+                    .iter()
+                    .map(|&(x, half_len, _, _)| (x, well(half_len).iter().map(|(p, n)| Vec2::new(x, 0.0) + *p + *n * lip).collect()))
+                    .collect();
+                b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_r)), Vec2::new(side_run, hd - d.edge_r), &cut, pal.body);
+                for &(x, half_len, height, f) in &placed {
+                    let flush = height < 0.002;
+                    b.at(translate(x, 0.0, 0.0), |b| {
+                        b.recess(&well(half_len), lip, depth, if flush { pal.lens_ring } else { pal.body }, pal.body);
+                        b.at(translate(0.0, 0.0, -depth), |b| {
+                            let cap = outline(half_len, half_t, half_t * 0.98, 8);
+                            b.pad(&cap, depth + height, if flush { 0.0008 } else { 0.0028 }, f);
+                        });
+                    });
+                }
+            });
+        }
+
+        // ----- bottom edge: local +Z out of the bottom, local X along it, local Y front to back -----
+        b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2), |b| {
+            b.at(Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long)), |b| bottom_hardware(b, end_run, hd - d.edge_r));
+        });
+
+        // ----- front: the earpiece slit in the bezel above the screen -----
+        let screen_top = d.screen.x.max(d.screen.y) / long;
+        let glass_top = 1.0 - d.edge_r / long;
+        b.at(translate(0.0, (screen_top + glass_top) * 0.5, hd + GLASS_PROUD + DECAL), |b| {
+            let half = ((glass_top - screen_top) * 0.16).max(0.0015);
+            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
+        });
+
+        // ----- front: the camera pill over the screen -----
+        if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
+            let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
+            let (half_w, half_h) = (0.311 * sw, 0.0423 * sh);
+            b.at(translate(0.0, sh * (1.0 - 0.0743), d.screen_z + 0.0012), |b| {
+                b.cap(&outline(half_w, half_h, half_h * 0.995, 12), 0.0, 0.0, BLACK_GLASS);
+                // Front camera, faintly visible in the pill.
+                b.at(translate(half_w * 0.58, 0.0, 0.0004), |b| {
+                    b.cap(&circle(half_h * 0.36, 24), 0.0, 0.0, LENS_GLASS);
+                    b.cap(&circle(half_h * 0.17, 20), 0.0, 0.0003, LENS_COATING);
+                });
+            });
+        }
+    });
+
+    // Antenna lines: thin bands of plastic running across the frame. Built in the device's own
+    // units so they follow the edge profile exactly.
+    let turn = if landscape { Mat4::from_rotation_z(FRAC_PI_2) } else { Mat4::IDENTITY };
+    b.at(turn, |b| {
+        let profile = shell_profile(d);
+        let half_band = 0.0065 * long;
+        let side_y = (side_run * long - 0.05 * long).min(0.8 * long);
+        let end_x = (end_run * long * 0.62).min(0.21 * long);
+        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
+            antenna_band(b, &profile, Vec3::new(sx * short, sy * side_y, 0.0), Vec3::new(sx, 0.0, 0.0), Vec3::Y * half_band);
+        }
+        antenna_band(b, &profile, Vec3::new(end_x, long, 0.0), Vec3::Y, Vec3::X * half_band);
+        antenna_band(b, &profile, Vec3::new(-end_x, -long, 0.0), -Vec3::Y, Vec3::X * half_band);
+    });
+
+    b.mesh
+}
+
+/// A band across the frame at `at` (a point on the outline, mid-depth): `out` is the outline's
+/// outward direction there and `half` half the band, along the edge.
+fn antenna_band(b: &mut Builder, profile: &[(f32, f32)], at: Vec3, out: Vec3, half: Vec3) {
+    let pal = b.pal;
+    let rows: Vec<(u32, u32)> = profile
+        .iter()
+        .enumerate()
+        .map(|(k, &(o, z))| {
+            // Normal from the neighbouring profile points (the profile is one smooth curve).
+            let prev = profile[k.saturating_sub(1)];
+            let next = profile[(k + 1).min(profile.len() - 1)];
+            let n2 = Vec2::new(next.1 - prev.1, prev.0 - next.0).normalize();
+            let normal = out * n2.x + Vec3::Z * n2.y;
+            let p = at + out * o + Vec3::Z * z + normal * DECAL;
+            (b.vert(p - half, normal, pal.antenna), b.vert(p + half, normal, pal.antenna))
+        })
+        .collect();
+    for r in rows.windows(2) {
+        b.tri(r[0].0, r[0].1, r[1].1);
+        b.tri(r[0].0, r[1].1, r[1].0);
+    }
+}
+
+/// Everything on the back: the glass panel, the camera plateau, lenses, flash, sensor, mic.
+/// `w` is the phone's half width (its half height is 1) and `corner` its corner radius.
+fn back_hardware(b: &mut Builder, w: f32, corner: f32) {
+    let pal = b.pal;
+    // Camera plateau: a raised bar across the top, its corners concentric with the body's.
+    let margin = 0.038;
+    let (plat_w, plat_h) = (w - margin, 0.24);
+    let plat_y = 1.0 - margin - plat_h;
+    let plat_r = (corner - margin).clamp(0.06, plat_h * 0.9);
+    let plat_z = 0.027;
+    b.at(translate(0.0, plat_y, 0.0), |b| {
+        let ring = outline(plat_w, plat_h, plat_r, 20);
+        b.skirt(&ring, 0.016, DECAL, pal.body, 0.4);
+        // The plateau grows out of the back: a hollow curve at its foot, a wall, a rounded
+        // shoulder, a flat top.
+        let (foot, shoulder) = (0.007, 0.011);
+        let mut rise = Vec::new();
+        arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
+        b.shaded(0.16, |b| b.sweep(&ring, &rise, pal.body));
+        let mut top = vec![(0.0, foot)];
+        arc(&mut top, -shoulder, plat_z - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
+        b.sweep(&ring, &top, pal.body);
+        b.cap(&ring, -shoulder, plat_z, pal.body);
+    });
+
+    // Glass panel set into the lower back.
+    let top = plat_y - plat_h - 0.05;
+    let bottom = -1.0 + 0.075;
+    let glass_w = w - 0.05;
+    b.at(translate(0.0, (top + bottom) * 0.5, 0.0), |b| {
+        let r = (corner - 0.05).clamp(0.05, glass_w * 0.6);
+        let ring = outline(glass_w, (top - bottom) * 0.5, r, 20);
+        // The seam where the glass meets the metal.
+        b.skirt(&ring, 0.0035, DECAL, pal.body, 0.55);
+        // Flush with the metal: a raised lip this fine would only shimmer at video sizes.
+        b.cap(&ring, 0.0, DECAL, pal.back_glass);
+    });
+
+    // Three lenses in a triangle at the viewer's left: two stacked, one beside them.
+    let lens_r = (0.102f32).min(plat_h * 0.43).min(plat_w * 0.24);
+    let col_x = -plat_w + 0.034 + lens_r;
+    let stack = plat_h - lens_r - 0.024;
+    let lenses = [
+        (col_x, plat_y + stack, 0.56, 0.30, false),
+        (col_x, plat_y - stack, 0.50, 0.24, false),
+        (col_x + lens_r * 2.14, plat_y, 0.60, 0.34, true),
+    ];
+    for (x, y, barrel, element, squared) in lenses {
+        b.at(translate(x, y, plat_z), |b| lens(b, lens_r, barrel, element, squared));
+    }
+
+    // Flash, microphone and depth sensor in a column at the right.
+    let aux_x = plat_w - 0.034 - lens_r * 0.62;
+    b.at(translate(aux_x, plat_y + stack, plat_z), |b| {
+        let r = lens_r * 0.36;
+        let ring = circle(r, 32);
+        b.skirt(&ring, 0.005, DECAL, pal.body, 0.35);
+        b.pad(&ring, 0.0022, 0.0015, pal.lens_ring);
+        // Diffuser with the moulded rings of its lens, over the LED.
+        let z = 0.0022 + DECAL;
+        b.cap(&ring, -r * 0.2, z, FLASH_DIFFUSER);
+        for at in [0.34, 0.5] {
+            b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.05), z + DECAL)], FLASH_RING);
+        }
+        b.cap(&ring, -r * 0.66, z + 2.0 * DECAL, FLASH_LED);
+    });
+    b.at(translate(aux_x, plat_y - stack, plat_z), |b| {
+        b.cap(&circle(lens_r * 0.34, 32), 0.0, DECAL, SENSOR);
+    });
+    b.at(translate(aux_x, plat_y, plat_z), |b| {
+        b.cap(&circle(0.0075, 16), 0.0, DECAL, HOLE);
+    });
+}
+
+/// One camera: a polished ring around black cover glass, a thin trim ring, a barrel stepping
+/// down in two stages, a tinted coating ring and a domed front element with a dark pupil.
+/// `barrel` and `element` are radii as a share of `r`.
+fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool) {
+    let pal = b.pal;
+    let ring = circle(r, 64);
+    let h = 0.019;
+    let wall = r * 0.13;
+    let o = |radius: f32| radius - r; // a radius as an offset from the outline
+
+    // Contact shadow on the surface the lens stands on.
+    b.skirt(&ring, 0.011, DECAL, pal.body, 0.5);
+
+    // Ring: up the outside, over a rounded top, a small chamfer down to the glass.
+    let mut path = vec![(0.0, 0.0)];
+    arc(&mut path, -0.0045, h - 0.0045, 0.0045, 0.0, FRAC_PI_2, 6);
+    path.push((-wall + 0.0025, h));
+    path.push((-wall, h - 0.0025));
+    b.sweep(&ring, &path, pal.lens_ring);
+
+    // Cover glass out to a thin trim ring at the mouth of the barrel.
+    let glass_z = h - 0.0025;
+    let (barrel_r, element_r) = (r * barrel, r * element);
+    let trim = r * 0.035;
+    b.sweep(&ring, &[(-wall, glass_z), (o(barrel_r + trim), glass_z)], LENS_GLASS);
+    b.sweep(
+        &ring,
+        &[(o(barrel_r + trim), glass_z), (o(barrel_r + trim * 0.5), glass_z + 0.0007), (o(barrel_r), glass_z - 0.0004)],
+        LENS_TRIM,
+    );
+
+    // Barrel: two funnels with a ledge between, down to the coating ring round the element.
+    // It stops short of the surface the lens stands on.
+    let stop_z = (glass_z - r * 0.16).max(0.0015);
+    let mid_z = glass_z + (stop_z - glass_z) * 0.55;
+    let mid_r = element_r * 1.3 + (barrel_r - element_r * 1.3) * 0.5;
+    let rim_r = element_r * 1.3;
+    // Everything from here in is behind the cover glass, which carries on across the opening.
+    b.glazed = true;
+    b.shaded(0.2, |b| {
+        b.sweep(&ring, &[(o(barrel_r), glass_z - 0.0004), (o(mid_r), mid_z)], LENS_BARREL);
+        b.sweep(&ring, &[(o(mid_r), mid_z), (o(mid_r * 0.93), mid_z)], LENS_STOP);
+    });
+    b.shaded(0.35, |b| {
+        b.sweep(&ring, &[(o(mid_r * 0.93), mid_z), (o(rim_r), stop_z)], LENS_BARREL);
+        if !squared {
+            b.sweep(&ring, &[(o(rim_r), stop_z), (o(element_r), stop_z)], LENS_TINT);
+        }
+    });
+    if squared {
+        // A telephoto looks down a folded light path: its opening is a rounded square in a
+        // dark floor, not a round element.
+        b.shaded(0.35, |b| b.cap(&ring, o(rim_r), stop_z, LENS_STOP));
+        let half = element_r * 0.8;
+        let square = outline(half, half, half * 0.42, 8);
+        b.shaded(0.35, |b| b.sweep(&square, &[(half * 0.2, stop_z + DECAL), (0.0, stop_z + DECAL)], LENS_TINT));
+        b.cap(&square, 0.0, stop_z + DECAL, LENS_COATING);
+        b.cap(&outline(half * 0.5, half * 0.5, half * 0.2, 6), 0.0, stop_z + 2.0 * DECAL, LENS_GLASS);
+        b.glazed = false;
+        return;
+    }
+
+    // Front element: a shallow dome, with the dark pupil at its centre.
+    let pupil = 0.34;
+    let mut dome = Vec::new();
+    let steps = 8;
+    for k in 0..=steps {
+        let t = (1.0 - pupil) * k as f32 / steps as f32; // 0 at the rim, towards 1 at the centre
+        let rise = element_r * 0.14 * (1.0 - (1.0 - t).powi(2));
+        dome.push((o(element_r * (1.0 - t)), stop_z + rise));
+    }
+    b.sweep(&ring, &dome, LENS_COATING);
+    let &(tip_o, tip_z) = dome.last().unwrap();
+    b.cap(&ring, tip_o, tip_z, LENS_GLASS);
+    b.glazed = false;
+}
+
+/// The bottom edge: charging port, two screws, speaker and microphone holes. `run` is half the
+/// straight length of the edge and `half_t` half its flat thickness.
+fn bottom_hardware(b: &mut Builder, run: f32, half_t: f32) {
+    let pal = b.pal;
+    // Openings, left to right: microphone holes, the port, the speaker grille. Each is
+    // (centre x, outline, lip, depth).
+    let port_h = (0.0165f32).min(half_t * 0.55);
+    let port = outline(0.056, port_h, port_h * 0.995, 10);
+    let hole = circle(0.0066, 16);
+    let (first, pitch) = (0.118, 0.0265);
+    let fits = |k: usize| first + pitch * k as f32 + 0.012 < run;
+    type Opening<'a> = (f32, &'a [(Vec2, Vec2)], f32, f32);
+    let mut openings: Vec<Opening> = Vec::new();
+    for k in (0..4).rev().filter(|k| fits(*k)) {
+        openings.push((-(first + pitch * k as f32), &hole, 0.0012, 0.014));
+    }
+    openings.push((0.0, &port, 0.003, 0.034));
+    for k in (0..5).filter(|k| fits(*k)) {
+        openings.push((first + pitch * k as f32, &hole, 0.0012, 0.014));
+    }
+
+    // The edge's flat wall, with the openings cut out of it.
+    let cut: Vec<(f32, Vec<Vec2>)> = openings
+        .iter()
+        .map(|&(x, ring, lip, _)| (x, ring.iter().map(|(p, n)| Vec2::new(x, 0.0) + *p + *n * lip).collect()))
+        .collect();
+    b.panel_with_holes(Vec2::new(-run, -half_t), Vec2::new(run, half_t), &cut, pal.body);
+
+    for &(x, ring, lip, depth) in &openings {
+        let is_port = lip > 0.002;
+        b.at(translate(x, 0.0, 0.0), |b| {
+            // The port has a polished lip and a bright shell; the small holes are plain.
+            let lip_finish = if is_port { pal.lens_ring } else { pal.body };
+            b.recess(ring, lip, depth, lip_finish, if is_port { pal.screw } else { pal.body });
+            if is_port {
+                // The contact tongue standing in the middle of the port.
+                b.at(translate(0.0, 0.0, -depth), |b| {
+                    b.shaded(0.25, |b| b.pad(&outline(0.041, port_h * 0.3, port_h * 0.25, 4), depth * 0.72, 0.002, PORT_TONGUE));
+                });
+            }
+        });
+    }
+
+    // A screw either side of the port.
+    for side in [-1.0, 1.0] {
+        b.at(translate(side * 0.084, 0.0, 0.0), |b| {
+            b.cap(&circle(0.0068, 16), 0.0, DECAL, pal.screw);
+            b.cap(&circle(0.0028, 10), 0.0, 2.0 * DECAL, HOLE);
+        });
+    }
+}
+
+/// A tablet keeps it simple: one rear camera in the corner.
+fn tablet_hardware(b: &mut Builder, d: &PhoneDims) {
+    let r = 0.034;
+    let inset = d.corner_r.max(0.08) * 0.75 + r;
+    b.at(translate(0.0, 0.0, -d.half_depth) * Mat4::from_rotation_y(PI), |b| {
+        b.at(translate(-d.half_w + inset, d.half_h - inset, 0.0), |b| lens(b, r, 0.56, 0.30, false));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds(m: &Mesh) -> (Vec3, Vec3) {
+        m.vertices.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(lo, hi), v| {
+            (lo.min(Vec3::from(v.pos)), hi.max(Vec3::from(v.pos)))
+        })
+    }
+
+    /// Every triangle is wound to face the way its normals point (the reflection pass culls by
+    /// winding), and every normal is a unit vector.
+    fn assert_sound(m: &Mesh) {
+        assert_eq!(m.indices.len() % 3, 0);
+        for v in &m.vertices {
+            assert!((Vec3::from(v.normal).length() - 1.0).abs() < 1e-3, "normal {:?}", v.normal);
+            assert!(v.pos.iter().all(|c| c.is_finite()));
+        }
+        for t in m.indices.chunks_exact(3) {
+            let [a, b, c] = [t[0], t[1], t[2]].map(|i| &m.vertices[i as usize]);
+            let face = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos));
+            let facing = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
+            assert!(face.dot(facing) >= 0.0);
+        }
+    }
+
+    #[test]
+    fn phone_has_hardware_within_reach_of_the_body() {
+        let d = PhoneDims::for_screen_aspect(1206.0 / 2622.0, 0.134, false);
+        let m = detailed_body(&d, DeviceColor::Silver);
+        assert_sound(&m);
+        let (lo, hi) = bounds(&m);
+        // The camera stands off the back; nothing else leaves the body by more than a button.
+        assert!(lo.z < -d.half_depth - 0.03 && lo.z > -d.half_depth - 0.06, "camera depth {}", lo.z);
+        assert!(hi.z <= d.screen_z + 0.003);
+        assert!(hi.x <= d.half_w + 0.01 && lo.x >= -d.half_w - 0.01);
+        // The screws by the port are two decals deep on the bottom edge.
+        assert!(hi.y <= d.half_h + 0.001 && lo.y >= -d.half_h - 2.5 * DECAL);
+        // Contact shadows are baked in, and fade out to nothing.
+        let shaded = m.vertices.iter().filter(|v| v.uv[0] > 0.0).count();
+        assert!(shaded > 500 && shaded < m.vertices.len() / 2, "{shaded} of {}", m.vertices.len());
+    }
+
+    #[test]
+    fn every_colour_builds_the_same_shape() {
+        let d = PhoneDims::for_screen_aspect(0.4615, 0.134, false);
+        let silver = detailed_body(&d, DeviceColor::Silver);
+        for color in [DeviceColor::Black, DeviceColor::Blue, DeviceColor::Orange] {
+            let m = detailed_body(&d, color);
+            assert_eq!(m.indices, silver.indices);
+            assert!(m.vertices.iter().zip(&silver.vertices).all(|(a, b)| a.pos == b.pos));
+            assert!(m.vertices.iter().zip(&silver.vertices).any(|(a, b)| a.color != b.color));
+        }
+    }
+
+    #[test]
+    fn every_shape_of_device_builds() {
+        for (aspect, corner) in [(0.4615, 0.05), (0.4615, 0.25), (0.5625, 0.134), (2.167, 0.134), (0.75, 0.134), (1.333, 0.2)] {
+            let d = PhoneDims::for_screen_aspect(aspect, corner, false);
+            let m = detailed_body(&d, DeviceColor::Silver);
+            assert_sound(&m);
+            let (lo, hi) = bounds(&m);
+            assert!(hi.x <= d.half_w + 0.02 && lo.x >= -d.half_w - 0.02, "aspect {aspect}: x {} .. {}", lo.x, hi.x);
+            assert!(hi.y <= d.half_h + 0.02 && lo.y >= -d.half_h - 0.02, "aspect {aspect}: y {} .. {}", lo.y, hi.y);
+        }
+    }
+}

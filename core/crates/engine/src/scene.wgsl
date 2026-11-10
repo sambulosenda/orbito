@@ -572,7 +572,49 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
         let diffuse = in.color * (1.0 - metal) * irradiance(n);
-        c = diffuse + env_lod_at(r, env_lod(rough)) * f;
+        // The studio's lights are close, not at infinity: what a point reflects depends on
+        // where on the device it is, so a flat face carries a soft sweep of light across it
+        // instead of one even tone. The reflection is taken where the ray meets a room a
+        // couple of device lengths across.
+        let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
+        let at = (in.world - g.model[3].xyz) / size;
+        let room = 2.0;
+        let b = dot(at, r);
+        let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
+        c = diffuse + env_lod_at(near, env_lod(rough)) * f;
+        // Light also falls off from the lit end of the device to the far one.
+        let along = dot(in.world - g.model[3].xyz, l) / size;
+        c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
+        // Blasted metal: a fine grain fixed to the surface. It fades out before its cells get
+        // smaller than a pixel, so it shows in a close-up and never shimmers at a distance.
+        if (in.uv.y > 0.0) {
+            let cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
+            let fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(cell)));
+            if (fine > 0.0) {
+                let id = floor(cell);
+                let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
+                c *= 1.0 + speck * 0.09 * fine * in.uv.y;
+            }
+        }
+        // Contact shadows baked into the mesh where parts meet.
+        c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        // Behind glass: the flat pane over a camera reflects the studio sharply, in one
+        // unbroken sweep across the ring of cover glass and the opening inside it.
+        if (in.material > 3.5) {
+            var pane = normalize(g.model[2].xyz);
+            if (dot(pane, v) < 0.0) { pane = -pane; }
+            let fp = 0.014 + 0.946 * pow(1.0 - max(dot(pane, v), 0.0), 5.0);
+            // The inside is lit only through the glass, so it sits darker than the open metal.
+            // Taken in the same near room as the cover glass beside it, so the two join up.
+            let rp = reflect(-v, pane);
+            let bp = dot(at, rp);
+            let near_p = normalize(at + rp * (sqrt(max(bp * bp - dot(at, at) + room * room, 0.0)) - bp));
+            c = c * 0.5 * (1.0 - fp) + env_lod_at(near_p, env_lod(0.04)) * fp;
+            // A coated element deeper in the lens throws a second, fainter reflection, bent
+            // by its curve and tinted by the coating.
+            let inner = normalize(pane * 0.9 + n * 0.45);
+            c += env_lod_at(reflect(-v, inner), env_lod(0.1)) * vec3<f32>(0.45, 0.85, 0.6) * 0.006;
+        }
     } else if (in.material < 0.5) {
         // Brushed metal frame.
         let albedo = vec3<f32>(0.62, 0.63, 0.66);

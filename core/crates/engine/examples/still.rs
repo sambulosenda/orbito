@@ -1,6 +1,7 @@
 //! Renders stills with a procedural screen image, for checking the look without the Swift host.
 //! cargo run -p engine --release --example still -- out_dir [width height]
 //! DEVICE_MODEL=<file.glb> renders a loaded device instead of the procedural phone.
+//! YAW=180 shows the back; PITCH, SCALE and CLAY=1 also apply.
 
 use engine::{Engine, EngineConfig};
 
@@ -12,7 +13,11 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
 
     // Fake app screen: header bar, cards, checker in a corner so cropping/orientation is visible.
-    let (sw, sh) = (1206u32, 2622u32);
+    // SCREEN=WxH: the recording's size, e.g. 2622x1206 for a landscape phone, 2048x2732 for a tablet.
+    let (sw, sh) = std::env::var("SCREEN")
+        .ok()
+        .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
+        .unwrap_or((1206u32, 2622u32));
     let mut img = vec![0u8; (sw * sh * 4) as usize];
     for y in 0..sh {
         for x in 0..sw {
@@ -50,6 +55,16 @@ fn main() {
     if let Some(v) = knob("FOCUS") { cfg.style.focus_offset = v; }
     if let Some(v) = knob("BLOOM") { cfg.style.bloom = v; }
     if let Some(v) = knob("SCREEN_LIGHT") { cfg.style.screen_light = v; }
+    // YAW / PITCH (degrees): turn the device, e.g. YAW=180 for the back. CLAY=1 for the clay look.
+    if let Some(v) = knob("YAW") { cfg.style.device_yaw_deg = v; }
+    if let Some(v) = knob("PITCH") { cfg.style.device_pitch_deg = v; }
+    if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
+    if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
+    // COLOR=silver|black|blue|orange: the procedural phone's colour.
+    if let Ok(c) = std::env::var("COLOR") {
+        use engine::mesh::DeviceColor::*;
+        cfg.style.device_color = match c.as_str() { "black" => Black, "blue" => Blue, "orange" => Orange, _ => Silver };
+    }
     if std::env::var("BG").as_deref() == Ok("dark") {
         cfg.bg_top = [0.06, 0.06, 0.08];
         cfg.bg_bottom = [0.01, 0.01, 0.015];

@@ -1,5 +1,6 @@
-//! Procedural, brandless phone: a rounded-rectangle slab with rounded front/back edges,
-//! a black glass front, and a separate screen surface the video is textured onto.
+//! Procedural phone: a rounded-rectangle body with rounded front/back edges, a black glass
+//! front, and a separate screen surface the video is textured onto. The hardware on the body
+//! (cameras, buttons, ports) is in `hardware.rs`.
 
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
@@ -9,6 +10,19 @@ pub const MAT_GLASS: f32 = 1.0;
 pub const MAT_BACK: f32 = 2.0;
 /// A loaded model's part: lit from the vertex's own `color` and `pbr`.
 pub const MAT_PBR: f32 = 3.0;
+/// A MAT_PBR part seen through a flat pane of glass (the inside of a camera): the pane's own
+/// sharp reflection is laid over it.
+pub const MAT_GLAZED: f32 = 4.0;
+
+/// The finish of the procedural device's metal and back glass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DeviceColor {
+    #[default]
+    Silver,
+    Black,
+    Blue,
+    Orange,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -48,6 +62,8 @@ pub struct PhoneDims {
     /// Half width and height of the screen, and the depth of its surface.
     pub screen: Vec2,
     pub screen_z: f32,
+    /// The flat look: a thin slab with no hardware on it.
+    pub flat: bool,
 }
 
 impl PhoneDims {
@@ -56,20 +72,23 @@ impl PhoneDims {
     pub fn for_screen_aspect(screen_aspect: f32, corner_r: f32, flat: bool) -> Self {
         let tablet = is_tablet(screen_aspect);
         let half_h = 1.0;
-        let screen_inset = if tablet { 0.05 } else { 0.042 };
+        let screen_inset = if tablet { 0.05 } else if flat { 0.042 } else { 0.036 };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         let corner_r = if tablet { corner_r * 0.7 } else { corner_r };
-        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.042 };
+        // A phone is 8.75 mm thick to its 150 mm of height.
+        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.058 };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.016 },
+            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.02 },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
-            screen_z: half_depth + 0.0008,
+            // Just above the front glass, which on the detailed device stands proud of the frame.
+            screen_z: half_depth + if flat { 0.0008 } else { crate::hardware::GLASS_PROUD + 0.0008 },
+            flat,
         }
     }
 
@@ -88,7 +107,7 @@ pub fn is_tablet(screen_aspect: f32) -> bool {
 }
 
 /// Counter-clockwise rounded-rectangle outline: (point, outward normal).
-fn outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
+pub(crate) fn outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
     let centers = [
         Vec2::new(half_w - r, half_h - r),
         Vec2::new(-(half_w - r), half_h - r),
@@ -125,8 +144,18 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
     }
 }
 
-/// Body (frame + glass front + back). Drawn with the lit phone pipeline.
-pub fn phone_body(d: &PhoneDims) -> Mesh {
+/// Body: frame, front glass and back, and on a phone the hardware (camera plateau and lenses,
+/// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
+/// phone pipeline. The flat look stays a plain slab.
+pub fn phone_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
+    if d.flat {
+        return flat_body(d);
+    }
+    crate::hardware::detailed_body(d, color)
+}
+
+/// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.
+fn flat_body(d: &PhoneDims) -> Mesh {
     let segs = 16;
     let ring = outline(d.half_w, d.half_h, d.corner_r, segs);
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
