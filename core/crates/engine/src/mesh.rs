@@ -103,18 +103,19 @@ impl PhoneDims {
         // smaller against a larger body.
         let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
         let half_h = 1.0;
-        let screen_inset = if tablet { 0.05 } else if flat { 0.042 } else { 0.036 * k };
+        // A tablet's bezel is about 8 mm to its 250 mm of height.
+        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else { 0.036 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
-        let corner_r = if tablet { corner_r * 0.7 } else { corner_r };
-        // A phone is 8.75 mm thick to its 150 mm of height.
-        let half_depth = if flat { 0.008 } else if tablet { 0.026 } else { 0.058 * k };
+        let corner_r = if tablet { corner_r * if flat { 0.7 } else { 0.95 } } else { corner_r };
+        // A phone is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to its 250.
+        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else { 0.058 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.012 } else { 0.02 * k },
+            edge_r: if flat { 0.004 } else if tablet { 0.007 } else { 0.02 * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.

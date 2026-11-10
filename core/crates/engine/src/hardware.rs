@@ -392,7 +392,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     let mut b = Builder { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, pal, occ: 0.0, glazed: false, xf: Mat4::IDENTITY };
 
     // Shell: the frame swept round the outline, the glass front and the metal back.
-    // On a phone the bottom edge's flat wall is left open: a panel with the port and speaker
+    // On a phone or tablet the bottom edge's flat wall is left open: a panel with the port and speaker
     // openings cut in it goes there instead. (The outline runs right, top, left, bottom, each
     // corner SEGS + 1 points; a landscape phone's bottom is the outline's right-hand edge.)
     const SEGS: usize = 24;
@@ -400,10 +400,11 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     let tablet = is_tablet(d.screen.x / d.screen.y);
     // The same goes for the two long sides, where the buttons sit in cut recesses.
     let span = |corner: usize| (corner * (SEGS + 1) - 1) as u32;
-    let (right_span, left_span, bottom_span) =
-        if d.half_w > d.half_h { (span(1), span(3), span(4)) } else { (span(4), span(2), span(3)) };
-    let open: &[u32] = if tablet { &[] } else { &[right_span, left_span, bottom_span] };
-    b.sweep_leaving(&ring, &shell_profile(d), pal.body, open);
+    let (right_span, left_span, bottom_span, top_span) =
+        if d.half_w > d.half_h { (span(1), span(3), span(4), span(2)) } else { (span(4), span(2), span(3), span(1)) };
+    // A tablet has its buttons on the top and right edges, and grilles top and bottom.
+    let open = if tablet { [top_span, right_span, bottom_span] } else { [right_span, left_span, bottom_span] };
+    b.sweep_leaving(&ring, &shell_profile(d), pal.body, &open);
     // Front glass: it rises a hair proud of the frame on a rounded edge. (No gasket line
     // between the two: anything that fine only shimmers at video sizes.)
     let round = 0.003;
@@ -415,7 +416,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     b.cap_facing(&ring, -d.edge_r, -d.half_depth, -Vec3::Z, pal.body);
 
     if tablet {
-        tablet_hardware(&mut b, d);
+        tablet_hardware(&mut b, d, logo);
         return b.mesh;
     }
 
@@ -613,7 +614,7 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
         (col_x + lens_r * 2.14, plat_y, 0.60, 0.34, true),
     ];
     for (x, y, barrel, element, squared) in lenses {
-        b.at(translate(x, y, plat_z), |b| lens(b, lens_r, barrel, element, squared));
+        b.at(translate(x, y, plat_z), |b| lens(b, lens_r, barrel, element, squared, pal.body));
     }
 
     // Flash, microphone and depth sensor in a column at the right.
@@ -641,8 +642,9 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
 
 /// One camera: a polished ring around black cover glass, a thin trim ring, a barrel stepping
 /// down in two stages, a tinted coating ring and a domed front element with a dark pupil.
-/// `barrel` and `element` are radii as a share of `r`.
-fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool) {
+/// `barrel` and `element` are radii as a share of `r`; `ground` is the finish of the surface it
+/// stands on, which its contact shadow is drawn in.
+fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool, ground: Finish) {
     let pal = b.pal;
     let ring = circle(r, 64);
     let h = 0.019;
@@ -650,7 +652,7 @@ fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool) {
     let o = |radius: f32| radius - r; // a radius as an offset from the outline
 
     // Contact shadow on the surface the lens stands on.
-    b.skirt(&ring, 0.011, DECAL, pal.body, 0.5);
+    b.skirt(&ring, 0.011, DECAL, ground, 0.5);
 
     // Ring: up the outside, over a rounded top, a small chamfer down to the glass.
     let mut path = vec![(0.0, 0.0)];
@@ -768,12 +770,140 @@ fn bottom_hardware(b: &mut Builder, run: f32, half_t: f32) {
     }
 }
 
-/// A tablet keeps it simple: one rear camera in the corner.
-fn tablet_hardware(b: &mut Builder, d: &PhoneDims) {
-    let r = 0.034;
-    let inset = d.corner_r.max(0.08) * 0.75 + r;
-    b.at(translate(0.0, 0.0, -d.half_depth) * Mat4::from_rotation_y(PI), |b| {
-        b.at(translate(-d.half_w + inset, d.half_h - inset, 0.0), |b| lens(b, r, 0.56, 0.30, false));
+/// An opening cut into an edge's flat wall, at `x` along it.
+enum Cut {
+    Hole { x: f32, r: f32 },
+    Port { x: f32, half_len: f32, half_h: f32 },
+    Button { x: f32, half_len: f32, half_t: f32, height: f32, finish: Finish },
+}
+
+/// One edge's flat wall, as a panel with a well cut for each opening (given in order of x) and
+/// what sits in it. Local X runs along the edge and +Z out of it; `run` is half the wall's
+/// length and `flat` half its thickness.
+fn edge(b: &mut Builder, run: f32, flat: f32, cuts: &[Cut]) {
+    let pal = b.pal;
+    // For each opening: its centre, the outline of its well, the lip round it, how deep it goes.
+    type Well = (f32, Vec<(Vec2, Vec2)>, f32, f32);
+    let wells: Vec<Well> = cuts
+        .iter()
+        .map(|cut| match *cut {
+            Cut::Hole { x, r } => (x, circle(r, 16), r * 0.18, r * 2.2),
+            Cut::Port { x, half_len, half_h } => (x, outline(half_len, half_h, half_h * 0.995, 10), half_h * 0.2, half_len * 0.6),
+            Cut::Button { x, half_len, half_t, .. } => {
+                let gap = half_t * 0.3;
+                (x, outline(half_len + gap, half_t + gap, (half_t + gap) * 0.98, 8), half_t * 0.12, half_t)
+            }
+        })
+        .collect();
+    let holes: Vec<(f32, Vec<Vec2>)> =
+        wells.iter().map(|(x, ring, lip, _)| (*x, ring.iter().map(|(p, n)| Vec2::new(*x, 0.0) + *p + *n * *lip).collect())).collect();
+    b.panel_with_holes(Vec2::new(-run, -flat), Vec2::new(run, flat), &holes, pal.body);
+    for (cut, (x, ring, lip, depth)) in cuts.iter().zip(&wells) {
+        let (lip, depth) = (*lip, *depth);
+        b.at(translate(*x, 0.0, 0.0), |b| match *cut {
+            Cut::Hole { .. } => b.recess(ring, lip, depth, pal.body, pal.body),
+            Cut::Port { half_len, half_h, .. } => {
+                // A polished lip, a bright shell, and the contact tongue standing in the middle.
+                b.recess(ring, lip, depth, pal.lens_ring, pal.screw);
+                b.at(translate(0.0, 0.0, -depth), |b| {
+                    b.shaded(0.25, |b| b.pad(&outline(half_len * 0.73, half_h * 0.3, half_h * 0.25, 4), depth * 0.72, half_h * 0.1, PORT_TONGUE));
+                });
+            }
+            Cut::Button { half_len, half_t, height, finish, .. } => {
+                b.recess(ring, lip, depth, pal.body, pal.body);
+                b.at(translate(0.0, 0.0, -depth), |b| b.pad(&outline(half_len, half_t, half_t * 0.98, 8), depth + height, height * 0.45, finish));
+            }
+        });
+    }
+}
+
+/// A tablet's hardware, laid out for one held upright, 2 units tall (about 250 mm, so 1 mm is
+/// about 0.008). Held that way its top button is on the top edge at the right, the volume
+/// buttons on the right edge near the top, the port on the bottom edge, speaker grilles top and
+/// bottom, and the front camera in the bezel beside the screen, which is the top once the
+/// tablet is turned on its side. The rear camera is in the corner behind the top button.
+fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
+    let pal = b.pal;
+    // As for a phone: a landscape tablet is the same tablet on its side, and larger.
+    let landscape = d.half_w > d.half_h;
+    let (short, long) = if landscape { (d.half_h, d.half_w) } else { (d.half_w, d.half_h) };
+    let frame = if landscape {
+        Mat4::from_rotation_z(FRAC_PI_2) * Mat4::from_scale(Vec3::new(long, long, 1.0))
+    } else {
+        Mat4::from_scale(Vec3::new(long, long, 1.0))
+    };
+    let (w, corner, hd) = (short / long, d.corner_r / long, d.half_depth);
+    let flat = hd - d.edge_r;
+    let (side_run, end_run) = (1.0 - corner, w - corner);
+
+    b.at(frame, |b| {
+        // ----- back (local +X is the viewer's right when looking at the back) -----
+        b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
+            // Camera: a low square of glass in the top corner, with a lens, a depth sensor, a
+            // flash and a microphone.
+            let (half, lift) = (0.088, 0.01);
+            let inset = corner.max(0.1) * 0.5 + half;
+            b.at(translate(-w + inset, 1.0 - inset, 0.0), |b| {
+                let ring = outline(half, half, half * 0.36, 14);
+                b.skirt(&ring, 0.012, DECAL, pal.body, 0.4);
+                b.pad(&ring, lift, 0.0045, pal.back_glass);
+                // The lens is built to a phone's measure, where a millimetre is larger.
+                b.at(translate(-half * 0.36, half * 0.36, lift) * Mat4::from_scale(Vec3::splat(0.6)), |b| {
+                    lens(b, 0.064, 0.56, 0.30, false, pal.back_glass);
+                });
+                b.at(translate(half * 0.42, -half * 0.42, lift), |b| b.cap(&circle(0.021, 28), 0.0, DECAL, SENSOR));
+                b.at(translate(half * 0.46, half * 0.46, lift), |b| {
+                    let ring = circle(0.012, 24);
+                    b.pad(&ring, 0.0014, 0.001, pal.lens_ring);
+                    b.cap(&ring, -0.0024, 0.0014 + DECAL, FLASH_DIFFUSER);
+                    b.cap(&ring, -0.008, 0.0014 + 2.0 * DECAL, FLASH_LED);
+                });
+                b.at(translate(-half * 0.5, -half * 0.55, lift), |b| b.cap(&circle(0.0045, 12), 0.0, DECAL, HOLE));
+            });
+            // The maker's mark in the middle, upright when the tablet is on its side (its top
+            // towards the front camera's edge, which from behind is local -X).
+            if logo {
+                for outline in crate::logo::OUTLINES {
+                    let points: Vec<Vec2> = outline.iter().map(|p| Vec2::new(-p[1], p[0]) * 0.2).collect();
+                    b.fill(&points, DECAL, pal.logo);
+                }
+            }
+            // Three contacts for a keyboard, by the edge opposite the front camera.
+            for y in [-0.04, 0.0, 0.04] {
+                b.at(translate(w - 0.055, y, 0.0), |b| b.cap(&circle(0.0075, 14), 0.0, DECAL, pal.screw));
+            }
+        });
+
+        // ----- edges: each a panel with its openings cut in. Local +Z out of the edge; the
+        // frame scales that axis on a landscape tablet, so it is undone. -----
+        let out = Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long));
+        let half_t = flat * 0.48; // half thickness of a button
+        let grille = |centre: f32| (0..7).map(move |i| Cut::Hole { x: centre + (i as f32 - 3.0) * 0.019, r: 0.0046 });
+        // The top button, towards the right; the grilles keep clear of it.
+        let (button_x, button_len) = (end_run - 0.075, 0.046);
+        let grille_x = (w * 0.42).min(button_x - button_len - 0.085);
+
+        let mut top: Vec<Cut> = grille(-grille_x).chain(grille(grille_x)).collect();
+        top.push(Cut::Button { x: button_x, half_len: button_len, half_t, height: 0.004, finish: pal.button });
+        b.at(translate(0.0, 1.0, 0.0) * Mat4::from_rotation_x(-FRAC_PI_2) * out, |b| edge(b, end_run, flat, &top));
+
+        let port = Cut::Port { x: 0.0, half_len: 0.034, half_h: (0.0105f32).min(flat * 0.6) };
+        let bottom: Vec<Cut> = grille(-grille_x).chain([port]).chain(grille(grille_x)).collect();
+        b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2) * out, |b| edge(b, end_run, flat, &bottom));
+
+        // Volume up and down on the right edge (local X runs up the tablet here).
+        let up = (0.78f32).min(side_run - 0.052);
+        let volume = [up - 0.105, up].map(|x| Cut::Button { x, half_len: 0.042, half_t, height: 0.004, finish: pal.button });
+        let side = translate(w, 0.0, 0.0) * Mat4::from_rotation_y(FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
+        b.at(side * out, |b| edge(b, side_run, flat, &volume));
+
+        // ----- front: the camera in the bezel beside the screen -----
+        let screen_edge = d.screen.x.min(d.screen.y) / long;
+        let glass_edge = w - d.edge_r / long;
+        b.at(translate((screen_edge + glass_edge) * 0.5, 0.0, hd + GLASS_PROUD + DECAL), |b| {
+            b.cap(&circle(0.0075, 20), 0.0, 0.0, LENS_GLASS);
+            b.cap(&circle(0.0034, 14), 0.0, DECAL, LENS_COATING);
+        });
     });
 }
 
@@ -870,6 +1000,22 @@ mod tests {
         assert_sound(&with);
         let points: usize = crate::logo::OUTLINES.iter().map(|o| o.len()).sum();
         assert_eq!(with.vertices.len() - without.vertices.len(), points);
+    }
+
+    #[test]
+    fn a_tablet_has_its_own_hardware() {
+        for aspect in [1668.0 / 2420.0, 2420.0 / 1668.0] {
+            let d = PhoneDims::for_screen_aspect(aspect, 0.134, false);
+            let (with, without) = (detailed_body(&d, DeviceColor::Silver, true), detailed_body(&d, DeviceColor::Silver, false));
+            assert_sound(&with);
+            let (lo, hi) = bounds(&with);
+            // The camera stands off the back a little; buttons stand off the edges a little.
+            assert!(lo.z < -d.half_depth - 0.008 && lo.z > -d.half_depth - 0.03, "camera depth {}", lo.z);
+            assert!(hi.x <= d.half_w + 0.006 && lo.x >= -d.half_w - 0.006 && hi.y <= d.half_h + 0.006 && lo.y >= -d.half_h - 0.006);
+            assert!(with.vertices.len() > 8000, "{} vertices", with.vertices.len());
+            let mark: usize = crate::logo::OUTLINES.iter().map(|o| o.len()).sum();
+            assert_eq!(with.vertices.len() - without.vertices.len(), mark);
+        }
     }
 
     #[test]
