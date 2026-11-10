@@ -18,3 +18,8 @@ samples/**/*.orbito
 
 # Downloaded device models: editorial licence, test only, never commit
 samples/models/
+
+# Sample audio and stray build output: local only
+samples/**/*.m4a
+samples/*.m4a
+.build/
