@@ -1292,8 +1292,8 @@ impl Engine {
         self.cfg.preset = preset;
     }
 
-    /// The motion preset (with the style's delay, speed and bounce) as a device move of Smooth
-    /// keyframes that looks the same: it starts at output time 0 and lasts until the preset
+    /// The motion preset (with the style's delay, speed and bounce) as a device move of as few
+    /// keyframes as look the same (Smooth, or eased by a fitted curve): it starts at output time 0 and lasts until the preset
     /// settles, or `length` seconds if it never does. With Static set in its place the device
     /// moves as before, and the keyframes can be edited.
     pub fn bake_motion(&self, length: f64) -> camera::CameraMove {
@@ -2076,7 +2076,7 @@ pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> came
         let settled = samples.iter().rposition(moved).map_or(1, |i| i + 1);
         samples.truncate((settled + 6).min(samples.len()).max(2));
     }
-    camera::fit_keys(&samples, 30)
+    camera::fit_keys_fewest(&samples, 30)
 }
 
 #[cfg(test)]
