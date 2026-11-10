@@ -33,6 +33,9 @@ pub enum DeviceSize {
     Pro,
     /// 163.4 mm tall: the same hardware on a larger body, so it all sits smaller on it.
     ProMax,
+    /// An Android phone, about 153 mm tall: a camera bar across the back, both buttons on the
+    /// right, a punch-hole front camera. A different phone, not a size of the others.
+    Android,
 }
 
 impl DeviceSize {
@@ -41,6 +44,7 @@ impl DeviceSize {
         match self {
             DeviceSize::Pro => 1.0,
             DeviceSize::ProMax => 150.0 / 163.4,
+            DeviceSize::Android => 150.0 / 152.8,
         }
     }
 }
@@ -87,6 +91,8 @@ pub struct PhoneDims {
     pub flat: bool,
     /// The size of a phone's hardware against its body (1 on the Pro, smaller on a larger phone).
     pub hardware_scale: f32,
+    /// Which phone this is (a tablet or the flat look is the same whichever).
+    pub model: DeviceSize,
 }
 
 impl PhoneDims {
@@ -104,24 +110,25 @@ impl PhoneDims {
         let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
         let half_h = 1.0;
         // A tablet's bezel is about 8 mm to its 250 mm of height.
-        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else { 0.036 * k };
+        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if size == DeviceSize::Android { 0.03 * k } else { 0.036 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         let corner_r = if tablet { corner_r * if flat { 0.7 } else { 0.95 } } else { corner_r };
         // A phone is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to its 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else { 0.058 * k };
+        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if size == DeviceSize::Android { 0.0567 * k } else { 0.058 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else { 0.02 * k },
+            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.015 * k } else { 0.02 * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
             screen_z: half_depth + if flat { 0.0008 } else { crate::hardware::GLASS_PROUD + 0.0008 },
             flat,
             hardware_scale: k,
+            model: size,
         }
     }
 

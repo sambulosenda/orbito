@@ -141,8 +141,11 @@ struct DeviceSection: View {
                         Text("Blue").tag(DeviceColor.blue)
                         Text("Orange").tag(DeviceColor.orange)
                     }
-                    Toggle("Logo", isOn: $model.style.deviceLogo)
-                        .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                    // The Android phone carries no mark.
+                    if model.style.deviceSize != .android || preview.deviceName == "Tablet" {
+                        Toggle("Logo", isOn: $model.style.deviceLogo)
+                            .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                    }
                 }
                 Picker("Look", selection: $model.style.flat) {
                     Text("Realistic").tag(false)
@@ -1089,7 +1092,7 @@ private struct DeviceModelPicker: View {
 
     /// The built-in phones, by the tag the picker uses for them.
     private static let phones: [(tag: String, name: String, size: DeviceSize)] =
-        [("pro", "iPhone 17 Pro", .pro), ("pro-max", "iPhone 17 Pro Max", .proMax)]
+        [("pro", "iPhone 17 Pro", .pro), ("pro-max", "iPhone 17 Pro Max", .proMax), ("android", "Android Phone", .android)]
 
     var body: some View {
         @Bindable var model = model

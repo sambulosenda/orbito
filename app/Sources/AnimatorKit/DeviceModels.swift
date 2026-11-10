@@ -67,10 +67,23 @@ public enum DeviceModels {
 }
 
 extension DeviceSize {
-    /// The phone a recording most likely came from, by its pixel size: the larger phones record
-    /// at 2778 pixels or more on the long side, the others at 2622 or less. Anything else (a
-    /// scaled-down recording, a tablet) reads as the Pro.
+    /// Screen sizes iPhones record at, in pixels (short side, long side).
+    private static let iPhoneScreens: Set<[Int]> = [
+        [640, 1136], [750, 1334], [828, 1792], [1080, 2340], [1125, 2436], [1170, 2532], [1179, 2556], [1206, 2622],
+        [1242, 2208], [1242, 2688], [1260, 2736], [1284, 2778], [1290, 2796], [1320, 2868],
+    ]
+    /// Widths Android phones record at, which no iPhone shares at a tall shape.
+    private static let androidWidths: Set<Int> = [720, 1008, 1080, 1116, 1200, 1220, 1240, 1264, 1280, 1344, 1440]
+
+    /// The phone a recording most likely came from, by its pixel size.
+    /// - An iPhone's exact size: the Pro Max at 2700 pixels or more on the long side (the larger
+    ///   phones record at 2778 or more, the others at 2622 or less), the Pro otherwise.
+    /// - A tall recording at a width Android phones use and no iPhone does: the Android phone.
+    /// - Anything else (a scaled-down recording, a tablet): by its long side, as for an iPhone.
     public static func matching(pixels: CGSize) -> DeviceSize {
-        max(pixels.width, pixels.height) >= 2700 ? .proMax : .pro
+        let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
+        let tall = short > 0 && Double(long) / Double(short) >= 1.9
+        if !iPhoneScreens.contains([short, long]) && tall && androidWidths.contains(short) { return .android }
+        return long >= 2700 ? .proMax : .pro
     }
 }

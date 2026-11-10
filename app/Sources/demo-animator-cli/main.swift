@@ -52,10 +52,11 @@ if let v = take("--device-color") {
     guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, blue or orange"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max. Without it the phone is chosen from the recording's pixel size, as in the app.
+// --device-size pro|pro-max|android: which built-in phone. Without it the phone is chosen from the
+// recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device size \(v); use pro or pro-max"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max or android"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
 }

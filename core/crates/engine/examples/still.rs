@@ -62,9 +62,11 @@ fn main() {
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone.
-    if std::env::var("SIZE").as_deref() == Ok("max") {
-        cfg.style.device_size = engine::mesh::DeviceSize::ProMax;
+    // SIZE=max: the larger phone. SIZE=android: the Android phone.
+    match std::env::var("SIZE").as_deref() {
+        Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
+        Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
+        _ => {}
     }
     // COLOR=silver|black|blue|orange: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
