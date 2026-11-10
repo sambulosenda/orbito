@@ -99,12 +99,18 @@ extension AppModel {
     /// The move itself, without an undo step (Accept All adds several as one).
     @discardableResult
     func addTapZoom(atEdited time: Double) -> UUID? {
-        guard let i = tapIndex(atEdited: time), let p = touches.tracks[i].points.first else { return nil }
-        let w: Float = 0.5, h: Float = 0.3
-        let x = min(max(p.x - w / 2, 0), 1 - w), y = min(max(p.y - h / 2, 0), 1 - h)
         var shot = CameraShot(kind: .zoomToArea, start: max(0, time - 0.6 - preview.trimStart))
-        shot.duration = 2.2
-        shot.rect = [x, y, w, h]
+        if let i = tapIndex(atEdited: time), let p = touches.tracks[i].points.first {
+            let w: Float = 0.5, h: Float = 0.3
+            shot.duration = 2.2
+            shot.rect = [min(max(p.x - w / 2, 0), 1 - w), min(max(p.y - h / 2, 0), 1 - h), w, h]
+        } else if let a = activities.first(where: { editedTime(ofSource: $0.start).map { abs($0 - time) < 0.02 } ?? false }) {
+            // Where the screen changes: stay for the change and a beat to read what it left.
+            shot.duration = min(max(a.end - a.start + 1.6, 2.4), 3.6)
+            shot.rect = a.rect
+        } else {
+            return nil
+        }
         shots.append(shot)
         return shot.id
     }

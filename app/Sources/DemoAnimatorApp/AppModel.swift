@@ -125,6 +125,9 @@ final class AppModel {
     var sourceDuration: Double = 0
     var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
     private(set) var detectingTaps = false
+    /// Where the screen changes in a recording without taps (the Simulator's): what zooms are
+    /// suggested from then. Found on open, not saved.
+    private(set) var activities: [Activity] = []
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
@@ -731,6 +734,7 @@ final class AppModel {
         noteRecent(url)
         videoSummary = ""
         touches = TouchSet()
+        activities = []
         pauses = nil
         edits = nil
         censors = []
@@ -1275,6 +1279,18 @@ final class AppModel {
                 }
                 try Task.checkCancellation()
                 guard self.sameFootage(footage) else { return }
+                // No touch indicators (a Simulator recording): look for where the screen changes,
+                // so there is still something to suggest zooms from.
+                if found.isEmpty, touches.isEmpty {
+                    let moments = try await ActivityDetection.find(footage) { p in
+                        Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for moments to zoom in on", p) } }
+                    }
+                    try Task.checkCancellation()
+                    guard self.sameFootage(footage) else { return }
+                    activities = moments
+                } else {
+                    activities = []
+                }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
                 } else {
