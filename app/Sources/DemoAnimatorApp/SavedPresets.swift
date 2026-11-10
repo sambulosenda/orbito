@@ -63,6 +63,7 @@ extension Style {
         deviceModel = o.deviceModel
         deviceColor = o.deviceColor
         deviceSize = o.deviceSize
+        deviceLogo = o.deviceLogo
         studio = o.studio
         envIntensity = o.envIntensity
         envYawDeg = o.envYawDeg

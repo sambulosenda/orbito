@@ -44,6 +44,7 @@ if let v = take("--device-size") {
     guard let s = DeviceSize.named(v) else { print("unknown device size \(v); use pro or pro-max"); exit(2) }
     options.style.deviceSize = s
 }
+if let i = args.firstIndex(of: "--no-logo") { options.style.deviceLogo = false; args.remove(at: i) }
 if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
 if let v = take("--clay-color") { guard let c = Rgb(hex: v) else { print("--clay-color needs #RRGGBB"); exit(2) }; options.style.clayColor = c }
 if let v = float("--reflection") { options.style.reflection = v }

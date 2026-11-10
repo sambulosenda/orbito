@@ -69,6 +69,8 @@ struct Palette {
     antenna: Finish,
     screw: Finish,
     camera_control: Finish,
+    /// The maker's mark: a mirror in the back glass's colour.
+    logo: Finish,
 }
 
 impl Palette {
@@ -95,6 +97,8 @@ impl Palette {
             antenna: plain(antenna, 0.6),
             screw: metal(scaled(metal_c, 0.85), 0.3),
             camera_control: metal(scaled(metal_c, 0.78), 0.12),
+            // Lifted a little, or on the dark finishes a mirror would vanish into the glass.
+            logo: metal(glass_c.map(|c| (c * 1.2 + 0.04).min(1.0)), 0.07),
         }
     }
 }
@@ -245,6 +249,15 @@ impl Builder {
         self.cap(ring, 0.0, -depth, HOLE);
     }
 
+    /// A flat face filling any simple closed outline (it need not be convex) at height `z`,
+    /// facing +Z. Cut into triangles an ear at a time.
+    fn fill(&mut self, points: &[Vec2], z: f32, f: Finish) {
+        let ids: Vec<u32> = points.iter().map(|p| self.vert(Vec3::new(p.x, p.y, z), Vec3::Z, f)).collect();
+        for [a, b, c] in ears(points) {
+            self.tri(ids[a], ids[b], ids[c]);
+        }
+    }
+
     /// A flat face filling the outline (moved outward by `offset`) at height `z`, facing +Z.
     fn cap(&mut self, ring: &[(Vec2, Vec2)], offset: f32, z: f32, f: Finish) {
         self.cap_facing(ring, offset, z, Vec3::Z, f);
@@ -313,6 +326,35 @@ impl Builder {
     }
 }
 
+/// Cuts a simple closed outline into triangles (indices into `points`), clipping one ear at a
+/// time: a corner that turns the outline's way and has no other point inside it.
+fn ears(points: &[Vec2]) -> Vec<[usize; 3]> {
+    let cross = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - a);
+    let area: f32 = (0..points.len()).map(|i| points[i].perp_dot(points[(i + 1) % points.len()])).sum();
+    let turn = area.signum();
+    let mut left: Vec<usize> = (0..points.len()).collect();
+    let mut out = Vec::with_capacity(points.len().saturating_sub(2));
+    while left.len() > 3 {
+        let n = left.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (points[left[(i + n - 1) % n]], points[left[i]], points[left[(i + 1) % n]]);
+            cross(a, b, c) * turn > 1e-12
+                && !left.iter().any(|&j| {
+                    let p = points[j];
+                    p != a && p != b && p != c && cross(a, b, p) * turn >= 0.0 && cross(b, c, p) * turn >= 0.0 && cross(c, a, p) * turn >= 0.0
+                })
+        });
+        // A degenerate outline has no clean ear left: take any corner, so this always ends.
+        let i = ear.unwrap_or(0);
+        out.push([left[(i + n - 1) % n], left[i], left[(i + 1) % n]]);
+        left.remove(i);
+    }
+    if left.len() == 3 {
+        out.push([left[0], left[1], left[2]]);
+    }
+    out
+}
+
 /// Appends a circular arc in profile space: centre (co, cz), radius r, from angle a0 to a1
 /// (0 points outward, a quarter turn points up).
 fn arc(path: &mut Vec<(f32, f32)>, co: f32, cz: f32, r: f32, a0: f32, a1: f32, steps: usize) {
@@ -345,7 +387,7 @@ fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32)> {
     path
 }
 
-pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
+pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let pal = Palette::of(color);
     let mut b = Builder { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, pal, occ: 0.0, glazed: false, xf: Mat4::IDENTITY };
 
@@ -402,7 +444,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
             // Shrunk about the top edge, which the camera is set against.
             b.at(translate(0.0, 1.0, 0.0) * Mat4::from_scale(Vec3::splat(k)) * translate(0.0, -1.0, 0.0), |b| {
-                back_hardware(b, w / k, corner / k, 2.0 / k);
+                back_hardware(b, w / k, corner / k, 2.0 / k, logo);
             });
         });
 
@@ -518,7 +560,7 @@ fn antenna_band(b: &mut Builder, profile: &[(f32, f32)], at: Vec3, out: Vec3, ha
 /// Everything on the back: the glass panel, the camera plateau, lenses, flash, sensor, mic.
 /// `w` is the phone's half width, `corner` its corner radius and `tall` its height, its top
 /// edge being at y = 1.
-fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32) {
+fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     let pal = b.pal;
     // Camera plateau: a raised bar across the top, its corners concentric with the body's.
     let margin = 0.038;
@@ -552,6 +594,13 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32) {
         b.skirt(&ring, 0.0035, DECAL, pal.body, 0.55);
         // Flush with the metal: a raised lip this fine would only shimmer at video sizes.
         b.cap(&ring, 0.0, DECAL, pal.back_glass);
+        // The maker's mark, polished into the middle of the frosted glass.
+        if logo {
+            for outline in crate::logo::OUTLINES {
+                let points: Vec<Vec2> = outline.iter().map(|p| Vec2::from(*p) * 0.215).collect();
+                b.fill(&points, 2.0 * DECAL, pal.logo);
+            }
+        }
     });
 
     // Three lenses in a triangle at the viewer's left: two stacked, one beside them.
@@ -757,7 +806,7 @@ mod tests {
     #[test]
     fn phone_has_hardware_within_reach_of_the_body() {
         let d = PhoneDims::for_screen_aspect(1206.0 / 2622.0, 0.134, false);
-        let m = detailed_body(&d, DeviceColor::Silver);
+        let m = detailed_body(&d, DeviceColor::Silver, true);
         assert_sound(&m);
         let (lo, hi) = bounds(&m);
         // The camera stands off the back; nothing else leaves the body by more than a button.
@@ -774,9 +823,9 @@ mod tests {
     #[test]
     fn every_colour_builds_the_same_shape() {
         let d = PhoneDims::for_screen_aspect(0.4615, 0.134, false);
-        let silver = detailed_body(&d, DeviceColor::Silver);
+        let silver = detailed_body(&d, DeviceColor::Silver, true);
         for color in [DeviceColor::Black, DeviceColor::Blue, DeviceColor::Orange] {
-            let m = detailed_body(&d, color);
+            let m = detailed_body(&d, color, true);
             assert_eq!(m.indices, silver.indices);
             assert!(m.vertices.iter().zip(&silver.vertices).all(|(a, b)| a.pos == b.pos));
             assert!(m.vertices.iter().zip(&silver.vertices).any(|(a, b)| a.color != b.color));
@@ -788,7 +837,7 @@ mod tests {
         use crate::mesh::DeviceSize;
         let pro = PhoneDims::for_device(0.46, 0.134, false, DeviceSize::Pro);
         let max = PhoneDims::for_device(0.46, 0.134, false, DeviceSize::ProMax);
-        let (a, b) = (detailed_body(&pro, DeviceColor::Silver), detailed_body(&max, DeviceColor::Silver));
+        let (a, b) = (detailed_body(&pro, DeviceColor::Silver, true), detailed_body(&max, DeviceColor::Silver, true));
         assert_sound(&b);
         assert_eq!(a.indices.len(), b.indices.len(), "same parts on both");
         // Thinner, and its camera stands less far off the back, by the ratio of the two heights.
@@ -802,10 +851,32 @@ mod tests {
     }
 
     #[test]
+    fn the_mark_fills_its_outline_and_can_be_left_off() {
+        // Each outline is cut into triangles that cover exactly its area.
+        for outline in crate::logo::OUTLINES {
+            let points: Vec<Vec2> = outline.iter().map(|p| Vec2::from(*p)).collect();
+            let area: f32 = (0..points.len()).map(|i| points[i].perp_dot(points[(i + 1) % points.len()])).sum::<f32>().abs() / 2.0;
+            let tris = ears(&points);
+            assert_eq!(tris.len(), points.len() - 2);
+            let covered: f32 = tris.iter().map(|[a, b, c]| (points[*b] - points[*a]).perp_dot(points[*c] - points[*a]).abs() / 2.0).sum();
+            assert!((covered - area).abs() < 1e-4, "{covered} of {area}");
+        }
+        // One unit tall, and off means no part of it is built.
+        let ys = crate::logo::OUTLINES.iter().flat_map(|o| o.iter().map(|p| p[1]));
+        let (lo, hi) = ys.fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)));
+        assert!((hi - lo - 1.0).abs() < 1e-3);
+        let d = PhoneDims::for_screen_aspect(0.46, 0.134, false);
+        let (with, without) = (detailed_body(&d, DeviceColor::Silver, true), detailed_body(&d, DeviceColor::Silver, false));
+        assert_sound(&with);
+        let points: usize = crate::logo::OUTLINES.iter().map(|o| o.len()).sum();
+        assert_eq!(with.vertices.len() - without.vertices.len(), points);
+    }
+
+    #[test]
     fn every_shape_of_device_builds() {
         for (aspect, corner) in [(0.4615, 0.05), (0.4615, 0.25), (0.5625, 0.134), (2.167, 0.134), (0.75, 0.134), (1.333, 0.2)] {
             let d = PhoneDims::for_screen_aspect(aspect, corner, false);
-            let m = detailed_body(&d, DeviceColor::Silver);
+            let m = detailed_body(&d, DeviceColor::Silver, true);
             assert_sound(&m);
             let (lo, hi) = bounds(&m);
             assert!(hi.x <= d.half_w + 0.02 && lo.x >= -d.half_w - 0.02, "aspect {aspect}: x {} .. {}", lo.x, hi.x);
