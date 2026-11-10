@@ -311,7 +311,7 @@ enum ShotScript {
         }
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
         // Every run but the export one checks a plain recording, without the first pass on open.
-        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -901,6 +901,43 @@ enum ShotScript {
                     CGImageDestinationAddImage(dest, image, nil)
                     CGImageDestinationFinalize(dest)
                 }
+            }
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_TEMPLATES=<video> DEMO_ANIMATOR_OUT=<folder>: every template on a freshly
+        // opened recording (first pass included): frames near the start, in the middle and before
+        // the end as PNGs, and whether one Undo takes the template back.
+        if let video = env["DEMO_ANIMATOR_TEMPLATES"], let folder = env["DEMO_ANIMATOR_OUT"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
+            await wait(1.2) // let the first pass settle into its undo step
+            model.preview.pause()
+            func save(_ name: String) {
+                guard let image = model.preview.lastFrameImage(),
+                      let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: folder).appendingPathComponent(name + ".png") as CFURL, "public.png" as CFString, 1, nil) else { return }
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+            }
+            for template in Template.all {
+                let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
+                let was = model.snapshot
+                model.apply(template, cardName: "Orbito")
+                await wait(1.2)
+                let length = model.preview.trimEnd - model.preview.trimStart
+                for (label, t) in [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)] {
+                    model.preview.seek(to: model.preview.trimStart + t)
+                    await wait(0.8)
+                    save("\(template.name)-\(label)")
+                }
+                print("template \(template.name): motion \(model.motion), device x \(model.style.deviceX) size \(model.style.deviceScale), titles \(model.titles.count), moves \(model.shots.count), exit \(model.exitMove.map { "\($0)" } ?? "none"), cards \(model.cards.intro)")
+                // (A template that matches what is already there changes nothing, so there is nothing to undo.)
+                guard model.snapshot != was else { print("  changed nothing"); continue }
+                model.undo(); await wait(0.9)
+                let after = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
+                print("  one undo puts it back: \(before == after)")
             }
             fflush(stdout)
             NSApp.terminate(nil)

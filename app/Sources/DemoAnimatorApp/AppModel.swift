@@ -74,6 +74,8 @@ final class AppModel {
     @ObservationIgnored var lastNameCheckbox = false
     /// Thumbnails for the Looks strip, rendered from the current recording.
     private(set) var lookImages: [String: CGImage] = [:]
+    /// Stills for the template cards, by template name: its look and where it rests the device.
+    private(set) var templateImages: [String: CGImage] = [:]
     @ObservationIgnored private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
     private(set) var activity: (title: String, progress: Double?)?
@@ -1210,8 +1212,9 @@ final class AppModel {
         preview.setEdits(edits)
     }
 
-    func setExit(_ kind: TransitionKind?) {
-        checkpoint()
+    /// `step: false` when it's part of a larger change that is one undo step already.
+    func setExit(_ kind: TransitionKind?, step: Bool = true) {
+        if step { checkpoint() }
         var e = workingEdits
         e.exit = kind
         edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
@@ -1602,6 +1605,17 @@ final class AppModel {
             images[look.id] = r.image(.static, at: 1, cached: false)
         }
         lookImages = images
+        var stills: [String: CGImage] = [:]
+        let wide = ThumbnailRenderer(width: 352, height: 198)
+        for template in Template.all {
+            guard let look = Look.all.first(where: { $0.name == template.look }) else { continue }
+            var s = look.style(from: defaultStyle)
+            template.wide.apply(to: &s)
+            if template.wide.scale == nil { s.deviceScale = Self.restingScale(for: .landscape) }
+            wide.configure(poster: preview.poster, palette: look.colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
+            stills[template.id] = wide.image(.static, at: 1, cached: false)
+        }
+        templateImages = stills
     }
 
     private func pushTitles() { preview.setTitles(titles, cards: cards) }
