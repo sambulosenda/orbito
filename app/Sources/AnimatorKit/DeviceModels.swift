@@ -61,3 +61,12 @@ public enum DeviceModels {
         return families.map { Family(id: $0.id, name: $0.id, colors: $0.colors) }
     }()
 }
+
+extension DeviceSize {
+    /// The phone a recording most likely came from, by its pixel size: the larger phones record
+    /// at 2778 pixels or more on the long side, the others at 2622 or less. Anything else (a
+    /// scaled-down recording, a tablet) reads as the Pro.
+    public static func matching(pixels: CGSize) -> DeviceSize {
+        max(pixels.width, pixels.height) >= 2700 ? .proMax : .pro
+    }
+}
