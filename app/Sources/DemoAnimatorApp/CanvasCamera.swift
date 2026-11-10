@@ -4,13 +4,16 @@ import SwiftUI
 
 /// While a custom camera move is selected and the playhead is inside it, the canvas poses the
 /// camera: drag to turn round the device, Option-drag to look across it, pinch to zoom. Edits the
-/// keyframe at the playhead, adding one there if there isn't one.
+/// keyframe at the playhead, adding one there if there isn't one. A device move is posed the same
+/// way, but it's the device that turns, moves (Option-drag) and scales, within its own limits.
 struct CanvasCamera: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     @State private var start: CameraKeyframe?
     @State private var panning = false
     @State private var zoomStart: Float?
+    /// Device moves: how much of the canvas height one unit of Move covers, measured when a drag starts.
+    @State private var moveUnit: Float = 0.7
 
     /// Degrees of turn for dragging across the whole canvas.
     private static let turnPerWidth: Float = 120
@@ -29,10 +32,11 @@ struct CanvasCamera: View {
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { v in magnify(Float(v.magnification)) }
                     .onEnded { _ in zoomStart = nil })
-                .help("Drag to turn the camera, Option-drag to look across, pinch to zoom. Sets the keyframe at the playhead")
+                .help(isDevice ? "Drag to turn the device, Option-drag to move it, pinch to scale. Sets the keyframe at the playhead"
+                               : "Drag to turn the camera, Option-drag to look across, pinch to zoom. Sets the keyframe at the playhead")
                 .accessibilityElement()
-                .accessibilityLabel("Camera")
-                .accessibilityHint("Use the actions to pose the camera at the playhead")
+                .accessibilityLabel(isDevice ? "Device" : "Camera")
+                .accessibilityHint(isDevice ? "Use the actions to pose the device at the playhead" : "Use the actions to pose the camera at the playhead")
                 .accessibilityAction(named: "Turn Left") { nudge { $0.yaw -= 5 } }
                 .accessibilityAction(named: "Turn Right") { nudge { $0.yaw += 5 } }
                 .accessibilityAction(named: "Tilt Up") { nudge { $0.pitch += 5 } }
@@ -41,23 +45,26 @@ struct CanvasCamera: View {
                 .accessibilityAction(named: "Zoom Out") { nudge { $0.zoom /= 1.1 } }
         }
         .overlay(alignment: .bottom) {
-            Label(hint, systemImage: "video.fill")
+            Label(hint, systemImage: isDevice ? "iphone.gen3" : "video.fill")
                 .font(.callout)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
                 .floatingGlass(in: Capsule())
-                .padding(.bottom, 12)
+                .padding(.bottom, 64) // above the selection's toolbar, which sits along the bottom edge
                 .allowsHitTesting(false)
         }
     }
 
     private var hint: String {
+        let (move, zoom) = isDevice ? ("⌥-drag to move", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
         guard let shot = selectedShot, let i = keyIndex(in: shot) else {
-            return "Drag to pose the camera · ⌥-drag to look across · pinch to zoom"
+            return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
         }
         let n = shot.keys.sorted { $0.at < $1.at }.firstIndex { $0.id == shot.keys[i].id }.map { $0 + 1 } ?? 1
-        return "Keyframe \(n) · drag to turn · ⌥-drag to look across · pinch to zoom"
+        return "Keyframe \(n) · drag to turn · \(move) · \(zoom)"
     }
+
+    private var isDevice: Bool { selectedShot?.isDevice ?? false }
 
     private var shotIndex: Int? { model.shots.firstIndex { $0.id == model.selectedShot } }
     private var selectedShot: CameraShot? { shotIndex.map { model.shots[$0] } }
@@ -86,31 +93,66 @@ struct CanvasCamera: View {
             start = shot.keys[i]
             panning = NSEvent.modifierFlags.contains(.option)
             model.selectedKeyframe = shot.keys[i].id
+            if shot.isDevice { moveUnit = Self.moveUnit(preview, scale: shot.keys[i].zoom) }
         }
         guard let from = start else { return }
         change(&shot.keys[i], from)
-        let k = shot.keys[i]
-        shot.keys[i].yaw = min(max(k.yaw, -60), 60)
-        shot.keys[i].pitch = min(max(k.pitch, -45), 45)
-        shot.keys[i].zoom = min(max(k.zoom, 0.5), 4)
-        shot.keys[i].panX = min(max(k.panX, -0.5), 0.5)
-        shot.keys[i].panY = min(max(k.panY, -0.5), 0.5)
+        shot.keys[i] = Self.clamped(shot.keys[i], device: shot.isDevice)
         model.shots[s] = shot
+    }
+
+    /// A keyframe kept within what its sliders allow: the camera's ranges, or the device's wider ones.
+    static func clamped(_ key: CameraKeyframe, device: Bool) -> CameraKeyframe {
+        var k = key
+        func keep(_ v: Float, _ r: ClosedRange<Float>) -> Float { min(max(v, r.lowerBound), r.upperBound) }
+        k.yaw = keep(k.yaw, device ? -180...180 : -60...60)
+        k.pitch = keep(k.pitch, device ? -90...90 : -45...45)
+        k.zoom = keep(k.zoom, device ? 0.3...2.5 : 0.5...4)
+        k.panX = keep(k.panX, device ? -1.5...1.5 : -0.5...0.5)
+        k.panY = keep(k.panY, device ? -1...1 : -0.5...0.5)
+        return k
+    }
+
+    /// `from` after a drag of (dx, dy), in canvas widths and heights. Either way the picture
+    /// follows the hand: the camera goes the other way round the device, the device itself turns
+    /// and moves with the pointer, so the two read the same keyframe fields with opposite signs.
+    /// `unit` is the canvas height one unit of the device's Move covers.
+    static func dragged(_ from: CameraKeyframe, dx: Float, dy: Float, aspect: Float, panning: Bool,
+                        device: Bool, unit: Float) -> CameraKeyframe {
+        var k = from
+        if panning {
+            if device {
+                k.panX = from.panX + dx * aspect / max(unit, 0.05)
+                k.panY = from.panY + dy / max(unit, 0.05)
+            } else {
+                // The device follows the pointer: looking left moves it right.
+                k.panX = from.panX - dx * aspect / from.zoom
+                k.panY = from.panY - dy / from.zoom
+            }
+        } else {
+            // Like turning the device in your hand: drag right and it turns to the right.
+            let turn = dx * turnPerWidth
+            k.yaw = ((device ? from.yaw + turn : from.yaw - turn) * 2).rounded() / 2
+            k.pitch = ((from.pitch + dy * tiltPerHeight) * 2).rounded() / 2
+        }
+        return k
+    }
+
+    /// The canvas height one unit of a device move's Move covers: the device's height on screen
+    /// at Scale 1 (Move is in device heights and doesn't grow with Scale).
+    static func moveUnit(_ preview: PreviewController, scale: Float) -> Float {
+        guard let top = preview.framePoint(x: 0.5, y: 0), let bottom = preview.framePoint(x: 0.5, y: 1) else { return 0.7 }
+        let height = Float(abs(bottom.y - top.y))
+        return height > 0.05 ? height / max(scale, 0.05) : 0.7
     }
 
     private func drag(_ t: CGSize, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let dx = Float(t.width / size.width), dy = Float(t.height / size.height)
+        let device = isDevice, unit = moveUnit
         editKey { k, from in
-            if panning {
-                // The device follows the pointer: looking left moves it right.
-                k.panX = from.panX - dx * Float(size.width / size.height) / k.zoom
-                k.panY = from.panY - dy / k.zoom
-            } else {
-                // Like turning the device in your hand: drag right and it turns to the right.
-                k.yaw = ((from.yaw - dx * Self.turnPerWidth) * 2).rounded() / 2
-                k.pitch = ((from.pitch + dy * Self.tiltPerHeight) * 2).rounded() / 2
-            }
+            k = Self.dragged(from, dx: dx, dy: dy, aspect: Float(size.width / size.height), panning: panning,
+                             device: device, unit: unit)
         }
     }
 

@@ -700,6 +700,48 @@ enum ShotScript {
         }
         // DEMO_ANIMATOR_BAKE=<video>: turns motions into keyframes and checks the preview looks
         // the same before and after (and that undo brings the preset back).
+        // DEMO_ANIMATOR_POSE=<video>: posing a device move on the canvas. A drag right must turn
+        // the screen to the right and (with Option) carry the device right and down with the
+        // pointer, and a pose past the camera's limits must survive a touch.
+        if let video = env["DEMO_ANIMATOR_POSE"] {
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            model.switchMode(to: .edit)
+            let t0 = model.preview.trimStart
+            model.preview.seek(to: t0 + 1); model.addDeviceMove()
+            guard let s = model.shots.indices.last else { NSApp.terminate(nil); return }
+            model.shots[s].keys[1] = CameraKeyframe(at: 1) // end pose: at rest
+            // Just inside the move's end, where the last keyframe's pose shows.
+            model.preview.pause()
+            model.preview.seek(to: t0 + 1 + model.shots[s].duration - 0.02); await wait(0.6)
+            // Where the screen's centre is in the frame, and how much taller its left edge is than its right.
+            func measure() async -> (x: Double, y: Double, lean: Double) {
+                await wait(0.3)
+                let p = model.preview
+                guard let c = p.framePoint(x: 0.5, y: 0.5), let a = p.framePoint(x: 0, y: 0), let b = p.framePoint(x: 0, y: 1),
+                      let d = p.framePoint(x: 1, y: 0), let e = p.framePoint(x: 1, y: 1) else { return (0, 0, 0) }
+                return (c.x, c.y, abs(b.y - a.y) / max(abs(e.y - d.y), 1e-6))
+            }
+            let aspect = Float(model.preview.width) / Float(model.preview.height)
+            let rest = await measure()
+            let unit = CanvasCamera.moveUnit(model.preview, scale: 1)
+            let from = model.shots[s].keys[1]
+            model.shots[s].keys[1] = CanvasCamera.dragged(from, dx: 0.1, dy: 0.1, aspect: aspect, panning: true, device: true, unit: unit)
+            let moved = await measure()
+            print(String(format: "pose move: drag +0.100, +0.100 of the canvas -> device %+.3f, %+.3f (expect about +0.100, +0.100)",
+                         moved.x - rest.x, moved.y - rest.y))
+            model.shots[s].keys[1] = CanvasCamera.dragged(from, dx: 0.2, dy: 0, aspect: aspect, panning: false, device: true, unit: unit)
+            let turned = await measure()
+            print(String(format: "pose turn: drag right -> Turn %+.1f, left edge / right edge %.3f (rest %.3f; above rest = screen faces right)",
+                         model.shots[s].keys[1].yaw, turned.lean, rest.lean))
+            var wide = from
+            wide.yaw = 170; wide.pitch = 80; wide.panX = 1.2
+            let kept = CanvasCamera.clamped(wide, device: true), camera = CanvasCamera.clamped(wide, device: false)
+            print("pose limits: device keeps \(kept.yaw), \(kept.pitch), \(kept.panX); a camera move is held to \(camera.yaw), \(camera.pitch), \(camera.panX)")
+            fflush(stdout)
+            NSApp.terminate(nil)
+            return
+        }
         if let video = env["DEMO_ANIMATOR_BAKE"] {
             model.open(URL(fileURLWithPath: video))
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
