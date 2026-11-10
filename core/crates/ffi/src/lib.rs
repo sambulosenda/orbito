@@ -52,6 +52,8 @@ pub struct Style {
     pub device_color: DeviceColor,
     /// Which phone the procedural phone is.
     pub device_size: DeviceSize,
+    /// The maker's mark on the back of the procedural phone.
+    pub device_logo: bool,
     /// The studio lighting the device and showing in its reflections.
     pub studio: Studio,
     /// Environment light multiplier (1 = as designed, 0..4).
@@ -485,6 +487,7 @@ impl From<Style> for engine::Style {
             device_roll_deg: s.device_roll_deg,
             device_color: map_device_color(s.device_color),
             device_size: map_device_size(s.device_size),
+            device_logo: s.device_logo,
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
             env_yaw_deg: s.env_yaw_deg,
@@ -768,6 +771,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_model: String::new(),
                 device_color: DeviceColor::Silver,
                 device_size: DeviceSize::Pro,
+                device_logo: d.device_logo,
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
                 env_yaw_deg: d.env_yaw_deg,

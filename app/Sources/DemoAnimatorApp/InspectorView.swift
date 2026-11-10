@@ -141,6 +141,10 @@ struct DeviceSection: View {
                         Text("Blue").tag(DeviceColor.blue)
                         Text("Orange").tag(DeviceColor.orange)
                     }
+                    if preview.deviceName != "Tablet" {
+                        Toggle("Logo", isOn: $model.style.deviceLogo)
+                            .help("The Apple logo on the back of the phone. It is Apple's trademark: turn it off for a plain back.")
+                    }
                 }
                 Picker("Look", selection: $model.style.flat) {
                     Text("Realistic").tag(false)

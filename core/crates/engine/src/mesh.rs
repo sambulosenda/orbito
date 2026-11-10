@@ -179,11 +179,11 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
 /// Body: frame, front glass and back, and on a phone the hardware (camera plateau and lenses,
 /// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
 /// phone pipeline. The flat look stays a plain slab.
-pub fn phone_body(d: &PhoneDims, color: DeviceColor) -> Mesh {
+pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     if d.flat {
         return flat_body(d);
     }
-    crate::hardware::detailed_body(d, color)
+    crate::hardware::detailed_body(d, color, logo)
 }
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.
