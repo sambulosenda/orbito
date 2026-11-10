@@ -117,11 +117,15 @@ extension DeviceColor: NamedEnumCodable {
     }
 }
 
+extension DeviceSize: NamedEnumCodable {
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax)] }
+}
+
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen
@@ -153,6 +157,7 @@ extension Style: Codable {
         s.deviceRollDeg = try f(.deviceRollDeg) ?? s.deviceRollDeg
         s.deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel) ?? s.deviceModel
         s.deviceColor = try c.decodeIfPresent(DeviceColor.self, forKey: .deviceColor) ?? s.deviceColor
+        s.deviceSize = try c.decodeIfPresent(DeviceSize.self, forKey: .deviceSize) ?? s.deviceSize
         s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
         s.envIntensity = try f(.envIntensity) ?? s.envIntensity
         s.envYawDeg = try f(.envYawDeg) ?? s.envYawDeg
@@ -201,6 +206,7 @@ extension Style: Codable {
         try c.encode(deviceRollDeg, forKey: .deviceRollDeg)
         if !deviceModel.isEmpty { try c.encode(deviceModel, forKey: .deviceModel) }
         if deviceColor != .silver { try c.encode(deviceColor, forKey: .deviceColor) }
+        if deviceSize != .pro { try c.encode(deviceSize, forKey: .deviceSize) }
         try c.encode(studio, forKey: .studio)
         try c.encode(envIntensity, forKey: .envIntensity)
         try c.encode(envYawDeg, forKey: .envYawDeg)

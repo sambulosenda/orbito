@@ -107,6 +107,8 @@ pub struct Style {
     pub device_roll_deg: f32,
     /// The colour of the procedural device (a loaded model keeps its own).
     pub device_color: mesh::DeviceColor,
+    /// Which phone the procedural device is (a loaded model, a tablet and the flat look ignore it).
+    pub device_size: mesh::DeviceSize,
     /// The studio that lights the device and shows in its reflections (unless an HDR file is set
     /// with [`Engine::set_environment_hdr`]).
     pub studio: envmap::Studio,
@@ -207,6 +209,7 @@ impl Default for Style {
             device_pitch_deg: 0.0,
             device_roll_deg: 0.0,
             device_color: mesh::DeviceColor::Silver,
+            device_size: mesh::DeviceSize::Pro,
             studio: envmap::Studio::Soft,
             env_intensity: 1.0,
             env_yaw_deg: 0.0,
@@ -549,7 +552,7 @@ impl Engine {
         (cfg.crop, cfg.screen_aspect) = fit_crop(base_crop, base_aspect, cfg.device_model.as_deref());
         let dims = match &cfg.device_model {
             Some(m) => m.dims,
-            None => mesh::PhoneDims::for_screen_aspect(cfg.screen_aspect, cfg.style.corner_r(), cfg.style.flat),
+            None => mesh::PhoneDims::for_device(cfg.screen_aspect, cfg.style.corner_r(), cfg.style.flat, cfg.style.device_size),
         };
         // Float outputs (10-bit export) render linear into a float target, then an encode pass
         // writes sRGB-encoded values; 8-bit sRGB outputs let the hardware encode.
@@ -1040,9 +1043,10 @@ impl Engine {
     pub fn set_style(&mut self, style: Style) {
         let changed = style.corner_r() != self.cfg.style.corner_r()
             || style.flat != self.cfg.style.flat
-            || style.device_color != self.cfg.style.device_color;
+            || style.device_color != self.cfg.style.device_color
+            || style.device_size != self.cfg.style.device_size;
         if changed && self.cfg.device_model.is_none() {
-            self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r(), style.flat);
+            self.dims = mesh::PhoneDims::for_device(self.cfg.screen_aspect, style.corner_r(), style.flat, style.device_size);
             self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color), "body");
             self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
         }
@@ -1092,7 +1096,7 @@ impl Engine {
             }
             None => {
                 let style = self.cfg.style;
-                self.dims = mesh::PhoneDims::for_screen_aspect(self.cfg.screen_aspect, style.corner_r(), style.flat);
+                self.dims = mesh::PhoneDims::for_device(self.cfg.screen_aspect, style.corner_r(), style.flat, style.device_size);
                 self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }

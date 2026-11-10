@@ -154,6 +154,7 @@ impl DeviceModel {
             screen: screen_half,
             screen_z: s_max.z,
             flat: false,
+            hardware_scale: 1.0,
         };
         Ok(DeviceModel { body, screen, dims, screen_aspect: screen_half.x / screen_half.y })
     }

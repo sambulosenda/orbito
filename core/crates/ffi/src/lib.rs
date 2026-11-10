@@ -50,6 +50,8 @@ pub struct Style {
     pub device_model: String,
     /// The colour of the procedural phone (a device model keeps its own).
     pub device_color: DeviceColor,
+    /// Which phone the procedural phone is.
+    pub device_size: DeviceSize,
     /// The studio lighting the device and showing in its reflections.
     pub studio: Studio,
     /// Environment light multiplier (1 = as designed, 0..4).
@@ -137,6 +139,19 @@ pub enum DeviceColor {
     Black,
     Blue,
     Orange,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DeviceSize {
+    Pro,
+    ProMax,
+}
+
+fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
+    match s {
+        DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
+        DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
+    }
 }
 
 fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
@@ -469,6 +484,7 @@ impl From<Style> for engine::Style {
             device_pitch_deg: s.device_pitch_deg,
             device_roll_deg: s.device_roll_deg,
             device_color: map_device_color(s.device_color),
+            device_size: map_device_size(s.device_size),
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
             env_yaw_deg: s.env_yaw_deg,
@@ -751,6 +767,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_roll_deg: d.device_roll_deg,
                 device_model: String::new(),
                 device_color: DeviceColor::Silver,
+                device_size: DeviceSize::Pro,
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
                 env_yaw_deg: d.env_yaw_deg,
