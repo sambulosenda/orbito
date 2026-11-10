@@ -29,6 +29,9 @@ struct Template: Identifiable {
 
     var id: String { name }
 
+    /// The stand-in words a template's second line starts with.
+    static let secondLine = "A second line about it"
+
     static let all: [Template] = [
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and a clean exit. Nothing but the app.",
                  look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: .drop),
@@ -99,7 +102,7 @@ struct Template: Identifiable {
         if subtitle {
             var second = out.count > 1 ? out[1] : Title()
             if out.count < 2 {
-                second.text = "A second line about it"
+                second.text = Self.secondLine
                 second.weight = .medium
                 second.start += 0.25 // arrives just after the headline
             }

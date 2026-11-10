@@ -848,6 +848,11 @@ enum ShotScript {
                 model.apply(template, cardName: "Orbito")
                 await wait(1.0)
                 print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
+                print("stand-in titles: \(model.standInTitles.map(\.text))")
+                if let i = model.titles.indices.first {
+                    model.titles[i].text = "Ship faster"
+                    print("after typing a headline: \(model.standInTitles.map(\.text))")
+                }
             }
             // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
             if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
