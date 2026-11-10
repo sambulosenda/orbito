@@ -141,6 +141,13 @@ final class AppModel {
     var sourceDuration: Double = 0
     var editedTouches: TouchSet { edits.map { $0.remap(touches) } ?? touches }
     private(set) var detectingTaps = false
+    /// The Simulators running now, the recording in progress (and when it began), and what went
+    /// wrong with the last attempt, if anything.
+    private(set) var simulators: [SimulatorDevice] = []
+    private(set) var simulatorRecording: SimulatorRecording?
+    private(set) var recordingStarted: Date?
+    private(set) var startingRecording = false
+    private(set) var recordingStatus = ""
     /// Where the screen changes in a recording without taps (the Simulator's): what zooms are
     /// suggested from then. Found on open, not saved.
     private(set) var activities: [Activity] = []
@@ -1447,6 +1454,53 @@ final class AppModel {
         directedSummaryTask?.cancel()
         directedSummary = nil
         directedState = nil
+    }
+
+    // MARK: Recording a Simulator
+
+    /// Looks again for running Simulators (when the window appears or comes back to the front).
+    func refreshSimulators() {
+        Task { simulators = await SimulatorRecording.booted() }
+    }
+
+    /// Starts recording `device`'s screen into Movies/Orbito. Stopping opens the recording.
+    func recordSimulator(_ device: SimulatorDevice) {
+        guard simulatorRecording == nil, !startingRecording else { return }
+        startingRecording = true
+        recordingStatus = ""
+        // "iPhone 17 Pro 2026-11-10 at 15.34.52.mov", as the system names screen recordings.
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
+        let stamp = format.string(from: Date())
+        let folder = (FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser)
+            .appendingPathComponent("Orbito", isDirectory: true)
+        let url = folder.appendingPathComponent("\(device.name) \(stamp).mov")
+        Task {
+            defer { startingRecording = false }
+            do {
+                simulatorRecording = try await SimulatorRecording.start(device, to: url)
+                recordingStarted = Date()
+            } catch {
+                recordingStatus = "\(error)"
+                refreshSimulators()
+            }
+        }
+    }
+
+    /// Stops the recording and opens it (after offering to save what's open).
+    func stopRecording() {
+        guard let recording = simulatorRecording else { return }
+        simulatorRecording = nil
+        recordingStarted = nil
+        Task {
+            do {
+                let url = try await recording.stop()
+                open(url)
+            } catch {
+                recordingStatus = "\(error)"
+            }
+        }
     }
 
     func importTapLog() {

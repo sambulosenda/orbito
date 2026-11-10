@@ -158,13 +158,21 @@ struct EmptyCanvas: View {
                 Button("Choose File…") { model.chooseVideo() }
                     .keyboardShortcut("o")
                     .help("Open a recording, a screenshot or a project (⌘O)")
+                RecordSimulatorButton()
                 if let sample = AppModel.sampleURL {
                     Button("Try the Sample") { model.open(sample) }
                         .help("Open a short recording that comes with the app")
                 }
             }
             .controlSize(.large)
-            Text("Nothing to drop yet? In Simulator, press ⌘R to record. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
+            if !model.recordingStatus.isEmpty {
+                Label(model.recordingStatus, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 460)
+            }
+            Text("Nothing to drop yet? Run your app in a Simulator and record it here. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -188,6 +196,57 @@ struct EmptyCanvas: View {
         }
         .animation(.snappy(duration: 0.2), value: targeted)
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// Records a running Simulator: a button for the one that's running, a menu when there are
+/// several, and a way to stop while it records. With none running it says what to do.
+struct RecordSimulatorButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Group {
+            if let recording = model.simulatorRecording {
+                Button {
+                    model.stopRecording()
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(.red).frame(width: 9, height: 9)
+                        if let from = model.recordingStarted {
+                            Text(from, style: .timer).monospacedDigit()
+                        }
+                        Text("Stop and Open")
+                    }
+                }
+                .keyboardShortcut(".", modifiers: .command)
+                .help("Stop recording \(recording.device.name) and open the video (⌘.)")
+            } else if model.startingRecording {
+                Button("Starting…") {}.disabled(true)
+            } else if model.simulators.count > 1 {
+                Menu {
+                    ForEach(model.simulators) { device in
+                        Button(device.name) { model.recordSimulator(device) }
+                    }
+                } label: {
+                    Label("Record Simulator", systemImage: "record.circle")
+                }
+                .fixedSize()
+                .help("Record the screen of a running Simulator")
+            } else {
+                Button {
+                    if let device = model.simulators.first { model.recordSimulator(device) }
+                } label: {
+                    Label("Record Simulator", systemImage: "record.circle")
+                }
+                .disabled(model.simulators.isEmpty)
+                .help(model.simulators.first.map { "Record the screen of \($0.name)" }
+                      ?? "No Simulator is running. Open one from Xcode (or the Simulator app) and launch your app.")
+            }
+        }
+        .onAppear { model.refreshSimulators() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if model.simulatorRecording == nil { model.refreshSimulators() }
+        }
     }
 }
 

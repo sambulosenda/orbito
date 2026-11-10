@@ -55,6 +55,8 @@ struct ContentView: View {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 12) {
                 ModeSwitcher()
+                // A recording started with a project open is stopped from here.
+                if model.simulatorRecording != nil, model.input != nil { RecordSimulatorButton() }
                 if let a = model.activity {
                     HStack(spacing: 8) {
                         if let p = a.progress {
