@@ -10,7 +10,9 @@ extension UTType {
 
 /// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
 struct ProjectFile: Codable {
-    var version = 2
+    /// The newest form of the file this build writes and fully understands.
+    static let currentVersion = 2
+    var version = ProjectFile.currentVersion
     /// The first clip: absolute path, and the path relative to the project file (used if the
     /// absolute one moved). Version 1 projects have only this.
     var video: String
@@ -49,8 +51,11 @@ struct ClipRef: Codable {
 
 enum ProjectError: Error, CustomStringConvertible {
     case missingVideo(String)
+    case newer
     var description: String {
         switch self {
+        case .newer: return "It was saved by a newer version of Orbito. Opening it here could lose what this version doesn't know about, so it's left alone. Update Orbito to open it."
+
         case .missingVideo(let path): return "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
         }
     }
@@ -102,7 +107,14 @@ extension AppModel {
 
     func openProject(_ url: URL) {
         do {
-            let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
+            let data = try Data(contentsOf: url)
+            // Asked of the file before anything else is read from it: a later version may
+            // have changed what the rest means.
+            struct Stamp: Decodable { var version: Int? }
+            if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version > ProjectFile.currentVersion {
+                throw ProjectError.newer
+            }
+            let file = try JSONDecoder().decode(ProjectFile.self, from: data)
             let footage = try footage(of: file, savedIn: url.deletingLastPathComponent())
             mode = .edit // a saved project is mid-edit
             loadProject(file, footage: footage, from: url)

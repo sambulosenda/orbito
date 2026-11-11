@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the Rust core and the SwiftUI app, and wraps the app in build/Orbito.app
-# (ad-hoc signed, runs locally; not notarised).
+# (ad-hoc signed, runs locally; not notarised: scripts/release.sh makes the one to hand out).
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$REPO_ROOT/build/Orbito.app"
@@ -44,7 +44,8 @@ if ! xcrun actool "$REPO_ROOT/app/Resources/AppIcon.icon" --compile "$APP/Conten
     iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
     rm -r "$(dirname "$ICONSET")"
 fi
-VERSION="0.1.0"
+# The version people see. A release sets it (VERSION=0.2.0 ./scripts/release.sh).
+VERSION="${VERSION:-0.1.0}"
 BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -62,6 +63,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$BUILD</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+    <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Sambulo Senda</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>

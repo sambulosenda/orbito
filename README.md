@@ -43,6 +43,16 @@ build/Orbito.app/Contents/MacOS/Orbito`.
     .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc --preset spin-reveal
     cd .. && ./scripts/bundle-app.sh && open build/Orbito.app [--args clip.mov]
 
+## Release
+    ./scripts/release.sh
+
+Builds the app, signs it with a Developer ID (hardened runtime), has Apple's notary service
+check it, staples the ticket on and packs `build/Orbito-<version>.dmg`, which is what people
+download. The notary credentials are stored once in the keychain; the script's first lines say
+how. `NOTARIZE=0` stops once the app is signed, `VERSION=0.2.0` sets the version. Apple silicon
+only. It isn't sandboxed and isn't for the Mac App Store: recording a Simulator runs Xcode's own
+tool, which a sandboxed app may not.
+
 ## Test
     ./scripts/test.sh
 
