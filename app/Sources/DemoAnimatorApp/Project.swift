@@ -93,10 +93,12 @@ extension AppModel {
     }
 
     func openProject(_ url: URL) {
-        mode = .edit // a saved project is mid-edit
         do {
             let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
-            let refs = file.clips ?? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)]
+            // A list of clips with nothing in it (a file edited by hand, or cut short) is no
+            // list: the project still names its first recording.
+            let listed = file.clips ?? []
+            let refs = listed.isEmpty ? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)] : listed
             let clips = try refs.map { ref -> FootageClip in
                 var video = URL(fileURLWithPath: ref.path)
                 if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative {
@@ -105,6 +107,7 @@ extension AppModel {
                 guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
                 return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
             }
+            mode = .edit // a saved project is mid-edit
             loadProject(file, footage: Footage(clips), from: url)
         } catch {
             let alert = NSAlert()

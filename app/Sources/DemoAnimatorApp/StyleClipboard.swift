@@ -67,10 +67,19 @@ extension AppModel {
     }
 
     /// Pastes a copied title style onto the selected title (or every title), or a copied look onto
-    /// the project. One undo step either way.
+    /// the project. One undo step either way. Which it is follows what the paste is aimed at, as
+    /// Copy does: with a title selected (or all of them asked for) only a title's style is
+    /// pasted, never a look over the whole project.
     func pasteStyle(toAllTitles: Bool = false) {
         let pb = NSPasteboard.general
-        if let data = pb.data(forType: .titleStyle), let style = try? JSONDecoder().decode(TitleStyle.self, from: data) {
+        if toAllTitles || styleTargetIsTitle {
+            guard let data = pb.data(forType: .titleStyle), let style = try? JSONDecoder().decode(TitleStyle.self, from: data) else {
+                NSSound.beep()
+                notify(pb.data(forType: .projectLook) != nil
+                    ? "What's copied is a look, not a title's style. To paste the look, click away from the title first."
+                    : "There's no title style to paste. Select a title and choose Copy Title Style first.")
+                return
+            }
             let targets = toAllTitles ? Set(titles.map(\.id)) : Set([selectedTitle].compactMap { $0 })
             guard !targets.isEmpty else { NSSound.beep(); return }
             checkpoint()

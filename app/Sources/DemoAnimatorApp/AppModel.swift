@@ -506,7 +506,18 @@ final class AppModel {
             }
             footage = Footage(clips)
             preview.stillDuration = file.stillDuration ?? MediaInput.defaultStillDuration
-            await preview.load(Footage(clips), edits: file.edits)
+            // A recording that can't be read (damaged, or replaced by something else of the same
+            // name) leaves the empty window with the reason, as opening it by itself does.
+            guard await preview.load(Footage(clips), edits: file.edits) else {
+                guard sameFootage(Footage(clips)) else { return }
+                footage = nil
+                projectURL = nil
+                savedSnapshot = nil
+                savedTrim = nil
+                resetHistory()
+                couldntOpen(url, because: "The recording it uses can't be read. It may be damaged, or no longer a video or picture.")
+                return
+            }
             sourceDuration = clips.count > 1 ? Footage(clips).duration
                 : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
             restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
@@ -860,10 +871,13 @@ final class AppModel {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.restoring = false }
     }
 
+    /// A saved project, by its name (`.demoanimator` is what they were called before).
+    nonisolated static func isProject(_ url: URL) -> Bool { ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) }
+
     func open(_ url: URL) {
         // Opening replaces what's in the window: offer to save it first.
         guard confirmDiscardingEdits() else { return }
-        if ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) {
+        if Self.isProject(url) {
             openProject(url)
             return
         }
@@ -1621,6 +1635,21 @@ final class AppModel {
         }
     }
 
+    /// A Simulator is being recorded, or is about to be.
+    var isRecordingSimulator: Bool { simulatorRecording != nil || startingRecording }
+
+    /// Ends the recording and keeps its file without opening it (for quitting). Left alone, the
+    /// tool doing the recording would outlive the app and go on writing to the file.
+    func finishRecordingAndWait(atMost seconds: Double) async {
+        await finished(within: seconds) {
+            while self.startingRecording { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let recording = self.simulatorRecording else { return }
+            self.simulatorRecording = nil
+            self.recordingStarted = nil
+            _ = try? await recording.stop()
+        }
+    }
+
     func importTapLog() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -2137,6 +2166,11 @@ final class AppModel {
     func stopExportAndWait(atMost seconds: Double) async {
         cancelExport()
         guard let exportTask else { return }
+        await finished(within: seconds) { await exportTask.value }
+    }
+
+    /// Returns when `work` has finished or `seconds` have passed, whichever is first.
+    func finished(within seconds: Double, _ work: @escaping @MainActor () async -> Void) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var waiting = true
             let finish: @MainActor () -> Void = {
@@ -2144,7 +2178,7 @@ final class AppModel {
                 waiting = false
                 continuation.resume()
             }
-            Task { @MainActor in await exportTask.value; finish() }
+            Task { @MainActor in await work(); finish() }
             Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); finish() }
         }
     }

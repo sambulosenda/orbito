@@ -111,6 +111,12 @@ struct CanvasView: View {
             }
             .environment(\.colorScheme, .dark)
             .dropDestination(for: URL.self) { urls, _ in
+                // A saved project opens, as it does from Finder. Once the drop is over: opening
+                // may ask about unsaved changes, and the drag must not be kept waiting on that.
+                if let project = urls.first(where: AppModel.isProject) {
+                    DispatchQueue.main.async { model.open(project) }
+                    return true
+                }
                 // No project: open the first one. Otherwise add to it (File > Open replaces).
                 guard model.input == nil else { return model.importFiles(urls) }
                 guard let url = urls.first(where: {

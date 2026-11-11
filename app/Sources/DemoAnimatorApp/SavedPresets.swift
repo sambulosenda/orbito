@@ -242,13 +242,28 @@ extension AppModel {
     }
 
     func delete(look id: UUID) {
+        guard let saved = presets.looks.first(where: { $0.id == id }), confirmDeleting("look", named: saved.name) else { return }
         presets.looks.removeAll { $0.id == id }
         presets.save()
     }
 
     func delete(motion id: UUID) {
+        guard let saved = presets.motions.first(where: { $0.id == id }), confirmDeleting("motion", named: saved.name) else { return }
         presets.motions.removeAll { $0.id == id }
         presets.save()
+    }
+
+    /// Saved looks and motions belong to every project, so deleting one is outside any
+    /// project's Undo: it asks first.
+    private func confirmDeleting(_ kind: String, named name: String) -> Bool {
+        guard ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Delete the \(kind) “\(name)”?"
+        alert.informativeText = "It goes from every project's tray, and can't be brought back with Undo. Projects already using it stay as they are."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons[0].hasDestructiveAction = true
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// A small name prompt. Nil when cancelled or left empty. `checkbox` adds an option whose
