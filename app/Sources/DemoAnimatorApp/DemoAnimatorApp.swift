@@ -155,11 +155,11 @@ struct DemoAnimatorApp: App {
                 Button("Forward One Frame  (→)") { model.step(frames: 1) }
                     .disabled(model.input == nil)
                 Divider()
-                Button("Set In Point  (I)") { model.preview.setTrim(start: model.preview.time) }
+                Button("Set In Point  (I)") { model.setTrim(start: model.preview.time) }
                     .disabled(model.input == nil)
-                Button("Set Out Point  (O)") { model.preview.setTrim(end: model.preview.time) }
+                Button("Set Out Point  (O)") { model.setTrim(end: model.preview.time) }
                     .disabled(model.input == nil)
-                Button("Clear Trim") { model.preview.setTrim(start: 0, end: model.preview.duration) }
+                Button("Clear Trim") { model.setTrim(start: 0, end: model.preview.duration) }
                     .disabled(model.input == nil)
                 Divider()
                 // ⌘B is Bold while a title is being typed, as its toolbar says; otherwise it splits.
@@ -240,6 +240,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    /// Quitting went through the question about unsaved changes, so there is nothing to bring
+    /// back next time. (An app that crashes, or is killed, never gets here.)
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared?.clearRecovery() }
+    }
+
     /// Projects and videos opened from Finder (or dropped on the Dock icon).
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
@@ -257,12 +263,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.addButton(withTitle: "Quit")
                 guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             }
-            // The export is only stopped once quitting is certain: Cancel here keeps it running.
+            if model.isRecordingSimulator, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+                let alert = NSAlert()
+                alert.messageText = "A Simulator is still being recorded"
+                alert.informativeText = "Quitting stops the recording. What's been recorded so far is kept in the Orbito folder in Movies."
+                alert.addButton(withTitle: "Keep Recording")
+                alert.addButton(withTitle: "Stop and Quit")
+                guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+            }
+            // The export and the recording are only stopped once quitting is certain: Cancel
+            // here keeps them running.
             guard model.confirmDiscardingEdits() else { return .terminateCancel }
-            guard model.isExporting else { return .terminateNow }
-            // Quit once the export has stopped and removed its unfinished file.
+            guard model.isExporting || model.isRecordingSimulator else { return .terminateNow }
+            // Quit once the export has stopped and removed its unfinished file, and the
+            // recording has been finished into a file that plays.
             Task { @MainActor in
                 await model.stopExportAndWait(atMost: 5)
+                await model.finishRecordingAndWait(atMost: 5)
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater

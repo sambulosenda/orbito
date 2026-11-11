@@ -201,7 +201,7 @@ private struct TitleTools: View {
             .toggleStyle(BarToggleStyle())
             .help("Bold (⌘B while editing)")
             .accessibilityLabel("Bold")
-            BarSlider(title: "Size", value: title.size, range: 0.03...0.16) { v in "\(Int((v * 1080).rounded())) pt" }
+            BarSlider(title: "Size", value: title.size, range: 0.03...0.16, format: titlePoints)
                 .help("Text size, in points on a 1080p video")
             BarButton(symbol: t.align == .left ? "text.alignleft" : t.align == .right ? "text.alignright" : "text.aligncenter",
                       help: "Line up the lines: left, centre or right (click to change)") {
@@ -212,6 +212,12 @@ private struct TitleTools: View {
             BarMenu(label: animLabel(t), help: "How it appears and leaves") {
                 TextAnimPicker(label: "Appears", selection: title.animIn)
                 TextAnimPicker(label: "Leaves", selection: title.animOut)
+            }
+            if let band = model.coveredBand(of: t) {
+                BarButton(symbol: "exclamationmark.triangle.fill", help: band.explanation + " Click to move the title clear.") {
+                    model.moveClear(id)
+                }
+                .foregroundStyle(.orange)
             }
             BarButton(symbol: "trash", help: "Delete title (⌫)", role: .destructive) { model.deleteSelection() }
         }

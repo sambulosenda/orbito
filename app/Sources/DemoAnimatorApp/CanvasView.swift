@@ -111,6 +111,12 @@ struct CanvasView: View {
             }
             .environment(\.colorScheme, .dark)
             .dropDestination(for: URL.self) { urls, _ in
+                // A saved project opens, as it does from Finder. Once the drop is over: opening
+                // may ask about unsaved changes, and the drag must not be kept waiting on that.
+                if let project = urls.first(where: AppModel.isProject) {
+                    DispatchQueue.main.async { model.open(project) }
+                    return true
+                }
                 // No project: open the first one. Otherwise add to it (File > Open replaces).
                 guard model.input == nil else { return model.importFiles(urls) }
                 guard let url = urls.first(where: {
@@ -335,14 +341,20 @@ struct ZoomAreaDrawer: View {
 struct SafeZones: View {
     let aspect: OutputAspect
 
+    /// The covered parts of a video of this format, as fractions of its height.
+    static func bands(_ aspect: OutputAspect) -> (top: CGFloat, bottom: CGFloat) {
+        aspect == .portrait || aspect == .social ? (0.10, 0.20) : (0.06, 0.08)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let h = geo.size.height
             let vertical = aspect == .portrait || aspect == .social
+            let bands = Self.bands(aspect)
             VStack(spacing: 0) {
-                band("Platform UI").frame(height: h * (vertical ? 0.10 : 0.06))
+                band("Platform UI").frame(height: h * bands.top)
                 Spacer(minLength: 0)
-                band(vertical ? "Captions and buttons" : "Platform UI").frame(height: h * (vertical ? 0.20 : 0.08))
+                band(vertical ? "Captions and buttons" : "Platform UI").frame(height: h * bands.bottom)
             }
         }
         .allowsHitTesting(false)
@@ -355,6 +367,50 @@ struct SafeZones: View {
             Rectangle().strokeBorder(Color.red.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
             Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
         }
+    }
+}
+
+extension AppModel {
+    /// The covered part of a 9:16 video that a title reaches into.
+    enum CoveredBand {
+        case top, bottom
+
+        var explanation: String {
+            switch self {
+            case .top: return "Reels, TikTok and Shorts draw their own interface over the top of a 9:16 video. Part of this title is under it."
+            case .bottom: return "Reels, TikTok and Shorts put captions and buttons over the bottom of a 9:16 video. Part of this title is under them."
+            }
+        }
+    }
+
+    /// Only for 9:16, the format those apps play full screen. (A title in the 3D scene moves
+    /// with the camera, so where it ends up isn't known from its position.)
+    func coveredBand(of title: Title) -> CoveredBand? {
+        guard aspect == .portrait, title.depth != .scene,
+              !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let (top, bottom) = titleEdges(title)
+        let bands = SafeZones.bands(aspect)
+        if top < bands.top - 0.004 { return .top }
+        if bottom > 1 - bands.bottom + 0.004 { return .bottom }
+        return nil
+    }
+
+    /// Moves a title down or up until it is just inside the part that stays visible.
+    func moveClear(_ id: UUID) {
+        guard let i = titles.firstIndex(where: { $0.id == id }), let band = coveredBand(of: titles[i]) else { return }
+        let (top, bottom) = titleEdges(titles[i])
+        let half = (bottom - top) / 2, bands = SafeZones.bands(aspect), margin: CGFloat = 0.01
+        switch band {
+        case .top: titles[i].y = Float(bands.top + margin + half)
+        case .bottom: titles[i].y = Float(1 - bands.bottom - margin - half)
+        }
+    }
+
+    /// The top and bottom of a title's box, as fractions of the frame's height (0 at the top).
+    private func titleEdges(_ title: Title) -> (top: CGFloat, bottom: CGFloat) {
+        let size = aspect.size(.hd1080)
+        let box = TitleRenderer.box(title, frame: CGSize(width: size.width, height: size.height))
+        return (CGFloat(title.y) - box.height / 2, CGFloat(title.y) + box.height / 2)
     }
 }
 

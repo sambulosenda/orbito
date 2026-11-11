@@ -386,17 +386,17 @@ final class AppModel {
     /// Changes since the last save (or since opening, for a project).
     var isEdited: Bool {
         guard input != nil else { return false }
-        return (savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)) || trimChanged
+        if hasRecoveredChanges { return true }
+        return savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)
     }
 
-    /// The in and out points as last saved (nil: never saved, so the whole recording).
-    @ObservationIgnored private var savedTrim: (start: Double, end: Double)?
-
-    /// Moving the in or out point is a change worth saving, though it isn't an undo step.
-    private var trimChanged: Bool {
-        if let t = savedTrim { return abs(preview.trimStart - t.start) > 0.01 || abs(preview.trimEnd - t.end) > 0.01 }
-        return preview.trimStart > 0.01 || preview.trimEnd < preview.duration - 0.01
-    }
+    /// The window holds unsaved work brought back after the app last ended without quitting:
+    /// edited until it is saved, whatever Undo has to say.
+    var hasRecoveredChanges = false
+    @ObservationIgnored var recoveryTask: Task<Void, Never>?
+    /// Unsaved work from last time is on disk and its owner hasn't been asked about it yet:
+    /// until they are, nothing replaces or removes it.
+    @ObservationIgnored var recoveryUnanswered = false
 
     /// The recording shipped inside the app for trying it out, when the build has one.
     static let sampleURL: URL? = Bundle.main.url(forResource: "Sample", withExtension: "mp4")
@@ -474,15 +474,21 @@ final class AppModel {
 
     func didSave(to url: URL) {
         projectURL = url
+        hasRecoveredChanges = false
+        clearRecovery()
         savedSnapshot = snapshot
-        savedTrim = (preview.trimStart, preview.trimEnd)
         noteRecent(url)
         updateSummary()
     }
 
-    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL) {
+    /// `url` is the project's file (nil for unsaved work brought back that never had one).
+    /// `recovered`: the changes in `file` were never saved, so it opens as edited.
+    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
+        // What was unsaved in the window is given up from here (its owner was asked).
+        hasRecoveredChanges = false
+        if !recovered { clearRecovery() }
         dismissDirectedSummary()
         firstPassStep = nil
         directsAfterScan = false
@@ -506,7 +512,18 @@ final class AppModel {
             }
             footage = Footage(clips)
             preview.stillDuration = file.stillDuration ?? MediaInput.defaultStillDuration
-            await preview.load(Footage(clips), edits: file.edits)
+            // A recording that can't be read (damaged, or replaced by something else of the same
+            // name) leaves the empty window with the reason, as opening it by itself does.
+            guard await preview.load(Footage(clips), edits: file.edits) else {
+                guard sameFootage(Footage(clips)) else { return }
+                footage = nil
+                projectURL = nil
+                savedSnapshot = nil
+                resetHistory()
+                clearRecovery() // or it would be offered, and fail, at every launch
+                couldntOpen(url ?? clips[0].url, because: "The recording it uses can't be read. It may be damaged, or no longer a video or picture.")
+                return
+            }
             sourceDuration = clips.count > 1 ? Footage(clips).duration
                 : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
             restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
@@ -514,16 +531,16 @@ final class AppModel {
                              backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
                              shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
-                             edits: file.edits))
+                             edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd)))
             preview.setTouches(editedTouches)
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
             projectURL = url
-            noteRecent(url)
+            if let url, !recovered { noteRecent(url) }
             try? await Task.sleep(for: .milliseconds(700))
             resetHistory()
-            savedSnapshot = snapshot
-            savedTrim = (preview.trimStart, preview.trimEnd)
+            savedSnapshot = recovered ? nil : snapshot
+            hasRecoveredChanges = recovered
             updateSummary()
             refreshThumbnails()
             if preview.reduceMotion { preview.showSettled() } else { preview.play() }
@@ -635,8 +652,8 @@ final class AppModel {
             drawingZoom = false; drawingCensor = false; addingTaps = false
         default:
             switch e.charactersIgnoringModifiers?.lowercased() {
-            case "i": preview.setTrim(start: preview.time)
-            case "o": preview.setTrim(end: preview.time)
+            case "i": setTrim(start: preview.time)
+            case "o": setTrim(end: preview.time)
             case "j": preview.pause(); preview.seek(to: max(0, preview.time - 1))
             case "k": preview.pause()
             case "l": if !preview.isPlaying { preview.play() }
@@ -716,17 +733,49 @@ final class AppModel {
         var censors: [Censor]
         var touches: TouchSet
         var edits: EditList?
+        var trim = Trim()
+    }
+
+    /// The in and out points, in seconds of the edited video. They are kept by the preview,
+    /// which everything reads them from; this is how they get into Undo and into "edited".
+    struct Trim: Equatable {
+        var start: Double = 0
+        /// Nil: the video's end, wherever an edit puts that.
+        var end: Double?
+
+        static func == (a: Trim, b: Trim) -> Bool {
+            guard abs(a.start - b.start) < 0.005 else { return false }
+            switch (a.end, b.end) {
+            case (nil, nil): return true
+            case let (x?, y?): return abs(x - y) < 0.005
+            default: return false
+            }
+        }
+    }
+
+    var trim: Trim { trim(start: preview.trimStart, end: preview.trimEnd) }
+
+    private func trim(start: Double, end: Double) -> Trim {
+        Trim(start: start, end: end >= preview.duration - 0.01 ? nil : end)
     }
 
     var snapshot: Snapshot {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
-                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits)
+                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim)
+    }
+
+    /// Moves the in or out point as one step of its own (I, O and Clear Trim).
+    func setTrim(start: Double? = nil, end: Double? = nil) {
+        checkpoint()
+        preview.setTrim(start: start, end: end)
     }
 
     private var history: [Snapshot] = []
     private(set) var historyIndex = 0
     @ObservationIgnored private var restoring = false
+    /// Counts restores, so one overtaken by the next leaves the finishing to it.
+    @ObservationIgnored private var restoreCount = 0
     @ObservationIgnored private var checkpointTask: Task<Void, Never>?
     @ObservationIgnored private var reduceMotionWatch: NSObjectProtocol?
 
@@ -766,6 +815,18 @@ final class AppModel {
         historyIndex = 0
     }
 
+    /// An edit can move the trim (the video is now shorter than where it ended). That belongs
+    /// to the edit's own step, which may have been recorded before the video was rebuilt.
+    private func foldTrimIntoLastStep() {
+        guard !restoring, history.indices.contains(historyIndex) else { return }
+        var last = history[historyIndex]
+        guard last.trim != trim else { return }
+        last.trim = trim
+        guard last == snapshot else { return }
+        history[historyIndex] = last
+        scheduleRecoverySave()
+    }
+
     func checkpoint() {
         guard !restoring, !history.isEmpty else { return }
         let now = snapshot
@@ -774,6 +835,7 @@ final class AppModel {
         history.append(now)
         if history.count > 200 { history.removeFirst(history.count - 200) }
         historyIndex = history.count - 1
+        scheduleRecoverySave()
     }
 
     var canUndo: Bool { historyIndex > 0 || (!history.isEmpty && snapshot != history[historyIndex]) }
@@ -793,6 +855,7 @@ final class AppModel {
             if sb.count < sa.count { return "Delete Clip" }
             return "Speed Change"
         }
+        if a.trim != b.trim { return "Trim" }
         if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
         if a.shots != b.shots { return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change" }
         if a.censors != b.censors { return "Blur" }
@@ -823,6 +886,7 @@ final class AppModel {
         guard historyIndex > 0 else { return }
         historyIndex -= 1
         restore(history[historyIndex])
+        scheduleRecoverySave()
     }
 
     func redo() {
@@ -830,10 +894,13 @@ final class AppModel {
         guard canRedo else { return }
         historyIndex += 1
         restore(history[historyIndex])
+        scheduleRecoverySave()
     }
 
     func restore(_ s: Snapshot) {
         restoring = true
+        restoreCount += 1
+        let this = restoreCount
         motion = s.motion
         aspect = s.aspect
         backgroundMode = s.backgroundMode
@@ -855,15 +922,27 @@ final class AppModel {
             sourceDuration = Footage(s.clips).duration
             pauses = nil
         }
-        if s.edits != edits || clipsChanged { apply(s.edits ?? EditList(duration: sourceDuration)) }
-        // Stay out of history until this restore's own change notifications have settled.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.restoring = false }
+        // The titles, moves and sounds above are already where they were with these edits, so
+        // the edits are shown as they are (not applied, which would move all of those again).
+        let reloading = s.edits != edits || clipsChanged ? reload(edits: s.edits ?? EditList(duration: sourceDuration)) : nil
+        let finish = {
+            guard this == self.restoreCount else { return }
+            if self.trim != s.trim { self.preview.setTrim(start: s.trim.start, end: s.trim.end ?? self.preview.duration) }
+            // Stay out of history until this restore's own change notifications have settled.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { if this == self.restoreCount { self.restoring = false } }
+        }
+        // The trim goes back once the video it is measured along is back: rebuilding the
+        // video carries the trim of the moment over to it.
+        if let reloading { Task { await reloading.value; finish() } } else { finish() }
     }
+
+    /// A saved project, by its name (`.demoanimator` is what they were called before).
+    nonisolated static func isProject(_ url: URL) -> Bool { ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) }
 
     func open(_ url: URL) {
         // Opening replaces what's in the window: offer to save it first.
         guard confirmDiscardingEdits() else { return }
-        if ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) {
+        if Self.isProject(url) {
             openProject(url)
             return
         }
@@ -876,9 +955,10 @@ final class AppModel {
         }
         // Scans of the recording being replaced stop here.
         cancelActivity()
+        hasRecoveredChanges = false
+        clearRecovery()
         projectURL = nil
         savedSnapshot = nil
-        savedTrim = nil
         mode = .style // a new recording starts by picking its look
         dismissedSuggestions = []
         directsAfterScan = directsOnOpen ?? (UserDefaults.standard.object(forKey: Self.firstPassSetting) as? Bool ?? true)
@@ -1286,6 +1366,7 @@ final class AppModel {
         let target = edits
         return Task {
             await preview.load(footage, edits: target)
+            foldTrimIntoLastStep()
             preview.setTouches(editedTouches)
             pushCensors()
             updateSummary()
@@ -1621,6 +1702,21 @@ final class AppModel {
         }
     }
 
+    /// A Simulator is being recorded, or is about to be.
+    var isRecordingSimulator: Bool { simulatorRecording != nil || startingRecording }
+
+    /// Ends the recording and keeps its file without opening it (for quitting). Left alone, the
+    /// tool doing the recording would outlive the app and go on writing to the file.
+    func finishRecordingAndWait(atMost seconds: Double) async {
+        await finished(within: seconds) {
+            while self.startingRecording { try? await Task.sleep(for: .milliseconds(50)) }
+            guard let recording = self.simulatorRecording else { return }
+            self.simulatorRecording = nil
+            self.recordingStarted = nil
+            _ = try? await recording.stop()
+        }
+    }
+
     func importTapLog() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
@@ -1903,7 +1999,9 @@ final class AppModel {
         let s = preview.videoSize
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
-        videoSummary = length + size + " · " + preview.deviceName + (projectURL != nil && isEdited ? " · Edited" : "")
+        // (Unsaved changes show as the dot in the window's close button, which keeps up with
+        // every change; a word here only did when this summary happened to be rebuilt.)
+        videoSummary = length + size + " · " + preview.deviceName
     }
 
     func usePaletteAsGradient() {
@@ -2137,6 +2235,11 @@ final class AppModel {
     func stopExportAndWait(atMost seconds: Double) async {
         cancelExport()
         guard let exportTask else { return }
+        await finished(within: seconds) { await exportTask.value }
+    }
+
+    /// Returns when `work` has finished or `seconds` have passed, whichever is first.
+    func finished(within seconds: Double, _ work: @escaping @MainActor () async -> Void) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             var waiting = true
             let finish: @MainActor () -> Void = {
@@ -2144,7 +2247,7 @@ final class AppModel {
                 waiting = false
                 continuation.resume()
             }
-            Task { @MainActor in await exportTask.value; finish() }
+            Task { @MainActor in await work(); finish() }
             Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); finish() }
         }
     }
