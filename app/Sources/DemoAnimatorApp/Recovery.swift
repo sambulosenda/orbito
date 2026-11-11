@@ -99,9 +99,11 @@ extension AppModel {
             return false
         }
         do {
-            let footage = try footage(of: file.project, savedIn: nil)
+            var project = file.project
+            project.follow(FileAccess.regain(project.bookmarks))
+            let footage = try footage(of: project, savedIn: nil)
             mode = .edit
-            loadProject(file.project, footage: footage, from: file.projectPath.map { URL(fileURLWithPath: $0) }, recovered: true)
+            loadProject(project, footage: footage, from: file.projectPath.map { URL(fileURLWithPath: $0) }, recovered: true)
             return true
         } catch {
             // Without its recording there is nothing to show the changes on.

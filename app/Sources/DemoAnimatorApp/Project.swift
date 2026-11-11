@@ -39,6 +39,29 @@ struct ProjectFile: Codable {
     var trimEnd: Double
     /// How long a screenshot plays (nil: a recording, or the default length).
     var stillDuration: Double? = nil
+    /// The way back to each file the project uses, by its path, for the sandboxed copy of the
+    /// app (see FileAccess). Nil when saved by the copy that isn't sandboxed.
+    var bookmarks: [String: Data]? = nil
+
+    /// Every file the project reads besides itself.
+    var files: [URL] {
+        let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
+        let others = [backgroundImage, backgroundVideo, cards.logo].compactMap { $0 }
+        return [URL(fileURLWithPath: video)] + recordings + others + audio.clips.map(\.url)
+    }
+
+    /// Follows files that have moved since the project was saved (`moved`: old path to where
+    /// the file is now, from its bookmark).
+    mutating func follow(_ moved: [String: URL]) {
+        guard !moved.isEmpty else { return }
+        func now(_ url: URL?) -> URL? { url.map { moved[$0.path] ?? $0 } }
+        video = moved[video]?.path ?? video
+        for i in (clips ?? []).indices { clips![i].path = moved[clips![i].path]?.path ?? clips![i].path }
+        backgroundImage = now(backgroundImage)
+        backgroundVideo = now(backgroundVideo)
+        cards.logo = now(cards.logo)
+        for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
+    }
 }
 
 struct ClipRef: Codable {
@@ -56,7 +79,12 @@ enum ProjectError: Error, CustomStringConvertible {
         switch self {
         case .newer: return "It was saved by a newer version of Orbito. Opening it here could lose what this version doesn't know about, so it's left alone. Update Orbito to open it."
 
-        case .missingVideo(let path): return "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
+        case .missingVideo(let path):
+            // Sandboxed, a recording that is there but was never handed to this copy of the
+            // app looks the same as one that is gone.
+            return FileAccess.sandboxed
+                ? "Orbito can't get to the recording this project uses (\(path)). If it is still there, open the recording itself once with File > Open, then open the project again."
+                : "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
         }
     }
 }
@@ -80,7 +108,7 @@ extension AppModel {
     /// for a copy that isn't the user's to move, which notes only where they are).
     func projectFile(savedIn dir: URL?) -> ProjectFile? {
         guard let input, let footage else { return nil }
-        return ProjectFile(
+        var file = ProjectFile(
             video: input.path, videoRelative: dir.map { relativePath(from: $0, to: input) },
             clips: footage.clips.map { clip in
                 ClipRef(path: clip.url.path, relative: dir.map { relativePath(from: $0, to: clip.url) }, duration: clip.duration,
@@ -91,6 +119,8 @@ extension AppModel {
             crop: crop, censors: censors, touches: touches, edits: edits,
             trimStart: preview.trimStart, trimEnd: preview.trimEnd,
             stillDuration: preview.isStill ? preview.duration : nil)
+        file.bookmarks = FileAccess.bookmarks(for: file.files)
+        return file
     }
 
     func write(to url: URL) {
@@ -114,7 +144,8 @@ extension AppModel {
             if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version > ProjectFile.currentVersion {
                 throw ProjectError.newer
             }
-            let file = try JSONDecoder().decode(ProjectFile.self, from: data)
+            var file = try JSONDecoder().decode(ProjectFile.self, from: data)
+            file.follow(FileAccess.regain(file.bookmarks))
             let footage = try footage(of: file, savedIn: url.deletingLastPathComponent())
             mode = .edit // a saved project is mid-edit
             loadProject(file, footage: footage, from: url)

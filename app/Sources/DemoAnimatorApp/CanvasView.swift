@@ -170,7 +170,9 @@ struct EmptyCanvas: View {
                 Button("Choose File…") { model.chooseVideo() }
                     .keyboardShortcut("o")
                     .help("Open a recording, a screenshot or a project (⌘O)")
-                RecordSimulatorButton()
+                // Recording a Simulator runs Xcode's own tool, which can't see the Simulators from
+                // inside the sandbox: the App Store's copy doesn't offer it.
+                if !FileAccess.sandboxed { RecordSimulatorButton() }
                 if let sample = AppModel.sampleURL {
                     Button("Try the Sample") { model.open(sample) }
                         .help("Open a short recording that comes with the app")
@@ -184,7 +186,9 @@ struct EmptyCanvas: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 460)
             }
-            Text("Nothing to drop yet? Run your app in a Simulator and record it here. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
+            Text(FileAccess.sandboxed
+                 ? "Nothing to drop yet? Record your app in a Simulator (File > Record Screen there). On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac."
+                 : "Nothing to drop yet? Run your app in a Simulator and record it here. On iPhone, add Screen Recording\nto Control Centre, record, then AirDrop the video to this Mac.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
