@@ -11,11 +11,7 @@ struct InspectorView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Picker("Inspector", selection: $model.inspectorTab) {
-                    ForEach(InspectorTab.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                InspectorTabs(selection: $model.inspectorTab)
                 // The toolbar no longer has an inspector button; this (or ⌥⌘I) puts it away.
                 Button { model.showInspector = false } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
@@ -48,6 +44,57 @@ struct InspectorView: View {
             }
             .formStyle(.grouped)
         }
+    }
+}
+
+/// The inspector's tabs: the system's segmented control, sized by SwiftUI's layout alone.
+///
+/// As a SwiftUI `Picker` the control kept a natural width of its own, 320 points, which is more
+/// than the column gives it (256 of the column's 300). Each change of selection had AppKit
+/// widen the inspector to 364 points to fit it, and SwiftUI's next layout put 300 back, so the
+/// inspector, and the canvas beside it, jumped between the two as the tabs were clicked. Here
+/// the control has no width of its own to insist on.
+struct InspectorTabs: NSViewRepresentable {
+    @Binding var selection: InspectorTab
+
+    final class Control: NSSegmentedControl {
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
+        }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var selection: Binding<InspectorTab>
+        init(_ selection: Binding<InspectorTab>) { self.selection = selection }
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let tabs = InspectorTab.allCases
+            if tabs.indices.contains(sender.selectedSegment) { selection.wrappedValue = tabs[sender.selectedSegment] }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator($selection) }
+
+    func makeNSView(context: Context) -> Control {
+        let control = Control(labels: InspectorTab.allCases.map(\.rawValue), trackingMode: .selectOne,
+                              target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        control.segmentDistribution = .fillEqually
+        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        control.setAccessibilityLabel("Inspector")
+        return control
+    }
+
+    func updateNSView(_ control: Control, context: Context) {
+        context.coordinator.selection = $selection
+        let index = InspectorTab.allCases.firstIndex(of: selection) ?? 0
+        if control.selectedSegment != index { control.selectedSegment = index }
+    }
+
+    /// As wide as it is given (the segments share it equally), and the control's own height.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Control, context: Context) -> CGSize? {
+        let natural = nsView.fittingSize
+        return CGSize(width: proposal.width ?? 256, height: natural.height)
     }
 }
 
