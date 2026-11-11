@@ -441,7 +441,12 @@ public final class PreviewController {
         time = max(0, min(seconds, duration))
         if stillClockStart != nil { startStillClock() }
         player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        if !isPlaying { fetchPausedFrame() }
+        if !isPlaying {
+            // This moment now, with the frame in hand (the camera, titles and taps follow the
+            // time); then again once the recording's frame for it has been decoded.
+            renderCurrent()
+            fetchPausedFrame()
+        }
         syncMusic()
     }
 
@@ -485,7 +490,7 @@ public final class PreviewController {
         pushTransitions()
         if cards.outro { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
-        if time < s || time > e { seek(to: s) }
+        if time < s || time > e { seek(to: s) } else { renderCurrent() }
         return (s, e)
     }
 
@@ -494,17 +499,18 @@ public final class PreviewController {
         if isPlaying { player?.play() }
     }
 
-    /// Called once per display refresh.
+    /// Called once per display refresh. Draws only while the video plays. Paused, the picture
+    /// changes when something sets it (a seek, a style, a title, the trim), and each of those
+    /// draws for itself; drawing every refresh regardless kept the GPU and a quarter of a
+    /// processor core busy on a picture that wasn't changing.
     func tick() {
-        guard media != nil else { return }
-        if isPlaying {
-            if let item = player?.currentItem {
-                time = item.currentTime().seconds
-            } else if let start = stillClockStart {
-                time = stillClockOrigin + (CACurrentMediaTime() - start)
-            }
-            if time >= trimEnd { loopToStart() }
+        guard media != nil, isPlaying else { return }
+        if let item = player?.currentItem {
+            time = item.currentTime().seconds
+        } else if let start = stillClockStart {
+            time = stillClockOrigin + (CACurrentMediaTime() - start)
         }
+        if time >= trimEnd { loopToStart() }
         renderCurrent()
     }
 
