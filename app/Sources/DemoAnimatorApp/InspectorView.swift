@@ -254,7 +254,11 @@ struct ResetStylingSection: View {
     }
 }
 
-enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimetres }
+enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimetres, points }
+
+/// A title's size as it is shown everywhere: in points on a 1080p video (the value itself is a
+/// fraction of the frame's shorter side).
+func titlePoints(_ size: Float) -> String { "\(Int((size * 1080).rounded())) pt" }
 
 struct ValueSlider: View {
     let title: String
@@ -276,6 +280,7 @@ struct ValueSlider: View {
         case .multiplier: return String(format: "%.1f×", value)
         case .seconds: return String(format: "%.1f s", value)
         case .millimetres: return "\(Int(value.rounded())) mm"
+        case .points: return titlePoints(value)
         case .bounce:
             return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
         }
@@ -643,7 +648,8 @@ struct TitleEditor: View {
         Picker("Weight", selection: $title.weight) {
             ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
         }
-        ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .percent)
+        ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points)
+            .help("Text size, in points on a 1080p video")
         ColorPicker("Colour", selection: color(\.color), supportsOpacity: false)
         Picker("Background", selection: $title.background) {
             Text("None").tag(TitleBackground.none)
@@ -665,6 +671,9 @@ struct TitleEditor: View {
             Text("Bottom").tag("bottom")
             Text("Custom").tag("custom")
         }
+        if let band = model.coveredBand(of: title) {
+            CoveredTitleWarning(band: band) { model.moveClear(title.id) }
+        }
         ValueSlider("Across", value: $title.x, in: 0...1, format: .percent)
         ValueSlider("Down", value: $title.y, in: 0...1, format: .percent)
         Picker("Layer", selection: $title.depth) {
@@ -677,6 +686,32 @@ struct TitleEditor: View {
         ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
         TextAnimPicker(label: "Enters", selection: $title.animIn)
         TextAnimPicker(label: "Leaves", selection: $title.animOut)
+    }
+}
+
+/// Shown under a title's position when a vertical video's title sits where social apps draw
+/// their own interface.
+struct CoveredTitleWarning: View {
+    @Environment(AppModel.self) private var model
+    let band: AppModel.CoveredBand
+    let moveClear: () -> Void
+
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading, spacing: 6) {
+            Label(band.explanation, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Move Clear", action: moveClear)
+                    .help("Moves the title just inside the part of the video that stays visible")
+                Toggle("Show Zones", isOn: $model.showSafeZones)
+                    .toggleStyle(.button)
+                    .help("Shows on the canvas where the apps' own interface goes (View > Show Social Safe Zones)")
+            }
+            .controlSize(.small)
+        }
     }
 }
 

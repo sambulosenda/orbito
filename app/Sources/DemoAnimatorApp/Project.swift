@@ -70,18 +70,26 @@ extension AppModel {
         if panel.runModal() == .OK, let url = panel.url { write(to: url) }
     }
 
-    func write(to url: URL) {
-        guard let input, let footage else { return }
-        let dir = url.deletingLastPathComponent()
-        let file = ProjectFile(
-            video: input.path, videoRelative: relativePath(from: dir, to: input),
-            clips: footage.clips.map { ClipRef(path: $0.url.path, relative: relativePath(from: dir, to: $0.url), duration: $0.duration,
-                                                sourceIn: $0.sourceIn > 0 ? $0.sourceIn : nil) },
+    /// The project as it stands. `dir` is the folder its file goes in: the recordings are
+    /// also noted relative to it, so the project and its recordings can move together (nil
+    /// for a copy that isn't the user's to move, which notes only where they are).
+    func projectFile(savedIn dir: URL?) -> ProjectFile? {
+        guard let input, let footage else { return nil }
+        return ProjectFile(
+            video: input.path, videoRelative: dir.map { relativePath(from: $0, to: input) },
+            clips: footage.clips.map { clip in
+                ClipRef(path: clip.url.path, relative: dir.map { relativePath(from: $0, to: clip.url) }, duration: clip.duration,
+                        sourceIn: clip.sourceIn > 0 ? clip.sourceIn : nil)
+            },
             motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: rgbColor(color1), color2: rgbColor(color2),
             backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
             trimStart: preview.trimStart, trimEnd: preview.trimEnd,
             stillDuration: preview.isStill ? preview.duration : nil)
+    }
+
+    func write(to url: URL) {
+        guard let file = projectFile(savedIn: url.deletingLastPathComponent()) else { return }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -95,26 +103,32 @@ extension AppModel {
     func openProject(_ url: URL) {
         do {
             let file = try JSONDecoder().decode(ProjectFile.self, from: Data(contentsOf: url))
-            // A list of clips with nothing in it (a file edited by hand, or cut short) is no
-            // list: the project still names its first recording.
-            let listed = file.clips ?? []
-            let refs = listed.isEmpty ? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)] : listed
-            let clips = try refs.map { ref -> FootageClip in
-                var video = URL(fileURLWithPath: ref.path)
-                if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative {
-                    video = URL(fileURLWithPath: rel, relativeTo: url.deletingLastPathComponent()).standardizedFileURL
-                }
-                guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
-                return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
-            }
+            let footage = try footage(of: file, savedIn: url.deletingLastPathComponent())
             mode = .edit // a saved project is mid-edit
-            loadProject(file, footage: Footage(clips), from: url)
+            loadProject(file, footage: footage, from: url)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"
             alert.informativeText = (error as? ProjectError)?.description ?? "The project file couldn't be read."
             alert.runModal()
         }
+    }
+
+    /// The recordings a project uses, found where it says they are or, failing that, where
+    /// they are relative to the project's own folder.
+    func footage(of file: ProjectFile, savedIn dir: URL?) throws -> Footage {
+        // A list of clips with nothing in it (a file edited by hand, or cut short) is no
+        // list: the project still names its first recording.
+        let listed = file.clips ?? []
+        let refs = listed.isEmpty ? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)] : listed
+        return Footage(try refs.map { ref -> FootageClip in
+            var video = URL(fileURLWithPath: ref.path)
+            if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative, let dir {
+                video = URL(fileURLWithPath: rel, relativeTo: dir).standardizedFileURL
+            }
+            guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
+            return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
+        })
     }
 
     private func relativePath(from dir: URL, to file: URL) -> String {

@@ -8,15 +8,31 @@ gradient background, soft shadow, spring motion. Rust core (wgpu/Metal) + Swift 
   `cargo run -p engine --release --example still -- <out_dir>` renders PNG stills without Swift.
 - `core/crates/ffi` – UniFFI API: `FrameRenderer(settings).renderFrame(t, inputSurface, outputSurface)`.
   Surfaces are IOSurfaceRef pointers; Rust wraps them as Metal textures, so frames are never copied.
-- `app/` – SwiftPM: `AnimatorKit` (AVAssetReader -> render -> AVAssetWriter), `demo-animator-cli`,
-  `DemoAnimatorApp` (minimal SwiftUI window).
+- `app/` – SwiftPM: `AnimatorKit` (AVAssetReader -> render -> AVAssetWriter, plus titles, audio,
+  tap and privacy detection), `demo-animator-cli`, `DemoAnimatorApp` (the Mac app, Orbito).
 
 ## App
 
-One window: motion presets and formats on the left, live 60 fps canvas with a filmstrip timeline and
-trim handles in the centre, an inspector (background, device, shadow and light, motion) on the right,
-and Export (⌘E) at the top right. Drop a video on the canvas or press ⌘O. Screenshots: docs/screenshots/.
-`./scripts/bundle-app.sh` builds build/Orbito.app.
+One window, three modes (the control in the toolbar, or View > Style / Edit / Share):
+
+- **Style** – pick how it looks. A tray of templates, 39 motions (searchable) and looks under the
+  live canvas; resting the pointer on a card plays it on your recording. Fine-tune has the
+  background, device, shadow and light.
+- **Edit** – a timeline with the recording's clips (split, cut, speed, freeze, trim), titles and
+  cards, camera and device moves, taps, music and sound, and blurs. The inspector (⌥⌘I) has a tab
+  for each: Text, Camera, Taps, Audio, Blur. Blur > Find Private Info looks for email addresses,
+  phone numbers, keys, card numbers and bank account numbers (IBAN); it does not look for names,
+  addresses or passwords.
+- **Share** (⌘E) – choose where it's going (YouTube 4K, Website 1080p, Reels & TikTok, Instagram
+  Feed, App Store Preview, GIF, poster image) and export one or several at once, or Custom Export
+  for one file with your own settings. An export only replaces a file once it has finished.
+
+Drop a recording or screenshot on the window, press ⌘O, or record a running Simulator from the
+empty window. A new recording gets a first edit by itself (taps found, zooms suggested); Settings
+(⌘,) turns that off. Work is saved as a project (`.orbito`, JSON) that points at the recording;
+unsaved changes are also kept aside as you go and offered back if the app didn't quit normally.
+Screenshots: docs/screenshots/. `./scripts/bundle-app.sh` builds build/Orbito.app; run that, not
+the bare binary, which has no app bundle to take its window style from.
 
 Screenshots are produced by the app itself: `DEMO_ANIMATOR_SHOTS=docs/screenshots DEMO_ANIMATOR_INPUT=clip.mp4
 build/Orbito.app/Contents/MacOS/Orbito`.
@@ -25,7 +41,7 @@ build/Orbito.app/Contents/MacOS/Orbito`.
     ./scripts/build-ffi.sh
     cd app && swift build -c release
     .build/release/demo-animator-cli in.mov out.mp4 --res 4k --codec hevc --preset spin-reveal
-    .build/release/DemoAnimatorApp [clip.mov]      # live preview, motion picker, export
+    cd .. && ./scripts/bundle-app.sh && open build/Orbito.app [--args clip.mov]
 
 ## Test
     ./scripts/test.sh
@@ -34,8 +50,9 @@ Runs the engine's tests (`cargo test`) and the Swift package's (`swift test`). T
 make their own recordings and include end-to-end runs of the command-line tool, comparing
 rendered stills; they need a Mac with a GPU and take about a quarter of a minute.
 
-Motion presets (all springs, pure functions of t): tilt-slide, float, parallax-tilt, zoom-to-area,
-spin-reveal, slide-in, static. Portrait recordings with a rotation flag are displayed upright.
+Motion presets are springs, pure functions of t. There are 39; `demo-animator-cli` with no
+arguments lists them with every other option. Portrait recordings with a rotation flag are
+displayed upright.
 
 Debug: `DEMO_ANIMATOR_SNAPSHOT=/tmp/p DEMO_ANIMATOR_PRESET=float DemoAnimatorApp clip.mp4` saves two
 preview frames and logs the preview frame rate.

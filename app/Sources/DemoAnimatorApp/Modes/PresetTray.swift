@@ -11,9 +11,20 @@ struct PresetTray: View {
     /// The card the arrow keys are previewing (nil: none).
     @State private var browsing: Int?
 
-    /// Still first: it's the "no motion" choice.
+    /// What's typed in the Motion tab's search field.
+    @State private var query = ""
+
+    private var search: String { tab == "Motion" ? query.trimmingCharacters(in: .whitespaces) : "" }
+
+    /// Still first: it's the "no motion" choice. Narrowed to the search, by name or description.
     private var presets: [MotionPresetInfo] {
-        motionPresets.filter { $0.preset == .static } + motionPresets.filter { $0.preset != .static }
+        let all = motionPresets.filter { $0.preset == .static } + motionPresets.filter { $0.preset != .static }
+        guard !search.isEmpty else { return all }
+        return all.filter { $0.title.localizedCaseInsensitiveContains(search) || $0.summary.localizedCaseInsensitiveContains(search) }
+    }
+
+    private var savedMotions: [SavedMotion] {
+        search.isEmpty ? model.presets.motions : model.presets.motions.filter { $0.name.localizedCaseInsensitiveContains(search) }
     }
 
     var body: some View {
@@ -27,6 +38,27 @@ struct PresetTray: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .fixedSize()
+                if tab == "Motion" {
+                    // There are some forty motions in one row: a way to get to one by name.
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search motions", text: $query)
+                            .textFieldStyle(.plain)
+                            .accessibilityLabel("Search motions")
+                            .onExitCommand { query = "" }
+                        if !query.isEmpty {
+                            Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                                .help("Show every motion")
+                                .accessibilityLabel("Clear search")
+                        }
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 8)
+                    .frame(width: 190, height: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.07)))
+                }
                 Spacer()
                 Text(tab == "Templates" ? "A template sets the look, motion, placement and ending together. Rest the pointer on one to preview it."
                                         : "Rest the pointer on a card to preview it on your recording")
@@ -43,8 +75,14 @@ struct PresetTray: View {
                         ForEach(presets) { info in
                             MotionCard(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
                         }
-                        if !model.presets.motions.isEmpty { YoursDivider() }
-                        ForEach(model.presets.motions) { saved in
+                        if presets.isEmpty && savedMotions.isEmpty {
+                            Text("No motion is called “\(search)”")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 220, height: 96)
+                        }
+                        if !savedMotions.isEmpty { YoursDivider() }
+                        ForEach(savedMotions) { saved in
                             SavedMotionCard(saved: saved, thumbs: model.thumbnails)
                         }
                         SaveCard(title: "Save Motion…", help: "Save this project's motion (and its moves, if you like) for any project") {
@@ -90,6 +128,8 @@ struct PresetTray: View {
         .onKeyPress(.escape) { endBrowse(); return .handled }
         .onChange(of: focused) { _, f in if !f { endBrowse() } }
         .onChange(of: tab) { _, _ in endBrowse() }
+        // The cards the arrow keys count along have changed.
+        .onChange(of: query) { _, _ in endBrowse() }
     }
 
     /// Import and export for the whole library (on the Save cards).
@@ -111,7 +151,7 @@ struct PresetTray: View {
 
     /// Previews the next card; nothing changes until Return.
     private func browse(_ d: Int) {
-        guard tab != "Templates" else { return } // templates aren't previewed, only applied
+        guard tab != "Templates", count > 0 else { return } // templates aren't previewed, only applied
         let i = ((browsing ?? chosenIndex) + d + count) % count
         browsing = i
         if tab == "Motion" { model.previewMotion(presets[i].preset, name: presets[i].title) }
@@ -119,7 +159,7 @@ struct PresetTray: View {
     }
 
     private func commitBrowse() {
-        guard let i = browsing else { return }
+        guard let i = browsing, i < count else { return }
         browsing = nil
         if tab == "Motion" { model.applyMotion(presets[i].preset) }
         else { model.apply(Look.all[i]); model.previewLook(nil) }

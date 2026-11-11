@@ -155,11 +155,11 @@ struct DemoAnimatorApp: App {
                 Button("Forward One Frame  (→)") { model.step(frames: 1) }
                     .disabled(model.input == nil)
                 Divider()
-                Button("Set In Point  (I)") { model.preview.setTrim(start: model.preview.time) }
+                Button("Set In Point  (I)") { model.setTrim(start: model.preview.time) }
                     .disabled(model.input == nil)
-                Button("Set Out Point  (O)") { model.preview.setTrim(end: model.preview.time) }
+                Button("Set Out Point  (O)") { model.setTrim(end: model.preview.time) }
                     .disabled(model.input == nil)
-                Button("Clear Trim") { model.preview.setTrim(start: 0, end: model.preview.duration) }
+                Button("Clear Trim") { model.setTrim(start: 0, end: model.preview.duration) }
                     .disabled(model.input == nil)
                 Divider()
                 // ⌘B is Bold while a title is being typed, as its toolbar says; otherwise it splits.
@@ -239,6 +239,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// Quitting went through the question about unsaved changes, so there is nothing to bring
+    /// back next time. (An app that crashes, or is killed, never gets here.)
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AppModel.shared?.clearRecovery() }
+    }
 
     /// Projects and videos opened from Finder (or dropped on the Dock icon).
     func application(_ application: NSApplication, open urls: [URL]) {

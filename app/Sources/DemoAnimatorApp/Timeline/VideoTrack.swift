@@ -191,6 +191,8 @@ struct VideoTrack: View {
             }
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrack"))
                 .onChanged { v in
+                    // The drag is one step of its own, apart from whatever was changed just before it.
+                    if trimming == nil { model.checkpoint() }
                     trimming = start
                     preview.pause()
                     let time = scale.t(v.location.x)

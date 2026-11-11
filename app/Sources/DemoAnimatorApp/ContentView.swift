@@ -132,16 +132,19 @@ struct ContentView: View {
         .sheet(isPresented: $model.showExport) {
             ExportSheet().environment(model)
         }
-        .background(CloseAsksFirst())
+        .background(WindowHooks())
         .task {
             // Once per launch: this task starts again whenever the window's content is rebuilt
             // (opening a file from Finder does that), and would open the same recording again.
             guard !model.startedUp else { return }
             model.startedUp = true
-            // A recording or project given on the command line.
-            if let path = Self.launchPath(CommandLine.arguments.dropFirst()),
-               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
-                model.open(URL(fileURLWithPath: path))
+            if ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+                // Unsaved work from a run that ended without quitting comes first; otherwise a
+                // recording or project given on the command line.
+                if model.offerRecovery() {
+                } else if let path = Self.launchPath(CommandLine.arguments.dropFirst()) {
+                    model.open(URL(fileURLWithPath: path))
+                }
             }
             await ShotScript.runIfRequested(model)
         }
@@ -174,9 +177,18 @@ struct ContentView: View {
 /// closes; asked this way, unsaved changes and a running export come up while the window is
 /// still there, and Cancel leaves it open. (Closed first, the questions appeared over nothing,
 /// and Cancel only asked them again.)
+/// What the window itself has to know: closing asks first, and unsaved changes show as the dot
+/// in its close button. A view of its own, so a change to the project updates this and not
+/// the whole window's content.
+struct WindowHooks: View {
+    @Environment(AppModel.self) private var model
+    var body: some View { CloseAsksFirst(edited: model.isEdited) }
+}
+
 struct CloseAsksFirst: NSViewRepresentable {
     /// The project's window, so File > Close can tell it from Settings and the panels.
     @MainActor static weak var projectWindow: NSWindow?
+    var edited = false
 
     final class Probe: NSView {
         override func viewDidMoveToWindow() {
@@ -191,7 +203,11 @@ struct CloseAsksFirst: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {}
+    func updateNSView(_ view: Probe, context: Context) {
+        // Before the view is in its window there is nothing to mark; it is updated again after.
+        let edited = edited
+        DispatchQueue.main.async { view.window?.isDocumentEdited = edited }
+    }
 }
 
 /// In Edit mode, the current motion and look; click to go back and change them.

@@ -75,9 +75,10 @@ extension AppModel {
         if toAllTitles || styleTargetIsTitle {
             guard let data = pb.data(forType: .titleStyle), let style = try? JSONDecoder().decode(TitleStyle.self, from: data) else {
                 NSSound.beep()
-                notify(pb.data(forType: .projectLook) != nil
-                    ? "What's copied is a look, not a title's style. To paste the look, click away from the title first."
-                    : "There's no title style to paste. Select a title and choose Copy Title Style first.")
+                notify(pb.data(forType: .projectLook) == nil
+                    ? "There's no title style to paste. Select a title and choose Copy Title Style first."
+                    : toAllTitles ? "What's copied is a look, not a title's style, so there is nothing to give the titles."
+                    : "What's copied is a look, not a title's style. To paste the look, click away from the title first.")
                 return
             }
             let targets = toAllTitles ? Set(titles.map(\.id)) : Set([selectedTitle].compactMap { $0 })
