@@ -138,9 +138,8 @@ struct ContentView: View {
             // (opening a file from Finder does that), and would open the same recording again.
             guard !model.startedUp else { return }
             model.startedUp = true
-            // A recording or project given on the command line. Only a file that exists counts:
-            // the value of a `-Key value` launch argument is not a file to open.
-            if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") && FileManager.default.fileExists(atPath: $0) }),
+            // A recording or project given on the command line.
+            if let path = Self.launchPath(CommandLine.arguments.dropFirst()),
                ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
                 model.open(URL(fileURLWithPath: path))
             }
@@ -151,6 +150,23 @@ struct ContentView: View {
     private var subtitle: String {
         guard model.input != nil else { return "No video" }
         return model.videoSummary.isEmpty ? "Loading…" : model.videoSummary
+    }
+
+    /// The file named among the launch arguments: the first that is neither a `-Key` nor the
+    /// value after one (`-NSRequiresAquaSystemAppearance YES` names no file). It need not
+    /// exist: opening it is what says so.
+    static func launchPath(_ arguments: some Sequence<String>) -> String? {
+        var afterKey = false
+        for argument in arguments {
+            if argument.hasPrefix("-") {
+                afterKey = true
+            } else if afterKey {
+                afterKey = false
+            } else {
+                return argument
+            }
+        }
+        return nil
     }
 }
 

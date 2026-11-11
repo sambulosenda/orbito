@@ -150,6 +150,8 @@ final class ScrubberView: NSView {
     private func step(_ seconds: Double) {
         preview.pause()
         preview.seek(to: min(preview.trimEnd, max(preview.trimStart, preview.time + seconds)))
+        // Said once for a step someone asked for; not while the video plays.
+        NSAccessibility.post(element: self, notification: .valueChanged)
     }
 
     override func accessibilityPerformIncrement() -> Bool { step(1); return true }

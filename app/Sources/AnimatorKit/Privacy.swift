@@ -107,6 +107,11 @@ public enum PrivacyScan {
         let label: String
         let regex: NSRegularExpression
         let check: (String) -> Bool
+        /// For numbers written in groups: when the whole match fails the check, the groups at
+        /// its ends are left off in turn, since the match takes in whatever looks alike beside
+        /// the number (a currency after an account number, a security code after a card).
+        var trims: Trim = .nothing
+        enum Trim { case nothing, end, bothEnds }
     }
 
     /// Checked in order; a later match can't overlap an earlier one on the same line (so a key's
@@ -126,10 +131,10 @@ public enum PrivacyScan {
             Pattern(label: "Email", regex: re(#"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}"#), check: { _ in true }),
             // Bank account numbers (IBAN): two letters, two check digits, then groups of four.
             // Before cards and phones, which would otherwise take its digits.
-            Pattern(label: "IBAN", regex: re(#"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"#, []), check: isIBAN),
+            Pattern(label: "IBAN", regex: re(#"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"#, []), check: isIBAN, trims: .end),
             // Card numbers: 13 to 19 digits, alone or in groups, that pass the cards' own check
             // digit (which most other long numbers don't).
-            Pattern(label: "Card", regex: re(#"\b\d(?:[ \-]?\d){12,18}\b"#), check: isCardNumber),
+            Pattern(label: "Card", regex: re(#"\b\d(?:[ \-]?\d){12,18}\b"#), check: isCardNumber, trims: .bothEnds),
             Pattern(label: "Phone", regex: re(#"\+?\(?\d[\d\s().\-]{6,}\d"#), check: { s in
                 let digits = s.filter(\.isNumber).count
                 return digits >= 8 && digits <= 15
@@ -175,9 +180,35 @@ public enum PrivacyScan {
         for p in patterns {
             for m in p.regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
                 if taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
-                guard p.check(ns.substring(with: m.range)), let r = Range(m.range, in: text) else { continue }
-                taken.append(m.range)
+                guard let found = candidates(m.range, in: ns, trims: p.trims).first(where: { p.check(ns.substring(with: $0)) }),
+                      let r = Range(found, in: text) else { continue }
+                taken.append(found)
                 out.append((p.label, r))
+            }
+        }
+        return out
+    }
+
+    /// A match and, where the pattern allows, the same match with groups left off its ends:
+    /// longest first, and the end before the start.
+    static func candidates(_ range: NSRange, in text: NSString, trims: Pattern.Trim) -> [NSRange] {
+        guard trims != .nothing else { return [range] }
+        // The groups: runs of characters between spaces and hyphens.
+        var groups: [NSRange] = []
+        var start: Int?
+        for i in range.location..<NSMaxRange(range) {
+            let c = text.character(at: i)
+            let separator = c == 0x20 || c == 0x2D
+            if separator, let s = start { groups.append(NSRange(location: s, length: i - s)); start = nil }
+            if !separator, start == nil { start = i }
+        }
+        if let s = start { groups.append(NSRange(location: s, length: NSMaxRange(range) - s)) }
+        guard groups.count > 1 else { return [range] }
+        var out: [NSRange] = []
+        for dropped in 0..<groups.count {
+            for fromStart in 0...(trims == .bothEnds ? dropped : 0) {
+                let first = groups[fromStart], last = groups[groups.count - 1 - (dropped - fromStart)]
+                out.append(NSRange(location: first.location, length: NSMaxRange(last) - first.location))
             }
         }
         return out

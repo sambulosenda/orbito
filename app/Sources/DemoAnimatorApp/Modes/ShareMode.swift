@@ -170,6 +170,8 @@ private struct DestinationCard: View {
     private enum Status { case none, queued, running(Double), saved, failed }
     private var status: Status {
         guard let i = model.exportJobIDs.firstIndex(of: spec.id) else { return .none }
+        if case .idle = model.exportState { return .none }
+        if model.exportFailedIDs.contains(spec.id) { return .failed }
         switch model.exportState {
         case .running:
             if i < model.exportJobIndex { return .saved }

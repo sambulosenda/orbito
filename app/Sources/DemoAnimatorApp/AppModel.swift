@@ -342,6 +342,11 @@ final class AppModel {
     /// While a batch runs: the presets it's exporting, in order, and which one is underway.
     private(set) var exportJobIDs: [String] = []
     private(set) var exportJobIndex = 0
+    /// The presets of this batch that didn't export.
+    private(set) var exportFailedIDs: Set<String> = []
+    /// Stop was asked for. Kept for the whole batch: the exporter it reached may have been
+    /// finishing its file, and the next file's exporter knows nothing of it.
+    @ObservationIgnored private var exportStopRequested = false
     /// Progress of the job underway, 0...1.
     private(set) var exportJobProgress: Double = 0
     /// The finished (or failed) export's popover in the toolbar.
@@ -1474,7 +1479,7 @@ final class AppModel {
                         }
                     }
                     try Task.checkCancellation()
-                    guard self.sameFootage(footage) else { return }
+                    guard self.sameFootage(footage), scan == tapScan else { return }
                     activities = moments
                 } else {
                     activities = []
@@ -2059,6 +2064,8 @@ final class AppModel {
         exportJobIDs = exportMode == .batch ? ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id) : []
         exportJobIndex = 0
         exportJobProgress = 0
+        exportFailedIDs = []
+        exportStopRequested = false
         // The jobs above hold a copy of every setting, so editing while this runs doesn't change it.
         exportedFiles = []
         exportState = .running(progress: 0, remaining: nil)
@@ -2072,6 +2079,7 @@ final class AppModel {
             var failures: [(name: String, reason: String)] = []
             do {
                 for (i, job) in jobs.enumerated() {
+                    if exportStopRequested { throw ExportError.cancelled }
                     let exporter = Exporter()
                     self.exporter = exporter
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
@@ -2093,6 +2101,7 @@ final class AppModel {
                         throw ExportError.cancelled
                     } catch {
                         failures.append((job.name, Self.friendly(error)))
+                        if exportJobIDs.indices.contains(i) { exportFailedIDs.insert(exportJobIDs[i]) }
                     }
                 }
                 exportJobIndex = jobs.count
@@ -2122,10 +2131,22 @@ final class AppModel {
         }
     }
 
-    /// Stops a running export and waits until it has cleared up after itself (for quitting).
-    func stopExportAndWait() async {
+    /// Stops a running export and waits until it has cleared up after itself (for quitting),
+    /// but no longer than `seconds`: a writer that never answers must not keep the app from
+    /// quitting. What it had written so far is in a temporary folder, not at the destination.
+    func stopExportAndWait(atMost seconds: Double) async {
         cancelExport()
-        await exportTask?.value
+        guard let exportTask else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            var waiting = true
+            let finish: @MainActor () -> Void = {
+                guard waiting else { return }
+                waiting = false
+                continuation.resume()
+            }
+            Task { @MainActor in await exportTask.value; finish() }
+            Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); finish() }
+        }
     }
 
     // MARK: Remembered export settings
@@ -2157,7 +2178,10 @@ final class AppModel {
         if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
     }
 
-    func cancelExport() { exporter?.cancel() }
+    func cancelExport() {
+        exportStopRequested = true
+        exporter?.cancel()
+    }
     func resetExport() {
         guard !isExporting else { return }
         exportState = .idle

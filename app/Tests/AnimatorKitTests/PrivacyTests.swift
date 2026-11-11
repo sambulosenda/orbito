@@ -29,6 +29,15 @@ final class PrivacyTests: XCTestCase {
         XCTAssertFalse(found("GB00 WEST 1234 5698 7654 32").contains { $0.hasPrefix("IBAN") })
     }
 
+    func testWhatStandsBesideANumberDoesNotHideIt() {
+        // The match takes in what looks like one more group: a currency, a security code, a
+        // reference before it. The number is still found, and only the number.
+        XCTAssertEqual(found("ES9121000418450200051332 EUR"), ["IBAN: ES9121000418450200051332"])
+        XCTAssertEqual(found("BE68 5390 0754 7034 BANK"), ["IBAN: BE68 5390 0754 7034"])
+        XCTAssertEqual(found("4242 4242 4242 4242 123"), ["Card: 4242 4242 4242 4242"])
+        XCTAssertEqual(found("Ref 77 4242 4242 4242 4242"), ["Card: 4242 4242 4242 4242"])
+    }
+
     func testEmailsPhonesAndKeysAreStillFound() {
         XCTAssertEqual(found("Signed in as jo.bloggs@example.co.uk"), ["Email: jo.bloggs@example.co.uk"])
         XCTAssertEqual(found("Call +44 20 7946 0958"), ["Phone: +44 20 7946 0958"])

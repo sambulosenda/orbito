@@ -262,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard model.isExporting else { return .terminateNow }
             // Quit once the export has stopped and removed its unfinished file.
             Task { @MainActor in
-                await model.stopExportAndWait()
+                await model.stopExportAndWait(atMost: 5)
                 NSApp.reply(toApplicationShouldTerminate: true)
             }
             return .terminateLater

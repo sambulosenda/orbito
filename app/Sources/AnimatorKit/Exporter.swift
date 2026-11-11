@@ -302,6 +302,9 @@ public final class Exporter: @unchecked Sendable {
             case .png: stats = try self.writePNG(job)
             case .gif: stats = try self.writeGIF(job)
             }
+            // Stopped during the last of the writing (or a still, which has no frames to stop
+            // between): the file that was there stays.
+            try self.checkCancelled()
             do {
                 if FileManager.default.fileExists(atPath: output.path) {
                     _ = try FileManager.default.replaceItemAt(output, withItemAt: job.output)
@@ -457,6 +460,7 @@ public final class Exporter: @unchecked Sendable {
             mark = ContinuousClock.now
             while !writerInput.isReadyForMoreMediaData {
                 if writer.status == .failed { throw ExportError.writer(writer.error?.localizedDescription ?? "failed") }
+                try checkCancelled()
                 Thread.sleep(forTimeInterval: 0.0002)
             }
             stats.encodeWaitSeconds += Self.elapsed(mark)
