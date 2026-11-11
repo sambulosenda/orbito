@@ -35,6 +35,17 @@ missing=0
 
 "$REPO_ROOT/scripts/bundle-app.sh"
 
+# On the store the app is "Orbito Studio" ("Orbito" alone was taken), so the copy that goes
+# there carries that name: on its file, under its icon and in its menu bar. The copy built for
+# this Mac, and the one downloaded directly, stay "Orbito".
+STORE_NAME="Orbito Studio"
+BUILT="$APP"
+APP="$REPO_ROOT/build/store/$STORE_NAME.app"
+rm -rf "$REPO_ROOT/build/store"
+mkdir -p "$REPO_ROOT/build/store"
+cp -R "$BUILT" "$APP"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName $STORE_NAME" -c "Set :CFBundleDisplayName $STORE_NAME" "$APP/Contents/Info.plist"
+
 # The team, as the certificate names it: "Apple Distribution: Name (TEAMID)".
 TEAM="$(sed -E 's/.*\(([A-Z0-9]+)\)$/\1/' <<<"$APP_IDENTITY")"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
