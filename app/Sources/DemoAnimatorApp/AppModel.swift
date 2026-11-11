@@ -513,7 +513,8 @@ final class AppModel {
 
     /// `url` is the project's file (nil for unsaved work brought back that never had one).
     /// `recovered`: the changes in `file` were never saved, so it opens as edited.
-    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false) {
+    /// `unsaved`: opened from its file, but changed on the way in (a recording found by hand).
+    func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false, unsaved: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
         // What was unsaved in the window is given up from here (its owner was asked).
@@ -574,7 +575,7 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(700))
             resetHistory()
             savedSnapshot = recovered ? nil : snapshot
-            hasRecoveredChanges = recovered
+            hasRecoveredChanges = recovered || unsaved
             updateSummary()
             refreshThumbnails()
             if preview.reduceMotion { preview.showSettled() } else { preview.play() }

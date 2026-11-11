@@ -141,9 +141,14 @@ struct ContentView: View {
             if ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
                 // Unsaved work from a run that ended without quitting comes first; otherwise a
                 // recording or project given on the command line.
-                if model.offerRecovery() {
-                } else if let path = Self.launchPath(CommandLine.arguments.dropFirst()) {
-                    model.open(URL(fileURLWithPath: path))
+                // Once the window has finished coming up, not from inside this task: an alert put
+                // up while it is (unsaved work to bring back, a file that can't be opened) is
+                // taken down again within moments, unanswered.
+                DispatchQueue.main.async {
+                    if model.offerRecovery() {
+                    } else if let path = Self.launchPath(CommandLine.arguments.dropFirst()) {
+                        model.open(URL(fileURLWithPath: path))
+                    }
                 }
             }
             await ShotScript.runIfRequested(model)
