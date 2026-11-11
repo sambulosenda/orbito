@@ -86,10 +86,15 @@ extension AppModel {
             // Not answered: the question couldn't be put (it comes back at once when the app
             // starts behind a locked screen). Nobody chose to discard the work, so it stays
             // where it is and is offered again when the app is next in front.
-            var observer: NSObjectProtocol?
-            observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                if let observer { NotificationCenter.default.removeObserver(observer) }
-                MainActor.assumeIsolated { _ = self?.offerRecovery() }
+            if recoveryObserver == nil {
+                recoveryObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        if let observer = self.recoveryObserver { NotificationCenter.default.removeObserver(observer) }
+                        self.recoveryObserver = nil
+                        _ = self.offerRecovery()
+                    }
+                }
             }
             return false
         }

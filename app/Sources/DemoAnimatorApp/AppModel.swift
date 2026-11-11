@@ -397,6 +397,8 @@ final class AppModel {
     /// Unsaved work from last time is on disk and its owner hasn't been asked about it yet:
     /// until they are, nothing replaces or removes it.
     @ObservationIgnored var recoveryUnanswered = false
+    /// Waiting for the app to come to the front, to ask again.
+    @ObservationIgnored var recoveryObserver: NSObjectProtocol?
 
     /// The recording shipped inside the app for trying it out, when the build has one.
     static let sampleURL: URL? = Bundle.main.url(forResource: "Sample", withExtension: "mp4")
