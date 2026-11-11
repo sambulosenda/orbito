@@ -96,18 +96,18 @@ enum ShotScript {
         CGImageDestinationFinalize(dest)
     }
 
-    /// The ground the phone floats over: a deep blue-violet, lighter towards the top left where
+    /// The ground the phone floats over: a graphite, lighter towards the top left where
     /// the light comes from, with a soft glow behind the phone so its edge never sinks into it.
     private static func drawBackdrop(_ ctx: CGContext, in body: CGRect, tune: IconTune, glow: Bool) {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("bgTop", "0.52,0.56,1.00"), tune.colour("bgMid", "0.33,0.27,0.92"),
-                                                           tune.colour("bgBottom", "0.13,0.06,0.40")] as CFArray,
+        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("bgTop", "0.30,0.32,0.38"), tune.colour("bgMid", "0.15,0.16,0.20"),
+                                                           tune.colour("bgBottom", "0.05,0.05,0.07")] as CFArray,
                               locations: [0, CGFloat(tune.n("bgMidAt", 0.45)), 1])!
         ctx.drawLinearGradient(wash, start: CGPoint(x: body.minX + body.width * 0.2, y: body.maxY),
                                end: CGPoint(x: body.maxX - body.width * 0.2, y: body.minY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         guard glow else { return }
         let centre = CGPoint(x: body.midX + tune.n("glowX", -40), y: body.midY + tune.n("glowY", 90))
-        let light = CGGradient(colorsSpace: space, colors: [tune.colour("glow", "0.70,0.72,1.00,0.6"), tune.colour("glowEdge", "0.70,0.72,1.00,0")] as CFArray,
+        let light = CGGradient(colorsSpace: space, colors: [tune.colour("glow", "0.55,0.60,0.75,0.35"), tune.colour("glowEdge", "0.55,0.60,0.75,0")] as CFArray,
                                locations: [0, 1])!
         ctx.drawRadialGradient(light, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: tune.n("glowRadius", 430), options: [])
     }
@@ -117,7 +117,7 @@ enum ShotScript {
     private static func drawPhone(_ ctx: CGContext, _ phone: CGImage, in rect: CGRect, tune: IconTune, shadowOnly: Bool) {
         ctx.saveGState()
         ctx.setShadow(offset: CGSize(width: tune.n("shadowX", 18), height: -tune.n("shadowY", 34)), blur: tune.n("shadowBlur", 60),
-                      color: tune.colour("shadow", "0.03,0.01,0.16,0.55"))
+                      color: tune.colour("shadow", "0,0,0,0.6"))
         ctx.draw(phone, in: rect)
         ctx.restoreGState()
         if shadowOnly {
@@ -163,9 +163,9 @@ enum ShotScript {
             "fill-specializations": [
                 // (Top to bottom here, where the PNG's runs corner to corner with a glow in it, so
                 // the far end is kept lighter: straight down, the PNG's own would be a dark slab.)
-                ["value": ["linear-gradient": [srgb(tune.colour("bgTop", "0.52,0.56,1.00")), srgb(tune.colour("layeredBottom", "0.19,0.11,0.52"))]]],
+                ["value": ["linear-gradient": [srgb(tune.colour("bgTop", "0.30,0.32,0.38")), srgb(tune.colour("layeredBottom", "0.07,0.07,0.09"))]]],
                 ["appearance": "dark",
-                 "value": ["linear-gradient": ["srgb:0.22000,0.20000,0.58000,1.00000", "srgb:0.05000,0.03000,0.18000,1.00000"]]],
+                 "value": ["linear-gradient": ["srgb:0.20000,0.21000,0.25000,1.00000", "srgb:0.03000,0.03000,0.04000,1.00000"]]],
             ],
             // Front to back.
             "groups": [
@@ -185,7 +185,7 @@ enum ShotScript {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
         let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("screenTop", "1,1,1"), tune.colour("screenBottom", "0.80,0.83,1.00")] as CFArray,
+        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("screenTop", "1,1,1"), tune.colour("screenBottom", "0.86,0.89,0.96")] as CFArray,
                               locations: [0, 1])!
         ctx.drawLinearGradient(wash, start: CGPoint(x: 0, y: h), end: CGPoint(x: Double(w) * 0.35, y: 0),
                                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
@@ -229,7 +229,7 @@ enum ShotScript {
     }
 
     /// The ring round the phone: its far half behind the phone, its near half in front, wider
-    /// where it is nearer. Its colour runs from gold at the front to a rose that sinks into the
+    /// where it is nearer. Its colour runs from gold at the front to a deep red-orange that sinks into the
     /// ground at the back, which is what makes it go round the phone and not lie across it.
     private static func drawRing(_ ctx: CGContext, backdrop: CGImage, artRect: CGRect, tune: IconTune, shadows: Bool) {
         let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
@@ -268,7 +268,7 @@ enum ShotScript {
             (0.00, tune.colour("ringRight", "1.00,0.60,0.20")),
             (0.25, tune.colour("ringFront", "1.00,0.80,0.33")),
             (0.50, tune.colour("ringLeft", "1.00,0.52,0.30")),
-            (0.75, tune.colour("ringBack", "0.94,0.42,0.70,0.85")),
+            (0.75, tune.colour("ringBack", "0.95,0.40,0.30,0.85")),
             (1.00, tune.colour("ringRight", "1.00,0.60,0.20")),
         ]
         func colour(_ f: CGFloat) -> [CGFloat] {
@@ -317,7 +317,7 @@ enum ShotScript {
         if shadows {
             // What the ring throws on the phone where it crosses in front of it.
             ctx.setShadow(offset: CGSize(width: 0, height: -tune.n("ringShadowY", 16)), blur: tune.n("ringShadowBlur", 26),
-                          color: tune.colour("ringShadow", "0.10,0.05,0.32,0.45"))
+                          color: tune.colour("ringShadow", "0.05,0.05,0.10,0.45"))
         }
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
         ctx.saveGState()
