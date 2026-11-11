@@ -9,7 +9,7 @@ Orbito Studio
 App demo videos in 3D
 
 ## Promotional text (170)
-Drop in a screen recording and get a polished demo video: your app on a 3D phone, with motion, zooms on every tap, titles and music. Export for YouTube, Reels or your site.
+Drop in a screen recording and get a polished demo video: your app on a 3D phone with motion, zooms on every tap, titles and music. Export for YouTube, Reels or the web.
 
 ## Description (4000)
 Orbito Studio turns a screen recording of your app into a demo video you'd be happy to put on your website, the App Store or social media.
