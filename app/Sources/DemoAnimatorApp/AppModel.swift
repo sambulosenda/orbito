@@ -118,9 +118,11 @@ final class AppModel {
     /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
     var audioLengths: [URL: Double] = [:]
     var audioPeaks: [URL: [Float]] = [:]
-    var titles: [Title] = [] { didSet { pushTitles() } }
+    var titles: [Title] = [] { didSet { pushTitles(); backTitlesOverZooms() } }
     var cards = CardSettings() { didSet { pushTitles() } }
-    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots) } }
+    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots); backTitlesOverZooms() } }
+    /// The titles that share their time with a camera zoom (see `backTitlesOverZooms`).
+    @ObservationIgnored private var titlesOverZooms: Set<UUID> = []
     /// The keyframe being edited in the selected custom move (nil: its first).
     var selectedKeyframe: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
@@ -151,9 +153,12 @@ final class AppModel {
     /// Where the screen changes in a recording without taps (the Simulator's): what zooms are
     /// suggested from then. Found on open, not saved.
     private(set) var activities: [Activity] = []
-    /// Whether opening a recording runs the first pass (see `directFirstPass`). The screenshot
-    /// harness turns it off, so its checks start from the plain recording.
-    @ObservationIgnored var directsOnOpen = true
+    /// Whether opening a recording runs the first pass (see `directFirstPass`). nil: as chosen in
+    /// Settings (on, until turned off). The screenshot harness says which it wants, so its checks
+    /// don't depend on the setting.
+    @ObservationIgnored var directsOnOpen: Bool?
+    /// The Settings switch for the first pass.
+    static let firstPassSetting = "firstPassOnOpen"
     /// Set when a new recording is opened: once its taps or moments are found, the first pass runs.
     @ObservationIgnored private var directsAfterScan = false
     /// Counts tap scans, so each can tell whether it is still the latest (see `detectTaps`).
@@ -166,6 +171,8 @@ final class AppModel {
     @ObservationIgnored private var directedSummaryTask: Task<Void, Never>?
     /// The project as the first pass left it, so its Undo only acts while that is still what's open.
     @ObservationIgnored private var directedState: Snapshot?
+    /// The first pass as an undo step (before and after), so the Edit menu can name it.
+    @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
@@ -472,6 +479,7 @@ final class AppModel {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
         dismissDirectedSummary()
+        firstPassStep = nil
         directsAfterScan = false
         activities = []
         pauses = nil
@@ -768,6 +776,9 @@ final class AppModel {
 
     /// What the step changed, for "Undo Split" style menu titles.
     private func stepName(from a: Snapshot, to b: Snapshot) -> String {
+        // The first pass cuts, adds zooms and sets an ending in one step: named as a whole, not
+        // after its largest part.
+        if let pass = firstPassStep, a == pass.from, b == pass.to { return "Automatic Edit" }
         if a.edits != b.edits {
             let sa = a.edits?.segments ?? [], sb = b.edits?.segments ?? []
             let freezes = { (x: [EditSegment]) in x.filter(\.freeze).count }
@@ -865,8 +876,9 @@ final class AppModel {
         savedTrim = nil
         mode = .style // a new recording starts by picking its look
         dismissedSuggestions = []
-        directsAfterScan = directsOnOpen
+        directsAfterScan = directsOnOpen ?? (UserDefaults.standard.object(forKey: Self.firstPassSetting) as? Bool ?? true)
         dismissDirectedSummary()
+        firstPassStep = nil
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
@@ -1532,6 +1544,7 @@ final class AppModel {
             historyIndex = plain
         }
         checkpoint()
+        if historyIndex == plain + 1 { firstPassStep = (history[plain], history[historyIndex]) }
         guard !did.isEmpty else { return }
         let text = did.joined(separator: " and ")
         directedSummary = text.prefix(1).uppercased() + text.dropFirst()
@@ -1756,8 +1769,12 @@ final class AppModel {
                 guard self.sameFootage(footage) else { return }
                 censors.removeAll { $0.label != "Area" }
                 censors += found
-                let kinds = Set(found.map(\.label)).sorted().joined(separator: ", ")
-                privacyStatus = found.isEmpty ? "Nothing private found" : "Blurred \(kinds.lowercased())"
+                // Says what was looked for, so "nothing found" isn't read as "nothing private here".
+                let names = ["Card": "card numbers", "Email": "emails", "IBAN": "bank account numbers", "Key": "keys", "Phone": "phone numbers"]
+                let kinds = Set(found.map(\.label)).sorted().map { names[$0] ?? $0.lowercased() }.joined(separator: ", ")
+                privacyStatus = found.isEmpty
+                    ? "No emails, phone numbers, card or bank account numbers, or keys found. Names, addresses and passwords aren't looked for: use Blur an Area."
+                    : "Blurred \(kinds). Names, addresses and passwords aren't looked for: use Blur an Area."
             } catch {
                 privacyStatus = Self.friendly(error)
             }
@@ -1812,6 +1829,32 @@ final class AppModel {
     }
 
     private func pushTitles() { preview.setTitles(titles, cards: cards) }
+
+    /// A title with no background can't be read once the camera zooms in: the device fills the
+    /// frame and the words sit on its screen (white on white, for most apps). So a title that
+    /// comes to share its time with a zoom, whichever of the two was added, moved or stretched,
+    /// is given a pill. Only on arriving there: set back to None, it stays None.
+    private func backTitlesOverZooms() {
+        let zooms = shots.filter { shot in
+            guard !shot.isDevice else { return false }
+            switch shot.kind {
+            case .zoomToArea, .pushIn: return true
+            case .keyframes: return shot.keys.contains { $0.zoom > 1.15 }
+            default: return false
+            }
+        }
+        let over = Set(titles.filter { t in
+            t.depth == .front && zooms.contains { $0.start < t.start + t.duration && t.start < $0.start + $0.duration }
+        }.map(\.id))
+        let arrived = over.subtracting(titlesOverZooms)
+        titlesOverZooms = over
+        // Putting back a saved project or an undo step changes nothing: it is as it was left.
+        guard !restoring, titles.contains(where: { arrived.contains($0.id) && $0.background == .none }) else { return }
+        var backed = titles
+        for i in backed.indices where arrived.contains(backed[i].id) && backed[i].background == .none { backed[i].background = .pill }
+        titles = backed
+        notify("The title has a background now, so it can be read while the camera is zoomed in. Background in its settings takes it off.")
+    }
 
     /// Adds a title at the playhead and selects it.
     func addTitle() {

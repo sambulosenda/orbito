@@ -159,9 +159,13 @@ struct ContentView: View {
 /// still there, and Cancel leaves it open. (Closed first, the questions appeared over nothing,
 /// and Cancel only asked them again.)
 struct CloseAsksFirst: NSViewRepresentable {
+    /// The project's window, so File > Close can tell it from Settings and the panels.
+    @MainActor static weak var projectWindow: NSWindow?
+
     final class Probe: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            if let window { CloseAsksFirst.projectWindow = window }
             guard let button = window?.standardWindowButton(.closeButton) else { return }
             button.target = self
             button.action = #selector(closeByQuitting)

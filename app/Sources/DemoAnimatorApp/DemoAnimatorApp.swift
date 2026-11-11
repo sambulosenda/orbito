@@ -58,11 +58,11 @@ struct DemoAnimatorApp: App {
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.input == nil)
                 // Replacing the save items takes the system's Close with them: put it back.
-                // A panel in front (Colours, Fonts) closes on its own; the main window closes
-                // by quitting, which asks about unsaved changes first (see CloseAsksFirst).
+                // Settings or a panel in front (Colours, Fonts) closes on its own; the project's
+                // window closes by quitting, which asks about unsaved changes first (see CloseAsksFirst).
                 Divider()
                 Button("Close") {
-                    if let panel = NSApp.keyWindow as? NSPanel { panel.performClose(nil) } else { NSApp.terminate(nil) }
+                    if let key = NSApp.keyWindow, key !== CloseAsksFirst.projectWindow { key.performClose(nil) } else { NSApp.terminate(nil) }
                 }
                 .keyboardShortcut("w")
             }
@@ -209,6 +209,25 @@ struct DemoAnimatorApp: App {
                     .disabled(model.input == nil)
             }
         }
+        Settings { SettingsView() }
+    }
+}
+
+/// Settings (⌘,): what the app does on its own.
+struct SettingsView: View {
+    @AppStorage(AppModel.firstPassSetting) private var firstPass = true
+
+    var body: some View {
+        // Plain stacked views of a fixed width: nothing here scrolls or sizes itself to the window.
+        VStack(alignment: .leading, spacing: 8) {
+            Toggle("Edit new recordings automatically", isOn: $firstPass)
+            Text("When a recording opens, long pauses are shortened, zooms are added where things happen and the device leaves at the end. One Undo brings back the plain recording. Projects you saved open as you left them.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20)
+        .frame(width: 460, alignment: .leading)
     }
 }
 

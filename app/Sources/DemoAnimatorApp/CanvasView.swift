@@ -123,6 +123,9 @@ struct CanvasView: View {
 
             if model.input != nil && showsTimeline {
                 TimelinePanel(preview: preview)
+            } else if model.input != nil {
+                // Style and Share have no timeline: a way to play and to look through the video.
+                PlaybackBar(preview: preview)
             }
         }
     }
@@ -352,5 +355,34 @@ struct SafeZones: View {
             Rectangle().strokeBorder(Color.red.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
             Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.white.opacity(0.85))
         }
+    }
+}
+
+/// Play, a scrubber and the time, under the canvas where there is no timeline (Style and Share).
+/// The scrubber and the time draw themselves (see PlayheadViews): nothing here changes per frame.
+struct PlaybackBar: View {
+    let preview: PreviewController
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { preview.togglePlay() } label: {
+                Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(.primary.opacity(0.1)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.borderless)
+            .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
+            .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
+            Scrubber(preview: preview)
+            TimeReadout(preview: preview)
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 10)
+        .background(Color(white: 0.13))
+        .environment(\.colorScheme, .dark)
     }
 }
