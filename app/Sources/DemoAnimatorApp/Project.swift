@@ -146,15 +146,47 @@ extension AppModel {
             }
             var file = try JSONDecoder().decode(ProjectFile.self, from: data)
             file.follow(FileAccess.regain(file.bookmarks))
-            let footage = try footage(of: file, savedIn: url.deletingLastPathComponent())
+            // A recording that isn't where the project says (moved, renamed, or, in the
+            // sandboxed copy, never handed over) can be pointed out, one at a time.
+            var located = false
+            var footage: Footage?
+            while footage == nil {
+                do {
+                    footage = try self.footage(of: file, savedIn: url.deletingLastPathComponent())
+                } catch ProjectError.missingVideo(let path) {
+                    guard let found = locate(path, for: url) else { return }
+                    file.follow([path: found])
+                    located = true
+                }
+            }
             mode = .edit // a saved project is mid-edit
-            loadProject(file, footage: footage, from: url)
+            // Found by hand, the new place is a change to save, or it is asked for again next time.
+            loadProject(file, footage: footage!, from: url, unsaved: located)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"
             alert.informativeText = (error as? ProjectError)?.description ?? "The project file couldn't be read."
             alert.runModal()
         }
+    }
+
+    /// Asks where a project's recording is now. Nil when the answer is to give up.
+    private func locate(_ path: String, for project: URL) -> URL? {
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        let alert = NSAlert()
+        alert.messageText = "Where is “\(name)”?"
+        alert.informativeText = FileAccess.sandboxed
+            ? "“\(project.deletingPathExtension().lastPathComponent)” uses this recording, and Orbito can't get to it at \(path). Show where it is to open the project."
+            : "“\(project.deletingPathExtension().lastPathComponent)” uses this recording, and it isn't at \(path) any more. Show where it is now to open the project."
+        alert.addButton(withTitle: "Locate…")
+        alert.addButton(withTitle: "Cancel")
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .image]
+        panel.message = "Choose “\(name)”, or the recording that replaces it"
+        panel.prompt = "Use"
+        panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     /// The recordings a project uses, found where it says they are or, failing that, where
