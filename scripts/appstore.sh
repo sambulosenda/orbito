@@ -5,9 +5,6 @@
 #   PROFILE=~/Downloads/Orbito_Mac_App_Store.provisionprofile ./scripts/appstore.sh
 #   VERSION=0.2.0 PROFILE=… ./scripts/appstore.sh
 #
-# NOT YET RUN END TO END: the certificates and the profile it needs weren't on the Mac it was
-# written on. The sandboxed app itself has been (SANDBOX=1 ./scripts/bundle-app.sh).
-#
 # It needs, from the Apple Developer account:
 # - an "Apple Distribution" (or "3rd Party Mac Developer Application") certificate and a
 #   "3rd Party Mac Developer Installer" (or "Mac Installer Distribution") certificate in the
@@ -53,6 +50,9 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/
 
 # The store wants the profile inside the app, and the app's entitlements to say whose it is.
 cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+# A profile downloaded with a browser is marked as quarantined, and the mark comes along with
+# the copy. The store refuses a package with it on any file (error 91109).
+xattr -dr com.apple.quarantine "$APP"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 cp "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$WORK/entitlements.plist"
