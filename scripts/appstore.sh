@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Builds the copy of Orbito that goes to the Mac App Store: sandboxed, signed for distribution,
+# in an installer package (build/Orbito-<version>.pkg) to upload with Transporter.
+#
+#   PROFILE=~/Downloads/Orbito_Mac_App_Store.provisionprofile ./scripts/appstore.sh
+#   VERSION=0.2.0 PROFILE=… ./scripts/appstore.sh
+#
+# NOT YET RUN END TO END: the certificates and the profile it needs weren't on the Mac it was
+# written on. The sandboxed app itself has been (SANDBOX=1 ./scripts/bundle-app.sh).
+#
+# It needs, from the Apple Developer account:
+# - an "Apple Distribution" (or "3rd Party Mac Developer Application") certificate and a
+#   "3rd Party Mac Developer Installer" (or "Mac Installer Distribution") certificate in the
+#   keychain. APP_IDENTITY and INSTALLER_IDENTITY name them when there are several;
+# - the app's identifier (com.sambulosenda.orbito) registered, and a Mac App Store provisioning
+#   profile for it, downloaded: PROFILE is its path;
+# - the app's record in App Store Connect, which is where the package is uploaded to.
+#
+# What differs from the copy downloaded directly (scripts/release.sh): this one runs in the
+# sandbox (app/Resources/Orbito-AppStore.entitlements). It keeps bookmarks to the files it is
+# given, writes to the Orbito folder in Movies unless told otherwise, does not offer to record
+# a Simulator, and starts a new recording with a plain device back.
+set -euo pipefail
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP="$REPO_ROOT/build/Orbito.app"
+
+identity() { security find-identity -v | awk -F'"' -v want="$1" '$2 ~ want { print $2; exit }'; }
+APP_IDENTITY="${APP_IDENTITY:-$(identity '^(Apple Distribution|3rd Party Mac Developer Application):')}"
+INSTALLER_IDENTITY="${INSTALLER_IDENTITY:-$(identity '^(3rd Party Mac Developer Installer|Mac Installer Distribution):')}"
+missing=0
+[ -n "$APP_IDENTITY" ] || { echo "No Apple Distribution certificate in the keychain." >&2; missing=1; }
+[ -n "$INSTALLER_IDENTITY" ] || { echo "No Mac Installer Distribution certificate in the keychain." >&2; missing=1; }
+[ -f "${PROFILE:-}" ] || { echo "PROFILE isn't the path of a Mac App Store provisioning profile." >&2; missing=1; }
+[ "$missing" = 0 ] || { echo "See the top of this script for what it needs." >&2; exit 1; }
+
+"$REPO_ROOT/scripts/bundle-app.sh"
+
+# The team, as the certificate names it: "Apple Distribution: Name (TEAMID)".
+TEAM="$(sed -E 's/.*\(([A-Z0-9]+)\)$/\1/' <<<"$APP_IDENTITY")"
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+
+# The store wants the profile inside the app, and the app's entitlements to say whose it is.
+cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+cp "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$WORK/entitlements.plist"
+/usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM.$BUNDLE_ID" "$WORK/entitlements.plist"
+/usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $TEAM" "$WORK/entitlements.plist"
+
+codesign --force --options runtime --timestamp --entitlements "$WORK/entitlements.plist" --sign "$APP_IDENTITY" "$APP"
+codesign --verify --strict --verbose=2 "$APP"
+
+PKG="$REPO_ROOT/build/Orbito-$VERSION.pkg"
+productbuild --component "$APP" /Applications --sign "$INSTALLER_IDENTITY" "$PKG"
+echo "==> $PKG"
+echo "Upload it with the Transporter app (free on the Mac App Store), or:"
+echo "    xcrun altool --upload-app -f \"$PKG\" -t macos --apiKey <key id> --apiIssuer <issuer id>"

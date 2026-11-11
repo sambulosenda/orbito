@@ -65,6 +65,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
     <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Sambulo Senda</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundleDevelopmentRegion</key><string>en</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+    <key>ITSAppUsesNonExemptEncryption</key><false/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>CFBundleDocumentTypes</key>
     <array>
@@ -88,5 +92,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-codesign --force --sign - "$APP" >/dev/null
-echo "==> $APP"
+# SANDBOX=1 puts this copy in the App Store's sandbox (still ad-hoc signed, for this Mac only):
+# the way to try what that copy can and can't reach before one is built for the store.
+if [ "${SANDBOX:-0}" = 1 ]; then
+    codesign --force --sign - --entitlements "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$APP" >/dev/null
+    echo "==> $APP (sandboxed)"
+else
+    codesign --force --sign - "$APP" >/dev/null
+    echo "==> $APP"
+fi

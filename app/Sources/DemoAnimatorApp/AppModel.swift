@@ -102,11 +102,19 @@ final class AppModel {
     nonisolated static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
     /// The style a project starts from (and Reset All Styling returns to) at the current shape.
     var restingStyle: Style {
-        var s = defaultStyle
+        var s = Self.startingStyle
         s.deviceScale = Self.restingScale(for: aspect)
         return s
     }
-    var style: Style = { var s = defaultStyle; s.deviceScale = AppModel.restingScale(for: .landscape); return s }() {
+    /// The look a recording starts with. In the App Store's copy the device's back is plain:
+    /// the mark on it is Apple's trademark, and a tool that draws it unasked is the kind of
+    /// thing App Review turns down. The Logo switch puts it on for those who may use it.
+    static var startingStyle: Style {
+        var s = defaultStyle
+        if FileAccess.sandboxed { s.deviceLogo = false }
+        return s
+    }
+    var style: Style = { var s = AppModel.startingStyle; s.deviceScale = AppModel.restingScale(for: .landscape); return s }() {
         didSet {
             preview.setStyle(style)
             refreshThumbnails()
@@ -362,6 +370,8 @@ final class AppModel {
         Self.shared = self
         preview.describeError = Self.friendly
         recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
+        // In the sandbox the recent files can only be seen, and opened, through their bookmarks.
+        FileAccess.regain(UserDefaults.standard.dictionary(forKey: Self.recentBookmarksKey) as? [String: Data])
         preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -408,9 +418,13 @@ final class AppModel {
     /// Where exports and projects go by default: beside the recording, or Movies for the sample
     /// (which lives inside the app).
     var workingFolder: URL {
+        let movies = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
+        // Sandboxed, the recording was handed over but the folder it is in was not: nothing can
+        // be written beside it. The Orbito folder in Movies is the one place open without asking.
+        if FileAccess.sandboxed { return movies.appendingPathComponent("Orbito", isDirectory: true) }
         guard let dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
         guard isBundled(dir.appendingPathComponent("x")) else { return dir }
-        return FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser
+        return movies
     }
 
     func noteRecent(_ url: URL) {
@@ -419,18 +433,32 @@ final class AppModel {
         recentFiles = ([url] + recentFiles.filter { $0.standardizedFileURL != url.standardizedFileURL }).prefix(10).map { $0 }
         // Kept here too: the system's list doesn't come back after a relaunch for this app.
         UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+        saveRecentBookmarks(adding: url)
+    }
+
+    private static let recentBookmarksKey = "recentBookmarks"
+
+    /// The way back to each recent file in a later run of the sandboxed copy (see FileAccess).
+    private func saveRecentBookmarks(adding url: URL? = nil) {
+        guard FileAccess.sandboxed else { return }
+        var table = UserDefaults.standard.dictionary(forKey: Self.recentBookmarksKey) as? [String: Data] ?? [:]
+        if let url, let bookmark = FileAccess.bookmark(for: url) { table[url.path] = bookmark }
+        let kept = Set(recentFiles.map(\.path))
+        UserDefaults.standard.set(table.filter { kept.contains($0.key) }, forKey: Self.recentBookmarksKey)
     }
 
     func clearRecents() {
         NSDocumentController.shared.clearRecentDocuments(nil)
         recentFiles = []
         UserDefaults.standard.removeObject(forKey: "recentFiles")
+        UserDefaults.standard.removeObject(forKey: Self.recentBookmarksKey)
     }
 
     /// Takes a file that can't be opened any more out of the recents.
     private func forgetRecent(_ url: URL) {
         recentFiles.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
         UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+        saveRecentBookmarks()
     }
 
     /// Says why a file didn't open. (The screenshot harness carries on without asking.)
@@ -523,7 +551,11 @@ final class AppModel {
                 savedSnapshot = nil
                 resetHistory()
                 clearRecovery() // or it would be offered, and fail, at every launch
-                couldntOpen(url ?? clips[0].url, because: "The recording it uses can't be read. It may be damaged, or no longer a video or picture.")
+                // (Sandboxed, a recording this copy of the app was never handed can be seen to
+                // be there and still not be read.)
+                couldntOpen(url ?? clips[0].url, because: FileAccess.sandboxed
+                    ? "Orbito can't read the recording it uses (\(clips[0].url.path)). If it is still there, open the recording itself once with File > Open, then open the project again."
+                    : "The recording it uses can't be read. It may be damaged, or no longer a video or picture.")
                 return
             }
             sourceDuration = clips.count > 1 ? Footage(clips).duration
@@ -1664,6 +1696,7 @@ final class AppModel {
         Task { simulators = await SimulatorRecording.booted() }
     }
 
+
     /// Starts recording `device`'s screen into Movies/Orbito. Stopping opens the recording.
     func recordSimulator(_ device: SimulatorDevice) {
         guard simulatorRecording == nil, !startingRecording else { return }
@@ -2180,6 +2213,8 @@ final class AppModel {
             do {
                 for (i, job) in jobs.enumerated() {
                     if exportStopRequested { throw ExportError.cancelled }
+                    // (The default place, the Orbito folder in Movies, may not be there yet.)
+                    try? FileManager.default.createDirectory(at: job.url.deletingLastPathComponent(), withIntermediateDirectories: true)
                     let exporter = Exporter()
                     self.exporter = exporter
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil

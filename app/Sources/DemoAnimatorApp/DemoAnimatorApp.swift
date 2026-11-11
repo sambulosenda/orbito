@@ -249,7 +249,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Projects and videos opened from Finder (or dropped on the Dock icon).
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first else { return }
-        MainActor.assumeIsolated { AppModel.shared?.open(url) }
+        // Opened once this call has returned, not inside it. Opening can put up an alert (unsaved
+        // changes, a project that can't be read), and one put up while the app is still being
+        // handed the file that started it is taken down again within moments, unanswered: a
+        // project that couldn't be opened left the empty window and no word of why.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { AppModel.shared?.open(url) }
+        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
