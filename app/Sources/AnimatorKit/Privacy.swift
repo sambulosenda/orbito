@@ -107,6 +107,11 @@ public enum PrivacyScan {
         let label: String
         let regex: NSRegularExpression
         let check: (String) -> Bool
+        /// For numbers written in groups: when the whole match fails the check, the groups at
+        /// its ends are left off in turn, since the match takes in whatever looks alike beside
+        /// the number (a currency after an account number, a security code after a card).
+        var trims: Trim = .nothing
+        enum Trim { case nothing, end, bothEnds }
     }
 
     /// Checked in order; a later match can't overlap an earlier one on the same line (so a key's
@@ -124,12 +129,90 @@ public enum PrivacyScan {
                 s.contains(where: \.isUppercase) && s.contains(where: \.isLowercase) && s.contains(where: \.isNumber)
             }),
             Pattern(label: "Email", regex: re(#"[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}"#), check: { _ in true }),
+            // Bank account numbers (IBAN): two letters, two check digits, then groups of four.
+            // Before cards and phones, which would otherwise take its digits.
+            Pattern(label: "IBAN", regex: re(#"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b"#, []), check: isIBAN, trims: .end),
+            // Card numbers: 13 to 19 digits, alone or in groups, that pass the cards' own check
+            // digit (which most other long numbers don't).
+            Pattern(label: "Card", regex: re(#"\b\d(?:[ \-]?\d){12,18}\b"#), check: isCardNumber, trims: .bothEnds),
             Pattern(label: "Phone", regex: re(#"\+?\(?\d[\d\s().\-]{6,}\d"#), check: { s in
                 let digits = s.filter(\.isNumber).count
                 return digits >= 8 && digits <= 15
             }),
         ]
     }()
+
+    /// The Luhn check every payment card number passes.
+    static func isCardNumber(_ s: String) -> Bool {
+        let digits = s.compactMap(\.wholeNumberValue)
+        guard (13...19).contains(digits.count) else { return false }
+        var sum = 0
+        for (i, d) in digits.reversed().enumerated() {
+            let doubled = d * 2
+            sum += i % 2 == 1 ? (doubled > 9 ? doubled - 9 : doubled) : d
+        }
+        return sum % 10 == 0
+    }
+
+    /// The IBAN check: with the first four characters moved to the end and letters read as
+    /// numbers (A = 10 … Z = 35), the whole is 1 more than a multiple of 97.
+    static func isIBAN(_ s: String) -> Bool {
+        let chars = Array(s.filter { !$0.isWhitespace })
+        guard (15...34).contains(chars.count) else { return false }
+        var remainder = 0
+        for c in chars[4...] + chars[..<4] {
+            guard let ascii = c.asciiValue else { return false }
+            switch ascii {
+            case 48...57: remainder = (remainder * 10 + Int(ascii) - 48) % 97
+            case 65...90: remainder = (remainder * 100 + Int(ascii) - 55) % 97
+            default: return false
+            }
+        }
+        return remainder == 1
+    }
+
+    /// The private-looking stretches of one line of text: what each is ("Key", "Email", "IBAN",
+    /// "Card", "Phone") and where. Names, addresses and passwords are not looked for.
+    public static func privateText(in text: String) -> [(label: String, range: Range<String.Index>)] {
+        let ns = text as NSString
+        var taken: [NSRange] = []
+        var out: [(label: String, range: Range<String.Index>)] = []
+        for p in patterns {
+            for m in p.regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                if taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
+                guard let found = candidates(m.range, in: ns, trims: p.trims).first(where: { p.check(ns.substring(with: $0)) }),
+                      let r = Range(found, in: text) else { continue }
+                taken.append(found)
+                out.append((p.label, r))
+            }
+        }
+        return out
+    }
+
+    /// A match and, where the pattern allows, the same match with groups left off its ends:
+    /// longest first, and the end before the start.
+    static func candidates(_ range: NSRange, in text: NSString, trims: Pattern.Trim) -> [NSRange] {
+        guard trims != .nothing else { return [range] }
+        // The groups: runs of characters between spaces and hyphens.
+        var groups: [NSRange] = []
+        var start: Int?
+        for i in range.location..<NSMaxRange(range) {
+            let c = text.character(at: i)
+            let separator = c == 0x20 || c == 0x2D
+            if separator, let s = start { groups.append(NSRange(location: s, length: i - s)); start = nil }
+            if !separator, start == nil { start = i }
+        }
+        if let s = start { groups.append(NSRange(location: s, length: NSMaxRange(range) - s)) }
+        guard groups.count > 1 else { return [range] }
+        var out: [NSRange] = []
+        for dropped in 0..<groups.count {
+            for fromStart in 0...(trims == .bothEnds ? dropped : 0) {
+                let first = groups[fromStart], last = groups[groups.count - 1 - (dropped - fromStart)]
+                out.append(NSRange(location: first.location, length: NSMaxRange(last) - first.location))
+            }
+        }
+        return out
+    }
 
     /// Recognized lines: text plus a function giving a substring's box (Vision coordinates,
     /// origin bottom-left).
@@ -176,27 +259,20 @@ public enum PrivacyScan {
     static func find(in image: CGImage) async throws -> [(String, [Float])] {
         var out: [(String, [Float])] = []
         for line in try await lines(in: image) {
-            let text = line.text
-            let ns = text as NSString
-            var taken: [NSRange] = []
-            for p in patterns {
-                for m in p.regex.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
-                    if taken.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) { continue }
-                    let found = ns.substring(with: m.range)
-                    guard p.check(found), let r = Range(m.range, in: text), let box = line.box(r) else { continue }
-                    taken.append(m.range)
-                    // Origin is bottom-left; pad so the blur covers the whole line height.
-                    let padY = box.height * 0.35, padX = box.height * 0.3
-                    out.append((p.label, [Float(box.minX - padX), Float(1 - box.maxY - padY),
-                                          Float(box.width + 2 * padX), Float(box.height + 2 * padY)]))
-                }
+            for (label, range) in privateText(in: line.text) {
+                guard let box = line.box(range) else { continue }
+                // Origin is bottom-left; pad so the blur covers the whole line height.
+                let padY = box.height * 0.35, padX = box.height * 0.3
+                out.append((label, [Float(box.minX - padX), Float(1 - box.maxY - padY),
+                                    Float(box.width + 2 * padX), Float(box.height + 2 * padY)]))
             }
         }
         return out
     }
 
-    /// Scans a recording (about 3 frames a second) or a screenshot for emails, phone numbers and
-    /// API-key-like strings. Regions in neighbouring frames that line up are merged.
+    /// Scans a recording (about 3 frames a second) or a screenshot for emails, phone numbers,
+    /// card and bank account numbers and API-key-like strings (see `privateText`). Regions in
+    /// neighbouring frames that line up are merged.
     public static func scan(_ url: URL, progress: (@Sendable (Double) -> Void)? = nil) async throws -> [Censor] {
         try await scan(Footage.single(url), progress: progress)
     }

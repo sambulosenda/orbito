@@ -282,14 +282,39 @@ public final class Exporter: @unchecked Sendable {
             ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio)
             : nil
         return try await Task.detached(priority: .userInitiated) {
-            let job = Job(media: media, background: background, start: start, seconds: seconds,
-                          output: output, options: options, progress: progress, audio: audio,
-                          backgroundVideo: backgroundVideo)
-            switch kind {
-            case .mp4: return try self.writeMovie(job)
-            case .png: return try self.writePNG(job)
-            case .gif: return try self.writeGIF(job)
+            // The file is written in a scratch folder and moved to `output` once it is complete:
+            // a failed or stopped export leaves nothing behind, and a file already at `output`
+            // is only ever replaced by a finished one.
+            let scratch: URL
+            do {
+                scratch = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                      appropriateFor: output, create: true)
+            } catch {
+                throw ExportError.writer(error.localizedDescription)
             }
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            let job = Job(media: media, background: background, start: start, seconds: seconds,
+                          output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
+                          progress: progress, audio: audio, backgroundVideo: backgroundVideo)
+            let stats: ExportStats
+            switch kind {
+            case .mp4: stats = try self.writeMovie(job)
+            case .png: stats = try self.writePNG(job)
+            case .gif: stats = try self.writeGIF(job)
+            }
+            // Stopped during the last of the writing (or a still, which has no frames to stop
+            // between): the file that was there stays.
+            try self.checkCancelled()
+            do {
+                if FileManager.default.fileExists(atPath: output.path) {
+                    _ = try FileManager.default.replaceItemAt(output, withItemAt: job.output)
+                } else {
+                    try FileManager.default.moveItem(at: job.output, to: output)
+                }
+            } catch {
+                throw ExportError.writer(error.localizedDescription)
+            }
+            return stats
         }.value
     }
 
@@ -397,6 +422,14 @@ public final class Exporter: @unchecked Sendable {
         let audioWriter = try job.audio.map { try AudioWriter(mix: $0) }
         if let audioWriter { writer.add(audioWriter.input) }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start failed") }
+        // Leaving early (stopped, or anything below failing) stops the writer and the audio feeding it.
+        var finished = false
+        defer {
+            if !finished {
+                audioWriter?.cancel()
+                writer.cancelWriting()
+            }
+        }
         writer.startSession(atSourceTime: .zero)
         try audioWriter?.start()
         guard let pool = adaptor.pixelBufferPool else { throw ExportError.writer("no pixel buffer pool") }
@@ -405,12 +438,7 @@ public final class Exporter: @unchecked Sendable {
         let wallStart = ContinuousClock.now
         let frameCount = Int((job.seconds * Double(options.fps)).rounded(.down))
         for i in 0..<frameCount {
-            if isCancelled {
-                audioWriter?.cancel()
-                writer.cancelWriting()
-                try? FileManager.default.removeItem(at: job.output)
-                throw ExportError.cancelled
-            }
+            try checkCancelled()
             let t = Double(i) / Double(options.fps)
             var mark = ContinuousClock.now
             let input = try source.frame(at: t)
@@ -432,6 +460,7 @@ public final class Exporter: @unchecked Sendable {
             mark = ContinuousClock.now
             while !writerInput.isReadyForMoreMediaData {
                 if writer.status == .failed { throw ExportError.writer(writer.error?.localizedDescription ?? "failed") }
+                try checkCancelled()
                 Thread.sleep(forTimeInterval: 0.0002)
             }
             stats.encodeWaitSeconds += Self.elapsed(mark)
@@ -451,6 +480,7 @@ public final class Exporter: @unchecked Sendable {
         done.wait()
         stats.finishSeconds = Self.elapsed(mark)
         if writer.status != .completed { throw ExportError.writer(writer.error?.localizedDescription ?? "finish failed") }
+        finished = true
         stats.wallSeconds = Self.elapsed(wallStart)
         stats.outputSeconds = Double(stats.frames) / Double(options.fps)
         job.progress?(1)
@@ -495,6 +525,7 @@ public final class Exporter: @unchecked Sendable {
             let height = Int((Double(width) * Double(full.height) / Double(full.width) / 2).rounded()) * 2
             let renderer = try job.renderer(width: width, height: height)
             let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+            defer { source.finish() }
             guard let out = makeIOSurfaceBuffer(width: width, height: height),
                   let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
                                                              Int(job.seconds * Double(fps)), nil) else {
@@ -514,7 +545,6 @@ public final class Exporter: @unchecked Sendable {
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
             }
-            source.finish()
             guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("GIF encoding failed") }
             stats.frames = frameCount
             let size = (try? FileManager.default.attributesOfItem(atPath: job.output.path)[.size] as? Int) ?? 0

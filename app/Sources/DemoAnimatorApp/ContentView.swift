@@ -132,8 +132,14 @@ struct ContentView: View {
         .sheet(isPresented: $model.showExport) {
             ExportSheet().environment(model)
         }
+        .background(CloseAsksFirst())
         .task {
-            if let path = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }),
+            // Once per launch: this task starts again whenever the window's content is rebuilt
+            // (opening a file from Finder does that), and would open the same recording again.
+            guard !model.startedUp else { return }
+            model.startedUp = true
+            // A recording or project given on the command line.
+            if let path = Self.launchPath(CommandLine.arguments.dropFirst()),
                ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
                 model.open(URL(fileURLWithPath: path))
             }
@@ -145,6 +151,47 @@ struct ContentView: View {
         guard model.input != nil else { return "No video" }
         return model.videoSummary.isEmpty ? "Loading…" : model.videoSummary
     }
+
+    /// The file named among the launch arguments: the first that is neither a `-Key` nor the
+    /// value after one (`-NSRequiresAquaSystemAppearance YES` names no file). It need not
+    /// exist: opening it is what says so.
+    static func launchPath(_ arguments: some Sequence<String>) -> String? {
+        var afterKey = false
+        for argument in arguments {
+            if argument.hasPrefix("-") {
+                afterKey = true
+            } else if afterKey {
+                afterKey = false
+            } else {
+                return argument
+            }
+        }
+        return nil
+    }
+}
+
+/// Sends the window's close button through quitting. The app has one window and quits when it
+/// closes; asked this way, unsaved changes and a running export come up while the window is
+/// still there, and Cancel leaves it open. (Closed first, the questions appeared over nothing,
+/// and Cancel only asked them again.)
+struct CloseAsksFirst: NSViewRepresentable {
+    /// The project's window, so File > Close can tell it from Settings and the panels.
+    @MainActor static weak var projectWindow: NSWindow?
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { CloseAsksFirst.projectWindow = window }
+            guard let button = window?.standardWindowButton(.closeButton) else { return }
+            button.target = self
+            button.action = #selector(closeByQuitting)
+        }
+
+        @objc private func closeByQuitting() { NSApp.terminate(nil) }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 /// In Edit mode, the current motion and look; click to go back and change them.

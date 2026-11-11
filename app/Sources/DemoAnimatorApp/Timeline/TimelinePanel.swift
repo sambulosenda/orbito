@@ -227,24 +227,35 @@ struct TimelineHeader: View {
     let preview: PreviewController
 
     var body: some View {
-        HStack(spacing: 0) {
-            // Names beside the icons while there's room; icons alone when there isn't.
+        // Tools at the left, zoom at the right, the transport between. In a narrow window with
+        // the inspector open the tools drop their names first, then the zoom group its words and
+        // its slider, rather than the row running off both edges. The transport stays outside
+        // both choices: its time changes every frame, and anything measured as a candidate here
+        // would be measured again each time it did.
+        HeaderLayout {
             ViewThatFits(in: .horizontal) {
                 tools(labels: 2)
                 tools(labels: 1)
                 tools(labels: 0)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             Transport(preview: preview)
                 .padding(.leading, 4).padding(.trailing, 10)
                 .frame(height: 34)
                 .floatingGlass(in: Capsule())
-            ZoomControls()
-                .padding(.horizontal, 10)
-                .frame(height: 34)
-                .floatingGlass(in: Capsule())
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            ViewThatFits(in: .horizontal) {
+                zoom(compact: 0)
+                zoom(compact: 1)
+                zoom(compact: 2)
+            }
         }
+    }
+
+    /// `compact` 1: the suggestions as a count, no Fit button. 2: also no zoom slider.
+    private func zoom(compact: Int) -> some View {
+        ZoomControls(compact: compact)
+            .padding(.horizontal, 10)
+            .frame(height: 34)
+            .floatingGlass(in: Capsule())
     }
 
     /// 2: every tool named. 1: Split, Speed and Freeze named. 0: icons alone.
@@ -258,6 +269,44 @@ struct TimelineHeader: View {
         .padding(.horizontal, 10)
         .frame(height: 34)
         .floatingGlass(in: Capsule())
+    }
+}
+
+/// The timeline header's row: the first view at the leading edge, the third at the trailing edge,
+/// the second centred between them where there's room. The third keeps its widest form while the
+/// first can still make room by taking a narrower one; only then does the third narrow.
+struct HeaderLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: proposal.width ?? sizes.reduce(0) { $0 + $1.width }, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let (leading, middle, trailing) = (subviews[0], subviews[1], subviews[2])
+        let mid = middle.sizeThatFits(.unspecified)
+        let gap: CGFloat = 8 // at least this much between neighbours
+        let room = max(0, bounds.width - mid.width - gap * 2)
+        var trailingWidth = trailing.sizeThatFits(.unspecified).width
+        var leadingOffer = max(0, room - trailingWidth)
+        let leadingWidth = leading.sizeThatFits(ProposedViewSize(width: leadingOffer, height: bounds.height)).width
+        if leadingWidth > leadingOffer {
+            // The leading group is as narrow as it gets: the trailing one fits into what's left.
+            leadingOffer = leadingWidth + 0.5
+            let offer = max(0, room - leadingWidth)
+            trailingWidth = trailing.sizeThatFits(ProposedViewSize(width: offer, height: bounds.height)).width
+            trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                           proposal: ProposedViewSize(width: max(offer, trailingWidth), height: bounds.height))
+        } else {
+            trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                           proposal: ProposedViewSize(width: trailingWidth + 0.5, height: bounds.height))
+        }
+        leading.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                      proposal: ProposedViewSize(width: leadingOffer, height: bounds.height))
+        // Centred in the header, moved aside only as far as a neighbour needs.
+        let lowest = bounds.minX + leadingWidth + gap, highest = max(lowest, bounds.maxX - trailingWidth - gap - mid.width)
+        middle.place(at: CGPoint(x: min(max(bounds.midX - mid.width / 2, lowest), highest), y: bounds.midY), anchor: .leading,
+                     proposal: ProposedViewSize(mid))
     }
 }
 
@@ -479,45 +528,31 @@ struct Transport: View {
     }
 }
 
-/// Reads `time`, so only this small view redraws every frame.
-struct TimeReadout: View {
-    let preview: PreviewController
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Text(formatTime(preview.time))
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
-            Text("of \(formatTime(preview.duration))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
-        .frame(minWidth: 112, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Time \(formatTime(preview.time)) of \(formatTime(preview.duration))")
-    }
-}
-
 struct ZoomControls: View {
     @Environment(AppModel.self) private var model
+    /// 1: the suggestions as a count, no Fit button. 2: also no slider (the two buttons still zoom).
+    var compact = 0
 
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 6) {
-            SuggestionChip()
-                .padding(.trailing, 6)
+            SuggestionChip(compact: compact > 0)
+                .padding(.trailing, compact > 0 ? 0 : 6)
             Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom timeline out")
-            ZoomSlider(value: $model.timelineZoom)
+            if compact < 2 { ZoomSlider(value: $model.timelineZoom) }
             Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(model.timelineZoom >= 12)
                 .help("Zoom in (⌘=, or pinch)")
                 .accessibilityLabel("Zoom timeline in")
-            Button("Fit") { model.timelineZoom = 1 }
-                .controlSize(.small)
-                .disabled(model.timelineZoom <= 1.01)
-                .help("Fit the whole video (⌘0)")
+            if compact < 1 {
+                Button("Fit") { model.timelineZoom = 1 }
+                    .controlSize(.small)
+                    .disabled(model.timelineZoom <= 1.01)
+                    .help("Fit the whole video (⌘0)")
+            }
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
@@ -559,7 +594,14 @@ struct PlayheadAccessibilityValue: ViewModifier {
     var prefix: String?
 
     func body(content: Content) -> some View {
-        let time = formatTime(preview.time)
-        content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.duration))")
+        // While the video plays the value says so, without the time: a value that changed every
+        // frame had the window updated every frame for whatever was listening (measured: about
+        // an eighth of the main thread). Paused, it gives the time.
+        if preview.isPlaying {
+            content.accessibilityValue(prefix.map { "\($0), playing" } ?? "Playing")
+        } else {
+            let time = formatTime(preview.time)
+            content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.duration))")
+        }
     }
 }

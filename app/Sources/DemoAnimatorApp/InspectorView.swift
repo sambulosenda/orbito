@@ -889,7 +889,7 @@ struct PrivacySection: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.scanningPrivacy)
-                .help("Reads the recording on this Mac and blurs emails, phone numbers and API keys")
+                .help("Reads the recording on this Mac and blurs emails, phone numbers, card and bank account numbers and API keys")
                 Spacer()
                 if model.scanningPrivacy { ProgressView().controlSize(.small) }
             }
@@ -935,9 +935,9 @@ struct FoundRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: label == "Email" ? "envelope" : label == "Phone" ? "phone" : "key")
+            Image(systemName: ["Email": "envelope", "Phone": "phone", "Card": "creditcard", "IBAN": "building.columns"][label] ?? "key")
                 .foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
-            Text(label == "Key" ? "API Keys" : label + "s")
+            Text(["Key": "API Keys", "Card": "Card Numbers", "IBAN": "Bank Accounts"][label] ?? label + "s")
             Spacer()
             Text(count == 1 ? "1 place" : "\(count) places").font(.caption).foregroundStyle(.secondary)
             Button {
