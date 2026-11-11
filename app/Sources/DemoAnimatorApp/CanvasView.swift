@@ -27,6 +27,11 @@ struct CanvasView: View {
                     EmptyCanvas(targeted: dropTargeted)
                 } else {
                     PreviewView(controller: preview)
+                        // The picture's own name and value. (On the whole stack they would also
+                        // rename everything laid over it: the title bar's buttons, titles, areas.)
+                        .accessibilityElement()
+                        .accessibilityLabel("Preview")
+                        .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                         .aspectRatio(CGFloat(preview.width) / CGFloat(preview.height), contentMode: .fit)
                         .overlay {
                             if model.drawingZoom || model.drawingCensor {
@@ -67,8 +72,6 @@ struct CanvasView: View {
                         .padding(20)
                         // Changing format reshapes the canvas rather than jumping.
                         .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86), value: model.aspect)
-                        .accessibilityLabel("Preview")
-                        .modifier(PlayheadAccessibilityValue(preview: preview, prefix: model.currentPreset.title))
                     if let error = preview.error {
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .font(.callout)

@@ -156,6 +156,11 @@ final class AppModel {
     @ObservationIgnored var directsOnOpen = true
     /// Set when a new recording is opened: once its taps or moments are found, the first pass runs.
     @ObservationIgnored private var directsAfterScan = false
+    /// Counts tap scans, so each can tell whether it is still the latest (see `detectTaps`).
+    @ObservationIgnored private var tapScan = 0
+    /// The window's start-up step has run (see ContentView): it must not run again when the
+    /// window's content is rebuilt, which opening a file from Finder does.
+    @ObservationIgnored var startedUp = false
     /// What the first pass did to a newly opened recording (shown in the toolbar with Undo, for a while).
     private(set) var directedSummary: String?
     @ObservationIgnored private var directedSummaryTask: Task<Void, Never>?
@@ -336,6 +341,9 @@ final class AppModel {
     var showExportResult = false
     var isExporting: Bool { if case .running = exportState { return true }; return false }
     @ObservationIgnored private var exporter: Exporter?
+    @ObservationIgnored private var exportTask: Task<Void, Never>?
+    /// A destination the save panel has just asked about replacing (so export doesn't ask again).
+    @ObservationIgnored private var replaceConfirmed: URL?
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
@@ -366,7 +374,16 @@ final class AppModel {
     /// Changes since the last save (or since opening, for a project).
     var isEdited: Bool {
         guard input != nil else { return false }
-        return savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)
+        return (savedSnapshot.map { $0 != snapshot } ?? (historyIndex > 0 || canUndo)) || trimChanged
+    }
+
+    /// The in and out points as last saved (nil: never saved, so the whole recording).
+    @ObservationIgnored private var savedTrim: (start: Double, end: Double)?
+
+    /// Moving the in or out point is a change worth saving, though it isn't an undo step.
+    private var trimChanged: Bool {
+        if let t = savedTrim { return abs(preview.trimStart - t.start) > 0.01 || abs(preview.trimEnd - t.end) > 0.01 }
+        return preview.trimStart > 0.01 || preview.trimEnd < preview.duration - 0.01
     }
 
     /// The recording shipped inside the app for trying it out, when the build has one.
@@ -396,6 +413,33 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "recentFiles")
     }
 
+    /// Takes a file that can't be opened any more out of the recents.
+    private func forgetRecent(_ url: URL) {
+        recentFiles.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
+        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
+    }
+
+    /// Says why a file didn't open. (The screenshot harness carries on without asking.)
+    private func couldntOpen(_ url: URL, because reason: String) {
+        guard ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return }
+        let alert = NSAlert()
+        alert.messageText = "Couldn't open “\(url.lastPathComponent)”"
+        alert.informativeText = reason
+        alert.runModal()
+    }
+
+    /// Nothing stays selected, and no drawing or typing mode stays on, from the project before.
+    private func clearSelections() {
+        selection = nil
+        alsoSelected = []
+        selectedClip = nil
+        selectedKeyframe = nil
+        editingTitle = nil
+        drawingZoom = false
+        drawingCensor = false
+        redrawShot = nil
+    }
+
     /// With unsaved edits: asks to save them. False means stay (cancelled, or the save didn't happen).
     func confirmDiscardingEdits() -> Bool {
         guard isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
@@ -419,18 +463,26 @@ final class AppModel {
     func didSave(to url: URL) {
         projectURL = url
         savedSnapshot = snapshot
+        savedTrim = (preview.trimStart, preview.trimEnd)
         noteRecent(url)
         updateSummary()
     }
 
     func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL) {
+        // Scans of the recording being replaced stop here, and what they found goes with it.
+        cancelActivity()
+        dismissDirectedSummary()
+        directsAfterScan = false
+        activities = []
+        pauses = nil
+        dismissedSuggestions = []
+        clearSelections()
         footage = loaded
         exportURL = nil
         if !isExporting { exportState = .idle }
         tapStatus = ""
         privacyStatus = ""
         addingTaps = false
-        selectedClip = nil
         videoSummary = ""
         edits = file.edits
         Task {
@@ -458,6 +510,7 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(700))
             resetHistory()
             savedSnapshot = snapshot
+            savedTrim = (preview.trimStart, preview.trimEnd)
             updateSummary()
             refreshThumbnails()
             if preview.reduceMotion { preview.showSettled() } else { preview.play() }
@@ -596,6 +649,10 @@ final class AppModel {
         activity = nil
         detectingTaps = false
         scanningPrivacy = false
+        // A stopped tap scan is no longer the latest (see `detectTaps`), and takes the first pass
+        // it would have led to with it.
+        tapScan += 1
+        directsAfterScan = false
     }
 
     /// A sentence a person can act on, instead of an error code.
@@ -794,27 +851,55 @@ final class AppModel {
             openProject(url)
             return
         }
+        // A file that has gone (an old entry in Open Recent, a recording since moved) opens
+        // nothing: what's in the window stays as it is.
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            forgetRecent(url)
+            couldntOpen(url, because: "The file isn't there any more. It may have been moved, renamed or deleted.")
+            return
+        }
+        // Scans of the recording being replaced stop here.
+        cancelActivity()
         projectURL = nil
         savedSnapshot = nil
+        savedTrim = nil
         mode = .style // a new recording starts by picking its look
         dismissedSuggestions = []
         directsAfterScan = directsOnOpen
-        directedSummary = nil
+        dismissDirectedSummary()
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
-        noteRecent(url)
         videoSummary = ""
         touches = TouchSet()
         activities = []
         pauses = nil
         edits = nil
         censors = []
+        // What was made for the last recording doesn't follow to this one: its titles, camera
+        // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
+        titles = []
+        shots = []
+        audio = AudioSettings()
+        cards = CardSettings()
+        crop = CropSettings()
+        clearSelections()
+        tapStatus = ""
         privacyStatus = ""
         addingTaps = false
         preview.stillDuration = MediaInput.defaultStillDuration
         Task {
-            await preview.load(url)
+            // A file that can't be read (not a video or picture, or damaged) leaves the empty
+            // window with the reason, not an editor around nothing.
+            guard await preview.load(url) else {
+                guard input == url else { return }
+                footage = nil
+                resetHistory()
+                couldntOpen(url, because: "It isn't a video or picture Orbito can read, or the file is damaged. Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot.")
+                return
+            }
+            guard input == url else { return }
+            noteRecent(url)
             sourceDuration = preview.duration
             footage = .single(url, duration: preview.duration)
             // A new recording starts on the phone it was made on (before history, so it's the
@@ -1349,20 +1434,32 @@ final class AppModel {
         detectingTaps = true
         tapStatus = ""
         activity = ("Looking for taps", 0)
+        // Only the latest scan reports progress and clears up after itself: one still winding
+        // down (for a recording since replaced) must not switch off the scan that followed it.
+        tapScan += 1
+        let scan = tapScan
         activityTask = Task {
             // The first pass belongs to the scan a new recording opens with, whether or not it got to run.
-            defer { if detectingTaps { activity = nil }; detectingTaps = false; directsAfterScan = false }
+            defer {
+                if scan == tapScan {
+                    if detectingTaps { activity = nil }
+                    detectingTaps = false
+                    directsAfterScan = false
+                }
+            }
             do {
                 let found = try await TouchDetection.detect(footage) { p in
-                    Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for taps", p) } }
+                    Task { @MainActor in if self.detectingTaps, scan == self.tapScan { self.activity = ("Looking for taps", p) } }
                 }
                 try Task.checkCancellation()
-                guard self.sameFootage(footage) else { return }
+                guard self.sameFootage(footage), scan == tapScan else { return }
                 // No touch indicators (a Simulator recording): look for where the screen changes,
                 // so there is still something to suggest zooms from.
                 if found.isEmpty, touches.isEmpty {
                     let moments = try await ActivityDetection.find(footage) { p in
-                        Task { @MainActor in if self.detectingTaps { self.activity = ("Looking for moments to zoom in on", p) } }
+                        Task { @MainActor in
+                            if self.detectingTaps, scan == self.tapScan { self.activity = ("Looking for moments to zoom in on", p) }
+                        }
                     }
                     try Task.checkCancellation()
                     guard self.sameFootage(footage) else { return }
@@ -1727,6 +1824,16 @@ final class AppModel {
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
         titles.append(t)
         selectedTitle = t.id
+        // A title takes a moment to arrive. Paused at its very start there would be nothing to
+        // see, so the playhead steps to where the title has landed.
+        if !preview.isPlaying { preview.seek(to: preview.trimStart + t.start + min(0.6, t.duration / 2)) }
+    }
+
+    /// ⌘B while typing a title on the canvas: bold on or off, as the toolbar's B does.
+    func toggleBoldOfEditedTitle() {
+        guard let i = titles.firstIndex(where: { $0.id == editingTitle }) else { return }
+        let bold = titles[i].weight == .bold || titles[i].weight == .heavy
+        titles[i].weight = bold ? .regular : .bold
     }
 
     func removeTitle(_ id: UUID) {
@@ -1789,7 +1896,10 @@ final class AppModel {
         panel.allowedContentTypes = [outputKind == .gif ? .gif : outputKind == .png ? .png : .mpeg4Movie]
         panel.nameFieldStringValue = (exportURL ?? defaultExportURL()).lastPathComponent
         panel.directoryURL = (exportURL ?? defaultExportURL()).deletingLastPathComponent()
-        if panel.runModal() == .OK, let url = panel.url { exportURL = url }
+        if panel.runModal() == .OK, let url = panel.url {
+            exportURL = url
+            replaceConfirmed = url // the panel has already asked about a file of that name
+        }
     }
 
     /// Options for the current project, before any per-format overrides.
@@ -1878,13 +1988,31 @@ final class AppModel {
         }
     }
 
+    /// Before exporting over files that are already there: asks first. False means don't export.
+    /// (Not for a name just chosen in the save panel, which asked itself; nor in the screenshot harness.)
+    private func confirmReplacing(_ urls: [URL]) -> Bool {
+        let existing = urls.filter { $0 != replaceConfirmed && FileManager.default.fileExists(atPath: $0.path) }
+        replaceConfirmed = nil
+        guard let first = existing.first, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
+        let folder = first.deletingLastPathComponent().lastPathComponent
+        let alert = NSAlert()
+        alert.messageText = existing.count == 1 ? "“\(first.lastPathComponent)” already exists. Replace it?"
+                                                : "\(existing.count) of these files already exist. Replace them?"
+        alert.informativeText = existing.count == 1
+            ? "A file with the same name is already in “\(folder)”. Replacing it overwrites what's there now."
+            : "“\(existing.map(\.lastPathComponent).joined(separator: "”, “"))” are already in “\(folder)”. Replacing them overwrites what's there now."
+        alert.addButton(withTitle: "Replace")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     func startExport() {
         guard let footage, confirmStandInTitles() else { return }
-        saveExportSettings()
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
             ? batchJobs
             : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
-        guard !jobs.isEmpty else { return }
+        guard !jobs.isEmpty, confirmReplacing(jobs.map(\.url)) else { return }
+        saveExportSettings()
         exportJobIDs = exportMode == .batch ? ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id) : []
         exportJobIndex = 0
         exportJobProgress = 0
@@ -1895,7 +2023,10 @@ final class AppModel {
         showExport = false
         ExportNotifier.prepare()
         let started = Date()
-        Task {
+        exportTask = Task {
+            // One file failing doesn't stop the ones after it: they are tried too, and the
+            // message says which didn't make it.
+            var failures: [(name: String, reason: String)] = []
             do {
                 for (i, job) in jobs.enumerated() {
                     let exporter = Exporter()
@@ -1903,33 +2034,55 @@ final class AppModel {
                     exportLabel = jobs.count > 1 ? "\(i + 1) of \(jobs.count) · \(job.name)" : nil
                     exportJobIndex = i
                     exportJobProgress = 0
-                    _ = try await exporter.export(footage: footage, output: job.url, options: job.options) { p in
-                        Task { @MainActor in
-                            guard case .running = self.exportState else { return }
-                            self.exportJobProgress = p
-                            let overall = (Double(i) + p) / Double(jobs.count)
-                            let elapsed = Date().timeIntervalSince(started)
-                            let remaining = overall > 0.05 ? elapsed / overall * (1 - overall) : nil
-                            self.exportState = .running(progress: overall, remaining: remaining)
+                    do {
+                        _ = try await exporter.export(footage: footage, output: job.url, options: job.options) { p in
+                            Task { @MainActor in
+                                guard case .running = self.exportState else { return }
+                                self.exportJobProgress = p
+                                let overall = (Double(i) + p) / Double(jobs.count)
+                                let elapsed = Date().timeIntervalSince(started)
+                                let remaining = overall > 0.05 ? elapsed / overall * (1 - overall) : nil
+                                self.exportState = .running(progress: overall, remaining: remaining)
+                            }
                         }
+                        exportedFiles.append(job.url)
+                    } catch ExportError.cancelled {
+                        throw ExportError.cancelled
+                    } catch {
+                        failures.append((job.name, Self.friendly(error)))
                     }
-                    exportedFiles.append(job.url)
                 }
                 exportJobIndex = jobs.count
                 exportLabel = nil
-                exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
-                showExportResult = true
-                ExportNotifier.finished(files: exportedFiles)
-            } catch ExportError.cancelled {
-                exportState = .idle
+                if let first = failures.first {
+                    let message: String
+                    if jobs.count == 1 {
+                        message = first.reason
+                    } else {
+                        let names = failures.map(\.name).joined(separator: ", ")
+                        message = "Saved \(exportedFiles.count) of \(jobs.count). \(names) didn't export: \(first.reason)"
+                    }
+                    exportState = .failed(message)
+                    showExportResult = true
+                    ExportNotifier.failed(message)
+                } else {
+                    exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
+                    showExportResult = true
+                    ExportNotifier.finished(files: exportedFiles)
+                }
             } catch {
-                exportState = .failed(Self.friendly(error))
-                showExportResult = true
-                ExportNotifier.failed(Self.friendly(error))
+                // Stopped: the files finished before then stay.
+                exportState = .idle
             }
             exportLabel = nil
             self.exporter = nil
         }
+    }
+
+    /// Stops a running export and waits until it has cleared up after itself (for quitting).
+    func stopExportAndWait() async {
+        cancelExport()
+        await exportTask?.value
     }
 
     // MARK: Remembered export settings

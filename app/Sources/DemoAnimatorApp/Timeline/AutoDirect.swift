@@ -118,15 +118,18 @@ private struct SuggestionPill: View {
 /// "3 suggested zooms" in the timeline header, with Accept All and Dismiss All.
 struct SuggestionChip: View {
     @Environment(AppModel.self) private var model
+    /// Just the count beside the sparkle, where the timeline's header is short of room.
+    var compact = false
 
     var body: some View {
         let n = model.zoomSuggestions.count
         if n > 0 {
+            let name = n == 1 ? "1 suggested zoom" : "\(n) suggested zooms"
             Menu {
                 Button("Accept All") { model.acceptAllSuggestions() }
                 Button("Dismiss All") { model.dismissAllSuggestions() }
             } label: {
-                Label(n == 1 ? "1 suggested zoom" : "\(n) suggested zooms", systemImage: "sparkles")
+                Label(compact ? "\(n)" : name, systemImage: "sparkles")
                     .font(.system(size: 12))
             }
             .menuStyle(.borderlessButton)
@@ -134,6 +137,7 @@ struct SuggestionChip: View {
             .fixedSize()
             .foregroundStyle(.primary)
             .help(model.touches.isEmpty ? "Zooms suggested where the screen changes" : "Zooms suggested at your taps")
+            .accessibilityLabel(name)
         }
     }
 }

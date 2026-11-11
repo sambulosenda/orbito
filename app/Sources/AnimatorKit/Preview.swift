@@ -108,7 +108,8 @@ public final class PreviewController {
     /// How long a screenshot plays (seconds), used the next time one loads.
     public var stillDuration = MediaInput.defaultStillDuration
 
-    public func load(_ url: URL, edits: EditList? = nil) async {
+    @discardableResult
+    public func load(_ url: URL, edits: EditList? = nil) async -> Bool {
         await load(Footage.single(url), edits: edits)
     }
 
@@ -116,7 +117,10 @@ public final class PreviewController {
     public var describeError: (Error) -> String = { "\($0)" }
 
     /// Loads the project's clips, joined back to back (as edited, when `edits` is given).
-    public func load(_ footage: Footage, edits: EditList? = nil) async {
+    /// False when the clips themselves couldn't be read (`error` then says why, and what was
+    /// loaded before stays).
+    @discardableResult
+    public func load(_ footage: Footage, edits: EditList? = nil) async -> Bool {
         // Same files from the same points = a reload after an edit: keep the playhead and the trim.
         // Durations are left out because a file is first loaded before its duration is known.
         let sameSource = loadedFootage.map { old in
@@ -126,8 +130,14 @@ public final class PreviewController {
         let oldTrim = (start: trimStart, end: trimEnd, duration: duration)
         pause()
         error = nil
+        let media: MediaInput
         do {
-            let media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+        } catch {
+            self.error = describeError(error)
+            return false
+        }
+        do {
             loadedFootage = footage
             self.edits = edits
             self.media = media
@@ -188,8 +198,11 @@ public final class PreviewController {
                 play()
             }
         } catch {
+            // The clips are in; something around them isn't (a background picture that has
+            // gone, say). The message shows over the canvas, where it can be put right.
             self.error = describeError(error)
         }
+        return true
     }
 
     public func setBackground(_ choice: BackgroundChoice) async {

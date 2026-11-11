@@ -7,6 +7,13 @@ struct DemoAnimatorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
 
+    init() {
+        // A recording given on the command line is opened by the window once it is up (see
+        // ContentView). Left to itself AppKit takes the argument as a document to open at launch,
+        // and then the app starts with no window at all.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+    }
+
     var body: some Scene {
         Window("Orbito", id: "main") {
             ContentView()
@@ -50,6 +57,14 @@ struct DemoAnimatorApp: App {
                 Button("Save As…") { model.saveAs() }
                     .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.input == nil)
+                // Replacing the save items takes the system's Close with them: put it back.
+                // A panel in front (Colours, Fonts) closes on its own; the main window closes
+                // by quitting, which asks about unsaved changes first (see CloseAsksFirst).
+                Divider()
+                Button("Close") {
+                    if let panel = NSApp.keyWindow as? NSPanel { panel.performClose(nil) } else { NSApp.terminate(nil) }
+                }
+                .keyboardShortcut("w")
             }
             CommandGroup(replacing: .undoRedo) {
                 Button(model.undoTitle) {
@@ -102,7 +117,8 @@ struct DemoAnimatorApp: App {
                 Button("Open…") { model.chooseVideo() }
                     .keyboardShortcut("o")
                 Menu("Open Recent") {
-                    ForEach(model.recentFiles, id: \.self) { url in
+                    // Only what is still on disk, as in the empty window's list.
+                    ForEach(model.recentFiles.filter { FileManager.default.fileExists(atPath: $0.path) }, id: \.self) { url in
                         Button(url.lastPathComponent) { model.open(url) }
                     }
                     if !model.recentFiles.isEmpty { Divider() }
@@ -146,9 +162,15 @@ struct DemoAnimatorApp: App {
                 Button("Clear Trim") { model.preview.setTrim(start: 0, end: model.preview.duration) }
                     .disabled(model.input == nil)
                 Divider()
-                Button("Split at Playhead") { model.splitAtPlayhead() }
-                    .keyboardShortcut("b")
-                    .disabled(!model.canEdit)
+                // ⌘B is Bold while a title is being typed, as its toolbar says; otherwise it splits.
+                if model.editingTitle != nil {
+                    Button("Bold") { model.toggleBoldOfEditedTitle() }
+                        .keyboardShortcut("b")
+                } else {
+                    Button("Split at Playhead") { model.splitAtPlayhead() }
+                        .keyboardShortcut("b")
+                        .disabled(!model.canEdit)
+                }
                 Button("Delete Clip at Playhead") { model.deleteClipAtPlayhead() }
                     .keyboardShortcut(.delete, modifiers: [.command])
                     .disabled(!model.canDeleteClip)
@@ -207,18 +229,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            if let model = AppModel.shared, model.isExporting,
-               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+            guard let model = AppModel.shared else { return .terminateNow }
+            if model.isExporting, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
                 let alert = NSAlert()
                 alert.messageText = "An export is still running"
                 alert.informativeText = "Quitting now stops it before the file is finished."
                 alert.addButton(withTitle: "Keep Exporting")
                 alert.addButton(withTitle: "Quit")
                 guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-                model.cancelExport()
             }
-            guard let model = AppModel.shared else { return .terminateNow }
-            return model.confirmDiscardingEdits() ? .terminateNow : .terminateCancel
+            // The export is only stopped once quitting is certain: Cancel here keeps it running.
+            guard model.confirmDiscardingEdits() else { return .terminateCancel }
+            guard model.isExporting else { return .terminateNow }
+            // Quit once the export has stopped and removed its unfinished file.
+            Task { @MainActor in
+                await model.stopExportAndWait()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
         }
     }
 }

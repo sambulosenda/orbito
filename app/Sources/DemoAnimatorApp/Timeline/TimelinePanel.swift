@@ -227,19 +227,28 @@ struct TimelineHeader: View {
     let preview: PreviewController
 
     var body: some View {
+        // The widest row that fits. Names beside the icons go first; then, in a narrow window
+        // with the inspector open, the right-hand group gives up its words and its slider
+        // rather than the row running off both edges.
+        ViewThatFits(in: .horizontal) {
+            row(labels: 2, compact: 0)
+            row(labels: 1, compact: 0)
+            row(labels: 0, compact: 0)
+            row(labels: 0, compact: 1)
+            row(labels: 0, compact: 2)
+        }
+    }
+
+    /// `compact` 1: the suggestions as a count, no Fit button. 2: also no zoom slider and no total time.
+    private func row(labels: Int, compact: Int) -> some View {
         HStack(spacing: 0) {
-            // Names beside the icons while there's room; icons alone when there isn't.
-            ViewThatFits(in: .horizontal) {
-                tools(labels: 2)
-                tools(labels: 1)
-                tools(labels: 0)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Transport(preview: preview)
+            tools(labels: labels)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Transport(preview: preview, showsTotal: compact < 2)
                 .padding(.leading, 4).padding(.trailing, 10)
                 .frame(height: 34)
                 .floatingGlass(in: Capsule())
-            ZoomControls()
+            ZoomControls(compact: compact)
                 .padding(.horizontal, 10)
                 .frame(height: 34)
                 .floatingGlass(in: Capsule())
@@ -452,6 +461,7 @@ struct ToolButton: View {
 /// Back to start, play, and the time.
 struct Transport: View {
     let preview: PreviewController
+    var showsTotal = true
 
     var body: some View {
         HStack(spacing: 8) {
@@ -473,7 +483,7 @@ struct Transport: View {
             .buttonStyle(.borderless)
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
-            TimeReadout(preview: preview)
+            TimeReadout(preview: preview, showsTotal: showsTotal)
         }
         .foregroundStyle(.primary)
     }
@@ -482,16 +492,19 @@ struct Transport: View {
 /// Reads `time`, so only this small view redraws every frame.
 struct TimeReadout: View {
     let preview: PreviewController
+    var showsTotal = true
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(formatTime(preview.time))
                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
-            Text("of \(formatTime(preview.duration))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if showsTotal {
+                Text("of \(formatTime(preview.duration))")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
-        .frame(minWidth: 112, alignment: .leading)
+        .frame(minWidth: showsTotal ? 112 : 58, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Time \(formatTime(preview.time)) of \(formatTime(preview.duration))")
     }
@@ -499,25 +512,29 @@ struct TimeReadout: View {
 
 struct ZoomControls: View {
     @Environment(AppModel.self) private var model
+    /// 1: the suggestions as a count, no Fit button. 2: also no slider (the two buttons still zoom).
+    var compact = 0
 
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 6) {
-            SuggestionChip()
-                .padding(.trailing, 6)
+            SuggestionChip(compact: compact > 0)
+                .padding(.trailing, compact > 0 ? 0 : 6)
             Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom timeline out")
-            ZoomSlider(value: $model.timelineZoom)
+            if compact < 2 { ZoomSlider(value: $model.timelineZoom) }
             Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
                 .disabled(model.timelineZoom >= 12)
                 .help("Zoom in (⌘=, or pinch)")
                 .accessibilityLabel("Zoom timeline in")
-            Button("Fit") { model.timelineZoom = 1 }
-                .controlSize(.small)
-                .disabled(model.timelineZoom <= 1.01)
-                .help("Fit the whole video (⌘0)")
+            if compact < 1 {
+                Button("Fit") { model.timelineZoom = 1 }
+                    .controlSize(.small)
+                    .disabled(model.timelineZoom <= 1.01)
+                    .help("Fit the whole video (⌘0)")
+            }
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
