@@ -78,7 +78,7 @@ BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 UPDATE_KEYS=""
 PUBLIC_KEY_FILE="$REPO_ROOT/app/Resources/sparkle-public-key.txt"
 if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -s "$PUBLIC_KEY_FILE" ]; then
-    UPDATE_KEYS="    <key>SUFeedURL</key><string>https://useorbito.com/appcast.xml</string>
+    UPDATE_KEYS="    <key>SUFeedURL</key><string>https://orbitostudio.app/appcast.xml</string>
     <key>SUPublicEDKey</key><string>$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>"
 fi
