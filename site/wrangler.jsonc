@@ -1,0 +1,16 @@
+// orbitostudio.app: the landing page, the download and the update feed, served by Cloudflare
+// as static files. Deploy with scripts/deploy-site.sh, which gathers them into build/site-deploy.
+{
+  "name": "orbito-site",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "../build/site-deploy",
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "routes": [
+    { "pattern": "orbitostudio.app", "custom_domain": true },
+    { "pattern": "www.orbitostudio.app", "custom_domain": true }
+  ],
+  "workers_dev": false
+}

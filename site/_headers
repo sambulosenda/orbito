@@ -1,0 +1,10 @@
+/appcast.xml
+  Cache-Control: no-cache
+  Content-Type: application/xml; charset=utf-8
+
+/Orbito.dmg
+  Cache-Control: public, max-age=300
+  Content-Disposition: attachment; filename="Orbito.dmg"
+
+/releases/*
+  Cache-Control: public, max-age=31536000, immutable

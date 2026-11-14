@@ -91,4 +91,7 @@ xcrun stapler staple "$DMG"
 # What Gatekeeper will say on someone else's Mac.
 spctl --assess --type execute --verbose=2 "$APP"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
-echo "==> $DMG"
+# Where scripts/deploy-site.sh takes releases from, for the download and the update feed.
+mkdir -p "$REPO_ROOT/build/releases"
+cp "$DMG" "$REPO_ROOT/build/releases/"
+echo "==> $DMG (publish it with scripts/deploy-site.sh)"

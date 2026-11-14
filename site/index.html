@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbito: screen recording in, demo video out</title>
+<meta name="description" content="Orbito is a Mac app that turns a screen recording of your app into a demo video: a 3D phone, camera moves that follow your taps, titles, music, and exports for every store and feed.">
+<meta property="og:title" content="Orbito: screen recording in, demo video out">
+<meta property="og:description" content="A Mac app that turns a screen recording of your app into a demo video.">
+<meta property="og:image" content="https://orbitostudio.app/media/look-studio.jpg">
+<link rel="canonical" href="https://orbitostudio.app/">
+<meta name="theme-color" content="#F2F3FA">
+<link rel="icon" href="favicon.png">
+<link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <a class="brand" href="#" aria-label="Orbito, home">
+    <img src="media/icon.png" width="36" height="36" alt="">
+    <span>Orbito</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="#motion">Motion</a>
+    <a href="#looks">Looks</a>
+    <a href="#formats">Formats</a>
+    <a href="#speed">Speed</a>
+  </nav>
+  <a class="btn small" href="#download">Download for Mac</a>
+</header>
+
+<main id="main">
+
+<section class="hero">
+  <div class="wrap hero-head">
+    <h1><span class="in">Screen recording in.</span> <span class="out">Demo video out.</span></h1>
+    <div class="hero-side">
+      <p>Orbito puts your recording on a 3D phone, moves the camera to wherever you tapped, and exports a video you can post. It runs on your Mac.</p>
+      <div class="actions">
+        <a class="btn" href="#download">Download for Mac</a>
+        <a class="text-link" href="#motion">See the motions</a>
+      </div>
+    </div>
+  </div>
+
+  <figure class="stage">
+    <div class="raw">
+      <video id="rawVideo" muted playsinline loop preload="metadata" poster="media/raw.jpg" src="media/raw.mp4" aria-label="The plain screen recording, playing in step with the finished video"></video>
+      <span>What went in: a plain screen recording.</span>
+    </div>
+    <video id="heroVideo" muted playsinline loop preload="metadata" poster="media/hero-poster.jpg"
+           aria-label="A phone turns into view showing a hiking app. The camera moves in on each tap, then pulls back."></video>
+    <figcaption class="wrap">
+      <button class="play" id="heroToggle" type="button" aria-label="Pause video">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.500z"/></svg>
+      </button>
+      <div class="track" aria-hidden="true"><i id="heroDot"></i></div>
+      <p>What came out, exported from Orbito. Nobody set a keyframe: the entrance is a motion preset and the zooms follow the taps.</p>
+    </figcaption>
+  </figure>
+</section>
+
+<section class="pass wrap" aria-labelledby="pass-h">
+  <h2 id="pass-h">The first export already moves</h2>
+  <ol class="steps">
+    <li>
+      <h3>Drop in a recording</h3>
+      <p>A video or a screenshot from any phone or tablet. Or record a running Simulator from inside Orbito.</p>
+    </li>
+    <li>
+      <h3>Orbito makes a first pass</h3>
+      <p>Long pauses shrink to a second. Zooms are suggested where you tapped or where the screen changed. The phone leaves at the end.</p>
+    </li>
+    <li>
+      <h3>Change what you like</h3>
+      <p>Accept or dismiss each zoom, pick a motion, add a headline. One Undo brings back the plain recording.</p>
+    </li>
+    <li>
+      <h3>Export</h3>
+      <p>One format or several at once, from a 4K video to a GIF for your README.</p>
+    </li>
+  </ol>
+  <figure class="appshot">
+    <img src="media/app-style.webp" width="2478" height="1888" loading="lazy" alt="The Orbito window just after a recording was opened. A note in the toolbar reads: Shortened 2 pauses and added 1 zoom, with an Undo button. Below the canvas is a row of motion cards; on the right, settings for motion, background and device.">
+    <figcaption>Orbito a few seconds after a recording was dropped in. The note in the toolbar says what the first pass did, with its Undo.</figcaption>
+  </figure>
+  <figure class="appshot strip">
+    <img src="media/app-timeline.jpg" width="2560" height="300" loading="lazy" alt="The timeline in Edit: lanes for titles, camera, video, taps and audio. A dashed bar in the camera lane reads Zoom to tap, with a cross and a tick.">
+    <figcaption>The timeline in Edit. The dashed bar in the camera lane is a suggested zoom, waiting for a tick or a cross.</figcaption>
+  </figure>
+</section>
+
+<section class="dark" id="motion" aria-labelledby="motion-h">
+  <div class="wrap motion">
+    <div class="motion-copy">
+      <h2 id="motion-h">39 ways to walk on stage</h2>
+      <p>Every motion is a spring, so nothing stops dead. In the app, rest the pointer on one and it previews on your own recording. Any of them can be turned into keyframes and reshaped by hand.</p>
+      <div class="picker" role="group" aria-label="Preview a motion">
+        <button type="button" data-m="float" aria-pressed="true">Float</button>
+        <button type="button" data-m="spin-reveal" aria-pressed="false">Spin Reveal</button>
+        <button type="button" data-m="tilt-slide" aria-pressed="false">Tilt &amp; Slide</button>
+        <button type="button" data-m="orbit-glide" aria-pressed="false">Orbit Glide</button>
+        <button type="button" data-m="drop-in" aria-pressed="false">Drop In</button>
+        <button type="button" data-m="double-flip" aria-pressed="false">Double Flip</button>
+        <button type="button" data-m="turn-around" aria-pressed="false">Turn Around</button>
+        <button type="button" data-m="rise-from-afar" aria-pressed="false">Rise from Afar</button>
+      </div>
+      <p class="note">Eight of the 39, on the Mirror look.</p>
+    </div>
+    <div class="motion-stage">
+      <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-float.jpg"
+             aria-label="Preview of the selected motion"></video>
+    </div>
+  </div>
+</section>
+
+<section class="wrap looks" id="looks" aria-labelledby="looks-h">
+  <div class="sec-head">
+    <h2 id="looks-h">Six looks to start from</h2>
+    <p>A look sets the background, the light and the shadow together. The background can come from your recording's own colours. Every setting stays open afterwards.</p>
+  </div>
+  <div class="look-switch">
+    <div class="look-stage">
+      <img src="media/look-studio.jpg" width="1280" height="720" alt="Phone on an amber gradient taken from the app's colours" class="on" data-look="studio">
+      <img src="media/look-daylight.jpg" width="1280" height="720" loading="lazy" alt="Phone on a pale background with a very soft shadow" data-look="daylight">
+      <img src="media/look-dramatic.jpg" width="1280" height="720" loading="lazy" alt="Phone on a dark background with a hard, deep shadow" data-look="dramatic">
+      <img src="media/look-floating.jpg" width="1280" height="720" loading="lazy" alt="Smaller phone hovering over a wide diffuse shadow" data-look="floating">
+      <img src="media/look-mirror.jpg" width="1280" height="720" loading="lazy" alt="Phone on a black stage, reflected in a glossy floor" data-look="mirror">
+      <img src="media/look-mockup.jpg" width="1280" height="720" loading="lazy" alt="Flat matte phone on white, like a 2D mockup" data-look="mockup">
+    </div>
+    <div class="look-list" role="group" aria-label="Choose a look">
+      <button type="button" data-look="studio" aria-pressed="true"><b>Studio</b><span>Your recording's colours, a soft key light from the upper left.</span></button>
+      <button type="button" data-look="daylight" aria-pressed="false"><b>Daylight</b><span>Bright, airy and calm: a pale background with a very soft shadow.</span></button>
+      <button type="button" data-look="dramatic" aria-pressed="false"><b>Dramatic</b><span>A low, hard light and a deep shadow.</span></button>
+      <button type="button" data-look="floating" aria-pressed="false"><b>Floating</b><span>The device hovers over a wide, diffuse shadow.</span></button>
+      <button type="button" data-look="mirror" aria-pressed="false"><b>Mirror</b><span>A dark stage with a glossy floor reflection.</span></button>
+      <button type="button" data-look="mockup" aria-pressed="false"><b>Mockup</b><span>A flat, matte bezel, like a 2D mockup.</span></button>
+    </div>
+  </div>
+</section>
+
+<section class="formats" id="formats" aria-labelledby="formats-h">
+  <div class="wrap sec-head">
+    <h2 id="formats-h">One recording, every shape</h2>
+    <p>Pick the shapes you need and export them together. These four are one recording of a surf app, each composed for its own frame.</p>
+  </div>
+  <div class="shapes" id="shapes" tabindex="0" role="group" aria-label="The same demo in four shapes, playing together">
+    <figure style="--r:16/9"><video muted playsinline loop preload="none" poster="media/fmt-16x9.jpg" data-src="media/fmt-16x9.mp4" width="960" height="540" aria-label="The same demo in 16:9"></video><figcaption><b>16:9</b> YouTube, your website</figcaption></figure>
+    <figure style="--r:9/16"><video muted playsinline loop preload="none" poster="media/fmt-9x16.jpg" data-src="media/fmt-9x16.mp4" width="540" height="960" aria-label="The same demo in 9:16"></video><figcaption><b>9:16</b> Reels, Shorts, TikTok</figcaption></figure>
+    <figure style="--r:4/5"><video muted playsinline loop preload="none" poster="media/fmt-4x5.jpg" data-src="media/fmt-4x5.mp4" width="640" height="800" aria-label="The same demo in 4:5"></video><figcaption><b>4:5</b> Feed posts</figcaption></figure>
+    <figure style="--r:1/1"><video muted playsinline loop preload="none" poster="media/fmt-1x1.jpg" data-src="media/fmt-1x1.mp4" width="640" height="640" aria-label="The same demo in 1:1"></video><figcaption><b>1:1</b> Square</figcaption></figure>
+  </div>
+  <div class="wrap"><p class="fine">Also the two App Store preview sizes, 886×1920 and 1080×1920. Video as HEVC or H.264 up to 4K at 60 fps, with 10-bit if you want it. GIF and PNG stills too.</p></div>
+</section>
+
+<section class="dark rest-band" aria-labelledby="rest-h">
+<div class="wrap rest">
+  <h2 id="rest-h">The rest of the edit</h2>
+  <div class="clips">
+    <figure><video muted playsinline loop preload="none" poster="media/feat-taps.jpg" data-src="media/feat-taps.mp4" data-auto width="960" height="540" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video><figcaption><b>Taps and zooms</b> Taps are found in the recording and drawn as ripples. The camera moves in on each one.</figcaption></figure>
+    <figure><video muted playsinline loop preload="none" poster="media/feat-title.jpg" data-src="media/feat-title.mp4" data-auto width="960" height="540" aria-label="A headline rises in above the phone"></video><figcaption><b>Titles</b> Headlines in front of, behind or inside the scene, with six ways to arrive.</figcaption></figure>
+    <figure><video muted playsinline loop preload="none" poster="media/feat-orbit.jpg" data-src="media/feat-orbit.mp4" data-auto width="960" height="540" aria-label="The camera orbits the phone on a dark reflective stage"></video><figcaption><b>Camera moves</b> Orbit, push in, pull back, sweep, or draw a box on the screen to zoom into it.</figcaption></figure>
+    <figure><video muted playsinline loop preload="none" poster="media/feat-card.jpg" data-src="media/feat-card.mp4" data-auto width="960" height="540" aria-label="An intro card with the app's name and tagline, then the phone arrives"></video><figcaption><b>Intro and outro cards</b> Open and close on your app's name, tagline and logo.</figcaption></figure>
+    <figure><video muted playsinline loop preload="none" poster="media/feat-privacy.jpg" data-src="media/feat-privacy.mp4" data-auto width="960" height="540" aria-label="A name on the phone screen is blurred out"></video><figcaption><b>Privacy</b> Orbito looks for private details and offers to blur them. Blur any area yourself, or hide the status bar.</figcaption></figure>
+  </div>
+  <dl>
+    <div><dt>Templates</dt><dd>Seven whole-video styles in one click: look, motion, headline, ending. One Undo takes it back.</dd></div>
+    <div><dt>Music</dt><dd>Add a track with fades. It ducks under the recording's own sound.</dd></div>
+    <div><dt>Timeline</dt><dd>Cut, speed up or freeze parts of the recording. Titles, moves and audio stay with their footage.</dd></div>
+    <div><dt>The phone</dt><dd>Pro and Pro Max bodies in silver, black, blue or orange, modelled down to the speaker holes. A tablet for tablet recordings.</dd></div>
+  </dl>
+</div>
+</section>
+
+<section class="wrap speed" id="speed" aria-labelledby="speed-h">
+  <div class="sec-head">
+    <h2 id="speed-h">A 4K export takes about as long as the video</h2>
+    <p>Frames go from the decoder to the GPU to the encoder without being copied. Rendering a 4K frame takes about 3.4 ms; the rest of the wait is your Mac's video encoder.</p>
+  </div>
+  <table>
+    <caption>A 15-second, 60 fps recording on an M4 Pro</caption>
+    <thead><tr><th scope="col">Export</th><th scope="col">Time</th><th scope="col">Speed</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">4K, 60 fps, HEVC</th><td>15.5 s</td><td>58 fps</td></tr>
+      <tr><th scope="row">4K, 60 fps, H.264</th><td>14.5 s</td><td>62 fps</td></tr>
+      <tr><th scope="row">1080p, 60 fps, HEVC</th><td>4.1 s</td><td>219 fps</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="closer" id="download" aria-labelledby="dl-h">
+  <div class="wrap">
+    <img src="media/icon.png" width="112" height="112" alt="">
+    <h2 id="dl-h">Got a recording? That's all it needs.</h2>
+    <a class="btn big" href="/Orbito.dmg" download>Download for Mac</a>
+    <p class="fine">Free to use. Exports carry a small “Made with Orbito” mark until you add a licence: $49 once, for up to three Macs. <a href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence</a></p>
+    <p class="fine">macOS 14 or later, on Apple silicon.</p>
+  </div>
+</section>
+
+</main>
+
+<footer class="wrap foot">
+  <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+  <span>The apps in the videos, Cairn and Tide, are made up for this page.</span>
+</footer>
+
+<script src="main.js" defer></script>
+</body>
+</html>
