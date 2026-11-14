@@ -106,12 +106,12 @@ final class AppModel {
         s.deviceScale = Self.restingScale(for: aspect)
         return s
     }
-    /// The look a recording starts with. In the App Store's copy the device's back is plain:
-    /// the mark on it is Apple's trademark, and a tool that draws it unasked is the kind of
-    /// thing App Review turns down. The Logo switch puts it on for those who may use it.
+    /// The look a recording starts with. The device's back is plain: the mark on it is Apple's
+    /// trademark, and a tool should not draw it unasked, in either copy of the app. The Logo
+    /// switch puts it on for those who may use it. (A project saved with it on keeps it.)
     static var startingStyle: Style {
         var s = defaultStyle
-        if FileAccess.sandboxed { s.deviceLogo = false }
+        s.deviceLogo = false
         return s
     }
     var style: Style = { var s = AppModel.startingStyle; s.deviceScale = AppModel.restingScale(for: .landscape); return s }() {
