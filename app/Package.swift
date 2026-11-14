@@ -3,6 +3,10 @@ import PackageDescription
 
 // Run ../scripts/build-ffi.sh first: it produces Generated/ (static lib, C header, Swift bindings).
 let generated = Context.packageDirectory + "/Generated"
+// The App Store's copy carries no updater: the store updates it, and an app from the store may
+// not update itself. scripts/appstore.sh builds it with ORBITO_APP_STORE=1, which leaves Sparkle
+// out of the build altogether (the app's code checks with `canImport(Sparkle)`).
+let appStore = Context.environment["ORBITO_APP_STORE"] == "1"
 
 let package = Package(
     name: "DemoAnimator",
@@ -11,6 +15,7 @@ let package = Package(
         .executable(name: "demo-animator-cli", targets: ["demo-animator-cli"]),
         .executable(name: "DemoAnimatorApp", targets: ["DemoAnimatorApp"]),
     ],
+    dependencies: appStore ? [] : [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
     targets: [
         .systemLibrary(name: "animator_ffiFFI", path: "Generated/include"),
         .target(
@@ -29,7 +34,8 @@ let package = Package(
         ),
         .target(name: "AnimatorKit", dependencies: ["AnimatorBindings"]),
         .executableTarget(name: "demo-animator-cli", dependencies: ["AnimatorKit"]),
-        .executableTarget(name: "DemoAnimatorApp", dependencies: ["AnimatorKit"]),
+        .executableTarget(name: "DemoAnimatorApp",
+                          dependencies: ["AnimatorKit"] + (appStore ? [] : [.product(name: "Sparkle", package: "Sparkle")])),
         // `swift test`. The CLI is a dependency so its end-to-end checks always run the build under test.
         .testTarget(name: "AnimatorKitTests", dependencies: ["AnimatorKit", "demo-animator-cli"]),
     ]

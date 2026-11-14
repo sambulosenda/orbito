@@ -6,11 +6,36 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$REPO_ROOT/build/Orbito.app"
 
 "$REPO_ROOT/scripts/build-ffi.sh"
-(cd "$REPO_ROOT/app" && swift build -c release --product DemoAnimatorApp)
+# The App Store's build (without Sparkle) has a build folder of its own, and doesn't reuse the
+# package description SwiftPM caches: that cache doesn't notice ORBITO_APP_STORE, and would build
+# the other copy's app.
+if [ "${ORBITO_APP_STORE:-0}" = 1 ]; then
+    SWIFT_BUILD=(swift build -c release --scratch-path .build-appstore --manifest-cache none)
+else
+    SWIFT_BUILD=(swift build -c release)
+fi
+(cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product DemoAnimatorApp)
+BIN="$(cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$REPO_ROOT/app/.build/release/DemoAnimatorApp" "$APP/Contents/MacOS/Orbito"
+cp "$BIN/DemoAnimatorApp" "$APP/Contents/MacOS/Orbito"
+# Sparkle, the updater of the copy downloaded directly (ORBITO_APP_STORE=1 builds without it:
+# see app/Package.swift). The framework goes in Contents/Frameworks, copied with its symlinks.
+# Its XPC services are only for sandboxed apps, which this copy isn't: they are left out, which
+# Sparkle allows ("Removing XPC Services" in its sandboxing guide), and leaves less to sign.
+if [ "${ORBITO_APP_STORE:-0}" = 1 ]; then
+    if otool -L "$APP/Contents/MacOS/Orbito" | grep -q Sparkle; then
+        echo "The App Store build links Sparkle. Remove app/.build and build again." >&2
+        exit 1
+    fi
+else
+    SPARKLE="$BIN/Sparkle.framework"
+    mkdir -p "$APP/Contents/Frameworks"
+    ditto "$SPARKLE" "$APP/Contents/Frameworks/Sparkle.framework"
+    rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
+    install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Orbito"
+fi
 # SwiftPM records the deployment target (14.0) as the SDK version. macOS uses that number to
 # decide whether an app gets the current design, so without this the app runs in the old look
 # (no Liquid Glass). Record the SDK it was really built with; the minimum stays 14.0.
@@ -47,6 +72,16 @@ fi
 # The version people see. A release sets it (VERSION=0.2.0 ./scripts/release.sh).
 VERSION="${VERSION:-0.1.0}"
 BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
+# Where updates are announced, and the public half of the key they are signed with (the private
+# half is in the keychain of the Mac that makes releases: see scripts/release.sh). Without the
+# key file the app is built without updates, and says nothing about them.
+UPDATE_KEYS=""
+PUBLIC_KEY_FILE="$REPO_ROOT/app/Resources/sparkle-public-key.txt"
+if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -s "$PUBLIC_KEY_FILE" ]; then
+    UPDATE_KEYS="    <key>SUFeedURL</key><string>https://useorbito.com/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")</string>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>"
+fi
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -70,6 +105,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
     <key>ITSAppUsesNonExemptEncryption</key><false/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+$UPDATE_KEYS
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -94,6 +130,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 # SANDBOX=1 puts this copy in the App Store's sandbox (still ad-hoc signed, for this Mac only):
 # the way to try what that copy can and can't reach before one is built for the store.
+# Inside out, never --deep: Sparkle's helpers and its framework first, then the app.
+if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
+    F="$APP/Contents/Frameworks/Sparkle.framework"
+    codesign --force --sign - "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F" >/dev/null
+fi
 if [ "${SANDBOX:-0}" = 1 ]; then
     codesign --force --sign - --entitlements "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$APP" >/dev/null
     echo "==> $APP (sandboxed)"

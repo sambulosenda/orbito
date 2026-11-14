@@ -36,9 +36,16 @@ fi
 
 "$REPO_ROOT/scripts/bundle-app.sh"
 
-# The hardened runtime and a timestamp from Apple are both conditions of notarisation. The app
-# is one executable with the Rust core linked in, so there is nothing inside it to sign first,
-# and it asks for nothing the hardened runtime withholds (no entitlements).
+# The hardened runtime and a timestamp from Apple are both conditions of notarisation. The app is
+# one executable with the Rust core linked in, plus Sparkle; it asks for nothing the hardened
+# runtime withholds (no entitlements).
+# Inside out, never --deep (Sparkle's guide): its helpers, its framework, then the app.
+F="$APP/Contents/Frameworks/Sparkle.framework"
+if [ -d "$F" ]; then
+    for part in "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F"; do
+        codesign --force --options runtime --timestamp --sign "$IDENTITY" "$part"
+    done
+fi
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"

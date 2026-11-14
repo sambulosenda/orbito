@@ -31,6 +31,9 @@ struct DemoAnimatorApp: App {
                             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
                     ])
                 }
+                #if canImport(Sparkle)
+                if let updater = Updater.controller?.updater { CheckForUpdatesButton(updater: updater) }
+                #endif
             }
             CommandGroup(after: .newItem) {
                 if model.simulatorRecording != nil {
@@ -241,6 +244,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         Licence.shared.recheckIfDue()
+        #if canImport(Sparkle)
+        Updater.start()
+        #endif
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

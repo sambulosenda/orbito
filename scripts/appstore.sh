@@ -30,7 +30,8 @@ missing=0
 [ -f "${PROFILE:-}" ] || { echo "PROFILE isn't the path of a Mac App Store provisioning profile." >&2; missing=1; }
 [ "$missing" = 0 ] || { echo "See the top of this script for what it needs." >&2; exit 1; }
 
-"$REPO_ROOT/scripts/bundle-app.sh"
+# Without Sparkle: the store updates the app itself (see app/Package.swift).
+ORBITO_APP_STORE=1 "$REPO_ROOT/scripts/bundle-app.sh"
 
 # On the store the app is "Orbito Studio" ("Orbito" alone was taken), so the copy that goes
 # there carries that name: on its file, under its icon and in its menu bar. The copy built for
