@@ -18,4 +18,4 @@ Orbito Studio turns a screen recording of your app into a demo video on a 3D pho
 **The app closed unexpectedly. Is my work lost?** Unsaved changes are kept; you'll be offered them back the next time you open the app.
 
 ## Contact
-Report a problem or ask a question at https://github.com/sambulosenda/orbito/issues
+Report a problem or ask a question by email: sambulosendas@gmail.com

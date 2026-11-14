@@ -225,6 +225,10 @@ struct SettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            if Licence.offered {
+                Divider().padding(.vertical, 8)
+                LicenceSettings()
+            }
         }
         .padding(20)
         .frame(width: 460, alignment: .leading)
@@ -236,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Also covers launching the bare binary from SwiftPM (no bundle).
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        Licence.shared.recheckIfDue()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

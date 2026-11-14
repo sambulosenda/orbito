@@ -199,6 +199,8 @@ public struct ExportOptions: Sendable {
     public var gifMaxBytes: Int = 15_000_000
     /// Length of the animation when the input is a still screenshot.
     public var stillDuration: Double = MediaInput.defaultStillDuration
+    /// Draws the "Made with Orbito" mark over the output (see `Watermark`).
+    public var watermark = false
     public init() {}
 }
 
@@ -356,9 +358,11 @@ public final class Exporter: @unchecked Sendable {
             renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
             renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start, to: start + seconds) ?? [])
             renderer.setCensors(regions: options.censors)
-            renderer.setOverlays(layers: TitleRenderer.layers(
-                titles: options.titles, cards: options.cards, frame: CGSize(width: width, height: height),
-                length: seconds, palette: (background.top, background.bottom)))
+            let frame = CGSize(width: width, height: height)
+            var layers = TitleRenderer.layers(titles: options.titles, cards: options.cards, frame: frame,
+                                              length: seconds, palette: (background.top, background.bottom))
+            if options.watermark { layers += Watermark.layers(frame: frame, length: seconds) }
+            renderer.setOverlays(layers: layers)
             renderer.setTouches(tracks: options.touches.tracks, offset: start, indicatorRadius: options.touches.indicatorRadius)
             return renderer
         }

@@ -83,6 +83,7 @@ private struct DestinationPanel: View {
                     .disabled(model.isExporting)
                 }
                 LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+                if case .idle = model.exportState { WatermarkNotice() }
                 footer
             }
             .padding(18)

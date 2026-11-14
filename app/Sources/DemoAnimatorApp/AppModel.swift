@@ -2112,6 +2112,7 @@ final class AppModel {
         if preview.isStill { options.stillDuration = preview.duration }
         // Also covers an App Store aspect restored from a project or saved settings.
         if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }
+        options.watermark = Licence.shared.marksExports
         return options
     }
 

@@ -119,6 +119,10 @@ struct ExportSheet: View {
             .frame(height: formHeight)
             }
 
+            WatermarkNotice()
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+
             if model.isExporting {
                 Label("An export is running. You can start the next one when it finishes.", systemImage: "hourglass")
                     .font(.callout)

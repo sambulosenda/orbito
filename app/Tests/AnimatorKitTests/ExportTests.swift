@@ -64,3 +64,61 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["clip.mp4"])
     }
 }
+
+/// The mark on an export that hasn't been paid for. The traps: a mark that is missing from the
+/// last frame (a layer is gone at its end, and a still is taken there), and one drawn where a
+/// tall video's own apps cover it.
+final class WatermarkTests: XCTestCase {
+    private func still(_ folder: URL, name: String, aspect: OutputAspect, watermark: Bool) async throws -> URL {
+        let shot = folder.appendingPathComponent("shot.png")
+        if !FileManager.default.fileExists(atPath: shot.path) { try writePNG(testImage(width: 603, height: 1311), to: shot) }
+        var options = ExportOptions()
+        options.preset = .hd1080
+        options.aspect = aspect
+        options.motion = .static
+        options.stillDuration = 1
+        options.watermark = watermark
+        let output = folder.appendingPathComponent(name)
+        _ = try await Exporter().export(input: shot, output: output, options: options)
+        return output
+    }
+
+    /// The share of visibly different pixels inside a part of two pictures (fractions of the frame).
+    private func difference(_ a: URL, _ b: URL, x: ClosedRange<Double>, y: ClosedRange<Double>) throws -> Double {
+        let (pa, pb) = (try pixels(of: a), try pixels(of: b))
+        XCTAssertEqual(pa.width, pb.width)
+        XCTAssertEqual(pa.height, pb.height)
+        var changed = 0, total = 0
+        for row in Int(y.lowerBound * Double(pa.height))..<Int(y.upperBound * Double(pa.height)) {
+            for column in Int(x.lowerBound * Double(pa.width))..<Int(x.upperBound * Double(pa.width)) {
+                let i = (row * pa.width + column) * 4
+                let d = abs(Int(pa.bytes[i]) - Int(pb.bytes[i])) + abs(Int(pa.bytes[i + 1]) - Int(pb.bytes[i + 1])) + abs(Int(pa.bytes[i + 2]) - Int(pb.bytes[i + 2]))
+                if d > 24 { changed += 1 }
+                total += 1
+            }
+        }
+        return Double(changed) / Double(max(1, total))
+    }
+
+    func testTheMarkIsInTheBottomRightCornerAndNowhereElse() async throws {
+        let folder = try scratchFolder(self)
+        let plain = try await still(folder, name: "plain.png", aspect: .landscape, watermark: false)
+        let marked = try await still(folder, name: "marked.png", aspect: .landscape, watermark: true)
+        XCTAssertGreaterThan(try difference(plain, marked, x: 0.84...1, y: 0.9...1), 0.2, "no mark in the corner of the final frame")
+        XCTAssertEqual(try difference(plain, marked, x: 0...1, y: 0...0.88), 0, "the mark changed the rest of the picture")
+        XCTAssertEqual(try difference(plain, marked, x: 0...0.8, y: 0...1), 0, "the mark changed the rest of the picture")
+    }
+
+    func testATallVideoCarriesTheMarkAboveWhereCaptionsGo() async throws {
+        let folder = try scratchFolder(self)
+        let plain = try await still(folder, name: "plain.png", aspect: .portrait, watermark: false)
+        let marked = try await still(folder, name: "marked.png", aspect: .portrait, watermark: true)
+        XCTAssertGreaterThan(try difference(plain, marked, x: 0...0.4, y: 0.74...0.8), 0.2, "no mark above the captions")
+        XCTAssertEqual(try difference(plain, marked, x: 0...1, y: 0.8...1), 0, "the mark is where captions cover it")
+        XCTAssertEqual(try difference(plain, marked, x: 0.5...1, y: 0...1), 0, "the mark is where buttons cover it")
+    }
+
+    func testAnExportIsUnmarkedUnlessAsked() {
+        XCTAssertFalse(ExportOptions().watermark)
+    }
+}
