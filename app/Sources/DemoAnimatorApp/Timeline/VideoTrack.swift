@@ -40,7 +40,7 @@ struct VideoTrack: View {
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
 
             let segs = model.clipSegments
-            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
+            ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
                     .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
                     .offset(x: scale.x(seg.start))
@@ -48,7 +48,7 @@ struct VideoTrack: View {
                     .gesture(segs.count > 1 ? moveGesture(i, segs: segs) : nil)
             }
             // Clip edges at the cuts (the video's own ends have the trim handles).
-            ForEach(segs.enumerated(), id: \.element.id) { i, seg in
+            ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 if i > 0 { clipEdge(i, leading: true, at: seg.start) }
                 if i < segs.count - 1 { clipEdge(i, leading: false, at: seg.start + seg.duration) }
             }

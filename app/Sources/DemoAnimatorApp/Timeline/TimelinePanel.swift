@@ -331,7 +331,8 @@ struct ClipTools: View {
             } label: {
                 ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Speed of the selected clip")
@@ -343,7 +344,8 @@ struct ClipTools: View {
             } label: {
                 ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Hold the frame at the playhead (⇧⌘F)")
@@ -538,12 +540,12 @@ struct ZoomControls: View {
         HStack(spacing: 6) {
             SuggestionChip(compact: compact > 0)
                 .padding(.trailing, compact > 0 ? 0 : 6)
-            Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
+            Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
                 .accessibilityLabel("Zoom timeline out")
             if compact < 2 { ZoomSlider(value: $model.timelineZoom) }
-            Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
+            Button { model.zoomTimeline(by: 1.5) } label: { Image(systemName: "plus.magnifyingglass").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .disabled(model.timelineZoom >= 12)
                 .help("Zoom in (⌘=, or pinch)")
                 .accessibilityLabel("Zoom timeline in")

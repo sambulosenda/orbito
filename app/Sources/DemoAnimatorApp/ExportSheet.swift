@@ -24,7 +24,7 @@ struct ExportSheet: View {
 
             if model.exportMode == .batch {
                 BatchForm()
-                    .frame(height: 560)
+                    .frame(height: 520)
             } else {
             Form {
                 Section {

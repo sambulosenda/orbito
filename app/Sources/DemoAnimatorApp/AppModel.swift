@@ -428,7 +428,8 @@ final class AppModel {
     }
 
     func noteRecent(_ url: URL) {
-        guard !isBundled(url) else { return }
+        // The screenshot harness opens test clips: they don't belong in the user's Recents.
+        guard !isBundled(url), ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return }
         NSDocumentController.shared.noteNewRecentDocumentURL(url)
         recentFiles = ([url] + recentFiles.filter { $0.standardizedFileURL != url.standardizedFileURL }).prefix(10).map { $0 }
         // Kept here too: the system's list doesn't come back after a relaunch for this app.
