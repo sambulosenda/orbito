@@ -16,11 +16,27 @@ enum Updater {
         let info = Bundle.main.infoDictionary ?? [:]
         guard info["SUFeedURL"] != nil, info["SUPublicEDKey"] != nil, !FileAccess.sandboxed,
               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return nil }
-        return SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
+        return SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     }()
 
-    /// Starts the updater (and its daily checks). Called once the app has launched.
-    static func start() { _ = controller }
+    /// Starts the updater (and its daily checks) once the app's window is up. Sparkle's question
+    /// on the second launch ("Check for updates automatically?") is modal: started while the app
+    /// was still launching, it was put up before the window existed and held it back, so the
+    /// second launch was that question alone on the screen with no app behind it.
+    static func start() {
+        guard let controller else { return }
+        if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) {
+            controller.startUpdater()
+            return
+        }
+        var token: NSObjectProtocol?
+        token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { _ in
+            if let token { NotificationCenter.default.removeObserver(token) }
+            token = nil
+            // After this turn of the run loop: the window is on screen before anything modal.
+            DispatchQueue.main.async { MainActor.assumeIsolated { controller.startUpdater() } }
+        }
+    }
 }
 
 /// Follows whether a check can be started now (not while one is already running).
