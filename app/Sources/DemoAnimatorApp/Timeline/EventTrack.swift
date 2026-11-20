@@ -52,8 +52,10 @@ struct TimelineEvent: Identifiable {
     var label: String
     /// Keyframes of a custom move: id and place in the bar (0...1).
     var marks: [KeyMark] = []
-    /// False for blurs that cover the whole video or are split by cuts.
+    /// False for blurs that cover the whole video, are split by cuts, or stand for several.
     var movable = true
+    /// A blur bar that stands for a run of blurs following one thing as it moves: all of them.
+    var members: [UUID] = []
     var row = 0
 }
 
@@ -79,15 +81,7 @@ struct EventTrack: View {
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
                                      label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
         }
-        for censor in model.censors {
-            let regions = censorRegions([censor], edits: model.edits)
-            for (i, r) in regions.enumerated() {
-                out.append(TimelineEvent(id: "c\(censor.id.uuidString)-\(i)", kind: .blur, modelID: censor.id,
-                                         start: max(0, r.start), end: min(preview.duration, r.end),
-                                         label: "Blur · \(censor.label)",
-                                         movable: regions.count == 1 && !censor.wholeVideo))
-            }
-        }
+        out += blurBars(model.censors, edits: model.edits, duration: preview.duration)
         out.sort { $0.start < $1.start }
         // Each kind on its own rows (titles, camera, device, blurs), and a kind takes another row
         // only where its own bars overlap.
@@ -106,6 +100,49 @@ struct EventTrack: View {
             base += rowEnds.count
         }
         return out
+    }
+
+    /// Blur bars. The scan makes a new blur each time what it found moves (an email address in
+    /// a list that scrolls is a dozen blurs, end to end), and a bar for each filled the timeline
+    /// with slivers too short to name. A run of them over the same kind of thing, each starting
+    /// where the last ended and near where it was, is one bar: click it and the run is selected.
+    /// Blurs drawn by hand are never joined: two of them in a row are two decisions.
+    static func blurBars(_ censors: [Censor], edits: EditList?, duration: Double) -> [TimelineEvent] {
+        struct Piece { let censor: Censor; let start: Double; let end: Double; let index: Int; let alone: Bool }
+        var pieces: [Piece] = []
+        for censor in censors {
+            let regions = censorRegions([censor], edits: edits)
+            for (i, r) in regions.enumerated() {
+                pieces.append(Piece(censor: censor, start: max(0, r.start), end: min(duration, r.end), index: i,
+                                    alone: regions.count == 1 && !censor.wholeVideo))
+            }
+        }
+        pieces.sort { $0.start < $1.start }
+        var bars: [TimelineEvent] = []
+        var lastY: [Float] = []
+        for p in pieces {
+            let y = p.censor.rect[1]
+            let joins = p.censor.label != "Area" && !p.censor.wholeVideo
+            // A moment's extra find in the middle of a run (the scan catching the same thing
+            // mid-scroll) belongs to it; anything longer beside a run is a second thing.
+            let sliver = p.end - p.start < 0.5
+            let run = !joins ? nil : bars.indices.filter { i in
+                !bars[i].members.isEmpty && bars[i].label == "Blur · \(p.censor.label)"
+                    && (abs(bars[i].end - p.start) <= 0.12 || (sliver && p.start < bars[i].end)) && abs(lastY[i] - y) <= 0.25
+            }.min { abs(lastY[$0] - y) < abs(lastY[$1] - y) }
+            if let i = run {
+                bars[i].end = max(bars[i].end, p.end)
+                if !bars[i].members.contains(p.censor.id) { bars[i].members.append(p.censor.id) }
+                bars[i].movable = false
+                lastY[i] = y
+            } else {
+                bars.append(TimelineEvent(id: "c\(p.censor.id.uuidString)-\(p.index)", kind: .blur, modelID: p.censor.id,
+                                          start: p.start, end: p.end, label: "Blur · \(p.censor.label)",
+                                          movable: p.alone, members: joins ? [p.censor.id] : []))
+                lastY.append(y)
+            }
+        }
+        return bars
     }
 
     /// The rows' kinds, top to bottom (a kind with overlapping bars has several rows).
@@ -157,7 +194,7 @@ struct EventTrack: View {
                             CGRect(x: scale.x(e.start), y: CGFloat(e.row) * Self.rowStep,
                                    width: max(14, scale.x(e.end) - scale.x(e.start)), height: TimelineMetrics.eventRow)
                                 .intersects(r)
-                        }.map(selection(for:))
+                        }.flatMap(selections(for:))
                         var group = marqueeBase
                         for s in hit where !group.contains(s) { group.append(s) }
                         model.setSelection(group)
@@ -175,7 +212,7 @@ struct EventTrack: View {
                     .allowsHitTesting(false)
             }
             ForEach(events) { event in
-                EventPill(event: event, selected: model.isSelected(selection(for: event)), scale: scale,
+                EventPill(event: event, selected: isSelected(event), scale: scale,
                           selectedKey: model.selectedKeyframe,
                           snap: { snap($0, excluding: event.modelID) },
                           onMoveBegan: { beginGroupMove(event, events) },
@@ -210,12 +247,29 @@ struct EventTrack: View {
         }
     }
 
+    /// Everything a bar stands for: itself, or every blur of a run.
+    private func selections(for e: TimelineEvent) -> [Selection] {
+        e.members.count > 1 ? e.members.map { .censor($0) } : [selection(for: e)]
+    }
+
+    private func isSelected(_ e: TimelineEvent) -> Bool {
+        selections(for: e).contains { model.isSelected($0) }
+    }
+
     /// Click selects just this bar; shift- or ⌘-click adds it to (or takes it out of) the selection.
     private func select(_ e: TimelineEvent) {
+        let mine = selections(for: e)
         if !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
-            model.toggleInSelection(selection(for: e))
+            if mine.count > 1 {
+                let rest = model.allSelected.filter { !mine.contains($0) }
+                model.setSelection(isSelected(e) ? rest : rest + mine)
+            } else {
+                model.toggleInSelection(mine[0])
+            }
+        } else if mine.count > 1 {
+            model.setSelection(mine)
         } else {
-            model.select(selection(for: e))
+            model.select(mine[0])
         }
         switch e.kind {
         case .title: model.inspectorTab = .text
@@ -326,7 +380,9 @@ struct EventTrack: View {
 
     /// Right-click acts on the group if the bar is in it, else on just this bar.
     private func selectForMenu(_ e: TimelineEvent) {
-        if !model.isSelected(selection(for: e)) { model.select(selection(for: e)) }
+        guard !isSelected(e) else { return }
+        let mine = selections(for: e)
+        if mine.count > 1 { model.setSelection(mine) } else { model.select(mine[0]) }
     }
 
     /// Edges a dragged bar snaps to: playhead, cuts, taps, trim, and every other bar.
@@ -341,11 +397,11 @@ struct EventTrack: View {
     }
 
     @ViewBuilder private func menu(for e: TimelineEvent) -> some View {
-        let n = model.isSelected(selection(for: e)) ? model.allSelected.count : 1
+        let n = isSelected(e) ? model.allSelected.count : selections(for: e).count
         Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
         Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
         if n > 1 {
-            Button("Delete \(n) Items", role: .destructive) { model.deleteAllSelected() }
+            Button("Delete \(n) Items", role: .destructive) { selectForMenu(e); model.deleteAllSelected() }
         }
         Divider()
         switch e.kind {
@@ -363,7 +419,9 @@ struct EventTrack: View {
         case .device:
             Button("Delete Device Move", role: .destructive) { model.removeShot(e.modelID) }
         case .blur:
-            Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
+            if e.members.count <= 1 {
+                Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
+            }
         }
     }
 }
@@ -414,7 +472,12 @@ struct EventPill: View {
         let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
         HStack(spacing: 5) {
             Image(systemName: event.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-            Text(event.label).font(.system(size: 12, weight: .medium)).lineLimit(1)
+            // The lane and the icon already say Blur: the bar names what is blurred. A bar too
+            // short for a word shows the icon alone instead of a clipped one.
+            if width >= 48 {
+                Text(event.kind == .blur ? event.label.replacingOccurrences(of: "Blur · ", with: "") : event.label)
+                    .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
+            }
             Spacer(minLength: 0)
         }
         .foregroundStyle(.primary)
