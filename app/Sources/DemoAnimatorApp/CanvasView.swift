@@ -141,6 +141,8 @@ struct EmptyCanvas: View {
     @Environment(AppModel.self) private var model
     let targeted: Bool
 
+    static let welcomeURL: URL? = Bundle.main.url(forResource: "Welcome", withExtension: "mp4")
+
     /// The last few files opened that are still where they were.
     private var recents: [URL] {
         Array(model.recentFiles.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(5))
@@ -148,15 +150,28 @@ struct EmptyCanvas: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(targeted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
-                    .frame(width: 112, height: 112)
-                Image(systemName: targeted ? "arrow.down.circle.fill" : "iphone.gen3")
-                    .font(.system(size: 46, weight: .light))
-                    .foregroundStyle(targeted ? Color.accentColor : .secondary)
-                    .symbolRenderingMode(.hierarchical)
-                    .contentTransition(.symbolEffect(.replace))
+            // What a recording becomes, playing, before one is opened: the first thing seen is the
+            // result, not a description of it. While a file is held over the window, and in a
+            // build without the clip, the drop mark shows instead.
+            if let welcome = Self.welcomeURL, !targeted {
+                FilePreview(url: welcome)
+                    .frame(width: 352, height: 198)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.1)) }
+                    .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(targeted ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
+                        .frame(width: 112, height: 112)
+                    Image(systemName: targeted ? "arrow.down.circle.fill" : "iphone.gen3")
+                        .font(.system(size: 46, weight: .light))
+                        .foregroundStyle(targeted ? Color.accentColor : .secondary)
+                        .symbolRenderingMode(.hierarchical)
+                        .contentTransition(.symbolEffect(.replace))
+                }
             }
             VStack(spacing: 6) {
                 Text("Drop a Screen Recording or Screenshot")
@@ -168,6 +183,7 @@ struct EmptyCanvas: View {
             }
             HStack(spacing: 10) {
                 Button("Choose File…") { model.chooseVideo() }
+                    .buttonStyle(.borderedProminent)
                     .keyboardShortcut("o")
                     .help("Open a recording, a screenshot or a project (⌘O)")
                 // Recording a Simulator runs Xcode's own tool, which can't see the Simulators from
