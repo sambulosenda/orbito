@@ -170,7 +170,7 @@ struct CanvasDevice: View {
                     shape
                         .stroke(Color.white.opacity(hovering || drag != nil ? 0.55 : 0), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         .contentShape(shape)
-                        .onHover { inside in
+                        .onHover(inside: shape) { inside in
                             hovering = inside
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
@@ -236,5 +236,30 @@ struct CanvasDevice: View {
     private func nudge(dx: Float, dy: Float) {
         model.style.deviceX = min(max(model.style.deviceX + dx, -0.5), 0.5)
         model.style.deviceY = min(max(model.style.deviceY + dy, -0.5), 0.5)
+    }
+}
+
+/// Hover that follows a shape. A plain `onHover` on a shape, or on a view that has been given a
+/// `position`, covers the whole of the space the view was offered (here the canvas), so the
+/// pointer anywhere on the canvas counted as being over the device or a title.
+struct ShapeHover: ViewModifier {
+    let shape: Path
+    let action: (Bool) -> Void
+    @State private var inside = false
+
+    func body(content: Content) -> some View {
+        content
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                let now: Bool
+                if case .active(let point) = phase { now = shape.contains(point) } else { now = false }
+                if now != inside { inside = now; action(now) }
+            }
+            .onDisappear { if inside { inside = false; action(false) } }
+    }
+}
+
+extension View {
+    func onHover(inside shape: Path, perform action: @escaping (Bool) -> Void) -> some View {
+        modifier(ShapeHover(shape: shape, action: action))
     }
 }

@@ -38,7 +38,7 @@ struct CanvasAreas: View {
                         .gesture(DragGesture(minimumDistance: 1)
                             .onChanged { v in model.canvasDragging = true; update(area, corner: nil, v, in: geo.size) }
                             .onEnded { _ in drag = nil; model.canvasDragging = false })
-                        .onHover { inside in
+                        .onHover(inside: outline) { inside in
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
                         .help("Drag to move. Drag a corner to resize.")
@@ -48,13 +48,13 @@ struct CanvasAreas: View {
                             .overlay { Circle().strokeBorder(area.color, lineWidth: 1.5) }
                             .frame(width: 11, height: 11)
                             .contentShape(Circle().inset(by: -6))
+                            .onHover { inside in
+                                if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
+                            }
                             .position(pts[k])
                             .gesture(DragGesture(minimumDistance: 0)
                                 .onChanged { v in model.canvasDragging = true; update(area, corner: k, v, in: geo.size) }
                                 .onEnded { _ in drag = nil; model.canvasDragging = false })
-                            .onHover { inside in
-                                if inside { NSCursor.crosshair.push() } else { NSCursor.pop() }
-                            }
                             .accessibilityHidden(true)
                     }
                     Text(area.label)

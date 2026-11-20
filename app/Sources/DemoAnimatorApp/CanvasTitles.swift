@@ -60,13 +60,14 @@ struct CanvasTitles: View {
             .opacity(showOutline ? 1 : 0)
             .contentShape(Rectangle())
             .frame(width: box.width * size.width + 8, height: box.height * size.height + 8)
-            .position(x: CGFloat(title.x) * size.width, y: CGFloat(title.y) * size.height)
+            // Before `position`: after it the view is as large as the canvas, and so was the hover.
             .onHover { inside in
                 if inside { hovered = title.id; NSCursor.openHand.push() } else {
                     if hovered == title.id { hovered = nil }
                     NSCursor.pop()
                 }
             }
+            .position(x: CGFloat(title.x) * size.width, y: CGFloat(title.y) * size.height)
             // Double-click types into the title; a single click selects it.
             .gesture(TapGesture(count: 2).onEnded { select(title); model.editingTitle = title.id }
                 .exclusively(before: TapGesture().onEnded { select(title) }))
