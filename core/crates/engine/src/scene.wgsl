@@ -17,7 +17,7 @@ struct Globals {
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
     touches: array<vec4<f32>, 16>,
-    censor: array<vec4<f32>, 8>,   // x, y, w, h in displayed-video coordinates
+    censor: array<vec4<f32>, 32>,  // x, y, w, h in displayed-video coordinates (MAX_CENSORS)
     censor_params: vec4<f32>,      // count, blur radius (screen heights)
     touch_params: vec4<f32>, // ripple radius, recorded-indicator radius, count, unused
     ripple_color: vec4<f32>, // linear
@@ -648,7 +648,7 @@ fn censor_layer(d: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
     let n = u32(g.censor_params.x + 0.5);
     let aspect = g.bg_params.z;
     let r = g.censor_params.y;
-    for (var i = 0u; i < 8u; i++) {
+    for (var i = 0u; i < 32u; i++) {
         if (i >= n) { break; }
         let rc = g.censor[i];
         let q = (d - rc.xy) / max(rc.zw, vec2<f32>(1e-4));

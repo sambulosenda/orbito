@@ -6,13 +6,19 @@
 #
 # Releases are the disk images in build/releases/ (scripts/release.sh puts each one there). The
 # feed is made from them by Sparkle's generate_appcast and signed with the update key in this
-# Mac's keychain, the private half of app/Resources/sparkle-public-key.txt. With no release yet,
-# the page goes up without a download or a feed.
+# Mac's keychain, the private half of app/Resources/sparkle-public-key.txt. With no release the
+# script stops, since every Download button and the app's update check would find nothing:
+# ALLOW_NO_RELEASE=1 puts the page up anyway.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$REPO_ROOT/build/site-deploy"
 RELEASES="$REPO_ROOT/build/releases"
 SPARKLE_BIN="$REPO_ROOT/app/.build/artifacts/sparkle/Sparkle/bin"
+
+if ! ls "$RELEASES"/Orbito-*.dmg >/dev/null 2>&1 && [ "${ALLOW_NO_RELEASE:-}" != 1 ]; then
+    echo "No release in $RELEASES: /Orbito.dmg and /appcast.xml would be missing. Run scripts/release.sh first, or ALLOW_NO_RELEASE=1 to deploy the page alone." >&2
+    exit 1
+fi
 
 python3 "$REPO_ROOT/scripts/site-pages.py"
 rm -rf "$STAGE"

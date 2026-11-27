@@ -126,7 +126,11 @@ struct PresetTray: View {
         .onKeyPress(.rightArrow) { browse(1); return .handled }
         .onKeyPress(.return) { commitBrowse(); return browsing == nil ? .ignored : .handled }
         .onKeyPress(.escape) { endBrowse(); return .handled }
-        .onChange(of: focused) { _, f in if !f { endBrowse() } }
+        .onChange(of: focused) { _, f in
+            model.trayHasFocus = f
+            if !f { endBrowse() }
+        }
+        .onDisappear { model.trayHasFocus = false }
         .onChange(of: tab) { _, _ in endBrowse() }
         // The cards the arrow keys count along have changed.
         .onChange(of: query) { _, _ in endBrowse() }

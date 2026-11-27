@@ -241,8 +241,9 @@ public enum AudioMixBuilder {
         var n = 0
         while let sample = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
             let length = CMBlockBufferGetDataLength(block)
+            guard length >= 4 else { continue } // no samples: nothing to copy into
             var data = [Float](repeating: 0, count: length / 4)
-            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
             for x in data {
                 acc += Double(x * x)
                 n += 1
@@ -335,8 +336,9 @@ public enum AudioWaveform {
         var n = 0
         while let sample = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
             let length = CMBlockBufferGetDataLength(block)
+            guard length >= 4 else { continue } // no samples: nothing to copy into
             var data = [Float](repeating: 0, count: length / 4)
-            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: $0.baseAddress!) }
+            data.withUnsafeMutableBytes { _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
             for x in data {
                 peak = max(peak, abs(x))
                 n += 1

@@ -79,7 +79,7 @@ struct DemoAnimatorApp: App {
                     }
                 }
                 .keyboardShortcut("z")
-                .disabled(!model.canUndo)
+                .disabled(!model.canUndo && !FieldUndo.shared.canUndo)
                 Button(model.redoTitle) {
                     if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.undoManager?.canRedo == true {
                         text.undoManager?.redo()
@@ -88,7 +88,7 @@ struct DemoAnimatorApp: App {
                     }
                 }
                 .keyboardShortcut("z", modifiers: [.command, .shift])
-                .disabled(!model.canRedo)
+                .disabled(!model.canRedo && !FieldUndo.shared.canRedo)
             }
             // Cut, copy, paste and select all act on the timeline unless you're typing in a field.
             CommandGroup(replacing: .pasteboard) {
@@ -309,3 +309,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// Sends a standard edit action (cut, copy, paste…) to whatever has the keyboard.
 @MainActor private func send(_ action: Selector) { NSApp.sendAction(action, to: nil, from: nil) }
+
+/// Whether the text field being typed in has typing to undo or redo. Undo and Redo in the Edit
+/// menu go to the field first, so they stay enabled for it when the project has nothing to undo:
+/// a disabled item also takes ⌘Z away from the field.
+@MainActor
+@Observable
+final class FieldUndo {
+    static let shared = FieldUndo()
+    private(set) var canUndo = false
+    private(set) var canRedo = false
+
+    private init() {
+        let names: [Notification.Name] = [
+            .NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange,
+            NSText.didBeginEditingNotification, NSText.didEndEditingNotification, NSWindow.didBecomeKeyNotification,
+        ]
+        for name in names {
+            // Read once the change has landed: a field that has just finished editing still has
+            // the keyboard while its notification is out.
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in FieldUndo.shared.refresh() }
+            }
+        }
+    }
+
+    private func refresh() {
+        let manager = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager
+        let (undo, redo) = (manager?.canUndo == true, manager?.canRedo == true)
+        if undo != canUndo { canUndo = undo }
+        if redo != canRedo { canRedo = redo }
+    }
+}

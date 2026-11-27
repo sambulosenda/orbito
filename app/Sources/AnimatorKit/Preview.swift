@@ -141,9 +141,16 @@ public final class PreviewController {
             loadedFootage = footage
             self.edits = edits
             self.media = media
-            self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
-            self.poster = media.poster
             let (top, bottom) = paletteColors(media.poster)
+            do {
+                self.background = try BackgroundResolver.resolve(backgroundChoice, poster: media.poster)
+            } catch {
+                // A background picture that has gone: the clips still load, on the recording's
+                // own colours, and the message over the canvas says what to put right.
+                self.error = describeError(error)
+                self.background = try BackgroundResolver.resolve(.gradient(top: top, bottom: bottom), poster: media.poster)
+            }
+            self.poster = media.poster
             self.palette = [top, bottom]
             self.videoSize = CGSize(width: media.poster.width, height: media.poster.height)
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
@@ -207,17 +214,20 @@ public final class PreviewController {
 
     public func setBackground(_ choice: BackgroundChoice) async {
         backgroundChoice = choice
+        var problem: String?
         if let url = choice.videoURL {
             backgroundVideo = try? await LoopingFrameSource.open(url)
-            if backgroundVideo == nil { self.error = "Couldn't read the background video \(url.lastPathComponent)" }
+            if backgroundVideo == nil { problem = "Couldn't read the background video \(url.lastPathComponent)" }
         } else {
             backgroundVideo = nil
         }
-        guard let media else { return }
+        guard let media else { if let problem { self.error = problem }; return }
         do {
             background = try BackgroundResolver.resolve(choice, poster: media.poster)
             try makeRenderer()
             renderCurrent()
+            // A background that works takes away the message about one that didn't.
+            self.error = problem
         } catch {
             self.error = describeError(error)
         }

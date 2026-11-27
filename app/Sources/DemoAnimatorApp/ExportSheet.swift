@@ -41,8 +41,8 @@ struct ExportSheet: View {
                             Text("H.264").tag(OutputCodec.h264)
                             Text("ProRes 4444 (with alpha)").tag(OutputCodec.prores4444)
                         }
-                        if model.backgroundMode == .transparent && model.codec != .prores4444 {
-                            Text("HEVC and H.264 can't keep transparency: choose ProRes 4444, or export a PNG.")
+                        if losesTransparency {
+                            Text("HEVC and H.264 drop transparency: use ProRes 4444 or PNG.")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         if model.codec == .hevc && !model.aspect.isAppStore {
@@ -150,9 +150,12 @@ struct ExportSheet: View {
         .frame(width: 480)
     }
 
+    private var losesTransparency: Bool { model.backgroundMode == .transparent && model.codec != .prores4444 }
+
+    /// The form doesn't scroll, so its height has to hold every row it shows (a row is about 38 pt).
     private var formHeight: CGFloat {
         switch model.outputKind {
-        case .mp4: return model.aspect.isAppStore ? 410 : (model.codec == .hevc ? 420 : 382)
+        case .mp4: return (model.aspect.isAppStore ? 410 : (model.codec == .hevc ? 420 : 382)) + (losesTransparency ? 38 : 0)
         case .gif: return 382
         case .png: return 330
         }

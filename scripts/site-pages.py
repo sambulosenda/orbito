@@ -51,21 +51,23 @@ for name, title in PAGES.items():
 <link rel="canonical" href="https://orbitostudio.app/{name}">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
-<meta name="theme-color" content="#F2F3FA">
+<meta name="theme-color" content="#FFFFFF">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/" aria-label="Orbito, home">
-    <img src="/media/icon.png" width="36" height="36" alt="">
-    <span>Orbito</span>
-  </a>
-  <a class="btn small" href="/#download">Download for Mac</a>
+  <div class="wrap">
+    <nav aria-label="Site"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="28" height="28" alt="">Orbito</a>
+    <div class="end"><a class="btn primary" href="/Orbito.dmg" download>Download</a></div>
+  </div>
 </header>
 <main class="wrap doc">
 {content}
 </main>
-<footer class="wrap foot">
-  <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+<footer class="foot">
+  <div class="wrap base">
+    <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+  </div>
 </footer>
 </body>
 </html>

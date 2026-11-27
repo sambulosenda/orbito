@@ -101,12 +101,14 @@ struct Template: Identifiable {
         if out.isEmpty { out.append(first) } else { out[0] = first }
         if subtitle {
             var second = out.count > 1 ? out[1] : Title()
-            if out.count < 2 {
+            let added = out.count < 2
+            if added {
                 second.text = Self.secondLine
                 second.weight = .medium
-                second.start += 0.25 // arrives just after the headline
             }
             second = placed(second, y: headlineY + (wideFrame ? 0.115 : 0.075), size: 0.042)
+            // Arrives just after the headline and leaves with it (placed gives both the same span).
+            if added, second.duration > 0.5 { (second.start, second.duration) = (second.start + 0.25, second.duration - 0.25) }
             if out.count > 1 { out[1] = second } else { out.append(second) }
         }
         return out

@@ -79,7 +79,13 @@ final class AppModel {
     @ObservationIgnored private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
     private(set) var activity: (title: String, progress: Double?)?
-    @ObservationIgnored private var activityTask: Task<Void, Never>?
+    /// The tap scan and the privacy scan can run at once; Cancel stops both. The privacy scan,
+    /// which is asked for, is the one shown while both run.
+    @ObservationIgnored private var tapTask: Task<Void, Never>?
+    @ObservationIgnored private var privacyTask: Task<Void, Never>?
+    /// What the tap scan would show, for when the privacy scan ends before it.
+    @ObservationIgnored private var tapActivity: (title: String, progress: Double?)?
+    @ObservationIgnored private var privacyScan = 0
     var aspect: OutputAspect = .landscape {
         didSet {
             preview.setAspect(aspect)
@@ -334,7 +340,10 @@ final class AppModel {
     var gifWidth = 800
     /// PNG: true captures the frame at the playhead instead of the final pose.
     var stillAtPlayhead = false
-    var codec: OutputCodec = .hevc
+    var codec: OutputCodec = .hevc {
+        // ProRes goes in a .mov, the others in an .mp4: a chosen file keeps its place and name.
+        didSet { if let url = exportURL, url.pathExtension != codec.fileExtension { exportURL = url.deletingPathExtension().appendingPathExtension(codec.fileExtension) } }
+    }
     var tenBit = false
     var quality: OutputPreset = .uhd4k
     var fps = 60
@@ -616,8 +625,7 @@ final class AppModel {
             let h = Double(w) * Double(size.height) / Double(size.width)
             return min(15_000_000, Double(w) * h * 20 * seconds * 0.18)
         case .mp4:
-            let bpp = spec.codec == .hevc ? 0.08 : 0.14
-            return Double(size.width * size.height * spec.fps) * bpp * seconds / 8
+            return Double(size.width * size.height * spec.fps) * spec.codec.bitsPerPixel * seconds / 8
         }
     }
 
@@ -635,8 +643,7 @@ final class AppModel {
         case .gif: return min(15_000_000, Double(w * h * gifFPS) * seconds * 0.18)
         case .mp4: break
         }
-        let bpp = codec == .hevc ? 0.08 : 0.14
-        return Double(w * h * fps) * bpp * seconds / 8
+        return Double(w * h * fps) * codec.bitsPerPixel * seconds / 8
     }
 
     // MARK: Files
@@ -672,6 +679,9 @@ final class AppModel {
 
     /// Playback keys, but only when no text field, slider, picker or button has keyboard focus
     /// (so typing and keyboard navigation keep working).
+    /// The preset tray has the keyboard: ← and → browse it instead of stepping frames.
+    @ObservationIgnored var trayHasFocus = false
+
     private func handleKey(_ e: NSEvent) -> Bool {
         guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
               e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
@@ -680,6 +690,7 @@ final class AppModel {
         if let r = NSApp.keyWindow?.firstResponder, r is NSText || (r is NSControl && !(r is NSTableView)) { return false }
         let shift = e.modifierFlags.contains(.shift)
         switch e.keyCode {
+        case 123, 124 where trayHasFocus: return false
         case 49: preview.togglePlay()                           // space
         case 123: step(frames: shift ? -fpsForStepping : -1)    // left
         case 124: step(frames: shift ? fpsForStepping : 1)      // right
@@ -709,15 +720,25 @@ final class AppModel {
 
     // MARK: Activity and messages
 
+    /// The tap scan's progress, shown unless the privacy scan is running.
+    private func showTapActivity(_ a: (title: String, progress: Double?)) {
+        tapActivity = a
+        if !scanningPrivacy { activity = a }
+    }
+
     func cancelActivity() {
-        activityTask?.cancel()
-        activityTask = nil
+        tapTask?.cancel()
+        privacyTask?.cancel()
+        tapTask = nil
+        privacyTask = nil
+        tapActivity = nil
         activity = nil
         detectingTaps = false
         scanningPrivacy = false
-        // A stopped tap scan is no longer the latest (see `detectTaps`), and takes the first pass
-        // it would have led to with it.
+        // A stopped scan is no longer the latest (see `detectTaps`), and a tap scan takes the
+        // first pass it would have led to with it.
         tapScan += 1
+        privacyScan += 1
         directsAfterScan = false
     }
 
@@ -1567,23 +1588,23 @@ final class AppModel {
         guard let footage, !preview.isStill else { return }
         detectingTaps = true
         tapStatus = ""
-        activity = ("Looking for taps", 0)
+        showTapActivity(("Looking for taps", 0))
         // Only the latest scan reports progress and clears up after itself: one still winding
         // down (for a recording since replaced) must not switch off the scan that followed it.
         tapScan += 1
         let scan = tapScan
-        activityTask = Task {
+        tapTask = Task {
             // The first pass belongs to the scan a new recording opens with, whether or not it got to run.
             defer {
                 if scan == tapScan {
-                    if detectingTaps { activity = nil }
+                    if detectingTaps { tapActivity = nil; if !scanningPrivacy { activity = nil } }
                     detectingTaps = false
                     directsAfterScan = false
                 }
             }
             do {
                 let found = try await TouchDetection.detect(footage) { p in
-                    Task { @MainActor in if self.detectingTaps, scan == self.tapScan { self.activity = ("Looking for taps", p) } }
+                    Task { @MainActor in if self.detectingTaps, scan == self.tapScan { self.showTapActivity(("Looking for taps", p)) } }
                 }
                 try Task.checkCancellation()
                 guard self.sameFootage(footage), scan == tapScan else { return }
@@ -1592,7 +1613,7 @@ final class AppModel {
                 if found.isEmpty, touches.isEmpty {
                     let moments = try await ActivityDetection.find(footage) { p in
                         Task { @MainActor in
-                            if self.detectingTaps, scan == self.tapScan { self.activity = ("Looking for moments to zoom in on", p) }
+                            if self.detectingTaps, scan == self.tapScan { self.showTapActivity(("Looking for moments to zoom in on", p)) }
                         }
                     }
                     try Task.checkCancellation()
@@ -1614,7 +1635,7 @@ final class AppModel {
                     // step of its own while the scan runs.)
                     if directsAfterScan {
                         directsAfterScan = false
-                        activity = ("Directing the video", nil)
+                        showTapActivity(("Directing the video", nil))
                         await directFirstPass(footage)
                     }
                 }
@@ -1897,11 +1918,19 @@ final class AppModel {
         scanningPrivacy = true
         privacyStatus = ""
         activity = ("Finding private info", 0)
-        activityTask = Task {
-            defer { if scanningPrivacy { activity = nil }; scanningPrivacy = false }
+        // As with taps: a scan stopped and winding down leaves the next one alone.
+        privacyScan += 1
+        let scan = privacyScan
+        privacyTask = Task {
+            defer {
+                if scan == privacyScan {
+                    if scanningPrivacy { activity = detectingTaps ? tapActivity : nil }
+                    scanningPrivacy = false
+                }
+            }
             do {
                 let found = try await PrivacyScan.scan(footage) { p in
-                    Task { @MainActor in if self.scanningPrivacy { self.activity = ("Finding private info", p) } }
+                    Task { @MainActor in if self.scanningPrivacy, scan == self.privacyScan { self.activity = ("Finding private info", p) } }
                 }
                 try Task.checkCancellation()
                 guard self.sameFootage(footage) else { return }
@@ -2076,7 +2105,7 @@ final class AppModel {
 
     func chooseExportURL() {
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [outputKind == .gif ? .gif : outputKind == .png ? .png : .mpeg4Movie]
+        panel.allowedContentTypes = [outputKind == .gif ? .gif : outputKind == .png ? .png : codec == .prores4444 ? .quickTimeMovie : .mpeg4Movie]
         panel.nameFieldStringValue = (exportURL ?? defaultExportURL()).lastPathComponent
         panel.directoryURL = (exportURL ?? defaultExportURL()).deletingLastPathComponent()
         if panel.runModal() == .OK, let url = panel.url {
@@ -2190,14 +2219,19 @@ final class AppModel {
         return alert.runModal() == .alertFirstButtonReturn
     }
 
-    func startExport() {
+    /// `only`: in a batch, export just these destinations (Try Again after some failed).
+    func startExport(only: Set<String>? = nil) {
         guard let footage, confirmStandInTitles() else { return }
+        // In the order of `batchJobs`.
+        let batchIDs = ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id)
+        let picked = batchIDs.indices.filter { only?.contains(batchIDs[$0]) ?? true }
+        let allBatch = exportMode == .batch ? batchJobs : []
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
-            ? batchJobs
+            ? picked.map { allBatch[$0] }
             : [(exportURL ?? defaultExportURL(), baseOptions(), "")]
         guard !jobs.isEmpty, confirmReplacing(jobs.map(\.url)) else { return }
         saveExportSettings()
-        exportJobIDs = exportMode == .batch ? ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id) : []
+        exportJobIDs = exportMode == .batch ? picked.map { batchIDs[$0] } : []
         exportJobIndex = 0
         exportJobProgress = 0
         exportFailedIDs = []
@@ -2331,6 +2365,13 @@ final class AppModel {
         showExportResult = false
     }
 
+    /// Runs the export that failed again: in a batch, only the files that didn't make it.
+    func retryExport() {
+        let failed = exportFailedIDs
+        resetExport()
+        startExport(only: exportMode == .batch && !failed.isEmpty ? failed : nil)
+    }
+
     // MARK: Colour helpers
 
     func rgbColor(_ c: Color) -> Rgb { rgb(c) }
@@ -2349,4 +2390,15 @@ func formatTime(_ t: Double) -> String {
     let t = max(0, t)
     let m = Int(t) / 60
     return String(format: "%d:%05.2f", m, t - Double(m * 60))
+}
+
+private extension OutputCodec {
+    /// Bits per pixel per frame, for size estimates. ProRes measured: 924 MB for 4 s of 4K60.
+    var bitsPerPixel: Double {
+        switch self {
+        case .hevc: 0.08
+        case .h264: 0.14
+        case .prores4444: 3.7
+        }
+    }
 }

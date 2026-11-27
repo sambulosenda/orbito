@@ -82,6 +82,13 @@ impl DeviceModel {
                     .read_indices()
                     .map(|i| i.into_u32().collect())
                     .unwrap_or_else(|| (0..positions.len() as u32).collect());
+                // A file whose attributes disagree would index past them below (or on the GPU).
+                if normals.len() != positions.len() || uvs.len() < positions.len() {
+                    return Err(format!("mesh {:?} has {} positions but {} normals and {} texture coordinates", mesh.name(), positions.len(), normals.len(), uvs.len()));
+                }
+                if indices.iter().any(|&i| i as usize >= positions.len()) {
+                    return Err(format!("mesh {:?} has an index past its {} vertices", mesh.name(), positions.len()));
+                }
 
                 let mat = prim.material();
                 let is_screen = named(mat.name(), "screen") || named(mesh.name(), "screen");

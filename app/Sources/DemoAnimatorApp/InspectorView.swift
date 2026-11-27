@@ -995,12 +995,13 @@ struct PrivacySection: View {
             if let i = model.censors.firstIndex(where: { $0.id == model.selectedCensor }), !preview.isStill {
                 Toggle("Whole Video", isOn: $model.censors[i].wholeVideo)
                 if !model.censors[i].wholeVideo {
+                    // A blur's times are in the recording's seconds, before cuts and speed changes.
                     ValueSlider("Starts", value: Binding(get: { Float(model.censors[i].start) },
                                                          set: { model.censors[i].start = Double($0) }),
-                                in: 0...Float(max(1, preview.duration)), format: .seconds)
+                                in: 0...Float(max(1, model.sourceDuration)), format: .seconds)
                     ValueSlider("Lasts", value: Binding(get: { Float(model.censors[i].end - model.censors[i].start) },
                                                         set: { model.censors[i].end = model.censors[i].start + Double($0) }),
-                                in: 0.2...Float(max(1, preview.duration)), format: .seconds)
+                                in: 0.2...Float(max(1, model.sourceDuration)), format: .seconds)
                 }
             }
         } header: {

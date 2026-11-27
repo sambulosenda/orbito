@@ -132,7 +132,7 @@ private struct DestinationPanel: View {
                     .lineLimit(3)
                 HStack {
                     Spacer()
-                    Button("Try Again") { model.resetExport(); exportAll() }
+                    Button("Try Again") { model.retryExport() }
                         .buttonStyle(.borderedProminent)
                 }
                 .controlSize(.large)

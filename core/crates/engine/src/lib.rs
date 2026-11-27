@@ -514,7 +514,8 @@ fn lin4(c: [f32; 3]) -> [f32; 4] {
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_PLANE_Z: f32 = -0.75;
 const FOV_Y_DEG: f32 = 30.0;
-const MAX_CENSORS: usize = 8;
+/// Blurred rectangles on screen at once. Keep in step with `censor` in scene.wgsl.
+const MAX_CENSORS: usize = 32;
 
 /// A rectangle of the video blurred out for a span of video time.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1420,9 +1421,18 @@ impl Engine {
         }
         let mut censor = [[0.0f32; 4]; MAX_CENSORS];
         let mut censor_count = 0;
-        for c in self.censors.iter().filter(|c| video_t >= c.start && video_t < c.end).take(MAX_CENSORS) {
-            censor[censor_count] = c.rect;
-            censor_count += 1;
+        for c in self.censors.iter().filter(|c| video_t >= c.start && video_t < c.end) {
+            if censor_count < MAX_CENSORS {
+                censor[censor_count] = c.rect;
+                censor_count += 1;
+            } else {
+                // More than there are slots: the last one grows to cover the rest, so too much
+                // is blurred rather than something left readable.
+                let [x, y, w, h] = censor[MAX_CENSORS - 1];
+                let [cx, cy, cw, ch] = c.rect;
+                let (x0, y0) = (x.min(cx), y.min(cy));
+                censor[MAX_CENSORS - 1] = [x0, y0, (x + w).max(cx + cw) - x0, (y + h).max(cy + ch) - y0];
+            }
         }
         let ripple_rgb = if self.cfg.style.ripple_auto_color {
             // The palette's accent as is: saturated enough to read on white and on dark screens.
@@ -1544,7 +1554,7 @@ impl Engine {
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
             self.encode_scene(&mut enc, input, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
-            self.encode_post(&mut enc, &self.linear, front, output);
+            self.encode_post(&mut enc, t, &self.linear, front, output);
             return self.queue.submit([enc.finish()]);
         }
         let mb = self.motion_blur.get_or_init(|| self.make_motion_blur());
@@ -1563,17 +1573,18 @@ impl Engine {
         // Lens blur and screen-space effects use the pose at the frame's own time.
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("post") });
-        self.encode_post(&mut enc, &mb.accum, &mb.front_accum, output);
+        self.encode_post(&mut enc, t, &mb.accum, &mb.front_accum, output);
         self.queue.submit([enc.finish()])
     }
 
     /// Lens blur, bloom, Front titles and the encode to `output`, from the linear scene `src`
-    /// and the premultiplied Front layer `front`.
-    fn encode_post(&self, enc: &mut wgpu::CommandEncoder, src: &wgpu::TextureView, front: &wgpu::TextureView, output: &wgpu::TextureView) {
+    /// and the premultiplied Front layer `front`, at output time `t`.
+    fn encode_post(&self, enc: &mut wgpu::CommandEncoder, t: f64, src: &wgpu::TextureView, front: &wgpu::TextureView, output: &wgpu::TextureView) {
         let st = &self.cfg.style;
         let black = &self.black_view;
         let mut color = src;
-        if st.lens_blur > 0.0 {
+        // The style's blur plus a camera keyframe's, as in `globals_at`.
+        if st.lens_blur + camera::offset_at(&self.camera_moves, t).blur > 0.0 {
             let d = self.dof.get_or_init(|| self.make_dof());
             self.fullscreen(enc, &d.coc_pipe, [black, black, black], &d.coc, None);
             self.fullscreen(enc, &d.dof_pipe, [src, &d.coc, black], &d.out, None);
