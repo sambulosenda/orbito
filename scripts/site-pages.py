@@ -7,6 +7,12 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGES = {"privacy": "Privacy", "support": "Support"}
+# For search results: what the page is, in a sentence.
+DESCRIPTIONS = {
+    "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
+               "What the licence and update checks send, and to whom.",
+    "support": "Getting started with Orbito, answers to common questions, and how to reach support.",
+}
 
 
 def inline(text):
@@ -48,6 +54,7 @@ for name, title in PAGES.items():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbito: {title}</title>
+<meta name="description" content="{html.escape(DESCRIPTIONS[name])}">
 <link rel="canonical" href="https://orbitostudio.app/{name}">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
