@@ -441,10 +441,11 @@ public final class PreviewController {
     /// load or a new preset shows the settled pose instead.
     public var reduceMotion = false
 
-    /// Pauses on a frame after the entrance has settled (and after any intro card).
+    /// Pauses on a frame where the device sits settled (and after any intro card).
     public func showSettled() {
         pause()
-        seek(to: min(trimEnd, trimStart + Double(style.motionDelay) + 2.5))
+        let settled = motionPresets.first { $0.preset == motion }?.settledTime ?? 2.5
+        seek(to: min(trimEnd, trimStart + Double(style.motionDelay) + settled))
     }
 
     public func seek(to seconds: Double) {

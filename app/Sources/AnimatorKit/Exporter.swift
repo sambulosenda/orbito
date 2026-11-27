@@ -52,9 +52,22 @@ public struct MotionPresetInfo: Identifiable, Sendable {
     public let preset: MotionPreset
     /// A moment that shows the preset's character, for still thumbnails.
     public let heroTime: Double
+    /// A settled moment for Reduce Motion (avoids landing mid-zoom or mid-spin).
+    public let settledTime: Double
     /// SF Symbol for compact UI.
     public let symbol: String
     public var id: String { name }
+
+    public init(name: String, title: String, summary: String, preset: MotionPreset,
+                heroTime: Double, settledTime: Double = 2.5, symbol: String) {
+        self.name = name
+        self.title = title
+        self.summary = summary
+        self.preset = preset
+        self.heroTime = heroTime
+        self.settledTime = settledTime
+        self.symbol = symbol
+    }
 }
 
 /// Motion presets in display order.
@@ -66,13 +79,13 @@ public let motionPresets: [MotionPresetInfo] = [
     .init(name: "parallax-tilt", title: "Parallax Tilt", summary: "Sweeps slowly side to side for depth.",
           preset: .parallaxTilt, heroTime: 0.45, symbol: "rotate.3d"),
     .init(name: "zoom-to-area", title: "Zoom to Area", summary: "Pushes in on the top of the screen, then back out.",
-          preset: .zoomToArea, heroTime: 3.2, symbol: "plus.magnifyingglass"),
+          preset: .zoomToArea, heroTime: 3.2, settledTime: 0.5, symbol: "plus.magnifyingglass"),
     .init(name: "spin-reveal", title: "Spin Reveal", summary: "Starts on the back and spins round to the front.",
-          preset: .spinReveal, heroTime: 0.8, symbol: "arrow.trianglehead.2.clockwise.rotate.90"),
+          preset: .spinReveal, heroTime: 0.62, symbol: "arrow.trianglehead.2.clockwise.rotate.90"),
     .init(name: "slide-in", title: "Slide In", summary: "Slides in from the right, leaning into the move.",
-          preset: .slideIn, heroTime: 0.62, symbol: "arrow.left"),
+          preset: .slideIn, heroTime: 0.68, symbol: "arrow.left"),
     .init(name: "static", title: "Still", summary: "A straight-on phone with no motion.",
-          preset: .static, heroTime: 1.0, symbol: "iphone"),
+          preset: .static, heroTime: 1.0, settledTime: 0.5, symbol: "iphone"),
     .init(name: "orbit-glide", title: "Orbit Glide", summary: "Arrives from depth, then the view glides round and back.",
           preset: .orbitGlide, heroTime: 3.0, symbol: "rotate.3d.circle"),
     .init(name: "orbit-high", title: "High Orbit", summary: "Seen from above, turning slowly.",
@@ -82,11 +95,11 @@ public let motionPresets: [MotionPresetInfo] = [
     .init(name: "rise-up", title: "Rise Up", summary: "Starts lying on its back and stands up to face you.",
           preset: .riseUp, heroTime: 0.55, symbol: "arrow.up.to.line"),
     .init(name: "flip-forward", title: "Flip Forward", summary: "Tumbles forward from face-down onto its screen.",
-          preset: .flipForward, heroTime: 0.55, symbol: "arrow.down.forward.circle"),
+          preset: .flipForward, heroTime: 0.66, symbol: "arrow.down.forward.circle"),
     .init(name: "flip-back", title: "Flip Back", summary: "Tips back over its top edge and lands facing you.",
-          preset: .flipBack, heroTime: 0.55, symbol: "arrow.up.backward.circle"),
+          preset: .flipBack, heroTime: 0.66, symbol: "arrow.up.backward.circle"),
     .init(name: "turn-around", title: "Turn Around", summary: "Shows its screen, turns all the way round once, and settles.",
-          preset: .turnAround, heroTime: 2.9, symbol: "arrow.clockwise.circle"),
+          preset: .turnAround, heroTime: 2.46, settledTime: 1.2, symbol: "arrow.clockwise.circle"),
     .init(name: "turn-from-side", title: "Turn from Side", summary: "Starts edge-on and turns to face you.",
           preset: .turnFromSide, heroTime: 0.5, symbol: "rectangle.portrait.rotate"),
     .init(name: "drop-in", title: "Drop In", summary: "Drops in from above and lands with a bounce.",
@@ -94,15 +107,15 @@ public let motionPresets: [MotionPresetInfo] = [
     .init(name: "lift-up", title: "Lift Up", summary: "Rises slowly from below the frame.",
           preset: .liftUp, heroTime: 0.9, symbol: "arrow.up"),
     .init(name: "push-top", title: "Push Top", summary: "Pushes in on the top of the screen, holds, and pulls back.",
-          preset: .pushTop, heroTime: 3.0, symbol: "arrow.up.left.and.arrow.down.right"),
+          preset: .pushTop, heroTime: 3.0, settledTime: 0.9, symbol: "arrow.up.left.and.arrow.down.right"),
     .init(name: "push-center", title: "Push Center", summary: "Pushes in on the middle of the screen, holds, and pulls back.",
-          preset: .pushCenter, heroTime: 3.0, symbol: "plus.magnifyingglass"),
+          preset: .pushCenter, heroTime: 3.0, settledTime: 0.9, symbol: "plus.magnifyingglass"),
     .init(name: "push-bottom", title: "Push Bottom", summary: "Pushes in on the bottom of the screen, holds, and pulls back.",
-          preset: .pushBottom, heroTime: 3.0, symbol: "arrow.down.right.and.arrow.up.left"),
+          preset: .pushBottom, heroTime: 3.0, settledTime: 0.9, symbol: "arrow.down.right.and.arrow.up.left"),
     .init(name: "drift-across", title: "Drift Across", summary: "Drifts in from far left and settles with a slow sway.",
-          preset: .driftAcross, heroTime: 0.9, symbol: "arrow.right"),
+          preset: .driftAcross, heroTime: 1.25, symbol: "arrow.right"),
     .init(name: "hover-in", title: "Hover In", summary: "Floats up out of the distance and hovers.",
-          preset: .hoverIn, heroTime: 0.8, symbol: "cloud.sun"),
+          preset: .hoverIn, heroTime: 1.15, symbol: "cloud.sun"),
     .init(name: "sweep-up", title: "Sweep Up", summary: "Seen from above as it comes up, then levels out.",
           preset: .sweepUp, heroTime: 0.5, symbol: "arrow.up.forward"),
     .init(name: "twist-in", title: "Twist In", summary: "Twists upright as it comes forward.",
@@ -110,11 +123,11 @@ public let motionPresets: [MotionPresetInfo] = [
     .init(name: "tilt-pop", title: "Tilt Pop", summary: "Pops forward with a lively tilt that settles.",
           preset: .tiltPop, heroTime: 0.3, symbol: "sparkles"),
     .init(name: "showcase", title: "Showcase", summary: "Presents the screen, turns to show its side and back, and returns.",
-          preset: .showcase, heroTime: 3.0, symbol: "rotate.3d"),
+          preset: .showcase, heroTime: 3.0, settledTime: 1.2, symbol: "rotate.3d"),
     .init(name: "flat-glide", title: "Flat Glide", summary: "Lies nearly flat and glides across, rising as it goes.",
-          preset: .flatGlide, heroTime: 0.8, symbol: "arrow.left.to.line"),
+          preset: .flatGlide, heroTime: 1.45, symbol: "arrow.left.to.line"),
     .init(name: "lean-in", title: "Lean In", summary: "Leans in toward you, then eases back.",
-          preset: .leanIn, heroTime: 2.6, symbol: "arrow.down.right.and.arrow.up.left.circle"),
+          preset: .leanIn, heroTime: 2.6, settledTime: 1.0, symbol: "arrow.down.right.and.arrow.up.left.circle"),
     .init(name: "dangle", title: "Dangle", summary: "Drops in hanging from above and swings like a pendulum to rest.",
           preset: .dangle, heroTime: 0.9, symbol: "pendulum.2"),
     .init(name: "hoist-down", title: "Hoist Down", summary: "Lowered slowly from above as if on a rope, swaying a little.",
@@ -122,21 +135,21 @@ public let motionPresets: [MotionPresetInfo] = [
     .init(name: "edge-reveal", title: "Edge Reveal", summary: "Slides out from behind the left edge, turning to face you.",
           preset: .edgeReveal, heroTime: 0.7, symbol: "rectangle.lefthalf.inset.filled.arrow.left"),
     .init(name: "roll-up", title: "Roll Up", summary: "Lies on its side, face up, and springs upright.",
-          preset: .rollUp, heroTime: 0.9, symbol: "rotate.right"),
+          preset: .rollUp, heroTime: 0.5, symbol: "rotate.right"),
     .init(name: "rise-from-afar", title: "Rise from Afar", summary: "Lies flat in the distance and slowly stands up and comes forward.",
-          preset: .riseFromAfar, heroTime: 3.0, symbol: "arrow.up.and.down.and.sparkles"),
+          preset: .riseFromAfar, heroTime: 1.4, settledTime: 4.5, symbol: "arrow.up.and.down.and.sparkles"),
     .init(name: "tip-up", title: "Tip Up", summary: "Starts face down close to you and tips up to stand facing you.",
           preset: .tipUp, heroTime: 1.0, symbol: "arrow.uturn.up"),
     .init(name: "turn-and-sink", title: "Turn and Sink", summary: "Shows its back up close, then turns to the front as it sinks into place.",
           preset: .turnAndSink, heroTime: 0.9, symbol: "arrow.turn.left.down"),
     .init(name: "grand-entrance", title: "Grand Entrance", summary: "Swoops in edge-on from afar, swings past you one way then the other, and settles.",
-          preset: .grandEntrance, heroTime: 2.4, symbol: "sparkles"),
+          preset: .grandEntrance, heroTime: 2.4, settledTime: 5.5, symbol: "sparkles"),
     .init(name: "rise-and-grow", title: "Rise and Grow", summary: "Starts small and lying flat, then lifts up and grows to full size.",
           preset: .riseAndGrow, heroTime: 1.4, symbol: "arrow.up.left.and.arrow.down.right"),
     .init(name: "double-flip", title: "Double Flip", summary: "Turns in from the side, then spins all the way round and lands facing you.",
-          preset: .doubleFlip, heroTime: 1.9, symbol: "arrow.triangle.2.circlepath"),
+          preset: .doubleFlip, heroTime: 1.9, settledTime: 3.5, symbol: "arrow.triangle.2.circlepath"),
     .init(name: "zoom-look-around", title: "Zoom and Look", summary: "Zooms in, looks to one side then the other, and pulls back.",
-          preset: .zoomLookAround, heroTime: 1.6, symbol: "eyes"),
+          preset: .zoomLookAround, heroTime: 1.6, settledTime: 5.2, symbol: "eyes"),
 ]
 
 public enum OutputCodec: String, CaseIterable, Sendable, Codable {

@@ -23,12 +23,13 @@ struct KeyframeEditor: View {
             }
             .help("Adds a keyframe where the playhead is, starting from the pose the camera has there")
         }
-        ForEach(Array(sortedIndices.enumerated()), id: \.element) { n, i in
+        ForEach(Array(sortedIndices.enumerated()), id: \.offset) { n, i in
             KeyframeRow(number: n + 1, time: shot.start + shot.keys[i].at * shot.duration,
                         selected: shot.keys[i].id == selected,
                         canDelete: shot.keys.count > 2,
                         select: { select(shot.keys[i].id) },
                         delete: { delete(shot.keys[i].id) })
+                .id(shot.keys[i].id)
         }
         if let i = selectedIndex {
             let key = $shot.keys[i]

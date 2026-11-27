@@ -19,6 +19,8 @@ enum Updater {
         return SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
     }()
 
+    private static var launchObserver: NSObjectProtocol?
+
     /// Starts the updater (and its daily checks) once the app's window is up. Sparkle's question
     /// on the second launch ("Check for updates automatically?") is modal: started while the app
     /// was still launching, it was put up before the window existed and held it back, so the
@@ -29,12 +31,15 @@ enum Updater {
             controller.startUpdater()
             return
         }
-        var token: NSObjectProtocol?
-        token = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { _ in
-            if let token { NotificationCenter.default.removeObserver(token) }
-            token = nil
-            // After this turn of the run loop: the window is on screen before anything modal.
-            DispatchQueue.main.async { MainActor.assumeIsolated { controller.startUpdater() } }
+        launchObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                if let observer = launchObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    launchObserver = nil
+                }
+                // After this turn of the run loop: the window is on screen before anything modal.
+                DispatchQueue.main.async { MainActor.assumeIsolated { controller.startUpdater() } }
+            }
         }
     }
 }

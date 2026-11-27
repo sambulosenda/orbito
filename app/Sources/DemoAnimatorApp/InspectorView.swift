@@ -31,6 +31,7 @@ struct InspectorView: View {
                     switch model.inspectorTab {
                     case .text:
                         TextSection(preview: preview)
+                        CardsSection()
                     case .camera:
                         CameraSection(preview: preview)
                     case .taps:
@@ -567,7 +568,9 @@ struct AudioSection: View {
                     .help("Skip into the file (an intro, say)")
                 ValueSlider("Fade in", value: seconds(id, \.fadeIn), in: 0...5, format: .seconds)
                 ValueSlider("Fade out", value: seconds(id, \.fadeOut), in: 0...6, format: .seconds)
-                Toggle("Loop to the End", isOn: binding(id, \.loop, false))
+                Toggle("Loop to the End", isOn: Binding(
+                    get: { clip.loop },
+                    set: { v in model.updateAudio(id) { $0.loop = v; $0.duration = nil } }))
                 if preview.hasRecordingAudio {
                     Toggle("Lower Under Recording Sound", isOn: binding(id, \.duck, false))
                 }
@@ -996,12 +999,19 @@ struct PrivacySection: View {
                 Toggle("Whole Video", isOn: $model.censors[i].wholeVideo)
                 if !model.censors[i].wholeVideo {
                     // A blur's times are in the recording's seconds, before cuts and speed changes.
+                    let maxStart = max(0.0, model.sourceDuration - 0.2)
                     ValueSlider("Starts", value: Binding(get: { Float(model.censors[i].start) },
-                                                         set: { model.censors[i].start = Double($0) }),
-                                in: 0...Float(max(1, model.sourceDuration)), format: .seconds)
-                    ValueSlider("Lasts", value: Binding(get: { Float(model.censors[i].end - model.censors[i].start) },
-                                                        set: { model.censors[i].end = model.censors[i].start + Double($0) }),
-                                in: 0.2...Float(max(1, model.sourceDuration)), format: .seconds)
+                                                         set: {
+                                                             let len = max(0.2, model.censors[i].end - model.censors[i].start)
+                                                             let s = min(max(0, Double($0)), maxStart)
+                                                             model.censors[i].start = s
+                                                             model.censors[i].end = min(model.sourceDuration, max(s + 0.2, s + len))
+                                                         }),
+                                in: 0...Float(max(0.2, maxStart)), format: .seconds)
+                    let maxLen = max(0.2, model.sourceDuration - model.censors[i].start)
+                    ValueSlider("Lasts", value: Binding(get: { Float(max(0.2, model.censors[i].end - model.censors[i].start)) },
+                                                        set: { model.censors[i].end = min(model.sourceDuration, model.censors[i].start + max(0.2, Double($0))) }),
+                                in: 0.2...Float(max(0.4, maxLen)), format: .seconds)
                 }
             }
         } header: {

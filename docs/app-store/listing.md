@@ -50,10 +50,10 @@ Primary: Photo & Video. Secondary: Developer Tools.
 ## What's New (version 1.0)
 First release.
 
-## URLs (needed before submitting; not written here)
-- Support URL
-- Privacy Policy URL
-- Marketing URL (optional)
+## URLs
+- Support URL: https://orbitostudio.app/support
+- Privacy Policy URL: https://orbitostudio.app/privacy
+- Marketing URL: https://orbitostudio.app/
 
 ## App Privacy answers
 Data Not Collected. The app has no account, no analytics and makes no network requests.

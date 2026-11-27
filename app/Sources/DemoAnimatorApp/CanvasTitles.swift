@@ -42,11 +42,13 @@ struct CanvasTitles: View {
         }
     }
 
-    /// Titles visible at the playhead (plus the one being dragged).
+    /// Titles visible at the playhead (plus the one being dragged or edited inline).
     private var onScreen: [Title] {
         let t = preview.time - preview.trimStart
         return model.titles.filter { title in
-            guard title.depth != .scene, !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            guard title.depth != .scene else { return false }
+            if title.id == model.editingTitle { return true }
+            guard !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
             return title.id == drag?.id || (t >= title.start && t < title.start + title.duration)
         }
     }
@@ -62,11 +64,9 @@ struct CanvasTitles: View {
             .frame(width: box.width * size.width + 8, height: box.height * size.height + 8)
             // Before `position`: after it the view is as large as the canvas, and so was the hover.
             .onHover { inside in
-                if inside { hovered = title.id; NSCursor.openHand.push() } else {
-                    if hovered == title.id { hovered = nil }
-                    NSCursor.pop()
-                }
+                if inside { hovered = title.id } else if hovered == title.id { hovered = nil }
             }
+            .hoverCursor(.openHand)
             .position(x: CGFloat(title.x) * size.width, y: CGFloat(title.y) * size.height)
             // Double-click types into the title; a single click selects it.
             .gesture(TapGesture(count: 2).onEnded { select(title); model.editingTitle = title.id }

@@ -256,14 +256,15 @@ impl Preset {
             }
             Preset::Float => {
                 let s = spring(t - 0.1, 2.0 * PI * 0.6, 1.0);
+                let idle = smoothstep(0.1, 0.8, t);
                 let tau = 2.0 * PI;
                 Pose {
                     x: 0.0,
-                    y: (lerp(-0.25, 0.0, s) + 0.045 * (tau * t / 4.2).sin()) as f32,
+                    y: (lerp(-0.25, 0.0, s) + 0.045 * (tau * t / 4.2).sin() * idle) as f32,
                     z: lerp(-0.6, 0.0, s) as f32,
-                    pitch: (deg(4.0) + deg(2.5) * (tau * t / 5.3 + 0.7).sin()) as f32,
-                    yaw: (deg(-10.0) + deg(5.0) * (tau * t / 7.1).sin()) as f32,
-                    roll: (deg(1.2) * (tau * t / 6.1 + 2.0).sin()) as f32,
+                    pitch: (deg(4.0) + deg(2.5) * (tau * t / 5.3 + 0.7).sin() * idle) as f32,
+                    yaw: (deg(-10.0) + deg(5.0) * (tau * t / 7.1).sin() * idle) as f32,
+                    roll: (deg(1.2) * (tau * t / 6.1 + 2.0).sin() * idle) as f32,
                 }
             }
             Preset::ParallaxTilt => {
@@ -321,8 +322,8 @@ impl Preset {
                 }
             }
             Preset::OrbitGlide => orbit(t, deg(6.0), 0.0, &spring),
-            Preset::OrbitHigh => orbit(t, deg(32.0), 0.12, &spring),
-            Preset::OrbitLow => orbit(t, deg(-22.0), -0.1, &spring),
+            Preset::OrbitHigh => orbit(t, deg(-32.0), -0.1, &spring),
+            Preset::OrbitLow => orbit(t, deg(22.0), 0.12, &spring),
             Preset::RiseUp => {
                 let s = spring(t - 0.15, 2.0 * PI * 0.65, 0.7);
                 let idle = smoothstep(1.5, 3.0, t);
@@ -409,9 +410,10 @@ impl Preset {
             Preset::DriftAcross => {
                 let s = spring(t - 0.1, 2.0 * PI * 0.35, 1.0);
                 let idle = smoothstep(2.0, 4.0, t);
+                let bob = smoothstep(0.1, 1.0, t);
                 Pose {
                     x: (lerp(-4.5, 0.0, s) + 0.08 * (2.0 * PI * t / 9.0).sin() * idle) as f32,
-                    y: (0.03 * (2.0 * PI * t / 5.5).sin()) as f32,
+                    y: (0.03 * (2.0 * PI * t / 5.5).sin() * bob) as f32,
                     z: lerp(-1.2, 0.0, s) as f32,
                     pitch: deg(5.0) as f32,
                     yaw: (lerp(deg(-38.0), deg(-14.0), s) + deg(4.0) * (2.0 * PI * t / 8.0).sin() * idle) as f32,
@@ -425,9 +427,9 @@ impl Preset {
                     x: 0.0,
                     y: (lerp(-0.6, 0.0, s) + 0.05 * (tau * t / 3.8).sin() * s) as f32,
                     z: lerp(-5.0, 0.0, s) as f32,
-                    pitch: (deg(6.0) + deg(2.0) * (tau * t / 4.6).sin()) as f32,
-                    yaw: (lerp(deg(-30.0), deg(-12.0), s) + deg(3.0) * (tau * t / 6.4).sin()) as f32,
-                    roll: (deg(1.5) * (tau * t / 5.2).sin()) as f32,
+                    pitch: (deg(6.0) + deg(2.0) * (tau * t / 4.6).sin() * s) as f32,
+                    yaw: (lerp(deg(-30.0), deg(-12.0), s) + deg(3.0) * (tau * t / 6.4).sin() * s) as f32,
+                    roll: (deg(1.5) * (tau * t / 5.2).sin() * s) as f32,
                 }
             }
             Preset::SweepUp => {
@@ -436,7 +438,7 @@ impl Preset {
                     x: 0.0,
                     y: lerp(-1.6, 0.0, s) as f32,
                     z: lerp(-0.5, 0.0, s) as f32,
-                    pitch: lerp(deg(62.0), deg(5.0), s) as f32,
+                    pitch: lerp(deg(-62.0), deg(5.0), s) as f32,
                     yaw: lerp(deg(8.0), deg(-12.0), s) as f32,
                     roll: 0.0,
                 }
@@ -473,7 +475,7 @@ impl Preset {
                 Pose {
                     x: 0.0,
                     y: lerp(-0.3, 0.0, enter) as f32,
-                    z: (lerp(-0.8, 0.0, enter) - 0.25 * (side - home).max(0.0)) as f32,
+                    z: (lerp(-0.8, 0.0, enter) - 0.25 * side * (1.0 - home)) as f32,
                     pitch: deg(5.0) as f32,
                     yaw: yaw as f32,
                     roll: 0.0,
@@ -486,7 +488,7 @@ impl Preset {
                     x: lerp(3.6, 0.0, s) as f32,
                     y: lerp(-0.7, 0.0, stand) as f32,
                     z: 0.0,
-                    pitch: lerp(deg(70.0), deg(5.0), stand) as f32,
+                    pitch: lerp(deg(-70.0), deg(5.0), stand) as f32,
                     yaw: lerp(deg(-30.0), deg(-12.0), s) as f32,
                     roll: lerp(deg(-12.0), 0.0, s) as f32,
                 }
@@ -496,7 +498,7 @@ impl Preset {
                 let drop = spring(t - 0.05, 2.0 * PI * 0.9, 0.55);
                 let swing_t = (t - 0.35).max(0.0);
                 let decay = (-swing_t * 0.55 * (2.0 * damp).clamp(0.5, 3.0)).exp();
-                let angle = deg(14.0) * decay * (2.0 * PI * swing_t / 1.6).sin() * smoothstep(0.2, 0.45, t);
+                let angle = deg(14.0) * decay * (2.0 * PI * swing_t / 1.6).sin() * smoothstep(0.35, 0.65, t);
                 let (hx, hy, roll) = hang(angle, 2.2);
                 Pose {
                     x: hx as f32,
@@ -509,7 +511,7 @@ impl Preset {
             }
             Preset::HoistDown => {
                 let s = spring(t - 0.1, 2.0 * PI * 0.32, 1.05);
-                let sway = deg(4.0) * (2.0 * PI * t / 3.2).sin() * (1.0 - smoothstep(1.0, 5.0, t));
+                let sway = deg(4.0) * (2.0 * PI * t / 3.2).sin() * smoothstep(0.1, 0.8, t) * (1.0 - smoothstep(1.0, 5.0, t));
                 let (hx, hy, roll) = hang(sway, 3.0);
                 Pose {
                     x: hx as f32,
@@ -544,10 +546,9 @@ impl Preset {
                 }
             }
             Preset::RiseFromAfar => {
-                // Slow and even, not springy: a cinematic opener.
-                // Comes forward from the start (ease out); stands up slowly (ease in and out).
-                let s = 1.0 - (1.0 - ((t - 0.1) / 3.4).clamp(0.0, 1.0)).powi(3);
-                let stand = ease_in_out(((t - 0.3) / 3.0).clamp(0.0, 1.0));
+                // Slow, even cinematic opener: overdamped by default (no overshoot), still responds to Bounce.
+                let s = spring(t - 0.1, 2.0 * PI * 0.24, 1.05);
+                let stand = spring(t - 0.3, 2.0 * PI * 0.24, 1.05);
                 Pose {
                     x: 0.0,
                     y: lerp(0.25, 0.0, s) as f32,
@@ -664,7 +665,7 @@ fn push(t: f64, focus_y: f64, spring: &dyn Fn(f64, f64, f64) -> f64) -> Pose {
         y: (-focus_y * k) as f32,
         z: (lerp(-0.6, 0.0, enter) + 2.3 * k) as f32,
         pitch: lerp(deg(6.0), 0.0, k) as f32,
-        yaw: lerp(deg(-14.0), deg(-4.0), k.max(1.0 - enter)) as f32,
+        yaw: lerp(deg(-14.0), deg(-4.0), (1.0 - enter) + enter * k) as f32,
         roll: 0.0,
     }
 }
@@ -678,7 +679,7 @@ fn orbit(t: f64, pitch: f64, y: f64, spring: &dyn Fn(f64, f64, f64) -> f64) -> P
         y: lerp(y - 0.3, y, s) as f32,
         z: lerp(-1.4, 0.0, s) as f32,
         pitch: lerp(pitch * 1.3, pitch, s) as f32,
-        yaw: (lerp(deg(-60.0), 0.0, s) + turn * smoothstep(0.0, 1.5, t)) as f32,
+        yaw: (lerp(deg(-60.0), 0.0, s) + turn * smoothstep(0.1, 1.5, t)) as f32,
         roll: 0.0,
     }
 }
@@ -687,11 +688,6 @@ fn orbit(t: f64, pitch: f64, y: f64, spring: &dyn Fn(f64, f64, f64) -> f64) -> P
 /// centre: where the centre ends up, and the turn it has.
 fn hang(angle: f64, length: f64) -> (f64, f64, f64) {
     (length * angle.sin(), length - length * angle.cos(), angle)
-}
-
-/// Ease in and out over 0..1 (cubic).
-fn ease_in_out(x: f64) -> f64 {
-    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - (-2.0 * x + 2.0).powi(3) / 2.0 }
 }
 
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
@@ -731,5 +727,33 @@ mod tests {
             let pose = p.pose(12.0);
             assert!(pose.x.abs() < 0.2 && pose.y.abs() < 0.2 && pose.z.abs() < 0.2, "{p:?} {pose:?}");
         }
+    }
+
+    #[test]
+    fn pitch_directions_match_view_descriptions() {
+        // Negative pitch tips the top back (screen faces up, seen from above); positive tips forward (seen from below).
+        assert!(Preset::OrbitHigh.pose(3.0).pitch < -0.3, "High Orbit should be seen from above");
+        assert!(Preset::OrbitLow.pose(3.0).pitch > 0.2, "Low Orbit should be seen from below");
+        assert!(Preset::SweepUp.pose(0.1).pitch < -0.8, "Sweep Up should face up as it rises");
+        assert!(Preset::FlatGlide.pose(0.5).pitch < -0.8, "Flat Glide should lie face up");
+    }
+
+    #[test]
+    fn rise_from_afar_and_dangle_have_no_velocity_kinks() {
+        let eps = 0.001;
+        // RiseFromAfar starts smoothly from rest at t=0.1 and responds to Bounce.
+        let z_before = Preset::RiseFromAfar.pose(0.1 - eps).z;
+        let z_at = Preset::RiseFromAfar.pose(0.1).z;
+        let z_after = Preset::RiseFromAfar.pose(0.1 + eps).z;
+        let dv_rise = ((z_after - z_at) - (z_at - z_before)).abs() / eps as f32;
+        assert!(dv_rise < 0.05, "RiseFromAfar velocity kink: {dv_rise}");
+        assert!((Preset::RiseFromAfar.pose_tuned(2.0, 1.0, 0.0).z - Preset::RiseFromAfar.pose_tuned(2.0, 1.0, 1.0).z).abs() > 0.5);
+
+        // Dangle starts its pendulum swing smoothly at t=0.35.
+        let x_before = Preset::Dangle.pose_tuned(0.35 - eps, 1.0, 1.0).x;
+        let x_at = Preset::Dangle.pose_tuned(0.35, 1.0, 1.0).x;
+        let x_after = Preset::Dangle.pose_tuned(0.35 + eps, 1.0, 1.0).x;
+        let dv_dangle = ((x_after - x_at) - (x_at - x_before)).abs() / eps as f32;
+        assert!(dv_dangle < 0.05, "Dangle velocity kink: {dv_dangle}");
     }
 }

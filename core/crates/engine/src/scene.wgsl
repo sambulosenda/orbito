@@ -309,9 +309,9 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
     let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
-    // Project the phone's mid-plane onto the shadow plane along the light direction.
+    // Project the phone's mid-plane onto the shadow plane along the light direction (never forward).
     let travel = -g.light_dir.xyz;
-    let s = (g.phone.w - world.z) / travel.z;
+    let s = max((g.phone.w - world.z) / travel.z, 0.0);
     let p = world.xyz + travel * s;
     var o: ShOut;
     o.pos = g.view_proj * vec4<f32>(p, 1.0);

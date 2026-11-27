@@ -239,7 +239,6 @@ public enum TitleRenderer {
         let fadeIn: (TextAnim, Double) = entering ? (.fade, 0.6) : (.none, 0)
         let leave: (TextAnim, Double) = entering ? (.none, 0) : (.fade, 0.5)
         let aspect = frame.width / frame.height
-        let short = min(frame.width, frame.height)
         // Background: a vertical gradient picture stretched to the frame.
         let bgH = 128, bgW = max(1, Int((CGFloat(bgH) * aspect).rounded()))
         if let bg = gradientPicture(width: bgW, height: bgH, top: colors.0, bottom: colors.1) {

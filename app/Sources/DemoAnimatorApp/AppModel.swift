@@ -399,7 +399,7 @@ final class AppModel {
     }
 
     var fileName: String {
-        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? "Orbito"
+        (projectURL ?? input)?.deletingPathExtension().lastPathComponent ?? AppInfo.name
     }
 
     /// Changes since the last save (or since opening, for a project).
@@ -690,7 +690,7 @@ final class AppModel {
         if let r = NSApp.keyWindow?.firstResponder, r is NSText || (r is NSControl && !(r is NSTableView)) { return false }
         let shift = e.modifierFlags.contains(.shift)
         switch e.keyCode {
-        case 123, 124 where trayHasFocus: return false
+        case 123 where trayHasFocus, 124 where trayHasFocus: return false
         case 49: preview.togglePlay()                           // space
         case 123: step(frames: shift ? -fpsForStepping : -1)    // left
         case 124: step(frames: shift ? fpsForStepping : 1)      // right
@@ -791,6 +791,7 @@ final class AppModel {
         var touches: TouchSet
         var edits: EditList?
         var trim = Trim()
+        var stillDuration: Double?
     }
 
     /// The in and out points, in seconds of the edited video. They are kept by the preview,
@@ -819,7 +820,8 @@ final class AppModel {
     var snapshot: Snapshot {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
-                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim)
+                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
+                 stillDuration: preview.isStill ? preview.stillDuration : nil)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -910,8 +912,13 @@ final class AppModel {
             if freezes(sb) != freezes(sa) { return "Freeze Frame" }
             if sb.count > max(1, sa.count) { return "Split" }
             if sb.count < sa.count { return "Delete Clip" }
-            return "Speed Change"
+            if a.edits?.exit != b.edits?.exit || zip(sa, sb).contains(where: { $0.transition != $1.transition }) { return "Transition" }
+            if sa.map(\.id) != sb.map(\.id) { return "Reorder Clips" }
+            if zip(sa, sb).contains(where: { abs($0.speed - $1.speed) > 1e-4 }) { return "Speed Change" }
+            return "Clip Trim"
         }
+        if a.stillDuration != b.stillDuration { return "Screenshot Length" }
+        if a.clips != b.clips { return "Clips Change" }
         if a.trim != b.trim { return "Trim" }
         if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
         if a.shots != b.shots { return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change" }
@@ -974,14 +981,19 @@ final class AppModel {
         censors = s.censors
         touches = s.touches
         let clipsChanged = !s.clips.isEmpty && s.clips != footage?.clips
+        let stillChanged = s.stillDuration != nil && abs((s.stillDuration ?? 0) - preview.stillDuration) > 0.01
+        if let d = s.stillDuration { preview.stillDuration = d }
         if clipsChanged {
             footage = Footage(s.clips)
             sourceDuration = Footage(s.clips).duration
             pauses = nil
+        } else if stillChanged, let d = s.stillDuration, let url = footage?.clips.first?.url {
+            footage = .single(url, duration: d)
+            sourceDuration = d
         }
         // The titles, moves and sounds above are already where they were with these edits, so
         // the edits are shown as they are (not applied, which would move all of those again).
-        let reloading = s.edits != edits || clipsChanged ? reload(edits: s.edits ?? EditList(duration: sourceDuration)) : nil
+        let reloading = s.edits != edits || clipsChanged || stillChanged ? reload(edits: s.edits ?? EditList(duration: sourceDuration)) : nil
         let finish = {
             guard this == self.restoreCount else { return }
             if self.trim != s.trim { self.preview.setTrim(start: s.trim.start, end: s.trim.end ?? self.preview.duration) }
@@ -1320,9 +1332,13 @@ final class AppModel {
         }
     }
 
-    /// The recording time trimming would remove, keeping `keep` seconds of each pause.
+    /// The recording time trimming would remove, keeping `keep` seconds of each pause
+    /// (skipping pauses that have already been cut from the current edits).
     func pauseCuts(keep: Double) -> [Pause] {
-        IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration)
+        let e = workingEdits
+        return IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration).filter { p in
+            e.editedSpans(sourceStart: p.start, sourceEnd: p.end).reduce(0) { $0 + ($1.1 - $1.0) } > 0.05
+        }
     }
 
     /// The edited video's length after trimming.
@@ -1464,9 +1480,20 @@ final class AppModel {
 
     /// Removes the trimmed-in range [in, out) from the middle of the video.
     func cutTrimmedRange() {
+        let start = preview.trimStart, end = preview.trimEnd
+        guard start > 0.02 || end < preview.duration - 0.02 else {
+            notify("Set an In or Out point first (I / O, or drag the trim handles) to cut a range.")
+            return
+        }
         var e = workingEdits
-        e.cut(from: preview.trimStart, to: preview.trimEnd)
-        apply(e)
+        e.cut(from: start, to: end)
+        checkpoint()
+        ripple(from: workingEdits, to: e)
+        let task = reload(edits: e)
+        Task {
+            await task?.value
+            preview.setTrim(start: 0, end: preview.duration)
+        }
     }
 
     /// The transition into clip `i` (from the clip before it), nil for a plain cut.
@@ -1571,8 +1598,11 @@ final class AppModel {
     /// How long a screenshot project plays. Titles and moves keep their times.
     func setStillLength(_ seconds: Double) {
         guard preview.isStill, let f = footage, f.clips.count == 1, abs(seconds - preview.duration) > 0.01 else { return }
+        checkpoint()
         let url = f.clips[0].url
         preview.stillDuration = seconds
+        sourceDuration = seconds
+        footage = .single(url, duration: seconds)
         Task {
             await preview.load(.single(url, duration: seconds), edits: nil)
             sourceDuration = preview.duration
@@ -1802,15 +1832,23 @@ final class AppModel {
         set.tracks.sort { $0.begin < $1.begin }
         if set.source == .none { set.source = .manual }
         touches = set
+        pauses = nil
     }
 
     func removeTap(at index: Int) {
-        checkpoint()
+        removeTaps(at: [index])
+    }
+
+    func removeTaps(at indices: [Int], step: Bool = true) {
+        let sorted = Set(indices).sorted(by: >)
+        guard !sorted.isEmpty else { return }
+        if step { checkpoint() }
         var set = touches
-        guard set.tracks.indices.contains(index) else { return }
-        set.tracks.remove(at: index)
-        if set.tracks.isEmpty { set = TouchSet() }
-        touches = set
+        for i in sorted where set.tracks.indices.contains(i) {
+            set.tracks.remove(at: i)
+        }
+        touches = set.tracks.isEmpty ? TouchSet() : set
+        pauses = nil
     }
 
     func clearTaps() {

@@ -124,14 +124,20 @@ extension AppModel {
         if selectedAudio == id { selectedAudio = nil }
     }
 
-    /// Splits the audio clip under the playhead (the selected one first) into two clips.
-    /// False if no audio clip is there.
+    /// Splits the audio clip under the playhead (only `only` when given, else the selected one first)
+    /// into two clips. False if no matching audio clip is there.
     @discardableResult
-    func splitAudioAtPlayhead() -> Bool {
+    func splitAudioAtPlayhead(only id: UUID? = nil) -> Bool {
         let t = preview.time - preview.trimStart
         let inside = { (c: AudioClip) in t > c.start + 0.05 && t < c.start + self.length(of: c) - 0.05 }
-        guard let i = audio.clips.firstIndex(where: { $0.id == selectedAudio && inside($0) })
-            ?? audio.clips.firstIndex(where: inside) else { return false }
+        let idx: Int?
+        if let id {
+            idx = audio.clips.firstIndex { $0.id == id && inside($0) }
+        } else {
+            idx = audio.clips.firstIndex(where: { $0.id == selectedAudio && inside($0) })
+                ?? audio.clips.firstIndex(where: inside)
+        }
+        guard let i = idx else { return false }
         checkpoint()
         var first = audio.clips[i], second = first
         let offset = t - first.start

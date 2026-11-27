@@ -175,8 +175,8 @@ struct CanvasDevice: View {
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
                         .gesture(DragGesture(minimumDistance: 3)
-                            .onChanged { v in move(by: v.translation, in: geo.size) }
-                            .onEnded { _ in drag = nil })
+                            .onChanged { v in model.canvasDragging = true; move(by: v.translation, in: geo.size) }
+                            .onEnded { _ in drag = nil; model.canvasDragging = false })
                         .help("Drag to place the device")
                         .accessibilityElement()
                         .accessibilityLabel("Device")

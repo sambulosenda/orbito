@@ -77,9 +77,7 @@ struct TimelinePanel: View {
         }
         .frame(height: TimelineMetrics.gripHeight)
         .contentShape(Rectangle())
-        .onHover { inside in
-            if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() }
-        }
+        .hoverCursor(.resizeUpDown)
         .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
             .onChanged { v in
                 let o = resizeOrigin ?? Double(current)

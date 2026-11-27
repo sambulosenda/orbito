@@ -50,9 +50,9 @@ extension AppModel {
             switch s {
             case .title(let id): return titles.first { $0.id == id }.map(TimelineItem.title)
             case .shot(let id): return shots.first { $0.id == id }.map(TimelineItem.shot)
-            case .censor(let id): return censors.first { $0.id == id && !$0.wholeVideo }.map(TimelineItem.censor)
+            case .censor(let id): return censors.first { $0.id == id }.map(TimelineItem.censor)
             case .audio(let id): return audio.clips.first { $0.id == id }.map(TimelineItem.audio)
-            case .tap, .music, nil: return nil
+            case .tap, .music: return nil
             }
         }
     }
@@ -120,11 +120,17 @@ extension AppModel {
                 c.id = UUID(); c.start = start
                 audio.clips.append(c); added.append(.audio(c.id))
             case .censor(var c):
-                let t0 = preview.trimStart
                 c.id = UUID()
-                c.start = edits?.sourceTime(at: t0 + start) ?? t0 + start
-                c.end = edits?.sourceTime(at: t0 + start + (b - a)) ?? t0 + start + (b - a)
-                guard c.end - c.start > 0.1 else { continue }
+                if c.wholeVideo {
+                    // Nudge slightly so a copied whole-video blur is visible next to the original.
+                    c.rect[0] = min(max(0, c.rect[0] + 0.04), max(0, 1 - c.rect[2]))
+                    c.rect[1] = min(max(0, c.rect[1] + 0.04), max(0, 1 - c.rect[3]))
+                } else {
+                    let t0 = preview.trimStart
+                    c.start = edits?.sourceTime(at: t0 + start) ?? t0 + start
+                    c.end = edits?.sourceTime(at: t0 + start + (b - a)) ?? t0 + start + (b - a)
+                    guard c.end - c.start > 0.1 else { continue }
+                }
                 censors.append(c); added.append(.censor(c.id))
             }
         }
@@ -133,20 +139,35 @@ extension AppModel {
         setSelection(added)
     }
 
-    /// Deletes every selected item as one undo step.
+    /// Deletes the selected keyframe (if one is chosen on a single move) or every selected item as one undo step.
     func deleteAllSelected() {
         let group = allSelected
+        if group.count == 1, case .shot(let id) = group[0], let key = selectedKeyframe,
+           let i = shots.firstIndex(where: { $0.id == id }), shots[i].kind == .keyframes {
+            guard shots[i].keys.count > 2 else {
+                notify("A move needs at least 2 keyframes. Deselect the keyframe or right-click the bar to delete the move.")
+                return
+            }
+            checkpoint()
+            shots[i].keys.removeAll { $0.id == key }
+            selectedKeyframe = nil
+            return
+        }
         guard group.count > 1 else { deleteSelection(); return }
         checkpoint()
+        var tapIndices: [Int] = []
         for s in group {
             switch s {
             case .title(let id): titles.removeAll { $0.id == id }
             case .shot(let id): shots.removeAll { $0.id == id }
             case .censor(let id): censors.removeAll { $0.id == id }
             case .audio(let id): audio.clips.removeAll { $0.id == id }
-            case .tap(let t): if let i = tapIndex(atEdited: t) { removeTap(at: i) }
+            case .tap(let t): if let i = tapIndex(atEdited: t) { tapIndices.append(i) }
             case .music: audio.music = nil
             }
+        }
+        if !tapIndices.isEmpty {
+            removeTaps(at: tapIndices, step: false)
         }
         setSelection([])
     }

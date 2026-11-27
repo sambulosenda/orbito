@@ -23,18 +23,21 @@ extension AppModel {
         let editing = hasVideo
         add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
         add("Zoom to Area at Playhead", "Camera", "plus.viewfinder", enabled: editing) { self.switchMode(to: .edit); self.addShot(.zoomToArea) }
-        for choice in CameraMoveKind.choices where choice.kind != .zoomToArea && choice.kind != .keyframes {
+        for choice in CameraMoveKind.choices where choice.kind != .zoomToArea {
             add("Add \(choice.name) at Playhead", "Camera", choice.symbol, enabled: editing) { self.switchMode(to: .edit); self.addShot(choice.kind) }
         }
+        add("Add Device Move at Playhead", "Camera", "iphone.motion", enabled: editing) { self.switchMode(to: .edit); self.addDeviceMove() }
         add("Blur an Area", "Privacy", "eye.slash", enabled: editing) { self.switchMode(to: .edit); self.drawCensor() }
+        add("Find Private Info", "Privacy", "hand.raised", enabled: editing && !scanningPrivacy) { self.switchMode(to: .edit); self.inspectorTab = .blur; self.showInspector = true; self.findPrivateInfo() }
         add("Add Taps by Clicking", "Taps", "hand.tap", enabled: editing) { self.switchMode(to: .edit); self.addingTaps = true }
+        add("Find Taps", "Taps", "hand.tap.fill", enabled: canEdit && !detectingTaps) { self.switchMode(to: .edit); self.inspectorTab = .taps; self.showInspector = true; self.detectTaps() }
         let n = zoomSuggestions.count
         if n > 0 {
             add("Accept \(n) Suggested Zoom\(n == 1 ? "" : "s")", "Suggestions", "sparkles") { self.switchMode(to: .edit); self.acceptAllSuggestions() }
             add("Dismiss Suggested Zooms", "Suggestions", "xmark") { self.dismissAllSuggestions() }
         }
-        add("Split at Playhead", "Edit", "scissors", "⌘B", enabled: canEdit) { self.splitAtPlayhead() }
-        add("Edit Motion as Keyframes", "Motion", "point.topleft.down.to.point.bottomright.curvepath", enabled: motion != .static) { self.editMotionAsKeyframes() }
+        add("Split at Playhead", "Edit", "scissors", "⌘B", enabled: canEdit || !audio.clips.isEmpty) { self.splitAtPlayhead() }
+        add("Edit Motion as Keyframes", "Motion", "point.topleft.down.to.point.bottomright.curvepath", enabled: hasVideo && motion != .static) { self.editMotionAsKeyframes() }
         add("Freeze Frame at Playhead", "Edit", "snowflake", "⇧⌘F", enabled: canEdit) { self.freezeAtPlayhead(seconds: 2) }
         add("Delete Clip at Playhead", "Edit", "trash", "⌘⌫", enabled: canDeleteClip) { self.deleteClipAtPlayhead() }
         add("Add Music…", "Audio", "music.note", enabled: hasVideo) { self.chooseMusic() }
@@ -55,7 +58,9 @@ extension AppModel {
         }
         add("Export…", "Share", "square.and.arrow.up", "⌘E", enabled: hasVideo) { self.switchMode(to: .share) }
         add("Zoom Timeline to Fit", "View", "arrow.left.and.right", "⌘0", enabled: hasVideo) { self.timelineZoom = 1 }
-        add(showInspector ? "Hide Inspector" : "Show Inspector", "View", "sidebar.trailing", "⌥⌘I") { self.showInspector.toggle() }
+        add(showInspector ? "Hide Inspector" : "Show Inspector", "View", "sidebar.trailing", "⌥⌘I", enabled: hasVideo && mode == .edit) { self.showInspector.toggle() }
+        add(undoTitle, "Edit", "arrow.uturn.backward", "⌘Z", enabled: canUndo) { self.undo() }
+        add(redoTitle, "Edit", "arrow.uturn.forward", "⇧⌘Z", enabled: canRedo) { self.redo() }
         add(showSafeZones ? "Hide Social Safe Zones" : "Show Social Safe Zones", "View", "rectangle.dashed", "⌘'") { self.showSafeZones.toggle() }
         add("Open Recording…", "File", "folder", "⌘O") { self.chooseVideo() }
         return c

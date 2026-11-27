@@ -40,6 +40,30 @@ struct VideoTrack: View {
             Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
 
             let segs = model.clipSegments
+            if segs.isEmpty && !preview.isStill {
+                // Unsplit recording: clicking still commits the skimmed frame and right-click offers clip tools.
+                Rectangle()
+                    .fill(Color.clear)
+                    .frame(width: scale.width, height: height)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        model.commitSkim()
+                        model.selectedClip = nil
+                    }
+                    .contextMenu {
+                        Button("Split at Playhead (⌘B)") { model.splitAtPlayhead() }
+                        Menu("Speed") {
+                            ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in
+                                Button(String(format: "%g×", s)) { model.setClipSpeed(s) }
+                            }
+                        }
+                        Menu("Freeze Frame") {
+                            ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                                Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                            }
+                        }
+                    }
+            }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
                     .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
@@ -47,10 +71,10 @@ struct VideoTrack: View {
                     .opacity(moveDrag?.index == i ? 0.45 : 1)
                     .gesture(segs.count > 1 ? moveGesture(i, segs: segs) : nil)
             }
-            // Clip edges at the cuts (the video's own ends have the trim handles).
+            // Clip edges at the cuts (plus the trailing edge of a final freeze frame).
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 if i > 0 { clipEdge(i, leading: true, at: seg.start) }
-                if i < segs.count - 1 { clipEdge(i, leading: false, at: seg.start + seg.duration) }
+                if i < segs.count - 1 || seg.label == "Freeze" { clipEdge(i, leading: false, at: seg.start + seg.duration) }
             }
             if let d = edgeDrag, segs.indices.contains(d.index) {
                 let seg = segs[d.index]
@@ -114,7 +138,7 @@ struct VideoTrack: View {
         // Skim: the preview follows the pointer; the playhead stays until you click.
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
-            case .active(let p) where trimming == nil && !model.canvasDragging:
+            case .active(let p) where trimming == nil && moveDrag == nil && edgeDrag == nil && !model.canvasDragging:
                 model.skim(to: scale.t(p.x))
             default:
                 model.skim(to: nil)
@@ -150,9 +174,7 @@ struct VideoTrack: View {
             .frame(width: 8, height: height)
             .contentShape(Rectangle())
             .offset(x: scale.x(t) - (leading ? 1 : 7))
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .hoverCursor(.resizeLeftRight)
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("videoTrack"))
                 .onChanged { v in
                     preview.pause()
@@ -186,9 +208,7 @@ struct VideoTrack: View {
             }
             .frame(width: handleWidth, height: height)
             .contentShape(Rectangle().inset(by: -5))
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .hoverCursor(.resizeLeftRight)
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrack"))
                 .onChanged { v in
                     // The drag is one step of its own, apart from whatever was changed just before it.
@@ -546,14 +566,15 @@ private struct AudioClipBar: View {
     var body: some View {
         let h = TimelineMetrics.audioHeight
         let len = model.length(of: clip)
+        let shownLen = max(0.05, len - (dragLead ?? 0) + (dragTail ?? 0))
         let start = clip.start + (dragMove ?? 0) + (dragLead ?? 0)
-        let width = max(6, scale.x(len - (dragLead ?? 0) + (dragTail ?? 0)))
+        let width = max(6, scale.x(shownLen))
         let selected = model.isSelected(.audio(clip.id))
         ZStack(alignment: .leading) {
             // Tinted like the bars above: a wash of green, the waveform in it.
             RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
             RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(colour.opacity(selected ? 0.36 : 0.22))
-            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: len,
+            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: shownLen,
                      loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
                 .foregroundStyle(colour.opacity(0.7))
                 .padding(.vertical, 3)
@@ -604,7 +625,12 @@ private struct AudioClipBar: View {
                     Button(lane.title) { model.updateAudio(clip.id) { $0.lane = lane } }.disabled(lane == clip.lane)
                 }
             }
-            Button("Split at Playhead") { model.selectedAudio = clip.id; if !model.splitAudioAtPlayhead() { NSSound.beep() } }
+            Button("Split at Playhead") {
+                model.selectedAudio = clip.id
+                if !model.splitAudioAtPlayhead(only: clip.id) {
+                    model.notify("Move the playhead onto “\(clip.name)” to split it.")
+                }
+            }
             Button("Put on Every Tap") { model.placeOnEveryTap(clip.id) }
                 .disabled(model.editedTouches.tracks.isEmpty)
             Divider()
@@ -623,21 +649,36 @@ private struct AudioClipBar: View {
         let t0 = preview.trimStart
         let raw = clip.start + scale.seconds(dx)
         let targets = [0, preview.time - t0] + model.tapTimes.map { $0 - t0 }
-        return max(-clip.start, scale.snap(raw, to: targets) - clip.start)
+        let upper = max(0, model.outputLength - 0.1)
+        let target = min(upper, max(0, scale.snap(raw, to: targets)))
+        return target - clip.start
+    }
+
+    /// Maximum length this clip can extend to without running past a non-looping audio file.
+    private var maxTrimLength: Double {
+        guard !clip.loop, let fileLen = model.audioLengths[clip.url], fileLen > 0 else { return .infinity }
+        return max(0.1, fileLen - clip.sourceIn)
     }
 
     /// A grab strip on an edge: the start trims into the file; the end sets the clip's length.
     private func edge(leading: Bool) -> some View {
         Rectangle().fill(Color.white.opacity(0.001)).frame(width: 7)
-            .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+            .hoverCursor(.resizeLeftRight)
             .highPriorityGesture(DragGesture(minimumDistance: 1)
                 .onChanged { v in
+                    let len = model.length(of: clip)
                     let d = scale.seconds(v.translation.width)
-                    if leading { dragLead = max(-min(clip.start, clip.sourceIn), d) } else { dragTail = d }
+                    if leading {
+                        dragLead = max(-min(clip.start, clip.sourceIn), min(d, len - 0.1))
+                    } else {
+                        let clampedLen = min(maxTrimLength, max(0.1, len + d))
+                        dragTail = clampedLen - len
+                    }
                 }
                 .onEnded { v in
                     let d = scale.seconds(v.translation.width)
                     let len = model.length(of: clip)
+                    let limit = maxTrimLength
                     dragLead = nil
                     dragTail = nil
                     model.updateAudio(clip.id) { c in
@@ -647,7 +688,7 @@ private struct AudioClipBar: View {
                             c.sourceIn += dd
                             c.duration = len - dd
                         } else {
-                            c.duration = max(0.1, len + d)
+                            c.duration = min(limit, max(0.1, len + d))
                         }
                     }
                 })

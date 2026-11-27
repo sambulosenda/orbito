@@ -26,12 +26,10 @@ struct CanvasCamera: View {
         GeometryReader { geo in
             Color.clear
                 .contentShape(Rectangle())
-                .onHover { inside in
-                    if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
-                }
+                .hoverCursor(.openHand)
                 .gesture(DragGesture(minimumDistance: 2)
-                    .onChanged { v in drag(v.translation, in: geo.size) }
-                    .onEnded { _ in start = nil })
+                    .onChanged { v in model.canvasDragging = true; drag(v.translation, in: geo.size) }
+                    .onEnded { _ in start = nil; model.canvasDragging = false })
                 .simultaneousGesture(MagnifyGesture()
                     .onChanged { v in magnify(Float(v.magnification)) }
                     .onEnded { _ in zoomStart = nil })

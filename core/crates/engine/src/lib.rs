@@ -1344,10 +1344,17 @@ impl Engine {
         let dh = 2.0 * self.dims.half_h;
         let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
         let dm_scale = (1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0);
+        // Keep forward preset pushes from clipping into the camera at large device scales.
+        let pose_z = if pose.z > 0.0 {
+            let ref_dist = self.dims.half_h / 0.78 / tan_half;
+            pose.z * (rest_dist / ref_dist).min(1.0)
+        } else {
+            pose.z
+        };
         let model = Mat4::from_translation(Vec3::new(
             pose.x + tp.x * frame_w + dm_x,
             pose.y + tp.y * frame_h + dm_y,
-            pose.z + tp.z * rest_dist + dm_z,
+            pose_z + tp.z * rest_dist + dm_z,
         ))
             * Mat4::from_rotation_y(tp.yaw)
             * Mat4::from_rotation_x(-tp.pitch)
@@ -1440,10 +1447,10 @@ impl Engine {
         } else {
             self.cfg.style.ripple_color
         };
-        // A device far behind its resting place is behind the backdrop the shadow falls on: the
-        // projected shadow would land somewhere unrelated, so it fades out with depth.
+        // Fade the shadow out before the device passes behind the shadow plane so it never
+        // projects forward toward the light.
         let device_z = model.w_axis.z;
-        let depth_shadow = ((device_z + 2.4) / 1.8).clamp(0.0, 1.0);
+        let depth_shadow = ((device_z - SHADOW_PLANE_Z) / 0.65).clamp(0.0, 1.0);
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();

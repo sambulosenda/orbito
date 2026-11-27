@@ -511,19 +511,8 @@ struct EventPill: View {
                 .frame(width: width, height: TimelineMetrics.eventRow, alignment: .leading)
             }
         }
-        // While dragging: the bar's times above it, and a guide line where an edge snaps.
-        .overlay(alignment: .topLeading) {
-            if dragOrigin != nil || keyDrag?.moved == true {
-                Text("\(formatTime(event.start)) – \(formatTime(event.end))")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(.black.opacity(0.8)))
-                    .fixedSize()
-                    .offset(y: -20)
-                    .allowsHitTesting(false)
-            }
-        }
+        // While dragging: the dragged keyframe's time, or the bar's span, plus a snap guide line.
+        .overlay(alignment: .topLeading) { dragTimeOverlay(width: width) }
         .overlay(alignment: .topLeading) {
             if let snapAt {
                 Color.yellow.frame(width: 1, height: 1200)
@@ -551,10 +540,39 @@ struct EventPill: View {
         return event.movable ? "\(event.label): drag to move, drag an end to change its length. Shift-click to select more." : event.label
     }
 
+    @ViewBuilder
+    private func dragTimeOverlay(width: CGFloat) -> some View {
+        if let kd = keyDrag, kd.moved, let mark = event.marks.first(where: { $0.id == kd.id }) {
+            let kt = event.start + mark.at * (event.end - event.start)
+            Text(formatTime(kt))
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.8)))
+                .fixedSize()
+                .offset(x: max(0, CGFloat(mark.at) * width - 22), y: -20)
+                .allowsHitTesting(false)
+        } else if dragOrigin != nil {
+            Text("\(formatTime(event.start)) – \(formatTime(event.end))")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(Capsule().fill(.black.opacity(0.8)))
+                .fixedSize()
+                .offset(y: -20)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var minLength: Double {
+        event.kind == .camera || event.kind == .device ? 0.8 : 0.3
+    }
+
     private func diamond(_ m: KeyMark, width: CGFloat) -> some View {
         let isSel = m.id == selectedKey && selected
-        // Along the bottom edge, inside the bar, so the name above stays readable.
-        let x = min(max(CGFloat(m.at) * width, 4), width - 4)
+        // Inset from the outer resize strips so keyframe diamonds at 0 and 1 don't block resizing.
+        let inset = min(9, width * 0.25)
+        let x = min(max(CGFloat(m.at) * width, inset), width - inset)
         return Image(systemName: "diamond.fill")
             // Small dots until the bar is selected, so twenty of them don't crowd its name.
             .font(.system(size: isSel ? 9 : selected ? 5 : 4))
@@ -563,7 +581,7 @@ struct EventPill: View {
             .contentShape(Rectangle())
             .frame(height: TimelineMetrics.eventRow, alignment: .bottom)
             .offset(x: x - 6, y: 1)
-            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+            .hoverCursor(.pointingHand)
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { v in
                     let o = keyDrag ?? (m.id, m.at, false)
@@ -591,7 +609,7 @@ struct EventPill: View {
 
     private func nudge(_ d: Double, resize: Bool) {
         guard event.movable else { return }
-        if resize { onChange(event.start, max(event.start + 0.3, event.end + d), false) }
+        if resize { onChange(event.start, max(event.start + minLength, event.end + d), false) }
         else { let s = max(0, event.start + d); onChange(s, s + event.end - event.start, true) }
     }
 
@@ -621,9 +639,7 @@ struct EventPill: View {
             .fill(Color.white.opacity(0.001))
             .frame(width: handle)
             .contentShape(Rectangle())
-            .onHover { inside in
-                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-            }
+            .hoverCursor(.resizeLeftRight)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
                     let o = dragOrigin ?? (event.start, event.end)
@@ -633,12 +649,12 @@ struct EventPill: View {
                         let raw = o.start + dt, s = snap(raw)
                         noteSnap(raw, s)
                         snapAt = abs(raw - s) > 1e-6 ? s : nil
-                        onChange(max(0, min(s, o.end - 0.3)), o.end, false)
+                        onChange(max(0, min(s, o.end - minLength)), o.end, false)
                     } else {
                         let raw = o.end + dt, e = snap(raw)
                         noteSnap(raw, e)
                         snapAt = abs(raw - e) > 1e-6 ? e : nil
-                        onChange(o.start, min(scale.duration, max(e, o.start + 0.3)), false)
+                        onChange(o.start, min(scale.duration, max(e, o.start + minLength)), false)
                     }
                 }
                 .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() })

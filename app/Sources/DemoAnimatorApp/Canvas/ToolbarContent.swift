@@ -175,11 +175,21 @@ private struct TitleTools: View {
         if let i = model.titles.firstIndex(where: { $0.id == id }) {
             let title = $model.titles[i]
             let t = title.wrappedValue
-            Button { model.editingTitle = id } label: {
+            Button {
+                if t.depth == .scene {
+                    model.showSelectionInInspector()
+                } else {
+                    let now = model.preview.time - model.preview.trimStart
+                    if now < t.start || now >= t.start + t.duration {
+                        model.preview.seek(to: model.preview.trimStart + t.start + min(0.2, t.duration * 0.5))
+                    }
+                    model.editingTitle = id
+                }
+            } label: {
                 Text("Edit").padding(.horizontal, 8).frame(height: 28).contentShape(Rectangle())
             }
             .buttonStyle(BarButtonStyle())
-            .help("Edit the text (or double-click the title)")
+            .help(t.depth == .scene ? "Edit this 3D title in the inspector" : "Edit the text (or double-click the title)")
             BarDivider()
             BarMenu(label: TitlePreset.matching(t)?.name ?? "Style", help: "Quick styles") {
                 ForEach(TitlePreset.all, id: \.name) { style in
@@ -219,7 +229,7 @@ private struct TitleTools: View {
                 }
                 .foregroundStyle(.orange)
             }
-            BarButton(symbol: "trash", help: "Delete title (⌫)", role: .destructive) { model.deleteSelection() }
+            BarButton(symbol: "trash", help: "Delete title (⌫)", role: .destructive) { model.deleteAllSelected() }
         }
     }
 
@@ -357,7 +367,7 @@ private struct ShotTools: View {
                     }
                 }
             }
-            BarButton(symbol: "trash", help: device ? "Delete device move (⌫)" : "Delete camera move (⌫)", role: .destructive) { model.deleteSelection() }
+            BarButton(symbol: "trash", help: device ? "Delete device move (⌫)" : "Delete camera move (⌫)", role: .destructive) { model.deleteAllSelected() }
         }
     }
 }
@@ -372,12 +382,14 @@ private struct CensorTools: View {
             let censor = $model.censors[i]
             BarTitle(symbol: "eye.slash", text: censor.wrappedValue.label == "Area" ? "Blur" : "Blur · \(censor.wrappedValue.label)")
             BarDivider()
-            Toggle(isOn: censor.wholeVideo) {
-                Text("Whole video").padding(.horizontal, 8).frame(height: 28)
-            }
-            .toggleStyle(BarToggleStyle())
+            if !model.preview.isStill {
+                Toggle(isOn: censor.wholeVideo) {
+                    Text("Whole video").padding(.horizontal, 8).frame(height: 28)
+                }
+                .toggleStyle(BarToggleStyle())
                 .help("Blur this area for the whole video, not just while it's on screen")
-            BarButton(symbol: "trash", help: "Delete blur (⌫)", role: .destructive) { model.deleteSelection() }
+            }
+            BarButton(symbol: "trash", help: "Delete blur (⌫)", role: .destructive) { model.deleteAllSelected() }
         }
     }
 }
@@ -445,7 +457,7 @@ private struct AudioClipTools: View {
             BarSlider(title: "Volume", value: value({ $0.volume }, { $0.volume = $1 }), range: 0...1.5, format: percent)
             BarSlider(title: "Fade in", value: value({ Float($0.fadeIn) }, { $0.fadeIn = Double($1) }), range: 0...5, format: secs)
             BarSlider(title: "Fade out", value: value({ Float($0.fadeOut) }, { $0.fadeOut = Double($1) }), range: 0...5, format: secs)
-            BarButton(symbol: "trash", help: "Remove (⌫)", role: .destructive) { model.deleteSelection() }
+            BarButton(symbol: "trash", help: "Remove (⌫)", role: .destructive) { model.deleteAllSelected() }
         }
     }
 }

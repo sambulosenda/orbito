@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SwiftUI
 
+#if !APP_STORE
 /// Where a licence is sold and checked: Polar (polar.sh). A purchase there comes with a licence
 /// key; the calls below are the ones Polar leaves open to an app in its customer's hands, with
 /// no secret to keep (https://polar.sh/docs/features/benefits/license-keys).
@@ -177,7 +178,12 @@ final class Licence {
             guard let reply = try? await Polar.post("validate", who), self.key == key else { return }
             switch reply.status {
             case 200:
-                UserDefaults.standard.set(Date(), forKey: Self.checkedName)
+                if reply.granted && (reply.benefitID == nil || reply.benefitID == Polar.benefitID) {
+                    UserDefaults.standard.set(Date(), forKey: Self.checkedName)
+                } else {
+                    keep(key: nil, activation: nil)
+                    problem = "The licence key that was on this Mac is no longer valid, so exports carry the Orbito mark again."
+                }
             case 404:
                 keep(key: nil, activation: nil)
                 problem = "The licence key that was on this Mac is no longer valid, so exports carry the Orbito mark again."
@@ -264,3 +270,25 @@ struct WatermarkNotice: View {
         }
     }
 }
+#else
+/// Mac App Store builds are paid upfront through the store and carry no external licensing,
+/// checkout URLs, or export watermarks.
+@MainActor
+@Observable
+final class Licence {
+    static let shared = Licence()
+    static let offered = false
+    var isLicensed: Bool { true }
+    var marksExports: Bool { false }
+    private init() {}
+    func recheckIfDue() {}
+}
+
+struct LicenceSettings: View {
+    var body: some View { EmptyView() }
+}
+
+struct WatermarkNotice: View {
+    var body: some View { EmptyView() }
+}
+#endif

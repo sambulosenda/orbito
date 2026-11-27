@@ -2,6 +2,23 @@ import AnimatorKit
 import AppKit
 import SwiftUI
 
+/// The app's display name from Info.plist ("Orbito Studio" on the Mac App Store, "Orbito" elsewhere).
+enum AppInfo {
+    static let name: String = {
+        if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
+            return display
+        }
+        if let bundle = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !bundle.isEmpty {
+            return bundle
+        }
+        #if APP_STORE
+        return "Orbito Studio"
+        #else
+        return "Orbito"
+        #endif
+    }()
+}
+
 @main
 struct DemoAnimatorApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -15,7 +32,7 @@ struct DemoAnimatorApp: App {
     }
 
     var body: some Scene {
-        Window("Orbito", id: "main") {
+        Window(AppInfo.name, id: "main") {
             ContentView()
                 .environment(model)
                 .frame(minWidth: 1100, minHeight: 680)
@@ -23,9 +40,9 @@ struct DemoAnimatorApp: App {
         .defaultSize(width: 1440, height: 900)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("About Orbito") {
+                Button("About \(AppInfo.name)") {
                     NSApp.orderFrontStandardAboutPanel(options: [
-                        .applicationName: "Orbito",
+                        .applicationName: AppInfo.name,
                         .credits: NSAttributedString(
                             string: "Turn screen recordings into polished device demos.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
@@ -35,24 +52,28 @@ struct DemoAnimatorApp: App {
                 if let updater = Updater.controller?.updater { CheckForUpdatesButton(updater: updater) }
                 #endif
             }
+            #if !APP_STORE
             CommandGroup(after: .newItem) {
-                if model.simulatorRecording != nil {
-                    Button("Stop Recording and Open") { model.stopRecording() }
-                        .keyboardShortcut("r", modifiers: [.command, .shift])
-                } else if model.simulators.count > 1 {
-                    Menu("Record Simulator") {
-                        ForEach(model.simulators) { device in
-                            Button(device.name) { model.recordSimulator(device) }
+                if !FileAccess.sandboxed {
+                    if model.simulatorRecording != nil {
+                        Button("Stop Recording and Open") { model.stopRecording() }
+                            .keyboardShortcut("r", modifiers: [.command, .shift])
+                    } else if model.simulators.count > 1 {
+                        Menu("Record Simulator") {
+                            ForEach(model.simulators) { device in
+                                Button(device.name) { model.recordSimulator(device) }
+                            }
                         }
+                    } else {
+                        Button("Record Simulator") {
+                            if let device = model.simulators.first { model.recordSimulator(device) }
+                        }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                        .disabled(model.simulators.isEmpty || model.startingRecording)
                     }
-                } else {
-                    Button("Record Simulator") {
-                        if let device = model.simulators.first { model.recordSimulator(device) }
-                    }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(model.simulators.isEmpty || model.startingRecording)
                 }
             }
+            #endif
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.save() }
                     .keyboardShortcut("s")
@@ -144,9 +165,16 @@ struct DemoAnimatorApp: App {
                     .keyboardShortcut("e")
                     .disabled(model.input == nil)
             }
-            // There's no help book; the action search is where to look something up.
+            // There's no help book; the action search is where to look something up, plus online docs.
             CommandGroup(replacing: .help) {
                 Button("Search Actions…") { model.showCommands = true }
+                Divider()
+                Button("\(AppInfo.name) Support…") {
+                    if let url = URL(string: "https://orbitostudio.app/support") { NSWorkspace.shared.open(url) }
+                }
+                Button("Privacy Policy…") {
+                    if let url = URL(string: "https://orbitostudio.app/privacy") { NSWorkspace.shared.open(url) }
+                }
             }
             CommandMenu("Playback") {
                 // Single keys (Space, I, O, J, K, L, arrows) are handled by AppModel's key

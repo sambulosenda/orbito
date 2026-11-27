@@ -111,6 +111,16 @@ struct ContentView: View {
                 if model.input != nil && model.mode != .share { FormatMenu() }
             }
             ToolbarItem(placement: .primaryAction) {
+                if model.input != nil && model.mode == .edit {
+                    Button {
+                        model.showInspector.toggle()
+                    } label: {
+                        Label(model.showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help("Show or hide the Edit inspector: crop, privacy scan, taps, audio and keyframes (⌥⌘I)")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
                 ExportStatusItem()
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
