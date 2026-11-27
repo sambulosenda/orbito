@@ -190,11 +190,17 @@ final class AppModel {
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
-    /// Edit mode's inspector starts hidden: the floating toolbar covers everyday edits.
-    var showInspector = false
+    /// Edit mode's sidebar inspector: open by default so all controls live beside the canvas.
+    var showInspector = true
     /// The one thing selected on the canvas or timeline (see Selection.swift).
     var selection: Selection? {
-        didSet { if !extendingSelection { alsoSelected = [] } }
+        didSet {
+            if !extendingSelection { alsoSelected = [] }
+            if let tab = selectionTab {
+                inspectorTab = tab
+                if mode == .edit { showInspector = true }
+            }
+        }
     }
     /// More timeline items selected with the main one (shift- or ⌘-click, or a drag box).
     var alsoSelected: [Selection] = []
@@ -2072,6 +2078,7 @@ final class AppModel {
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
         titles.append(t)
         selectedTitle = t.id
+        editingTitle = t.id
         // A title takes a moment to arrive. Paused at its very start there would be nothing to
         // see, so the playhead steps to where the title has landed.
         if !preview.isPlaying { preview.seek(to: preview.trimStart + t.start + min(0.6, t.duration / 2)) }
@@ -2225,11 +2232,13 @@ final class AppModel {
         alert.addButton(withTitle: "Cancel")
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            // Show the title on the canvas with the cursor in it.
+            // Open the title in Edit mode's sidebar with the cursor in its text field.
             showExport = false
+            switchMode(to: .edit)
             preview.pause()
             preview.seek(to: preview.trimStart + first.start + min(0.6, first.duration / 2))
             selectedTitle = first.id
+            showInspector = true
             editingTitle = first.id
             return false
         case .alertSecondButtonReturn:

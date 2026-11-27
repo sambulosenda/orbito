@@ -63,8 +63,6 @@ struct CanvasView: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
-                        // Outside the clip, so a wide bar can overhang a narrow (vertical) frame.
-                        .overlay { FloatingToolbar(preview: preview) }
                         .overlay {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }
                         }

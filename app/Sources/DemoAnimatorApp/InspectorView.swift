@@ -484,25 +484,46 @@ struct TapRow: View {
     let track: TouchTrack
     @State private var hovering = false
 
+    private var editedTime: Double? { model.editedTime(ofSource: track.begin) }
+
+    private var isSelected: Bool {
+        guard let editedTime, case .tap(let t) = model.selection else { return false }
+        return abs(t - editedTime) < 0.02
+    }
+
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: track.isDrag ? "hand.draw" : "hand.point.up.left")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
                 .frame(width: 16)
                 .accessibilityHidden(true)
             Button {
                 model.preview.pause()
-                if let t = model.editedTime(ofSource: track.begin) { model.preview.seek(to: max(0, t - 0.3)) }
+                if let t = editedTime {
+                    model.select(.tap(t))
+                    model.preview.seek(to: max(0, t - 0.3))
+                }
             } label: {
-                Text(formatTime(track.begin)).monospacedDigit()
+                Text(formatTime(track.begin))
+                    .monospacedDigit()
+                    .fontWeight(isSelected ? .semibold : .regular)
             }
             .buttonStyle(.plain)
             .help("Jump to this tap")
             Text(track.isDrag ? "Drag" : "Tap").foregroundStyle(.secondary)
             Spacer()
-            Text("\(Int((track.points[0].x * 100).rounded()))%, \(Int((track.points[0].y * 100).rounded()))%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
+            if let t = editedTime {
+                Button {
+                    model.zoomToTap(atEdited: t)
+                } label: {
+                    Image(systemName: "plus.viewfinder")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(isSelected || hovering ? Color.accentColor : .secondary)
+                .opacity(hovering || isSelected ? 1 : 0.45)
+                .help("Add a zoom to this tap")
+                .accessibilityLabel("Zoom to tap at \(formatTime(track.begin))")
+            }
             Button {
                 model.removeTap(at: index)
             } label: {
@@ -510,7 +531,7 @@ struct TapRow: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .opacity(hovering ? 1 : 0.35)
+            .opacity(hovering || isSelected ? 1 : 0.35)
             .help("Remove this tap")
             .accessibilityLabel("Remove tap at \(formatTime(track.begin))")
         }
@@ -643,7 +664,7 @@ struct TitleRow: View {
             model.selectedTitle = selected ? nil : title.id
             if !selected {
                 model.preview.pause()
-                model.preview.seek(to: model.preview.trimStart + title.start + 0.8)
+                model.preview.seek(to: model.preview.trimStart + title.start + min(0.8, title.duration * 0.5))
             }
         }
         .onHover { hovering = $0 }
@@ -660,6 +681,7 @@ struct TitleEditor: View {
     @Environment(AppModel.self) private var model
     @Binding var title: Title
     let length: Double
+    @FocusState private var textFocused: Bool
 
     private func color(_ key: WritableKeyPath<Title, Rgb>) -> Binding<Color> {
         Binding(get: { model.color(title[keyPath: key]) }, set: { title[keyPath: key] = model.rgbColor($0) })
@@ -692,15 +714,48 @@ struct TitleEditor: View {
         TextField("Text", text: $title.text, axis: .vertical)
             .lineLimit(1...4)
             .textFieldStyle(.roundedBorder)
+            .focused($textFocused)
+            .onAppear {
+                if model.editingTitle == title.id { textFocused = true }
+            }
+            .onChange(of: model.editingTitle) { _, id in
+                if id == title.id { textFocused = true }
+            }
+            .onChange(of: textFocused) { _, focused in
+                if !focused && model.editingTitle == title.id { model.editingTitle = nil }
+            }
+            .onExitCommand { textFocused = false; model.editingTitle = nil }
+        LabeledContent("Style") {
+            Menu(TitlePreset.matching(title)?.name ?? "Custom") {
+                ForEach(TitlePreset.all, id: \.name) { preset in
+                    Button {
+                        preset.apply(&title)
+                    } label: {
+                        if TitlePreset.matching(title)?.name == preset.name {
+                            Label(preset.name, systemImage: "checkmark")
+                        } else {
+                            Text(preset.name)
+                        }
+                    }
+                }
+            }
+            .fixedSize()
+        }
         Picker("Font", selection: $title.font) {
             ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
         }
         Picker("Weight", selection: $title.weight) {
             ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
         }
+        Picker("Alignment", selection: $title.align) {
+            Image(systemName: "text.alignleft").tag(TitleAlign.left)
+            Image(systemName: "text.aligncenter").tag(TitleAlign.center)
+            Image(systemName: "text.alignright").tag(TitleAlign.right)
+        }
+        .pickerStyle(.segmented)
         ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points)
             .help("Text size, in points on a 1080p video")
-        ColorPicker("Colour", selection: color(\.color), supportsOpacity: false)
+        swatchRow("Colour", selection: $title.color)
         Picker("Background", selection: $title.background) {
             Text("None").tag(TitleBackground.none)
             Text("Pill").tag(TitleBackground.pill)
@@ -708,11 +763,11 @@ struct TitleEditor: View {
         }
         .pickerStyle(.segmented)
         if title.background != .none {
-            ColorPicker("Background colour", selection: color(\.backgroundColor), supportsOpacity: false)
+            swatchRow("Background colour", selection: $title.backgroundColor)
         }
         Toggle("Outline", isOn: $title.stroke)
         if title.stroke {
-            ColorPicker("Outline colour", selection: color(\.strokeColor), supportsOpacity: false)
+            swatchRow("Outline colour", selection: $title.strokeColor)
         }
         Toggle("Shadow", isOn: $title.shadow)
         Picker("Position", selection: position) {
@@ -736,6 +791,35 @@ struct TitleEditor: View {
         ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
         TextAnimPicker(label: "Enters", selection: $title.animIn)
         TextAnimPicker(label: "Leaves", selection: $title.animOut)
+    }
+
+    /// Quick swatches (white, black, palette from the video) alongside the full colour picker.
+    private func swatchRow(_ label: String, selection: Binding<Rgb>) -> some View {
+        let video = model.preview.palette
+        let swatches = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0)] + video
+        return LabeledContent(label) {
+            HStack(spacing: 6) {
+                ForEach(Array(swatches.enumerated()), id: \.offset) { idx, c in
+                    let on = abs(c.r - selection.wrappedValue.r) + abs(c.g - selection.wrappedValue.g) + abs(c.b - selection.wrappedValue.b) < 0.02
+                    Button {
+                        selection.wrappedValue = c
+                    } label: {
+                        Circle()
+                            .fill(model.color(c))
+                            .overlay(Circle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: on ? 2 : 1))
+                            .frame(width: 17, height: 17)
+                    }
+                    .buttonStyle(.plain)
+                    .help(idx == 0 ? "White" : idx == 1 ? "Black" : "From the video")
+                    .accessibilityLabel(idx == 0 ? "White" : idx == 1 ? "Black" : "Video palette colour \(idx - 1)")
+                }
+                ColorPicker("", selection: Binding(get: { model.color(selection.wrappedValue) },
+                                                   set: { selection.wrappedValue = model.rgbColor($0) }),
+                            supportsOpacity: false)
+                    .labelsHidden()
+                    .help("Any colour")
+            }
+        }
     }
 }
 
@@ -913,6 +997,13 @@ struct ShotEditor: View {
     }
 
     var body: some View {
+        if !shot.isDevice {
+            Picker("Move", selection: $shot.kind) {
+                ForEach(CameraMoveKind.choices.filter { $0.kind != .keyframes || shot.kind == .keyframes }, id: \.name) {
+                    Label($0.name, systemImage: $0.symbol).tag($0.kind)
+                }
+            }
+        }
         ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
         ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
         if shot.kind == .keyframes {
