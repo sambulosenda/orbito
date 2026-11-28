@@ -59,9 +59,8 @@ for name, title in PAGES.items():
 <link rel="canonical" href="https://orbitostudio.app/{name}">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#F7F7FA" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0B0A19" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F7F7FA">
 </head>
 <body>
 <header class="top">
