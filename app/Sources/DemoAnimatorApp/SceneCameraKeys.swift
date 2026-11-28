@@ -71,6 +71,25 @@ extension AppModel {
         return KeyedCamera(yaw: v[0], pitch: v[1], zoom: v[2], panX: v[3], panY: v[4], lens: v[5])
     }
 
+    /// Opens the move on the timeline with the keyframe at the playhead chosen in its inspector, so
+    /// the list, its values and the canvas all speak of the same one. Off a keyframe: the nearest
+    /// one, with the playhead taken to it (as clicking it in the list does).
+    func editSceneCameraKeyframes() {
+        let t = max(0, preview.time - preview.trimStart)
+        guard let i = sceneCameraMoveIndex(at: t) else { return }
+        let s = shots[i]
+        switchMode(to: .edit)
+        select(.shot(s.id))
+        let times = s.keys.map { s.start + $0.at * s.duration }
+        // The later of two at the same time: the lead-in is a copy of the keyframe after it.
+        guard let k = times.indices.min(by: { (abs(times[$0] - t), -$0) < (abs(times[$1] - t), -$1) }) else { return }
+        selectedKeyframe = s.keys[k].id
+        if abs(times[k] - t) > 1.0 / 30 {
+            preview.pause()
+            preview.seek(to: preview.trimStart + times[k])
+        }
+    }
+
     /// Keeps the camera as it is at the playhead as a keyframe (see above). One undo step.
     func addCameraKeyframe() {
         guard !refuseLocked(.camera) else { return }

@@ -990,10 +990,7 @@ struct SceneCameraSection: View {
                     Text(move.addedKeyCount == 1 ? "1 keyframe" : "\(move.addedKeyCount) keyframes")
                         .font(.caption).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
-                    Button("Edit Keyframes") {
-                        model.switchMode(to: .edit)
-                        model.select(.shot(move.id))
-                    }
+                    Button("Edit Keyframes") { model.editSceneCameraKeyframes() }
                     .buttonStyle(.plain)
                     .font(.caption)
                     .foregroundStyle(Color.accentColor)
