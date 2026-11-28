@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""Writes site/privacy.html and site/support.html from docs/site/*.md, in the landing page's style.
+"""Writes site/privacy.html, support.html, whats-new.html and start.html from docs/site/*.md, in the landing page's style.
 Run by scripts/deploy-site.sh, so the pages on orbitostudio.app follow the Markdown."""
 import html
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new"}
+PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new", "start": "Getting started"}
 # For search results: what the page is, in a sentence.
 DESCRIPTIONS = {
     "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
                "What the licence and update checks send, and to whom.",
     "support": "Getting started with Orbito, answers to common questions, and how to reach support.",
     "whats-new": "What each version of Orbito added, newest first.",
+    "start": "Install Orbito and make your first demo video: open the download, drop in a recording, export.",
+}
+# The download buttons on the site lead to /start?dl: the page starts the download, then shows what to do next.
+SCRIPTS = {
+    "start": "<script>if (new URLSearchParams(location.search).has('dl')) addEventListener('load', () => { const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove(); });</script>\n",
 }
 
 
 def inline(text):
     text = html.escape(text, quote=False)
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"\[(.+?)\]\((\S+?)\)", r'<a href="\2">\1</a>', text)
     return re.sub(r"([\w.+-]+@[\w-]+\.[\w.]+)", r'<a href="mailto:\1">\1</a>', text)
 
 
@@ -61,13 +67,13 @@ for name, title in PAGES.items():
 <link rel="stylesheet" href="/styles.css">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#F7F7FA">
-</head>
+{SCRIPTS.get(name, "")}</head>
 <body>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-    <div class="end"><a class="btn primary sm" href="/Orbito.dmg" download>Download</a></div>
+    <div class="end"><a class="btn primary sm" href="/start?dl">Download</a></div>
   </div>
 </header>
 <main class="wrap doc">

@@ -1,27 +1,54 @@
-// Orbito landing page: the source and program monitors, the first-pass tour, the motion wall, looks,
-// shapes, the edit monitor, the speed replay, and the timeline dock.
+// Orbito landing page: the in and out monitors, the first-pass tour, motions, styles, shapes, the edit
+// monitor, the speed replay, the dock, and what phones get instead of a download.
 (() => {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
-  const play = v => { if (!v) return; const p = v.play(); if (p) p.catch(() => {}); };
+  // A video someone paused stays paused until they press play again: nothing starts it by itself.
+  const play = v => { if (!v || v.dataset.held) return; const p = v.play(); if (p) p.catch(() => {}); };
   const load = v => { if (v.dataset.src && !v.getAttribute('src')) v.src = v.dataset.src; };
   const seen = (el, fn, threshold = .35) => {
     if (!('IntersectionObserver' in window)) { fn(true); return; }
     new IntersectionObserver(es => es.forEach(e => fn(e.isIntersecting)), { threshold }).observe(el);
   };
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const fmt = t => {
     t = Math.max(0, t);
     const m = Math.floor(t / 60), s = Math.floor(t % 60), c = Math.floor((t * 100) % 100);
     return `${m}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
   };
 
-  // Source and program monitors: one playhead drives both.
+  // Phones and tablets can't run Orbito: the download buttons send the link to a Mac instead.
+  const handheld = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  if (handheld) {
+    const link = { title: 'Orbito', text: 'Orbito turns screen recordings into demo videos, on a Mac.', url: 'https://orbitostudio.app/' };
+    const send = async a => {
+      if (navigator.share) {
+        try { await navigator.share(link); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      try {
+        await navigator.clipboard.writeText(link.url);
+        const was = a.textContent; a.textContent = 'Link copied';
+        setTimeout(() => { a.textContent = was; }, 1800);
+      } catch { location.href = `mailto:?subject=${encodeURIComponent('Orbito, for my Mac')}&body=${encodeURIComponent(link.url)}`; }
+    };
+    $$('[data-get]').forEach(a => {
+      a.textContent = a.dataset.away || 'Send to my Mac';
+      a.href = '/start';
+      a.setAttribute('role', 'button');
+      a.addEventListener('click', e => { e.preventDefault(); send(a); });
+    });
+    $$('.away').forEach(p => { p.hidden = false; });
+  }
+
+  // In and out: one playhead drives both. Each loop of the export starts as the phone comes in,
+  // not on the empty frames before it.
   const program = $('#program'), raw = $('#raw'), scrub = $('#scrub'), now = $('#tcNow'), dur = $('#tcDur'), pp = $('#pp');
   const narrow = matchMedia('(max-width: 640px)').matches;
+  const START = .3;
   program.poster = narrow ? 'media/hero-runnel-tall.jpg' : 'media/hero-runnel.jpg';
   program.src = narrow ? 'media/hero-runnel-tall.mp4' : 'media/hero-runnel.mp4';
-  let dragging = false, resume = false, held = false;
+  let dragging = false, resume = false, held = false, first = true;
   const length = () => program.duration || 10;
   const paint = () => {
     const t = program.currentTime;
@@ -29,17 +56,25 @@
     scrub.style.setProperty('--p', scrub.value / 10 + '%');
     now.textContent = fmt(t);
   };
-  const loop = () => { paint(); if (!program.paused) requestAnimationFrame(loop); };
+  const loop = () => {
+    if (program.duration && program.currentTime >= program.duration - .04 && !dragging) program.currentTime = START;
+    paint();
+    if (!program.paused) requestAnimationFrame(loop);
+  };
   program.addEventListener('loadedmetadata', () => { dur.textContent = fmt(program.duration); paint(); });
-  program.addEventListener('play', () => { pp.classList.remove('paused'); pp.setAttribute('aria-label', 'Pause both monitors'); play(raw); requestAnimationFrame(loop); });
-  program.addEventListener('pause', () => { pp.classList.add('paused'); pp.setAttribute('aria-label', 'Play both monitors'); raw.pause(); paint(); });
+  program.addEventListener('play', () => {
+    if (first) { first = false; if (program.currentTime < START) program.currentTime = START; }
+    pp.classList.remove('paused'); pp.setAttribute('aria-label', 'Pause both videos'); play(raw); requestAnimationFrame(loop);
+  });
+  program.addEventListener('pause', () => { pp.classList.add('paused'); pp.setAttribute('aria-label', 'Play both videos'); raw.pause(); paint(); });
   program.addEventListener('timeupdate', () => {
     if (raw.readyState > 1 && Math.abs(raw.currentTime - program.currentTime) > .2) raw.currentTime = program.currentTime;
   });
   pp.addEventListener('click', () => { if (program.paused) { held = false; play(program); } else { held = true; program.pause(); } });
-  scrub.addEventListener('pointerdown', () => { dragging = true; resume = !program.paused; program.pause(); });
+  scrub.addEventListener('pointerdown', () => { dragging = true; first = false; resume = !program.paused; program.pause(); });
   scrub.addEventListener('input', () => {
     const t = scrub.value / 1000 * length();
+    first = false;
     program.currentTime = t;
     if (raw.readyState > 0) raw.currentTime = Math.min(t, raw.duration || t);
     scrub.style.setProperty('--p', scrub.value / 10 + '%');
@@ -49,10 +84,47 @@
   ['pointerup', 'pointercancel', 'change'].forEach(e => scrub.addEventListener(e, release));
   seen($('#stage'), on => { if (!on) program.pause(); else if (!calm && !held) play(program); }, .25);
 
+  // Pause buttons: one per monitor, one for all four shapes.
+  $$('.vpp').forEach(b => {
+    if (calm) { b.hidden = true; return; }
+    const host = document.getElementById(b.dataset.for);
+    const vids = host.tagName === 'VIDEO' ? [host] : [...host.querySelectorAll('video')];
+    const sync = () => {
+      const off = vids[0].paused;
+      b.classList.toggle('paused', off);
+      b.setAttribute('aria-label', `${off ? 'Play' : 'Pause'} ${b.dataset.label}`);
+    };
+    vids.forEach(v => { v.addEventListener('play', sync); v.addEventListener('pause', sync); });
+    b.addEventListener('click', () => {
+      if (vids[0].paused) vids.forEach(v => { delete v.dataset.held; load(v); play(v); });
+      else vids.forEach(v => { v.dataset.held = '1'; v.pause(); });
+    });
+    sync();
+  });
+
+  // A list that plays in turn shows a filling line under the item playing. Picking an item stops the
+  // turns and offers them back.
+  const turns = (list, onResume) => {
+    const btn = document.querySelector(`[data-resume="${list.id}"]`);
+    return {
+      stop() { list.classList.remove('auto'); btn.hidden = false; },
+      start() { list.classList.add('auto'); btn.hidden = true; },
+      bind() { btn.addEventListener('click', () => { this.start(); onResume(); }); },
+    };
+  };
+  const follow = (v, list) => {
+    let raf = 0;
+    const tick = () => {
+      const b = list.querySelector('[aria-pressed="true"]');
+      if (b && v.duration) b.style.setProperty('--t', (v.currentTime / v.duration).toFixed(4));
+      if (!v.paused) raf = requestAnimationFrame(tick);
+    };
+    v.addEventListener('play', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); });
+  };
+
   // First pass: the camera moves to each part of the window in turn, as Orbito moves to a tap.
-  const ui = $('#ui'), cam = $('#uiCam'), stepBtns = $$('#steps button'), hots = $$('#uiCam .hot');
+  const ui = $('#ui'), cam = $('#uiCam'), stepList = $('#steps'), stepBtns = $$('#steps button'), hots = $$('#uiCam .hot');
   const boxes = hots.map(h => ['x', 'y', 'w', 'h'].map(k => parseFloat(h.style.getPropertyValue('--' + k))));
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   let at = -1;
   const focusStep = i => {
     at = i;
@@ -68,18 +140,20 @@
   };
   let tour = null, chosen = false;
   const tick = () => focusStep(at >= 3 ? -1 : at + 1);
-  const startTour = () => { if (calm || chosen || tour) return; tour = setInterval(tick, 2700); };
-  const stopTour = () => { clearInterval(tour); tour = null; };
+  const startTour = () => { if (calm || chosen || tour) return; tour = setInterval(tick, 2700); stepList.classList.add('auto'); };
+  const stopTour = () => { clearInterval(tour); tour = null; stepList.classList.remove('auto'); };
+  const resumeTour = $('[data-resume="steps"]');
   seen(ui, on => on ? startTour() : stopTour(), .5);
   stepBtns.forEach((b, i) => {
     // A mouse rests on a step (which zooms to it) before it clicks, so a first click keeps that
     // zoom; clicking the step that was chosen again goes back to the whole window.
-    b.addEventListener('click', () => { const back = chosen && at === i; chosen = true; stopTour(); focusStep(back ? -1 : i); });
+    b.addEventListener('click', () => { const back = chosen && at === i; chosen = true; stopTour(); resumeTour.hidden = calm; focusStep(back ? -1 : i); });
     b.addEventListener('mouseenter', () => { if (!chosen) { stopTour(); focusStep(i); } });
   });
-  $('#steps').addEventListener('mouseleave', () => { if (!chosen) startTour(); });
+  stepList.addEventListener('mouseleave', () => { if (!chosen) startTour(); });
+  resumeTour.addEventListener('click', () => { chosen = false; resumeTour.hidden = true; focusStep(-1); startTour(); });
 
-  // Motion wall: the eight with a clip swap the monitor.
+  // Motions: the eight with a clip swap the monitor.
   const mv = $('#motionVideo'), mcap = $('#motionCap'), mbtns = $$('.wall button');
   const showMotion = (b, go) => {
     mbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
@@ -87,16 +161,35 @@
     mv.src = `media/motion-${b.dataset.m}.mp4`;
     mcap.querySelector('b').textContent = b.textContent;
     mcap.querySelector('span').textContent = b.dataset.s;
-    if (go) play(mv);
+    if (go) { delete mv.dataset.held; play(mv); }
   };
   mbtns.forEach(b => b.addEventListener('click', () => showMotion(b, true)));
   let mStarted = false;
   seen(mv, on => {
     if (!on) return mv.pause();
-    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'float'), !calm); }
+    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'float'), false); if (!calm) play(mv); }
     else if (!calm) play(mv);
   });
   if (calm) mv.controls = true;
+
+  // Styles: looks or templates.
+  const stabs = $$('.seg [role=tab]');
+  const showStyles = (i, focus) => {
+    stabs.forEach((t, j) => {
+      const on = j === i;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) stabs[i].focus();
+  };
+  stabs.forEach((t, i) => {
+    t.addEventListener('click', () => showStyles(i));
+    t.addEventListener('keydown', e => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (d) { e.preventDefault(); showStyles((i + d + stabs.length) % stabs.length, true); }
+    });
+  });
 
   // Looks: swap the frame and relight the section.
   const tabs = $$('.look-tabs [role=tab]'), layers = $$('#lookStage img'), lcap = $('#lookCap'), lbox = $('#looksBox'), lstage = $('#lookStage');
@@ -117,6 +210,35 @@
     });
   });
 
+  // Templates: one recording through each, in turn until one is picked.
+  const tv = $('#tplVideo'), tcap = $('#tplCap'), tlist = $('#tplList'), tbtns = $$('#tplList button');
+  let tPicked = false, tStarted = false;
+  const showTpl = (b, go) => {
+    tbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    b.style.setProperty('--t', 0);
+    const name = b.querySelector('.t').textContent;
+    tv.poster = `media/tpl-${b.dataset.t}.jpg`;
+    tv.src = `media/tpl-${b.dataset.t}.mp4`;
+    tv.setAttribute('aria-label', `Runnel with the ${name} template`);
+    tcap.textContent = `Runnel with the ${name} template. Exported from the free version, so the mark is in the corner.`;
+    if (go) play(tv);
+  };
+  const tTurns = turns(tlist, () => { tPicked = false; delete tv.dataset.held; play(tv); });
+  tTurns.bind();
+  follow(tv, tlist);
+  tbtns.forEach(b => b.addEventListener('click', () => { tPicked = true; tTurns.stop(); delete tv.dataset.held; showTpl(b, true); }));
+  tv.addEventListener('ended', () => {
+    if (tPicked || calm) { tv.currentTime = 0; play(tv); return; }
+    const i = tbtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    showTpl(tbtns[(i + 1) % tbtns.length], true);
+  });
+  seen(tv, on => {
+    if (!on) return tv.pause();
+    if (!tStarted) { tStarted = true; showTpl(tbtns.find(b => b.getAttribute('aria-pressed') === 'true') || tbtns[0], !calm); }
+    else if (!calm) play(tv);
+  });
+  if (calm) { tv.controls = true; tv.loop = true; tlist.classList.remove('auto'); }
+
   // Shapes: four cuts of one recording, started together.
   const shapes = $$('#shapesRow video');
   const lead = shapes[0];
@@ -129,19 +251,23 @@
   }), .2);
 
   // Edit: one monitor; it plays the features in turn until you pick one.
-  const ev = $('#editVideo'), ecap = $('#editCap'), ebtns = $$('.tracks button');
+  const ev = $('#editVideo'), ecap = $('#editCap'), elist = $('#tracks'), ebtns = $$('#tracks button');
   let picked = false;
   const showEdit = (b, go) => {
     ebtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    b.style.setProperty('--t', 0);
     ev.poster = `media/feat-${b.dataset.v}.jpg`;
     ev.src = `media/feat-${b.dataset.v}.mp4`;
     ev.setAttribute('aria-label', b.dataset.a);
     ecap.textContent = b.querySelector('.t').textContent;
     if (go) play(ev);
   };
-  ebtns.forEach(b => b.addEventListener('click', () => { picked = true; showEdit(b, true); }));
+  const eTurns = turns(elist, () => { picked = false; delete ev.dataset.held; play(ev); });
+  eTurns.bind();
+  follow(ev, elist);
+  ebtns.forEach(b => b.addEventListener('click', () => { picked = true; eTurns.stop(); delete ev.dataset.held; showEdit(b, true); }));
   ev.addEventListener('ended', () => {
-    if (picked) { ev.currentTime = 0; play(ev); return; }
+    if (picked || calm) { ev.currentTime = 0; play(ev); return; }
     const i = ebtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
     showEdit(ebtns[(i + 1) % ebtns.length], true);
   });
@@ -151,24 +277,33 @@
     if (!eStarted) { eStarted = true; showEdit(ebtns[0], !calm); }
     else if (!calm) play(ev);
   });
-  if (calm) { ev.controls = true; ev.loop = true; }
+  if (calm) { ev.controls = true; ev.loop = true; elist.classList.remove('auto'); }
 
-  // Speed: replay the exports against the clock.
+  // Speed: replay the exports against the clock, or skip to the result.
   const rb = $('#raceBtn'), clock = $('#raceClock'), fills = $$('#race .bar i'), vals = $$('#race .val');
-  let raf = 0;
+  const END = 15.5;
+  let raf = 0, racing = false;
+  const finish = () => {
+    cancelAnimationFrame(raf);
+    racing = false;
+    fills.forEach(f => { f.style.transition = 'none'; f.style.width = (+f.dataset.v / 16 * 100) + '%'; });
+    vals.forEach(el => { el.textContent = (+el.dataset.v).toFixed(1) + ' s'; });
+    clock.textContent = fmt(END);
+    rb.textContent = 'Run again';
+  };
   rb.addEventListener('click', () => {
+    if (racing) { finish(); return; }
     cancelAnimationFrame(raf);
     fills.forEach(f => { f.style.transition = 'none'; f.style.width = '0%'; });
     void rb.offsetWidth;
     fills.forEach(f => { const v = +f.dataset.v; f.style.transition = `width ${v}s linear`; f.style.width = (v / 16 * 100) + '%'; });
-    rb.disabled = true; rb.textContent = 'Exporting…';
-    const t0 = performance.now(), end = 15.5;
+    racing = true; rb.textContent = 'Skip to the end';
+    const t0 = performance.now();
     const step = n => {
-      const t = Math.min((n - t0) / 1000, end);
+      const t = Math.min((n - t0) / 1000, END);
       clock.textContent = fmt(t);
       vals.forEach(el => { el.textContent = Math.min(t, +el.dataset.v).toFixed(1) + ' s'; });
-      if (t < end) raf = requestAnimationFrame(step);
-      else { rb.disabled = false; rb.textContent = 'Run again'; }
+      if (t < END) raf = requestAnimationFrame(step); else finish();
     };
     raf = requestAnimationFrame(step);
   });
@@ -181,31 +316,6 @@
   if (calm) { load(film); film.controls = true; }
   else seen(film, on => { if (on) { load(film); play(film); } else film.pause(); }, .3);
 
-  // Templates: one recording through each, in turn until one is picked.
-  const tv = $('#tplVideo'), tcap = $('#tplCap'), tbtns = $$('.tpl-list button');
-  let tPicked = false, tStarted = false;
-  const showTpl = (b, go) => {
-    tbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-    const name = b.querySelector('.t').textContent;
-    tv.poster = `media/tpl-${b.dataset.t}.jpg`;
-    tv.src = `media/tpl-${b.dataset.t}.mp4`;
-    tv.setAttribute('aria-label', `Runnel with the ${name} template`);
-    tcap.textContent = `Runnel with the ${name} template. Exported from the free version, so the mark is in the corner.`;
-    if (go) play(tv);
-  };
-  tbtns.forEach(b => b.addEventListener('click', () => { tPicked = true; showTpl(b, true); }));
-  tv.addEventListener('ended', () => {
-    if (tPicked) { tv.currentTime = 0; play(tv); return; }
-    const i = tbtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
-    showTpl(tbtns[(i + 1) % tbtns.length], true);
-  });
-  seen(tv, on => {
-    if (!on) return tv.pause();
-    if (!tStarted) { tStarted = true; showTpl(tbtns.find(b => b.getAttribute('aria-pressed') === 'true') || tbtns[0], !calm); }
-    else if (!calm) play(tv);
-  });
-  if (calm) { tv.controls = true; tv.loop = true; }
-
   // Copy buttons: the command beside them. Where the clipboard is refused, the text is selected instead.
   $$('.copy').forEach(b => b.addEventListener('click', async () => {
     const source = document.getElementById(b.dataset.copy);
@@ -214,28 +324,33 @@
     setTimeout(() => { b.textContent = 'Copy'; }, 1600);
   }));
 
-  // Dock: each clip is as long as its section; the playhead and timecode follow the scroll.
-  const links = $$('#track a'), head = $('#head'), tc = $('#tc');
+  // Dock: one equal clip per section, a playhead that crosses each clip as you read its section, and
+  // the download in reach. It arrives once the hero's monitors have been seen.
+  const dock = $('.dock'), track = $('#track'), links = $$('#track a'), head = $('#head'), dockNow = $('#dockNow'), stage = $('#stage');
   const secs = links.map(a => document.querySelector(a.getAttribute('href')));
-  let starts = [], ends = [], total = 1, queued = false;
+  let starts = [], ends = [], total = 1, reveal = 0, queued = false;
   const measure = () => {
     total = document.documentElement.scrollHeight;
     starts = secs.map((s, i) => i === 0 ? 0 : s.getBoundingClientRect().top + scrollY);
     ends = starts.map((s, i) => i < starts.length - 1 ? starts[i + 1] : total);
-    links.forEach((a, i) => { a.style.flexGrow = String(Math.max(1, ends[i] - starts[i])); });
+    reveal = stage.getBoundingClientRect().bottom + scrollY;
   };
   const update = () => {
     queued = false;
     const max = total - innerHeight;
     const p = max > 0 ? clamp(scrollY / max, 0, 1) : 0;
     const y = p * total;
-    head.style.left = (p * 100) + '%';
-    tc.textContent = fmt(p * 60);
-    links.forEach((a, i) => {
-      const on = (y >= starts[i] && y < ends[i]) || (p >= 1 && i === links.length - 1);
-      a.classList.toggle('on', on);
-      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+    let i = starts.findIndex((s, k) => y >= s && y < ends[k]);
+    if (i < 0) i = links.length - 1;
+    const frac = clamp((y - starts[i]) / Math.max(1, ends[i] - starts[i]), 0, 1);
+    head.style.left = ((i + frac) / links.length * 100) + '%';
+    track.style.setProperty('--p', p.toFixed(4));
+    links.forEach((a, k) => {
+      a.classList.toggle('on', k === i);
+      if (k === i) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
     });
+    dockNow.textContent = links[i].textContent;
+    dock.classList.toggle('on', scrollY + innerHeight - 90 > reveal);
   };
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
   addEventListener('scroll', queue, { passive: true });

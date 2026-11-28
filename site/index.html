@@ -22,6 +22,7 @@
 <link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -59,17 +60,17 @@
   <div class="wrap">
     <a class="brand" href="#top" aria-label="Orbito, back to top"><img src="media/icon.png" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Sections">
+      <a href="#pass">First pass</a>
       <a href="#motion">Motion</a>
-      <a href="#looks">Looks</a>
-      <a href="#shapes">Shapes</a>
+      <a href="#styles">Styles</a>
       <a href="#edit">Edit</a>
+      <a href="#export">Export</a>
       <a href="#agents">Agents</a>
       <a href="#price">Price</a>
-      <a href="#questions">Questions</a>
     </nav>
     <div class="end">
       <a class="buy" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy · $49</a>
-      <a class="btn primary sm" href="/Orbito.dmg" download>Download</a>
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
     </div>
   </div>
 </header>
@@ -78,63 +79,62 @@
 
 <section class="hero" id="top" aria-labelledby="hero-h">
   <div class="wrap">
-    <p class="kicker"><span class="dot" aria-hidden="true"></span>For app makers, on your Mac</p>
     <h1 id="hero-h"><span class="l1">Screen recording in.</span><span class="l2">Demo video out.</span></h1>
     <div class="hero-foot">
-      <p class="lede">Orbito puts your recording on a 3D phone, zooms in on your taps and trims the long pauses by itself. No keyframes needed. Export for the App Store, your site and social feeds at once.</p>
+      <p class="lede">On your Mac, Orbito puts your app's recording on a 3D phone, zooms in on every tap and trims the pauses, then exports for the App Store and every feed.</p>
       <div class="act">
         <div class="cta">
-          <a class="btn primary" href="/Orbito.dmg" download><svg viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M11.2 8.5c0-1.6 1.3-2.3 1.3-2.4-.7-1-1.8-1.2-2.2-1.2-.9-.1-1.8.6-2.3.6-.5 0-1.2-.5-2-.5C4.9 5 4 5.6 3.4 6.5c-1.1 1.9-.3 4.7.8 6.2.5.8 1.1 1.6 1.9 1.5.8 0 1-.5 2-.5s1.2.5 2 .5 1.3-.8 1.8-1.5c.6-.8.8-1.6.8-1.7 0 0-1.5-.6-1.5-2.5zM9.8 3.9c.4-.5.7-1.2.6-1.9-.6 0-1.3.4-1.8.9-.4.4-.7 1.1-.6 1.8.7.1 1.4-.3 1.8-.8z"/></svg>Download free for Mac</a>
+          <a class="btn primary" href="/start?dl" data-get><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download free for Mac</a>
           <a class="btn quiet" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence · $49</a>
         </div>
         <p class="terms"><span>Free, with a small watermark</span><i aria-hidden="true"> · </i><span>$49 once, no subscription</span><i aria-hidden="true"> · </i><span>macOS 14+ on Apple silicon</span></p>
+        <p class="away" hidden>Orbito is a Mac app. Send yourself the link, then open it on your Mac.</p>
       </div>
     </div>
 
     <div class="stage" id="stage">
       <div class="monitors">
         <figure class="mon source">
-          <figcaption class="mon-h"><b>Source</b><span>as recorded</span></figcaption>
+          <figcaption class="mon-h"><b>In</b><span>your recording</span></figcaption>
           <video id="raw" muted playsinline loop preload="auto" poster="media/runnel-raw.jpg" src="media/runnel-raw.mp4" aria-label="The plain screen recording of a running app, playing in step with the exported video"></video>
         </figure>
         <figure class="mon program">
-          <figcaption class="mon-h"><b>Program</b><span>exported, untouched</span></figcaption>
+          <figcaption class="mon-h"><b>Out</b><span>Orbito's export, untouched</span></figcaption>
           <video id="program" muted playsinline loop preload="auto" poster="media/hero-runnel.jpg" aria-label="The same recording on a 3D phone on its own colours. The camera moves in on each tap, then pulls back."></video>
         </figure>
       </div>
       <div class="transport">
-        <button class="pp paused" id="pp" type="button" aria-label="Play both monitors">
+        <button class="pp paused" id="pp" type="button" aria-label="Play both videos">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg>
         </button>
         <p class="tc"><b id="tcNow">0:00.00</b> of <span id="tcDur">0:10.00</span></p>
-        <input class="scrub" id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub both monitors">
+        <input class="scrub" id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub both videos">
       </div>
     </div>
 
     <div class="facts">
-      <div class="fact"><b>0</b><h3>keyframes set by hand</h3><p>The entrance is a motion preset and the zooms follow your taps. Drag the playhead above to compare.</p></div>
-      <div class="fact"><b>0</b><h3>files uploaded</h3><p>Recordings, projects and exports stay on your Mac. No account, no analytics.</p></div>
-      <div class="fact"><b>1×</b><h3>real time to export</h3><p>A 15-second 4K clip renders in about 15 seconds on an M4 Pro.</p></div>
+      <div class="fact"><b>0</b><p class="fact-t">keyframes set by hand</p><p>The entrance is a motion preset and the zooms follow your taps. Drag the playhead above to compare.</p></div>
+      <div class="fact"><b>0</b><p class="fact-t">files uploaded</p><p>Recordings, projects and exports stay on your Mac. No account, no analytics.</p></div>
+      <div class="fact"><b>1×</b><p class="fact-t">real time to export</p><p>A 15-second 4K clip renders in 14.5 to 15.5 seconds on an M4 Pro.</p></div>
     </div>
   </div>
 </section>
 
 <section class="sec" id="film" aria-labelledby="film-h" style="padding-top: clamp(24px, 4vw, 56px)">
   <div class="wrap">
-    <p class="clip"><i></i>Made in Orbito</p>
-    <div class="head">
+    <div class="head center">
       <h2 id="film-h">A launch film from ten seconds of recording.</h2>
-      <p>One 10-second recording of a made-up running app, with an intro card, a title, the Grand Entrance motion and a zoom on every tap. Orbito rendered all 12.5 seconds in 3.4 seconds on an M4 Pro.</p>
+      <p>One 10-second recording of a made-up running app, with an intro card, a title, the Grand Entrance motion and a zoom on every tap. Orbito rendered all 12.5 seconds, at 1080p and 60 fps, in 3.4 seconds on an M4 Pro.</p>
     </div>
     <figure class="film">
       <video id="filmVideo" muted playsinline loop preload="none" poster="media/film-poster.jpg" data-src="media/film.mp4" aria-label="A running app called Runnel: an intro card, the phone swoops in under the title Your week at a glance, the camera moves in on each tap, then an outro card."></video>
+      <button class="vpp" type="button" data-for="filmVideo" aria-label="Pause the film" data-label="the film"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
     </figure>
   </div>
 </section>
 
 <section class="sec" id="pass" aria-labelledby="pass-h">
   <div class="wrap">
-    <p class="clip"><i></i>First pass</p>
     <div class="head">
       <h2 id="pass-h">The first export already moves.</h2>
       <p>Orbito makes a first pass the moment a recording lands. It says what it changed in the toolbar, and one Undo brings back the plain recording.</p>
@@ -143,93 +143,67 @@
       <div class="ui" id="ui">
         <div class="ui-cam" id="uiCam">
           <img src="media/app-style.webp" width="2478" height="1888" alt="The Orbito window just after a recording was opened. The toolbar note reads: Shortened 2 pauses and added 1 zoom, with an Undo button. Motion settings are on the right and motion cards run along the bottom.">
-          <span class="hot" style="--x:.08;--y:.006;--w:.18;--h:.05"></span>
+          <span class="hot" style="--x:.016;--y:.159;--w:.724;--h:.535"></span>
           <span class="hot" style="--x:.44;--y:.006;--w:.27;--h:.05"></span>
           <span class="hot" style="--x:.765;--y:.065;--w:.23;--h:.31"></span>
           <span class="hot" style="--x:.76;--y:.006;--w:.235;--h:.05"></span>
-          <span class="pin" style="--x:.08;--y:.006;--w:.18;--h:.05" aria-hidden="true">1</span>
+          <span class="pin" style="--x:.016;--y:.159;--w:.724;--h:.535" aria-hidden="true">1</span>
           <span class="pin" style="--x:.44;--y:.006;--w:.27;--h:.05" aria-hidden="true">2</span>
           <span class="pin" style="--x:.765;--y:.065;--w:.23;--h:.31" aria-hidden="true">3</span>
           <span class="pin" style="--x:.76;--y:.006;--w:.235;--h:.05" aria-hidden="true">4</span>
         </div>
       </div>
+      <div class="pass-side">
       <ol class="steps" id="steps">
         <li><button type="button" aria-pressed="false"><span class="n">01</span><span class="t">Drop in a recording</span><span class="d">A video or screenshot from any phone or tablet, or record a running Simulator from inside Orbito.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">02</span><span class="t">Orbito makes a first pass</span><span class="d">Long pauses shrink to a second. Zooms are suggested where you tapped. The phone leaves at the end.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">03</span><span class="t">Change what you like</span><span class="d">Accept or dismiss each zoom, pick a motion, add a headline. Speed, bounce and blur sit on the right.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">04</span><span class="t">Export</span><span class="d">One format or several at once, from a 4K video to a GIF for your README.</span></button></li>
       </ol>
-    </div>
-  </div>
-</section>
-
-<section class="sec band" id="motion" aria-labelledby="motion-h">
-  <div class="wrap">
-    <p class="clip"><i></i>Motion</p>
-    <div class="head">
-      <h2 id="motion-h">39 ways to walk on stage.</h2>
-      <p>Every motion is a spring, so nothing stops dead. In the app, rest the pointer on one to preview it on your own recording, or turn it into keyframes and reshape it by hand.</p>
-    </div>
-    <div class="motion">
-      <figure class="screen">
-        <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-float.jpg" aria-label="Preview of the selected motion"></video>
-        <figcaption id="motionCap"><b>Float</b><span>Settles in gently, then bobs and sways.</span><em>Mirror look</em></figcaption>
-      </figure>
-      <div>
-        <div class="wall" role="group" aria-label="All 39 motions. The eight marked with a dot play on the monitor.">
-          <button type="button" data-m="tilt-slide" data-s="Springs up into frame and untilts, then sways." aria-pressed="false">Tilt &amp; Slide</button>
-          <button type="button" data-m="float" data-s="Settles in gently, then bobs and sways." aria-pressed="true">Float</button>
-          <span>Parallax Tilt</span>
-          <span>Zoom to Area</span>
-          <button type="button" data-m="spin-reveal" data-s="Starts on the back and spins round to the front." aria-pressed="false">Spin Reveal</button>
-          <span>Slide In</span>
-          <span>Still</span>
-          <button type="button" data-m="orbit-glide" data-s="Arrives from depth, then the view glides round and back." aria-pressed="false">Orbit Glide</button>
-          <span>High Orbit</span>
-          <span>Low Orbit</span>
-          <span>Rise Up</span>
-          <span>Flip Forward</span>
-          <span>Flip Back</span>
-          <button type="button" data-m="turn-around" data-s="Shows its screen, turns all the way round once, and settles." aria-pressed="false">Turn Around</button>
-          <span>Turn from Side</span>
-          <button type="button" data-m="drop-in" data-s="Drops in from above and lands with a bounce." aria-pressed="false">Drop In</button>
-          <span>Lift Up</span>
-          <span>Push Top</span>
-          <span>Push Center</span>
-          <span>Push Bottom</span>
-          <span>Drift Across</span>
-          <span>Hover In</span>
-          <span>Sweep Up</span>
-          <span>Twist In</span>
-          <span>Tilt Pop</span>
-          <span>Showcase</span>
-          <span>Flat Glide</span>
-          <span>Lean In</span>
-          <span>Dangle</span>
-          <span>Hoist Down</span>
-          <span>Edge Reveal</span>
-          <span>Roll Up</span>
-          <button type="button" data-m="rise-from-afar" data-s="Lies flat in the distance and slowly stands up and comes forward." aria-pressed="false">Rise from Afar</button>
-          <span>Tip Up</span>
-          <span>Turn and Sink</span>
-          <span>Grand Entrance</span>
-          <span>Rise and Grow</span>
-          <button type="button" data-m="double-flip" data-s="Turns in from the side, then spins all the way round and lands facing you." aria-pressed="false">Double Flip</button>
-          <span>Zoom and Look</span>
-        </div>
-        <p class="wall-note">Plays here. The other 31 are in the app.</p>
+      <button class="resume" type="button" data-resume="steps" hidden>Play the tour again</button>
       </div>
     </div>
   </div>
 </section>
 
-<section class="sec" id="looks" aria-labelledby="looks-h">
-  <div class="wrap">
-    <p class="clip"><i></i>Looks</p>
-    <div class="head">
-      <h2 id="looks-h">Six looks to start from.</h2>
-      <p>A look sets the background, light and shadow together. Every setting stays open afterwards.</p>
+<section class="sec band" id="motion" aria-labelledby="motion-h">
+  <div class="wrap motion">
+    <div class="motion-side">
+      <h2 id="motion-h">39 ways to walk on stage.</h2>
+      <p class="sub">Every motion is a spring, so nothing stops dead. Eight of them play here. In the app, rest the pointer on any of the 39 to preview it on your own recording, or turn it into keyframes and reshape it.</p>
+      <div class="wall" role="group" aria-label="Eight of the 39 motions; each plays on the monitor">
+        <button type="button" data-m="float" data-s="Settles in gently, then bobs and sways." aria-pressed="true">Float</button>
+        <button type="button" data-m="tilt-slide" data-s="Springs up into frame and untilts, then sways." aria-pressed="false">Tilt &amp; Slide</button>
+        <button type="button" data-m="spin-reveal" data-s="Starts on the back and spins round to the front." aria-pressed="false">Spin Reveal</button>
+        <button type="button" data-m="orbit-glide" data-s="Arrives from depth, then the view glides round and back." aria-pressed="false">Orbit Glide</button>
+        <button type="button" data-m="turn-around" data-s="Shows its screen, turns all the way round once, and settles." aria-pressed="false">Turn Around</button>
+        <button type="button" data-m="drop-in" data-s="Drops in from above and lands with a bounce." aria-pressed="false">Drop In</button>
+        <button type="button" data-m="rise-from-afar" data-s="Lies flat in the distance and slowly stands up and comes forward." aria-pressed="false">Rise from Afar</button>
+        <button type="button" data-m="double-flip" data-s="Turns in from the side, then spins all the way round and lands facing you." aria-pressed="false">Double Flip</button>
+      </div>
+      <p class="also"><b>Also in the app:</b> Parallax Tilt, Zoom to Area, Slide In, Still, High Orbit, Low Orbit, Rise Up, Flip Forward, Flip Back, Turn from Side, Lift Up, Push Top, Push Center, Push Bottom, Drift Across, Hover In, Sweep Up, Twist In, Tilt Pop, Showcase, Flat Glide, Lean In, Dangle, Hoist Down, Edge Reveal, Roll Up, Tip Up, Turn and Sink, Grand Entrance, Rise and Grow, Zoom and Look.</p>
     </div>
+    <figure class="screen">
+      <div class="screen-v">
+        <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-float.jpg" aria-label="Preview of the selected motion"></video>
+        <button class="vpp" type="button" data-for="motionVideo" aria-label="Pause the motion preview" data-label="the motion preview"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
+      </div>
+      <figcaption id="motionCap"><b>Float</b><span>Settles in gently, then bobs and sways.</span><em>Mirror look</em></figcaption>
+    </figure>
+  </div>
+</section>
+
+<section class="sec" id="styles" aria-labelledby="styles-h">
+  <div class="wrap">
+    <div class="head center">
+      <h2 id="styles-h">Six looks. Seven templates.</h2>
+      <p>A look sets the background, light and shadow. A template sets a look, a motion, where the device sits, a headline and how the video ends. Everything stays editable, and one Undo takes it back.</p>
+    </div>
+    <div class="seg" role="tablist" aria-label="Styles">
+      <button type="button" role="tab" id="st-looks" aria-selected="true" aria-controls="p-looks">Looks</button>
+      <button type="button" role="tab" id="st-tpl" aria-selected="false" aria-controls="p-tpl" tabindex="-1">Templates</button>
+    </div>
+    <div class="styles-panel" id="p-looks" role="tabpanel" aria-labelledby="st-looks">
     <div class="looks" id="looksBox">
       <div class="look-stage" id="lookStage" role="tabpanel" aria-labelledby="tab-studio">
         <img class="on" src="media/look-studio.jpg" width="1280" height="720" alt="Phone on an amber gradient taken from the app's colours">
@@ -249,22 +223,15 @@
         <button type="button" role="tab" id="tab-mockup" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mockup" data-glow="#D8D8E4" data-d="A flat, matte bezel, like a 2D mockup."><img src="media/look-mockup.jpg" alt="">Mockup</button>
       </div>
     </div>
-  </div>
-</section>
-
-<section class="sec" id="templates" aria-labelledby="templates-h" style="padding-top: 0">
-  <div class="wrap">
-    <p class="clip"><i></i>Templates</p>
-    <div class="head">
-      <h2 id="templates-h">Seven templates, one click each.</h2>
-      <p>A template sets the look, the motion, where the device sits, a headline and how the video ends. Everything it sets stays editable, and one Undo takes it back.</p>
     </div>
+    <div class="styles-panel" id="p-tpl" role="tabpanel" aria-labelledby="st-tpl" hidden>
     <div class="tpl">
       <figure class="tpl-mon">
-        <div class="tpl-screen"><video id="tplVideo" muted playsinline preload="none" poster="media/tpl-headline.jpg" aria-label="Runnel with the Headline template"></video></div>
+        <div class="tpl-screen"><video id="tplVideo" muted playsinline preload="none" poster="media/tpl-headline.jpg" aria-label="Runnel with the Headline template"></video><button class="vpp" type="button" data-for="tplVideo" aria-label="Pause the template video" data-label="the template video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button></div>
         <figcaption id="tplCap">Runnel with the Headline template. Exported from the free version, so the mark is in the corner.</figcaption>
       </figure>
-      <ul class="tpl-list">
+      <div class="tpl-side">
+      <ul class="tpl-list auto" id="tplList">
         <li><button type="button" data-t="showcase" aria-pressed="false"><span class="t">Showcase</span><span class="d">The device centred, your recording's colours, and a clean exit. Nothing but the app.</span></button></li>
         <li><button type="button" data-t="headline" aria-pressed="true"><span class="t">Headline</span><span class="d">The device on the right, turned toward a headline on the left.</span></button></li>
         <li><button type="button" data-t="feature" aria-pressed="false"><span class="t">Feature</span><span class="d">The device on the left, with a headline and a second line on the right.</span></button></li>
@@ -273,15 +240,43 @@
         <li><button type="button" data-t="vertical" aria-pressed="false"><span class="t">Vertical</span><span class="d">A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.</span></button></li>
         <li><button type="button" data-t="launch" aria-pressed="false"><span class="t">Launch</span><span class="d">Opens and closes on a card with your app's name, with the app on a bright background between.</span></button></li>
       </ul>
+      <button class="resume" type="button" data-resume="tplList" hidden>Play them in turn</button>
+      </div>
+    </div>
     </div>
   </div>
 </section>
 
-<section class="sec" id="shapes" aria-labelledby="shapes-h" style="padding-top: 0">
+<section class="sec" id="edit" aria-labelledby="edit-h" style="padding-top: 0">
   <div class="wrap">
-    <p class="clip"><i></i>Shapes</p>
     <div class="head">
-      <h2 id="shapes-h">One recording, every shape.</h2>
+      <h2 id="edit-h">The rest of the edit.</h2>
+      <p>Titles, camera moves and taps sit on their own tracks above the footage, and stay with it when you cut.</p>
+    </div>
+    <div class="edit">
+      <figure class="edit-mon">
+        <video id="editVideo" muted playsinline preload="none" poster="media/feat-taps.jpg" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video>
+        <button class="vpp" type="button" data-for="editVideo" aria-label="Pause the edit video" data-label="the edit video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
+        <figcaption id="editCap">Taps and zooms</figcaption>
+      </figure>
+      <div class="edit-side">
+      <ul class="tracks auto" id="tracks">
+        <li><button type="button" data-v="taps" data-a="The camera moves in on a tapped button and a ripple marks the tap" aria-pressed="true"><span class="t">Taps and zooms</span><span class="d">Taps are found in the recording and drawn as ripples. The camera moves in on each one.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
+        <li><button type="button" data-v="title" data-a="A headline rises in above the phone" aria-pressed="false"><span class="t">Titles</span><span class="d">Headlines in front of, behind or inside the scene, with 40 animations: all at once, or a letter, word or line at a time.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
+        <li><button type="button" data-v="orbit" data-a="The camera orbits the phone on a dark reflective stage" aria-pressed="false"><span class="t">Camera moves</span><span class="d">Orbit, push in, pull back, sweep, or draw a box on the screen to zoom into it.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
+        <li><button type="button" data-v="card" data-a="An intro card with the app's name and tagline, then the phone arrives" aria-pressed="false"><span class="t">Intro and outro cards</span><span class="d">Open and close on your app's name, tagline and logo.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
+        <li><button type="button" data-v="privacy" data-a="A name on the phone screen is blurred out" aria-pressed="false"><span class="t">Privacy</span><span class="d">Orbito finds private details and offers to blur them. Blur any area yourself, or hide the status bar.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
+      </ul>
+      <button class="resume" type="button" data-resume="tracks" hidden>Play them in turn</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec band" id="export" aria-labelledby="export-h">
+  <div class="wrap">
+    <div class="head stack">
+      <h2 id="export-h">Every shape at once.</h2>
       <p>Pick the shapes you need and export them together. These four are one recording of a surf app, each composed for its own frame.</p>
     </div>
     <div class="shapes" id="shapesRow">
@@ -294,48 +289,42 @@
         <figure style="--r:.8;--ar:4/5"><video muted playsinline loop preload="none" poster="media/fmt-4x5.jpg" data-src="media/fmt-4x5.mp4" aria-label="The demo in 4:5"></video><figcaption><b>4:5</b>Feed posts</figcaption></figure>
       </div>
     </div>
-    <div class="specs" aria-label="Export formats">
+    <div class="shapes-foot">
+      <button class="vpp" type="button" data-for="shapesRow" aria-label="Pause all four shapes" data-label="all four shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
+      <div class="specs" aria-label="Export formats">
       <span class="key">App Store preview 886×1920</span>
       <span class="key">App Store preview 1080×1920</span>
       <span>HEVC or H.264</span>
       <span>Up to 4K at 60 fps</span>
       <span>10-bit</span>
+      <span>ProRes 4444 with transparency</span>
       <span>GIF</span>
       <span>PNG stills</span>
     </div>
-  </div>
-</section>
-
-<section class="sec" id="edit" aria-labelledby="edit-h" style="padding-top: 0">
-  <div class="wrap">
-    <p class="clip"><i></i>Edit</p>
-    <div class="head">
-      <h2 id="edit-h">The rest of the edit.</h2>
-      <p>Titles, camera moves and taps sit on their own tracks above the footage, and stay with it when you cut.</p>
     </div>
-    <figure class="tl">
-      <div class="tl-scroll"><img src="media/app-timeline.jpg" width="2560" height="300" loading="lazy" alt="Orbito's timeline: a title called Ship demos on the Titles track, a suggested Zoom to tap on the Camera track, the footage as a filmstrip, tap markers, and an empty lane for audio."></div>
-      <figcaption>The timeline in Orbito: a title, a suggested zoom to a tap, the footage with its taps, and a lane for sound.</figcaption>
-    </figure>
-    <div class="edit">
-      <figure class="edit-mon">
-        <video id="editVideo" muted playsinline preload="none" poster="media/feat-taps.jpg" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video>
-        <figcaption id="editCap">Taps and zooms</figcaption>
-      </figure>
-      <ul class="tracks">
-        <li><button type="button" data-v="taps" data-a="The camera moves in on a tapped button and a ripple marks the tap" aria-pressed="true"><span class="t">Taps and zooms</span><span class="d">Taps are found in the recording and drawn as ripples. The camera moves in on each one.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
-        <li><button type="button" data-v="title" data-a="A headline rises in above the phone" aria-pressed="false"><span class="t">Titles</span><span class="d">Headlines in front of, behind or inside the scene, with 40 animations: all at once, or a letter, word or line at a time.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
-        <li><button type="button" data-v="orbit" data-a="The camera orbits the phone on a dark reflective stage" aria-pressed="false"><span class="t">Camera moves</span><span class="d">Orbit, push in, pull back, sweep, or draw a box on the screen to zoom into it.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
-        <li><button type="button" data-v="card" data-a="An intro card with the app's name and tagline, then the phone arrives" aria-pressed="false"><span class="t">Intro and outro cards</span><span class="d">Open and close on your app's name, tagline and logo.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
-        <li><button type="button" data-v="privacy" data-a="A name on the phone screen is blurred out" aria-pressed="false"><span class="t">Privacy</span><span class="d">Orbito finds private details and offers to blur them. Blur any area yourself, or hide the status bar.</span><span class="play" aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M1 0v10l9-5z"/></svg></span></button></li>
-      </ul>
+    <div class="speed">
+      <div class="head">
+        <h3 id="speed-h">In about the time it takes to watch.</h3>
+        <p>Frames go from the decoder to the GPU to the encoder without being copied. A 4K frame renders in about 3.4&nbsp;ms; the rest of the wait is your Mac's video encoder.</p>
+      </div>
+      <div class="race" id="race">
+      <div class="row axis-row" aria-hidden="true"><span class="lbl"></span><div class="axis"><span style="left:0">0 s</span><span style="left:31.25%">5 s</span><span style="left:62.5%">10 s</span><span style="left:93.75%">15 s</span></div><span></span></div>
+      <div class="row ref"><span class="lbl">The recording<small>15 s at 60 fps</small></span><span class="bar line"><i data-v="15" style="width:93.75%"></i></span><span class="val" data-v="15">15.0 s</span></div>
+      <div class="row"><span class="lbl">4K · 60 fps · HEVC<small>58 fps</small></span><span class="bar line"><i data-v="15.5" style="width:96.875%"></i></span><span class="val" data-v="15.5">15.5 s</span></div>
+      <div class="row"><span class="lbl">4K · 60 fps · H.264<small>62 fps</small></span><span class="bar line"><i data-v="14.5" style="width:90.625%"></i></span><span class="val" data-v="14.5">14.5 s</span></div>
+      <div class="row"><span class="lbl">1080p · 60 fps · HEVC<small>219 fps</small></span><span class="bar line"><i data-v="4.1" style="width:25.625%"></i></span><span class="val" data-v="4.1">4.1 s</span></div>
+      <div class="race-foot">
+        <button class="btn dim sm" id="raceBtn" type="button">Run at real speed</button>
+        <span id="raceClock" aria-live="off"></span>
+        <p class="note">Export times for a 15-second, 60 fps recording on an M4 Pro.</p>
+      </div>
+    </div>
     </div>
   </div>
 </section>
 
-<section class="sec" id="agents" aria-labelledby="agents-h" style="padding-top: 0">
+<section class="sec" id="agents" aria-labelledby="agents-h">
   <div class="wrap">
-    <p class="clip"><i></i>Agents</p>
     <div class="head">
       <h2 id="agents-h">Let your agent make the video.</h2>
       <p>Orbito comes with an MCP server. Claude, Cursor, ChatGPT and VS Code can use it to inspect a recording, find its taps and private details, write captions and render the video, or build a project you open and finish in Orbito.</p>
@@ -363,69 +352,9 @@
   </div>
 </section>
 
-<section class="sec band" id="speed" aria-labelledby="speed-h">
+<section class="sec" id="price" aria-labelledby="price-h" style="padding-top: 0">
   <div class="wrap">
-    <p class="clip"><i></i>Speed</p>
-    <div class="head">
-      <h2 id="speed-h">A 4K export takes about as long as the video.</h2>
-      <p>Frames go from the decoder to the GPU to the encoder without being copied. A 4K frame renders in about 3.4 ms; the rest of the wait is your Mac's video encoder.</p>
-    </div>
-    <div class="race" id="race">
-      <div class="row axis-row" aria-hidden="true"><span class="lbl"></span><div class="axis"><span style="left:0">0 s</span><span style="left:31.25%">5 s</span><span style="left:62.5%">10 s</span><span style="left:93.75%">15 s</span></div><span></span></div>
-      <div class="row ref"><span class="lbl">The recording<small>15 s at 60 fps</small></span><span class="bar line"><i data-v="15" style="width:93.75%"></i></span><span class="val" data-v="15">15.0 s</span></div>
-      <div class="row"><span class="lbl">4K · 60 fps · HEVC<small>58 fps</small></span><span class="bar line"><i data-v="15.5" style="width:96.875%"></i></span><span class="val" data-v="15.5">15.5 s</span></div>
-      <div class="row"><span class="lbl">4K · 60 fps · H.264<small>62 fps</small></span><span class="bar line"><i data-v="14.5" style="width:90.625%"></i></span><span class="val" data-v="14.5">14.5 s</span></div>
-      <div class="row"><span class="lbl">1080p · 60 fps · HEVC<small>219 fps</small></span><span class="bar line"><i data-v="4.1" style="width:25.625%"></i></span><span class="val" data-v="4.1">4.1 s</span></div>
-      <div class="race-foot">
-        <button class="btn dim sm" id="raceBtn" type="button">Run at real speed</button>
-        <span id="raceClock" aria-live="off"></span>
-        <p class="note">Export times for a 15-second, 60 fps recording on an M4 Pro.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="sec" id="all" aria-labelledby="all-h">
-  <div class="wrap">
-    <p class="clip"><i></i>Everything</p>
-    <h2 id="all-h">Everything in Orbito 1.0.</h2>
-    <div class="index">
-      <div><h3>Record</h3><dl>
-        <div><dt>Simulator recording</dt><dd>Record a running iOS Simulator from inside Orbito.</dd></div>
-        <div><dt>Any recording</dt><dd>MOV or MP4 from a phone or tablet, or a screenshot.</dd></div>
-        <div><dt>Taps found</dt><dd>Recorded touches become ripples and zooms.</dd></div>
-        <div><dt>Private details found</dt><dd>Emails, phone numbers, keys and card numbers, blurred for you.</dd></div>
-        <div><dt>Pauses trimmed</dt><dd>Long pauses shrink to a second on the first pass.</dd></div>
-      </dl></div>
-      <div><h3>Edit</h3><dl>
-        <div><dt>Timeline</dt><dd>Cut, speed up or freeze parts; everything stays with its footage.</dd></div>
-        <div><dt>Titles</dt><dd>40 animations, in front of, behind or inside the scene.</dd></div>
-        <div><dt>Captions</dt><dd>Speech transcribed on your Mac, timed to each word.</dd></div>
-        <div><dt>Music and voice-over</dt><dd>Fades, and music that ducks under the recording's sound.</dd></div>
-        <div><dt>Intro and outro cards</dt><dd>Your app's name, tagline and logo.</dd></div>
-      </dl></div>
-      <div><h3>Polish</h3><dl>
-        <div><dt>39 motions</dt><dd>Springs, each one open as keyframes.</dd></div>
-        <div><dt>6 looks and 7 templates</dt><dd>A ground, light and shadow, or a whole video style, in one click.</dd></div>
-        <div><dt>Camera moves</dt><dd>Orbit, push in, pull back, sweep, or zoom to a box you draw.</dd></div>
-        <div><dt>Devices</dt><dd>Pro and Pro Max in four colours, an Android phone and a tablet.</dd></div>
-        <div><dt>More than one device</dt><dd>Side by side, an angled pair, fanned out, or one after another.</dd></div>
-      </dl></div>
-      <div><h3>Export</h3><dl>
-        <div><dt>Every shape at once</dt><dd>16:9, 9:16, 4:5 and 1:1 from one recording.</dd></div>
-        <div><dt>App Store previews</dt><dd>886×1920 and 1080×1920.</dd></div>
-        <div><dt>Up to 4K at 60 fps</dt><dd>HEVC, 10-bit if you like, or H.264.</dd></div>
-        <div><dt>GIF and PNG stills</dt><dd>For a README, docs or a post.</dd></div>
-        <div><dt>About real time</dt><dd>A 15-second 4K clip in about 15 seconds on an M4 Pro.</dd></div>
-      </dl></div>
-    </div>
-  </div>
-</section>
-
-<section class="sec" id="price" aria-labelledby="price-h">
-  <div class="wrap">
-    <p class="clip"><i></i>Price</p>
-    <div class="head">
+    <div class="head center">
       <h2 id="price-h">Free to use. $49 once to remove the mark.</h2>
       <p>Every feature works without a licence. A licence takes the “Made with Orbito” mark off every export.</p>
     </div>
@@ -434,12 +363,12 @@
         <p class="plan-name">Free</p>
         <p class="amt">$0</p>
         <ul><li>Every feature, no time limit</li><li>A small “Made with Orbito” mark on exports</li><li>No account</li></ul>
-        <a class="btn quiet" href="/Orbito.dmg" download>Download free for Mac</a>
+        <a class="btn quiet" href="/start?dl" data-get>Download free for Mac</a>
       </div>
       <div class="plan lic">
         <p class="plan-name">Licence</p>
         <p class="amt">$49<small>paid once</small></p>
-        <ul><li>No mark on any export</li><li>Up to three Macs</li><li>No subscription</li></ul>
+        <ul><li>No mark on any export</li><li>Up to three Macs</li><li>Client and commercial work</li><li>A 15-day refund</li><li>No subscription</li></ul>
         <a class="btn amber" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence</a>
       </div>
       <div class="plan team">
@@ -449,29 +378,38 @@
         <a class="btn quiet" href="/support">Ask for a quote</a>
       </div>
     </div>
-    <p class="plans-note">Every feature is free to try. A licence comes with a 15-day refund.</p>
+    <p class="plans-note">Licences are sold through Polar, which handles the payment, your receipt and your key.</p>
+
+    <div class="incl">
+      <h3 id="incl-h">Free or licensed, you get all of Orbito 1.0.</h3>
+      <div class="index">
+        <div><h4>Record</h4><ul><li>A running Simulator, from inside Orbito</li><li>MOV, MP4 or a screenshot</li><li>Taps found and marked</li><li>Private details found and blurred</li><li>Long pauses trimmed</li></ul></div>
+        <div><h4>Edit</h4><ul><li>A timeline to cut, speed up and freeze</li><li>Titles with 40 animations</li><li>Captions, transcribed on your Mac</li><li>Music and voice-over, with ducking</li><li>Intro and outro cards</li></ul></div>
+        <div><h4>Polish</h4><ul><li>39 motions, each open as keyframes</li><li>6 looks and 7 templates</li><li>Orbit, push in, pull back, sweep</li><li>Pro and Pro Max in four colours, an Android phone and a tablet</li><li>More than one device in a video</li></ul></div>
+        <div><h4>Export</h4><ul><li>16:9, 9:16, 4:5 and 1:1 at once</li><li>App Store previews, 886×1920 and 1080×1920</li><li>Up to 4K at 60 fps, HEVC or H.264</li><li>ProRes 4444 with transparency</li><li>GIF and PNG stills</li></ul></div>
+      </div>
+    </div>
   </div>
 </section>
 
 <section class="sec" id="questions" aria-labelledby="faq-h" style="padding-top: 0">
   <div class="wrap faq-grid">
     <div class="faq-side">
-      <p class="clip"><i></i>Questions</p>
       <h2 id="faq-h">Questions.</h2>
       <p>Anything else is on the support page, with an email address for the rest.</p>
       <a class="btn quiet sm" href="/support">Visit support</a>
     </div>
     <div class="faq">
       <details open><summary>Is it really free?</summary><p>Yes. Every feature works without a licence. Exports carry a small “Made with Orbito” mark until you add one.</p></details>
+      <details><summary>How do I record my app?</summary><p>Record a running Simulator from inside Orbito, or use File › Record Screen in the Simulator. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.</p></details>
       <details><summary>What does a licence cost?</summary><p>$49, paid once, for up to three Macs. It removes the mark from every export.</p></details>
       <details><summary>Is there a refund?</summary><p>Yes. If Orbito isn't right for you, write to us within 15 days of buying your licence and you'll get your money back. The address is on the <a href="/support">support page</a>.</p></details>
       <details><summary>Can I use Orbito for client work?</summary><p>Yes. A licence covers commercial use: freelance and agency work, and videos you make for clients. What you make with Orbito is yours to use however you like.</p></details>
       <details><summary>Do you offer team licences?</summary><p>Yes. Teams of five or more get a volume discount: write to us through the <a href="/support">support page</a> for a quote. Each person gets their own key, good for three Macs.</p></details>
+      <details><summary>Which Macs does it run on?</summary><p>macOS 14 or later, on Apple silicon.</p></details>
+      <details><summary>Does anything get uploaded?</summary><p>No. Recordings, projects and exports stay on your Mac, and there is no account or analytics. The app checks your licence key with Polar about once a day, and checks for updates only if you allow it.</p></details>
       <details><summary>Can AI agents use Orbito?</summary><p>Yes. Orbito comes with an MCP server for Claude, Cursor, ChatGPT and VS Code. An agent can inspect a recording, write captions, build a project or render the video, all on your Mac. Set it up under Settings › AI &amp; MCP Server.</p></details>
       <details><summary>How do I move my licence to another Mac?</summary><p>In Settings, Remove from This Mac frees the key; then enter it on the other Mac. One licence covers three Macs at a time. Your key and receipt are in the <a href="https://polar.sh/screencraft/portal">customer portal</a> of Polar, which handles Orbito's sales.</p></details>
-      <details><summary>Does anything get uploaded?</summary><p>No. Recordings, projects and exports stay on your Mac, and there is no account or analytics. The app checks your licence key with Polar about once a day, and checks for updates only if you allow it.</p></details>
-      <details><summary>Which Macs does it run on?</summary><p>macOS 14 or later, on Apple silicon.</p></details>
-      <details><summary>How do I record my app?</summary><p>Record a running Simulator from inside Orbito, or use File › Record Screen in the Simulator. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.</p></details>
       <details><summary>Can I export with a transparent background?</summary><p>Yes. Choose the Transparent background, then export ProRes 4444 or PNG. HEVC and H.264 can't keep transparency, and Orbito says so before you export.</p></details>
       <details><summary>Can it hide private details?</summary><p>Find Private Info looks for email addresses, phone numbers, keys and card numbers in the recording and offers to blur them. The search runs on your Mac.</p></details>
     </div>
@@ -491,7 +429,7 @@
     <img class="icon" src="media/icon.png" width="84" height="84" alt="">
     <h2 id="get-h">Got a recording?<br>That's all it needs.</h2>
     <div class="cta" style="justify-content:center">
-      <a class="btn amber" href="/Orbito.dmg" download>Download free for Mac</a>
+      <a class="btn amber" href="/start?dl" data-get><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download free for Mac</a>
       <a class="btn dim" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence · $49</a>
     </div>
     <p class="fine">$49 once, for up to three Macs · macOS 14+ on Apple silicon</p>
@@ -504,32 +442,28 @@
   <div class="wrap">
     <div class="grid">
       <div><a class="brand" href="#top"><img src="media/icon.png" width="30" height="30" alt="">Orbito</a><p class="tag">Demo videos from screen recordings, made on your Mac.</p></div>
-      <div><h4>Product</h4><ul><li><a href="#motion">Motion</a></li><li><a href="#looks">Looks</a></li><li><a href="#shapes">Shapes</a></li><li><a href="#agents">Agents</a></li><li><a href="#speed">Speed</a></li></ul></div>
-      <div><h4>Get Orbito</h4><ul><li><a href="/Orbito.dmg" download>Download</a></li><li><a href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence</a></li><li><a href="https://polar.sh/screencraft/portal">Manage your licence</a></li></ul></div>
-      <div><h4>Help</h4><ul><li><a href="/whats-new">What's new</a></li><li><a href="/support">Support</a></li><li><a href="/privacy">Privacy</a></li><li><a href="#questions">Questions</a></li></ul></div>
+      <div><h4>Product</h4><ul><li><a href="#pass">First pass</a></li><li><a href="#motion">Motion</a></li><li><a href="#styles">Styles</a></li><li><a href="#edit">Edit</a></li><li><a href="#export">Export</a></li><li><a href="#agents">Agents</a></li></ul></div>
+      <div><h4>Get Orbito</h4><ul><li><a href="/start?dl" data-get data-away="Send to my Mac">Download</a></li><li><a href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence</a></li><li><a href="https://polar.sh/screencraft/portal">Manage your licence on Polar</a></li></ul></div>
+      <div><h4>Help</h4><ul><li><a href="/start">Getting started</a></li><li><a href="/whats-new">What's new</a></li><li><a href="/support">Support</a></li><li><a href="/privacy">Privacy</a></li><li><a href="#questions">Questions</a></li></ul></div>
     </div>
     <div class="base"><span>© 2026 Orbito</span><span>The apps in the videos, Cairn, Tide and Runnel, are made up for this page.</span></div>
   </div>
 </footer>
 
-<nav class="dock" aria-label="Page timeline">
-  <p class="dock-tc"><b id="tc">0:00.00</b><span>of 1:00.00</span></p>
+<nav class="dock" aria-label="Page sections">
   <div class="dock-track" id="track">
     <a href="#top">Intro</a>
     <a href="#pass">First pass</a>
     <a href="#motion">Motion</a>
-    <a href="#looks">Looks</a>
-    <a href="#shapes">Shapes</a>
+    <a href="#styles">Styles</a>
     <a href="#edit">Edit</a>
+    <a href="#export">Export</a>
     <a href="#agents">Agents</a>
-    <a href="#speed">Speed</a>
-    <a href="#all">All</a>
     <a href="#price">Price</a>
-    <a href="#questions">Questions</a>
-    <a href="#get">Get it</a>
     <span class="dock-head" id="head" aria-hidden="true"></span>
   </div>
-  <a class="btn amber sm" href="/Orbito.dmg" download>Download</a>
+  <p class="dock-now" id="dockNow" aria-hidden="true">Intro</p>
+  <a class="btn amber sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
 </nav>
 
 <script src="main.js" defer></script>
