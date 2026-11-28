@@ -136,6 +136,10 @@ struct DemoAnimatorApp: App {
                     .disabled(model.input == nil)
                 Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
                     .disabled(model.titles.isEmpty)
+                Divider()
+                Button("Copy Snapshot") { model.copySnapshot() }
+                    .keyboardShortcut("c", modifiers: [.command, .shift])
+                    .disabled(model.input == nil)
             }
             CommandGroup(replacing: .newItem) {
                 Button("Open…") { model.chooseVideo() }

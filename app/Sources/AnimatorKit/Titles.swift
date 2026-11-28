@@ -52,12 +52,31 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var animIn: TextAnim = .rise
     public var animOut: TextAnim = .fade
     public var align: TitleAlign = .center
+    public var italic = false
+    /// Extra space between letters, as a fraction of the font size (0: the font's own, a touch tight).
+    public var tracking: Float = 0
+    /// Line height as a multiple of the font's.
+    public var lineHeight: Float = 0.95
+    /// Fills the letters with a top-to-bottom gradient, from `color` to `color2`.
+    public var gradient = false
+    public var color2 = Rgb(r: 0.62, g: 0.72, b: 1)
+    /// The outline's width, as a fraction of the font size.
+    public var strokeWidth: Float = 0.14
+    public var shadowColor = Rgb(r: 0, g: 0, b: 0)
+    /// The shadow's darkness and blur, as multiples of the usual.
+    public var shadowStrength: Float = 1
+    public var shadowBlur: Float = 1
+    /// How far the shadow falls beyond the usual, as fractions of the font size (y down).
+    public var shadowX: Float = 0
+    public var shadowY: Float = 0
 
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
         case id, text, font, weight, size, color, background, backgroundColor, stroke, strokeColor, shadow,
-             x, y, depth, start, duration, animIn, animOut, align
+             x, y, depth, start, duration, animIn, animOut, align,
+             italic, tracking, lineHeight, gradient, color2, strokeWidth, shadowColor, shadowStrength, shadowBlur,
+             shadowX, shadowY
     }
 
     /// Reads titles saved before a setting existed with its default.
@@ -83,6 +102,17 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         animIn = try c.decodeIfPresent(TextAnim.self, forKey: .animIn) ?? base.animIn
         animOut = try c.decodeIfPresent(TextAnim.self, forKey: .animOut) ?? base.animOut
         align = try c.decodeIfPresent(TitleAlign.self, forKey: .align) ?? base.align
+        italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? base.italic
+        tracking = try c.decodeIfPresent(Float.self, forKey: .tracking) ?? base.tracking
+        lineHeight = try c.decodeIfPresent(Float.self, forKey: .lineHeight) ?? base.lineHeight
+        gradient = try c.decodeIfPresent(Bool.self, forKey: .gradient) ?? base.gradient
+        color2 = try c.decodeIfPresent(Rgb.self, forKey: .color2) ?? base.color2
+        strokeWidth = try c.decodeIfPresent(Float.self, forKey: .strokeWidth) ?? base.strokeWidth
+        shadowColor = try c.decodeIfPresent(Rgb.self, forKey: .shadowColor) ?? base.shadowColor
+        shadowStrength = try c.decodeIfPresent(Float.self, forKey: .shadowStrength) ?? base.shadowStrength
+        shadowBlur = try c.decodeIfPresent(Float.self, forKey: .shadowBlur) ?? base.shadowBlur
+        shadowX = try c.decodeIfPresent(Float.self, forKey: .shadowX) ?? base.shadowX
+        shadowY = try c.decodeIfPresent(Float.self, forKey: .shadowY) ?? base.shadowY
     }
 }
 
@@ -544,6 +574,15 @@ public enum TitleRenderer {
         NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: alpha)
     }
 
+    public static func font(_ family: String, size: CGFloat, weight: TitleWeight, italic: Bool) -> NSFont {
+        let upright = font(family, size: size, weight: weight)
+        guard italic else { return upright }
+        let slanted = NSFontManager.shared.convert(upright, toHaveTrait: .italicFontMask)
+        if slanted.fontDescriptor.symbolicTraits.contains(.italic) { return slanted }
+        let d = upright.fontDescriptor.withSymbolicTraits(upright.fontDescriptor.symbolicTraits.union(.italic))
+        return NSFont(descriptor: d, size: size) ?? upright
+    }
+
     public static func font(_ family: String, size: CGFloat, weight: TitleWeight) -> NSFont {
         let system = NSFont.systemFont(ofSize: size, weight: weight.nsWeight)
         func design(_ d: NSFontDescriptor.SystemDesign) -> NSFont {
@@ -571,16 +610,19 @@ public enum TitleRenderer {
         let px = CGFloat(t.size) * shortSide
         let para = NSMutableParagraphStyle()
         para.alignment = t.align == .left ? .left : t.align == .right ? .right : .center
-        para.lineHeightMultiple = 0.95
-        let attrs: [NSAttributedString.Key: Any] = [.font: font(t.font, size: px, weight: t.weight),
+        para.lineHeightMultiple = CGFloat(t.lineHeight)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font(t.font, size: px, weight: t.weight, italic: t.italic),
                                                     .foregroundColor: nsColor(t.color), .paragraphStyle: para,
-                                                    .kern: px * -0.01]
+                                                    .kern: px * (-0.01 + CGFloat(t.tracking))]
         let bounds = NSAttributedString(string: t.text, attributes: attrs)
             .boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         let padX: CGFloat = t.background == .none ? px * 0.08 : px * 0.55
         let padY: CGFloat = t.background == .none ? px * 0.08 : px * 0.28
-        return (px, attrs, ceil(bounds.width), ceil(bounds.height), padX, padY, t.shadow ? px * 0.3 : 2)
+        // Room around the box for what spills out of it: the shadow, and a wide outline.
+        let shadowRoom = t.shadow ? px * (0.3 * CGFloat(max(1, t.shadowBlur)) + CGFloat(max(abs(t.shadowX), abs(t.shadowY)))) : 2
+        let strokeRoom = t.stroke ? px * CGFloat(t.strokeWidth) * 0.5 : 0
+        return (px, attrs, ceil(bounds.width), ceil(bounds.height), padX, padY, ceil(shadowRoom + strokeRoom))
     }
 
     /// The title's visible box (text plus background, without shadow room) as fractions of the frame.
@@ -613,22 +655,12 @@ public enum TitleRenderer {
             if t.background != .none && drawBox {
                 let radius = t.background == .pill ? box.height / 2 : px * 0.28
                 let path = NSBezierPath(roundedRect: box, xRadius: min(radius, box.height / 2), yRadius: min(radius, box.height / 2))
-                if t.shadow {
-                    let sh = NSShadow()
-                    sh.shadowColor = NSColor.black.withAlphaComponent(0.3)
-                    sh.shadowBlurRadius = px * 0.25
-                    sh.shadowOffset = NSSize(width: 0, height: -px * 0.06)
-                    sh.set()
-                }
+                if t.shadow { shadow(t, px: px, alpha: 0.3, blur: 0.25, drop: 0.06).set() }
                 nsColor(t.backgroundColor).setFill()
                 path.fill()
                 NSShadow().set()
             } else if t.shadow {
-                let sh = NSShadow()
-                sh.shadowColor = NSColor.black.withAlphaComponent(0.45)
-                sh.shadowBlurRadius = px * 0.12
-                sh.shadowOffset = NSSize(width: 0, height: -px * 0.03)
-                attrs[.shadow] = sh
+                attrs[.shadow] = shadow(t, px: px, alpha: 0.45, blur: 0.12, drop: 0.03)
             }
             let textRect = CGRect(x: margin + padX, y: margin + padY, width: textW, height: textH)
             if !drawText {
@@ -638,17 +670,47 @@ public enum TitleRenderer {
             if t.stroke {
                 var strokeAttrs = attrs
                 strokeAttrs[.strokeColor] = nsColor(t.strokeColor)
-                strokeAttrs[.strokeWidth] = 14.0 // percent of the font size, positive: stroke only
+                strokeAttrs[.strokeWidth] = Double(t.strokeWidth) * 100 // percent of the font size, positive: stroke only
                 NSAttributedString(string: t.text, attributes: strokeAttrs)
                     .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
                 attrs[.shadow] = nil
             }
-            NSAttributedString(string: t.text, attributes: attrs)
-                .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            if t.gradient {
+                // The letters as a mask for the gradient, the shadow cast by the result.
+                let cast = attrs[.shadow] as? NSShadow
+                attrs[.shadow] = nil
+                ctx.saveGState()
+                cast?.set()
+                ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+                NSAttributedString(string: t.text, attributes: attrs)
+                    .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+                ctx.setBlendMode(.sourceIn)
+                if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                      colors: [nsColor(t.color).cgColor, nsColor(t.color2).cgColor] as CFArray,
+                                      locations: [0, 1]) {
+                    ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: textRect.minY), end: CGPoint(x: 0, y: textRect.maxY),
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
+                ctx.endTransparencyLayer()
+                ctx.restoreGState()
+            } else {
+                NSAttributedString(string: t.text, attributes: attrs)
+                    .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            }
             NSGraphicsContext.restoreGraphicsState()
             return true
         }
         return ok ? (data, w, h) : nil
+    }
+
+    /// The title's shadow: the usual one for text or for a box (`alpha`, `blur` and `drop` as
+    /// fractions of the font size), changed by the title's own shadow settings.
+    static func shadow(_ t: Title, px: CGFloat, alpha: CGFloat, blur: CGFloat, drop: CGFloat) -> NSShadow {
+        let sh = NSShadow()
+        sh.shadowColor = nsColor(t.shadowColor, alpha: min(1, alpha * CGFloat(t.shadowStrength)))
+        sh.shadowBlurRadius = px * blur * CGFloat(t.shadowBlur)
+        sh.shadowOffset = NSSize(width: px * CGFloat(t.shadowX), height: -px * (drop + CGFloat(t.shadowY)))
+        return sh
     }
 
     static func gradientPicture(width: Int, height: Int, top: Rgb, bottom: Rgb) -> Data? {

@@ -59,6 +59,8 @@ fi
 # The short loop the empty window plays, to show what a recording becomes before one is opened
 # (one of the site's motion clips: 240 KB, silent).
 cp "$REPO_ROOT/site/media/motion-orbit-glide.mp4" "$APP/Contents/Resources/Welcome.mp4"
+# Background wallpapers (made by scripts/make-wallpapers.py).
+ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
 # App icon. app/Resources/AppIcon.icon is the layered icon (Icon Composer document) and
 # AppIcon.png the same picture flat at 1024 px; the engine renders both (see ShotScript.renderIcon).
 # Xcode's asset tool turns the layered one into Assets.car (system glass, dark and tinted looks on

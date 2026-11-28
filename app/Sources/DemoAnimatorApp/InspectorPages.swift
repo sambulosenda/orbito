@@ -1,0 +1,873 @@
+import AnimatorKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// The inspector's pages, laid out like Matte's: Canvas (the frame and what's behind the
+// device), Scene (effects and the studio light), and Video (the device and the recording in
+// it: its look, where it sits, its shadow, how it comes and goes, its sound, crop and taps).
+
+// MARK: - Canvas: background
+
+/// Matte's four kinds of background. Orbito's own (colours from the video, the recording
+/// blurred) sit inside them.
+enum BackgroundKind: Hashable {
+    case media, colour, gradient, clear
+
+    init(_ mode: BackgroundMode) {
+        switch mode {
+        case .image, .video, .blur: self = .media
+        case .solid: self = .colour
+        case .auto, .gradient: self = .gradient
+        case .transparent: self = .clear
+        }
+    }
+}
+
+struct GradientPreset: Identifiable {
+    let id: String
+    let top: Rgb
+    let bottom: Rgb
+
+    static let all: [GradientPreset] = [
+        GradientPreset(id: "Indigo", top: Rgb(r: 0.36, g: 0.42, b: 0.98), bottom: Rgb(r: 0.09, g: 0.07, b: 0.25)),
+        GradientPreset(id: "Sunset", top: Rgb(r: 1.0, g: 0.62, b: 0.36), bottom: Rgb(r: 0.85, g: 0.22, b: 0.45)),
+        GradientPreset(id: "Ocean", top: Rgb(r: 0.2, g: 0.65, b: 0.95), bottom: Rgb(r: 0.05, g: 0.18, b: 0.45)),
+        GradientPreset(id: "Mint", top: Rgb(r: 0.62, g: 0.95, b: 0.82), bottom: Rgb(r: 0.1, g: 0.52, b: 0.52)),
+        GradientPreset(id: "Lavender", top: Rgb(r: 0.86, g: 0.8, b: 1.0), bottom: Rgb(r: 0.48, g: 0.38, b: 0.85)),
+        GradientPreset(id: "Peach", top: Rgb(r: 1.0, g: 0.87, b: 0.76), bottom: Rgb(r: 0.97, g: 0.55, b: 0.55)),
+        GradientPreset(id: "Graphite", top: Rgb(r: 0.3, g: 0.31, b: 0.35), bottom: Rgb(r: 0.07, g: 0.07, b: 0.09)),
+        GradientPreset(id: "Forest", top: Rgb(r: 0.45, g: 0.75, b: 0.42), bottom: Rgb(r: 0.06, g: 0.25, b: 0.18)),
+        GradientPreset(id: "Candy", top: Rgb(r: 1.0, g: 0.56, b: 0.8), bottom: Rgb(r: 0.55, g: 0.35, b: 1.0)),
+        GradientPreset(id: "Dawn", top: Rgb(r: 0.98, g: 0.92, b: 0.8), bottom: Rgb(r: 0.55, g: 0.7, b: 0.92)),
+        GradientPreset(id: "Ember", top: Rgb(r: 0.98, g: 0.42, b: 0.2), bottom: Rgb(r: 0.25, g: 0.03, b: 0.08)),
+    ]
+}
+
+extension Rgb {
+    func near(_ o: Rgb) -> Bool { abs(r - o.r) + abs(g - o.g) + abs(b - o.b) < 0.03 }
+    var swiftUI: Color { Color(.sRGB, red: Double(r), green: Double(g), blue: Double(b)) }
+}
+
+struct BackgroundSection: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    private static let solids: [(String, Rgb)] = [
+        ("White", Rgb(r: 1, g: 1, b: 1)), ("Paper", Rgb(r: 0.96, g: 0.96, b: 0.97)),
+        ("Mist", Rgb(r: 0.88, g: 0.89, b: 0.91)), ("Stone", Rgb(r: 0.56, g: 0.56, b: 0.58)),
+        ("Charcoal", Rgb(r: 0.11, g: 0.11, b: 0.12)), ("Black", Rgb(r: 0, g: 0, b: 0)),
+        ("Navy", Rgb(r: 0.06, g: 0.1, b: 0.24)), ("Blue", Rgb(r: 0.04, g: 0.52, b: 1)),
+        ("Indigo", Rgb(r: 0.37, g: 0.36, b: 0.9)), ("Purple", Rgb(r: 0.75, g: 0.35, b: 0.95)),
+        ("Pink", Rgb(r: 1, g: 0.22, b: 0.37)), ("Orange", Rgb(r: 1, g: 0.62, b: 0.04)),
+        ("Yellow", Rgb(r: 1, g: 0.84, b: 0.04)), ("Green", Rgb(r: 0.19, g: 0.82, b: 0.35)),
+    ]
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Background") {
+            InspectorSegmented(nil, selection: kind, items: [
+                SegmentItem(BackgroundKind.media, "Media"), SegmentItem(BackgroundKind.colour, "Colour"),
+                SegmentItem(BackgroundKind.gradient, "Gradient"), SegmentItem(BackgroundKind.clear, "Clear"),
+            ])
+            switch BackgroundKind(model.backgroundMode) {
+            case .media: media
+            case .colour: colour
+            case .gradient: gradient
+            case .clear:
+                Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if [.auto, .gradient, .solid].contains(model.backgroundMode) {
+            PatternSection()
+        }
+    }
+
+    private var kind: Binding<BackgroundKind> {
+        Binding(get: { BackgroundKind(model.backgroundMode) }, set: { k in
+            guard k != BackgroundKind(model.backgroundMode) else { return }
+            switch k {
+            case .media: model.backgroundMode = .blur
+            case .colour: model.backgroundMode = .solid
+            case .gradient: model.backgroundMode = preview.palette.count == 2 ? .auto : .gradient
+            case .clear: model.backgroundMode = .transparent
+            }
+        })
+    }
+
+    // Media: the recording blurred, an image or a video of your own.
+
+    @ViewBuilder private var media: some View {
+        @Bindable var model = model
+        let picked = Binding<String>(
+            get: {
+                switch model.backgroundMode {
+                case .blur: return "blur"
+                case .video: return "video"
+                case .image: return Wallpapers.name(of: model.backgroundImage).map { "wp:" + $0 } ?? "image"
+                default: return ""
+                }
+            },
+            set: { key in
+                switch key {
+                case "blur": model.backgroundMode = .blur
+                case "image":
+                    if model.backgroundImage == nil || Wallpapers.name(of: model.backgroundImage) != nil {
+                        model.chooseBackgroundImage()
+                    } else {
+                        model.backgroundMode = .image
+                    }
+                case "video":
+                    if model.backgroundVideo == nil { model.chooseBackgroundVideo() } else { model.backgroundMode = .video }
+                default:
+                    if key.hasPrefix("wp:"), let url = Wallpapers.installed(String(key.dropFirst(3))) {
+                        model.backgroundImage = url
+                        model.backgroundMode = .image
+                    }
+                }
+            })
+        let ownImage = Wallpapers.name(of: model.backgroundImage) == nil ? model.backgroundImage : nil
+        InspectorTiles(title: "Media", selection: picked, items: [
+                TileItem("blur", "Blurred", help: "The recording itself, blurred and dimmed behind the device") {
+                    ZStack {
+                        LinearGradient(colors: preview.palette.count == 2 ? preview.palette.map(\.swiftUI) : [.gray, .black],
+                                       startPoint: .top, endPoint: .bottom)
+                        Image(systemName: "iphone").font(.system(size: 18, weight: .light)).foregroundStyle(.white.opacity(0.7))
+                            .blur(radius: 1.5)
+                    }
+                },
+                TileItem("image", "Image", help: ownImage?.lastPathComponent ?? "Choose an image of your own") {
+                    if let url = ownImage, let img = NSImage(contentsOf: url) {
+                        Image(nsImage: img).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(.secondary)
+                    }
+                },
+                TileItem("video", "Video", help: model.backgroundVideo?.lastPathComponent ?? "Choose a video") {
+                    Image(systemName: model.backgroundVideo == nil ? "film" : "film.fill")
+                        .font(.system(size: 17)).foregroundStyle(.secondary)
+                },
+            ], columns: 3, height: 54, fills: true)
+        if !Wallpapers.available.isEmpty {
+            InspectorTiles(title: "Wallpapers", selection: picked, items: Wallpapers.available.map { name in
+                TileItem("wp:" + name, name) {
+                    if let img = Wallpapers.thumbnail(name) {
+                        Image(decorative: img, scale: 2).resizable().scaledToFill()
+                    }
+                }
+            }, columns: 6, height: 42, fills: true, showsTitles: false)
+        }
+        DropZone(text: "Drop image or video", accepts: { url in
+            guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+            if type.conforms(to: .image) {
+                model.backgroundImage = url
+                model.backgroundMode = .image
+                return true
+            }
+            if type.conforms(to: .movie) {
+                model.backgroundVideo = url
+                model.backgroundMode = .video
+                return true
+            }
+            return false
+        }, choose: { model.chooseBackgroundImage() })
+        switch model.backgroundMode {
+        case .image where Wallpapers.name(of: model.backgroundImage) == nil:
+            LabeledContent("Image") {
+                Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        case .video:
+            LabeledContent("Video") {
+                Button(model.backgroundVideo?.lastPathComponent ?? "Choose…") { model.chooseBackgroundVideo() }
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            InspectorPair {
+                ValueSlider("Soften", value: $model.style.bgVideoBlur, in: 0...1, format: .percent,
+                            default: model.restingStyle.bgVideoBlur)
+                    .help("Blurs the background video so the device stays the subject")
+                ValueSlider("Darken", value: $model.style.bgVideoDim, in: 0...0.9, format: .percent,
+                            default: model.restingStyle.bgVideoDim)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    // Colour: one flat colour.
+
+    @ViewBuilder private var colour: some View {
+        @Bindable var model = model
+        let current = model.rgbColor(model.color1)
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+            ForEach(Self.solids, id: \.0) { name, c in
+                SwatchChip(color: c.swiftUI, name: name, size: 26, selected: c.near(current)) {
+                    model.color1 = model.color(c)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Colours")
+        InspectorColorRow("Custom", selection: $model.color1)
+    }
+
+    // Gradient: the video's own colours, a ready-made pair, or two of your own.
+
+    @ViewBuilder private var gradient: some View {
+        @Bindable var model = model
+        InspectorTiles(title: "Gradients", selection: Binding(
+            get: {
+                if model.backgroundMode == .auto { return "video" }
+                let top = model.rgbColor(model.color1), bottom = model.rgbColor(model.color2)
+                return GradientPreset.all.first { $0.top.near(top) && $0.bottom.near(bottom) }?.id ?? "custom"
+            },
+            set: { id in
+                if id == "video" {
+                    model.backgroundMode = .auto
+                } else if let p = GradientPreset.all.first(where: { $0.id == id }) {
+                    model.color1 = model.color(p.top)
+                    model.color2 = model.color(p.bottom)
+                    model.backgroundMode = .gradient
+                }
+            }), items: gradientTiles, columns: 6, height: 40, fills: true, showsTitles: false)
+        if model.backgroundMode == .auto {
+            LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
+            if preview.palette.count == 2 {
+                Button("Edit as Gradient") { model.usePaletteAsGradient() }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Start a custom gradient from the video's colours")
+            }
+        } else {
+            HStack(spacing: 10) {
+                InspectorColorRow("Top", selection: $model.color1)
+                Button {
+                    let top = model.color1
+                    model.color1 = model.color2
+                    model.color2 = top
+                } label: {
+                    Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Swap top and bottom")
+                .accessibilityLabel("Swap gradient colours")
+                InspectorColorRow("Bottom", selection: $model.color2)
+            }
+        }
+    }
+
+    private var gradientTiles: [TileItem<String>] {
+        let video = preview.palette.count == 2 ? preview.palette.map(\.swiftUI) : [Color.gray, Color.black]
+        return [TileItem("video", "From Video", help: "The video's own colours") {
+            ZStack {
+                LinearGradient(colors: video, startPoint: .top, endPoint: .bottom)
+                Image(systemName: "sparkles").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+            }
+        }] + GradientPreset.all.map { p in
+            TileItem(p.id, p.id) {
+                LinearGradient(colors: [p.top.swiftUI, p.bottom.swiftUI], startPoint: .top, endPoint: .bottom)
+            }
+        }
+    }
+}
+
+struct PatternSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Pattern", isOn: Binding(
+            get: { model.style.pattern != .none },
+            set: { model.style.pattern = $0 ? .dots : .none })) {
+            InspectorTiles(title: "Pattern", selection: $model.style.pattern,
+                           items: BackgroundPattern.allCases.filter { $0 != .none }.map { p in
+                               TileItem(p, p.title) { PatternArt(pattern: p) }
+                           }, columns: 6, height: 40, showsTitles: false)
+            InspectorColorRow("Colour", selection: Binding(get: { model.color(model.style.patternColor) },
+                                                          set: { model.style.patternColor = model.rgbColor($0) }))
+            HStack(alignment: .center, spacing: 14) {
+                VStack(spacing: 12) {
+                    ValueSlider("Opacity", value: $model.style.patternOpacity, in: 0.02...0.6, format: .percent,
+                                default: model.restingStyle.patternOpacity)
+                    ValueSlider("Spacing", value: $model.style.patternSize, in: 0.01...0.2, format: .percent,
+                                default: model.restingStyle.patternSize)
+                    ValueSlider("Weight", value: $model.style.patternWeight, in: 0.05...0.9, format: .percent,
+                                default: model.restingStyle.patternWeight)
+                }
+                AngleDial(title: "Rotation", degrees: $model.style.patternRotationDeg, range: -90...90, size: 70)
+            }
+        }
+    }
+}
+
+/// A small drawing of a background pattern, for its tile.
+struct PatternArt: View {
+    let pattern: BackgroundPattern
+
+    var body: some View {
+        Canvas { ctx, size in
+            let ink = GraphicsContext.Shading.color(.primary.opacity(0.75))
+            let step: CGFloat = 7
+            switch pattern {
+            case .dots:
+                for x in stride(from: step / 2, to: size.width, by: step) {
+                    for y in stride(from: step / 2, to: size.height, by: step) {
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)), with: ink)
+                    }
+                }
+            case .grid:
+                var p = Path()
+                for x in stride(from: 0, through: size.width, by: step) { p.move(to: CGPoint(x: x, y: 0)); p.addLine(to: CGPoint(x: x, y: size.height)) }
+                for y in stride(from: 0, through: size.height, by: step) { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) }
+                ctx.stroke(p, with: ink, lineWidth: 0.8)
+            case .lines:
+                var p = Path()
+                for y in stride(from: step / 2, through: size.height, by: step) { p.move(to: CGPoint(x: 0, y: y)); p.addLine(to: CGPoint(x: size.width, y: y)) }
+                ctx.stroke(p, with: ink, lineWidth: 1)
+            case .checks:
+                for (i, x) in stride(from: 0, to: size.width, by: step).enumerated() {
+                    for (j, y) in stride(from: 0, to: size.height, by: step).enumerated() where (i + j) % 2 == 0 {
+                        ctx.fill(Path(CGRect(x: x, y: y, width: step, height: step)), with: .color(.primary.opacity(0.4)))
+                    }
+                }
+            case .diagonal:
+                var p = Path()
+                for d in stride(from: -size.height, through: size.width, by: step) {
+                    p.move(to: CGPoint(x: d, y: size.height)); p.addLine(to: CGPoint(x: d + size.height, y: 0))
+                }
+                ctx.stroke(p, with: ink, lineWidth: 1)
+            case .waves:
+                var p = Path()
+                for y in stride(from: step / 2, through: size.height, by: step) {
+                    p.move(to: CGPoint(x: 0, y: y))
+                    for x in stride(from: 0, through: size.width, by: 1) {
+                        p.addLine(to: CGPoint(x: x, y: y + sin(x / 3) * 1.6))
+                    }
+                }
+                ctx.stroke(p, with: ink, lineWidth: 0.9)
+            case .none:
+                break
+            }
+        }
+        .padding(5)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Scene: effects and the studio light
+
+struct ScenePage: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    var body: some View {
+        @Bindable var model = model
+        let resting = model.restingStyle
+        MultiDeviceSection()
+        InspectorGroupHeader("Effects")
+        InspectorSection("Motion Blur", isOn: Binding(get: { model.style.motionBlur > 0 },
+                                                      set: { model.style.motionBlur = $0 ? max(0.5, resting.motionBlur) : 0 })) {
+            ValueSlider("Amount", value: $model.style.motionBlur, in: 0.05...1, format: .percent, default: resting.motionBlur)
+        }
+        .help("Smears fast moves the way a camera's shutter does")
+        InspectorSection("Lens Blur", isOn: Binding(get: { model.style.lensBlur > 0 },
+                                                    set: { model.style.lensBlur = $0 ? 0.3 : 0 })) {
+            InspectorPair {
+                ValueSlider("Amount", value: $model.style.lensBlur, in: 0.05...1, format: .percent, default: 0.3)
+                ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier, default: 0)
+            }
+        }
+        InspectorSection("Bloom", isOn: Binding(get: { model.style.bloom > 0 },
+                                                set: { model.style.bloom = $0 ? 0.4 : 0 })) {
+            ValueSlider("Amount", value: $model.style.bloom, in: 0.05...1, format: .percent, default: 0.4)
+            InspectorPair {
+                ValueSlider("Threshold", value: $model.style.bloomThreshold, in: 0.5...1.5, format: .multiplier,
+                            default: resting.bloomThreshold)
+                ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent, default: resting.bloomSpread)
+            }
+        }
+        InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
+                                                     set: { model.style.reflection = $0 ? 0.6 : 0 })) {
+            ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent, default: 0.6)
+        }
+        InspectorGroupHeader("Lighting")
+        InspectorSection("Studio Light", id: "Studio Light") {
+            InspectorTiles(title: "Studio", selection: $model.style.studio, items: Studio.allCases.map { s in
+                TileItem(s, s.shortTitle, help: s.title) { StudioArt(studio: s) }
+            }, columns: 5, height: 52, fills: true)
+            HStack(alignment: .center, spacing: 14) {
+                VStack(spacing: 12) {
+                    ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier,
+                                default: resting.envIntensity)
+                    ValueSlider("Screen glow", value: $model.style.screenLight, in: 0...1, format: .percent,
+                                default: resting.screenLight)
+                        .help("Light from the screen falling on the device's frame")
+                }
+                AngleDial(title: "Turn", degrees: $model.style.envYawDeg, range: -180...180, size: 70)
+            }
+        }
+        Button("Reset All Styling") { model.style = model.restingStyle }
+            .buttonStyle(.plain)
+            .foregroundStyle(.red)
+            .font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .help("Puts the device, background and light back as the look had them")
+    }
+}
+
+extension Studio {
+    var shortTitle: String {
+        switch self {
+        case .soft: "Soft"
+        case .strips: "Strips"
+        case .ring: "Ring"
+        case .rim: "Rim"
+        case .bright: "Bright"
+        }
+    }
+}
+
+/// The studio's lights as seen from the device: white shapes on black, like Matte's tiles.
+struct StudioArt: View {
+    let studio: Studio
+
+    var body: some View {
+        Canvas { ctx, size in
+            let w = size.width, h = size.height
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(studio == .bright ? Color(white: 0.32) : Color(white: 0.06)))
+            var glow = ctx
+            glow.addFilter(.blur(radius: 3))
+            let white = GraphicsContext.Shading.color(.white)
+            switch studio {
+            case .soft:
+                glow.fill(Path(roundedRect: CGRect(x: w * 0.2, y: h * 0.1, width: w * 0.6, height: h * 0.32), cornerRadius: 6), with: white)
+            case .strips:
+                for x in [0.18, 0.74] {
+                    ctx.fill(Path(roundedRect: CGRect(x: w * x, y: h * 0.08, width: w * 0.08, height: h * 0.62), cornerRadius: 2), with: white)
+                }
+            case .ring:
+                ctx.stroke(Path(ellipseIn: CGRect(x: w * 0.5 - h * 0.24, y: h * 0.14, width: h * 0.48, height: h * 0.48)),
+                           with: white, lineWidth: 3)
+            case .rim:
+                for x in [0.05, 0.89] {
+                    ctx.fill(Path(roundedRect: CGRect(x: w * x, y: h * 0.1, width: w * 0.06, height: h * 0.62), cornerRadius: 2),
+                             with: .color(.white.opacity(0.9)))
+                }
+                glow.fill(Path(ellipseIn: CGRect(x: w * 0.3, y: h * 0.3, width: w * 0.4, height: h * 0.3)), with: .color(.white.opacity(0.12)))
+            case .bright:
+                glow.fill(Path(roundedRect: CGRect(x: w * 0.06, y: h * 0.06, width: w * 0.4, height: h * 0.4), cornerRadius: 4), with: white)
+                glow.fill(Path(roundedRect: CGRect(x: w * 0.54, y: h * 0.06, width: w * 0.4, height: h * 0.4), cornerRadius: 4), with: white)
+            }
+            // The floor's horizon.
+            var floor = Path()
+            floor.move(to: CGPoint(x: 0, y: h * 0.78)); floor.addLine(to: CGPoint(x: w, y: h * 0.78))
+            ctx.stroke(floor, with: .color(.white.opacity(0.12)), lineWidth: 1)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Video: the device and the recording in it
+
+/// The third tab when the recording (or one of its clips) is what's being looked at.
+struct VideoPage: View {
+    @Environment(AppModel.self) private var model
+    /// The clip picked in the timeline, if one is.
+    let index: Int?
+    let preview: PreviewController
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorActions {
+            Button {
+                model.findPrivateInfo()
+            } label: {
+                Label("Auto-Blur", systemImage: "text.viewfinder")
+            }
+            .disabled(model.scanningPrivacy)
+            .help("Reads the recording on this Mac and blurs emails, phone numbers, card and bank account numbers and API keys")
+            Button {
+                model.drawCensor()
+            } label: {
+                Label("Blur Area", systemImage: "eye.slash")
+            }
+            .help("Drag over anything else to hide")
+        }
+        .buttonStyle(InspectorPillButtonStyle())
+
+        InspectorGroupHeader("Look")
+        DeviceLookSection(preview: preview)
+        InspectorGroupHeader("Transform")
+        DeviceTransformSection()
+        InspectorGroupHeader("Lighting")
+        DeviceShadowSection()
+        InspectorGroupHeader("Animation")
+        DeviceTransitionSection()
+        DeviceMotionSection()
+
+        if preview.hasRecordingAudio {
+            InspectorGroupHeader("Audio")
+            InspectorSection("Recording Sound", id: "clip.sound") {
+                Toggle("Mute", isOn: Binding(get: { model.audio.recordingVolume == 0 },
+                                             set: { model.audio.recordingVolume = $0 ? 0 : 1 }))
+                ValueSlider("Volume", value: $model.audio.recordingVolume, in: 0...1, format: .percent, default: 1)
+                    .help("The recording's own sound. 0% mutes it.")
+            }
+        }
+
+        ClipPrivacyAndTaps(preview: preview)
+
+        if let index, model.canDeleteClip {
+            InspectorDeleteButton("Delete Clip") {
+                model.selectedClip = index
+                model.deleteClipAtPlayhead()
+            }
+        }
+    }
+}
+
+/// How the device is finished: a frame colour, a plain flat bezel, or clay.
+enum DeviceFinish: Hashable {
+    case frame(DeviceColor)
+    case plain
+    case clay
+}
+
+extension DeviceColor {
+    var title: String {
+        switch self {
+        case .silver: "Silver"
+        case .black: "Black"
+        case .blue: "Blue"
+        case .orange: "Orange"
+        }
+    }
+
+    var swatch: Color {
+        switch self {
+        case .silver: Color(red: 0.84, green: 0.84, blue: 0.83)
+        case .black: Color(red: 0.2, green: 0.2, blue: 0.22)
+        case .blue: Color(red: 0.6, green: 0.68, blue: 0.82)
+        case .orange: Color(red: 0.93, green: 0.5, blue: 0.24)
+        }
+    }
+
+    static let all: [DeviceColor] = [.silver, .black, .blue, .orange]
+}
+
+/// The device's model, style (realistic or flat) and finish: Matte's "Device Bezel".
+struct DeviceLookSection: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Device", id: "Device") {
+            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
+            if model.style.deviceModel.isEmpty {
+                InspectorSegmented("Style", selection: $model.style.flat,
+                                   items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
+                    .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
+            }
+            DeviceFinishSwatches(finish: finish, clayColor: Binding(
+                get: { model.color(model.style.clayColor) },
+                set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
+                flat: model.style.flat, hasFrameColours: model.style.deviceModel.isEmpty,
+                clayRgb: model.style.clayColor)
+            if model.style.deviceModel.isEmpty {
+                if !model.style.flat && !model.style.clay && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
+                    Toggle("Logo", isOn: $model.style.deviceLogo)
+                        .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                }
+                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent,
+                            default: model.restingStyle.cornerRadius)
+            }
+            if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
+                Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)
+                    .help("Shows the top of the screenshot and scrolls down to the bottom over the video")
+            }
+        }
+    }
+
+    private var finish: Binding<DeviceFinish> {
+        Binding(get: {
+            if model.style.clay { return .clay }
+            if model.style.flat || !model.style.deviceModel.isEmpty { return .plain }
+            return .frame(model.style.deviceColor)
+        }, set: { f in
+            switch f {
+            case .frame(let c):
+                model.style.clay = false
+                model.style.deviceColor = c
+            case .plain:
+                model.style.clay = false
+            case .clay:
+                model.style.clay = true
+            }
+        })
+    }
+}
+
+/// Frame colours (realistic), or the plain bezel (flat or a model file), then clay and its colour.
+struct DeviceFinishSwatches: View {
+    let finish: Binding<DeviceFinish>
+    let clayColor: Binding<Color>
+    let flat: Bool
+    let hasFrameColours: Bool
+    let clayRgb: Rgb
+
+    var body: some View {
+        var items: [SwatchItem<DeviceFinish>] = []
+        if hasFrameColours && !flat {
+            items = DeviceColor.all.map { SwatchItem(value: .frame($0), name: $0.title, color: $0.swatch) }
+        } else {
+            items = [SwatchItem(value: .plain, name: hasFrameColours ? "Plain" : "As Modelled", color: Color(white: 0.16))]
+        }
+        items.append(SwatchItem(value: .clay, name: "Clay", color: clayRgb.swiftUI))
+        return InspectorSwatches(title: "Finish", selection: finish, items: items, custom: clayColor)
+            .help("A frame colour, or clay: the whole device in one soft matte colour (the well sets it)")
+    }
+}
+
+/// Size, placement, position and angle: Matte's Transform.
+struct DeviceTransformSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let resting = model.restingStyle
+        let frame = model.aspect.size(.hd1080)
+        InspectorSection("Transform", id: "Transform") {
+            ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent,
+                        default: resting.deviceScale, ends: ("iphone", "iphone"))
+            DevicePlacementControls()
+            if model.hasMultipleDevices {
+                PositionControl(title: "Position", x: $model.primaryPlacement.posX, y: $model.primaryPlacement.posY,
+                                z: $model.primaryPlacement.posZ, xRange: -1.4...1.4, yRange: -1...1, zRange: -1...0.8,
+                                aspect: CGFloat(frame.width) / CGFloat(max(1, frame.height)), centre: (0, 0),
+                                defaults: (0, 0, 0)) {
+                    model.primaryPlacement.posX = 0; model.primaryPlacement.posY = 0; model.primaryPlacement.posZ = 0
+                }
+            } else {
+                PositionControl(title: "Position", x: $model.style.deviceX, y: $model.style.deviceY,
+                                xRange: -0.5...0.5, yRange: -0.5...0.5,
+                                aspect: CGFloat(frame.width) / CGFloat(max(1, frame.height)), centre: (0, 0),
+                                defaults: (resting.deviceX, resting.deviceY, 0)) {
+                    model.style.deviceX = resting.deviceX; model.style.deviceY = resting.deviceY
+                }
+                .help("Or drag the device on the canvas")
+            }
+            RotationControl(title: "Rotation", pitch: $model.style.devicePitchDeg, yaw: $model.style.deviceYawDeg,
+                            roll: $model.style.deviceRollDeg, pitchRange: -40...40, yawRange: -60...60, rollRange: -45...45) {
+                model.style.devicePitchDeg = resting.devicePitchDeg
+                model.style.deviceYawDeg = resting.deviceYawDeg
+                model.style.deviceRollDeg = resting.deviceRollDeg
+            }
+            .help("Or Option-drag the device on the canvas")
+            HStack(spacing: 8) {
+                if model.motion != .static {
+                    Button {
+                        model.editMotionAsKeyframes()
+                    } label: {
+                        Label("Edit as Keyframes", systemImage: "diamond")
+                    }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Turn this motion into device keyframes you can change one by one (it stops following Speed and Bounciness)")
+                }
+                Spacer(minLength: 0)
+                Button("Reset") {
+                    model.style.deviceScale = resting.deviceScale
+                    model.style.deviceX = resting.deviceX
+                    model.style.deviceY = resting.deviceY
+                    model.style.devicePitchDeg = resting.devicePitchDeg
+                    model.style.deviceYawDeg = resting.deviceYawDeg
+                    model.style.deviceRollDeg = resting.deviceRollDeg
+                    if model.hasMultipleDevices { model.primaryPlacement = PrimaryPlacement() }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .font(.system(size: 13, weight: .medium))
+                .padding(.horizontal, 6)
+                .help("Size, position and angle back to how the look has them")
+            }
+        }
+    }
+}
+
+/// The device's shadow: how dark and soft, and where the light comes from.
+struct DeviceShadowSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let resting = model.restingStyle
+        InspectorSection("Shadow", isOn: Binding(
+            get: { model.style.shadowOpacity > 0 },
+            set: { model.style.shadowOpacity = $0 ? max(0.3, resting.shadowOpacity) : 0 })) {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(spacing: 12) {
+                    ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent,
+                                default: resting.shadowOpacity)
+                    ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent,
+                                default: resting.shadowSoftness)
+                }
+                AngleDial(title: "Light", degrees: $model.style.lightAngleDeg, range: -180...180, size: 70)
+            }
+        }
+    }
+}
+
+/// How the device arrives and leaves: tiles, like Matte's Transition.
+struct DeviceTransitionSection: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("inspector.transition.edge") private var leaving = false
+
+    var body: some View {
+        InspectorSection("Transition", id: "Transition") {
+            InspectorSegmented(nil, selection: $leaving, items: [SegmentItem(false, "In"), SegmentItem(true, "Out")])
+            TransitionTiles(selection: Binding(
+                get: { leaving ? model.exitMove : model.entrance },
+                set: { leaving ? model.setExit($0) : model.setEntrance($0) }),
+                noneTitle: leaving ? "Stay" : "With Motion")
+        }
+    }
+}
+
+/// None plus the transition kinds, each with its picture.
+struct TransitionTiles: View {
+    @Binding var selection: TransitionKind?
+    let noneTitle: String
+
+    var body: some View {
+        InspectorTiles(title: "Transitions", selection: $selection, items:
+            [TileItem(TransitionKind?.none, noneTitle) { Image(systemName: "minus").font(.system(size: 15)) }] +
+            TransitionKind.allCases.map { k in
+                TileItem(TransitionKind?.some(k), k.title) { Image(systemName: k.symbol).font(.system(size: 15)) }
+            }, columns: 3, height: 52)
+    }
+}
+
+/// The motion preset's feel.
+struct DeviceMotionSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let resting = model.restingStyle
+        InspectorSection("Motion", id: "Motion") {
+            InspectorPair {
+                ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier, default: resting.motionSpeed)
+                ValueSlider("Bounce", value: $model.style.motionBounce, in: 0...1, format: .bounce, default: resting.motionBounce)
+            }
+            Text(model.currentPreset.summary)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// What's cropped and blurred in the recording, and its taps.
+struct ClipPrivacyAndTaps: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    private func edge(_ key: WritableKeyPath<CropSettings, Float>) -> Binding<Float> {
+        Binding(get: { model.crop[keyPath: key] }, set: { model.crop[keyPath: key] = $0 })
+    }
+
+    private var tapSourceText: String {
+        let n = model.touches.tracks.count
+        let what = n == 1 ? "1 tap" : "\(n) taps"
+        switch model.touches.source {
+        case .detected: return "\(what) found"
+        case .imported: return "\(what) imported"
+        case .manual: return "\(what) added"
+        case .none: return "No taps"
+        }
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorGroupHeader("Privacy")
+        InspectorSection("Crop") {
+            Toggle("Hide Status Bar", isOn: Binding(
+                get: { model.crop.top >= CropSettings.statusBar - 0.001 },
+                set: { model.crop.top = $0 ? CropSettings.statusBar : 0 }))
+                .help("Crops the clock, signal and battery off the top of the recording")
+            Toggle("Hide Home Indicator", isOn: Binding(
+                get: { model.crop.bottom >= CropSettings.homeIndicator - 0.001 },
+                set: { model.crop.bottom = $0 ? CropSettings.homeIndicator : 0 }))
+        }
+        InspectorSection("Crop Edges", collapsed: true) {
+            InspectorPair {
+                ValueSlider("Top", value: edge(\.top), in: 0...0.4, format: .percent, default: 0)
+                ValueSlider("Bottom", value: edge(\.bottom), in: 0...0.4, format: .percent, default: 0)
+            }
+            InspectorPair {
+                ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent, default: 0)
+                ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent, default: 0)
+            }
+        }
+        InspectorSection("Private Info", id: "clip.private") {
+            if model.scanningPrivacy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading the recording…").foregroundStyle(.secondary)
+                }
+            } else if !model.privacyStatus.isEmpty {
+                Text(model.privacyStatus).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Auto-Blur finds emails, phone numbers, card and bank numbers and API keys, and blurs them. The recording is read on this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            let found = Dictionary(grouping: model.censors.filter { $0.label != "Area" }, by: \.label)
+            ForEach(found.keys.sorted(), id: \.self) { label in
+                FoundRow(label: label, count: found[label]?.count ?? 0)
+            }
+        }
+
+        if !preview.isStill || !model.touches.isEmpty {
+            InspectorGroupHeader("Taps")
+            InspectorSection("Detection", id: "clip.taps") {
+                HStack(spacing: 8) {
+                    if model.detectingTaps {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: model.touches.isEmpty ? "hand.tap" : "hand.tap.fill")
+                            .foregroundStyle(model.touches.isEmpty ? Color.secondary : Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.detectingTaps ? "Looking for taps…" : tapSourceText)
+                        if !model.tapStatus.isEmpty && !model.detectingTaps && !model.touches.isEmpty {
+                            Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Menu {
+                        if !preview.isStill {
+                            Button("Find Taps in Recording") { model.detectTaps() }
+                        }
+                        Button("Import Tap Log…") { model.importTapLog() }
+                        Divider()
+                        Button("Remove All Taps", role: .destructive) { model.clearTaps() }
+                            .disabled(model.touches.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Find, import or clear taps")
+                    .accessibilityLabel("Tap options")
+                }
+                Toggle("Click Preview to Add Taps", isOn: $model.addingTaps)
+                    .help("Pause where the finger lands, then click that spot on the device")
+            }
+            if !model.touches.isEmpty { TapEffectsSections() }
+        }
+    }
+}

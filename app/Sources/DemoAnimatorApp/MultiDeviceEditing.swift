@@ -355,6 +355,7 @@ struct DeviceTrackInspector: View {
     @Environment(AppModel.self) private var model
     @Binding var track: DeviceTrack
     let preview: PreviewController
+    @AppStorage("inspector.transition.edge") private var leaving = false
 
     private func seconds(_ key: WritableKeyPath<DeviceTrack, Double>) -> Binding<Float> {
         Binding(get: { Float(track[keyPath: key]) }, set: { track[keyPath: key] = Double($0) })
@@ -380,10 +381,13 @@ struct DeviceTrackInspector: View {
         }
         .buttonStyle(InspectorPillButtonStyle())
 
-        InspectorGroupHeader("Device Track")
-        InspectorSection("Hardware", id: "extra.hardware") {
+        InspectorGroupHeader("Look")
+        InspectorSection("Device", id: "extra.hardware") {
             TextField("Name", text: $track.name)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
             if deviceName == "Tablet" {
                 LabeledContent("Model", value: "iPad Pro")
             } else {
@@ -393,61 +397,66 @@ struct DeviceTrackInspector: View {
                     Text("Android Phone").tag(DeviceSize.android)
                 }
             }
-            if !track.flat && !track.clay {
-                InspectorPicker("Colour", selection: $track.deviceColor) {
-                    Text("Silver").tag(DeviceColor.silver)
-                    Text("Black").tag(DeviceColor.black)
-                    Text("Blue").tag(DeviceColor.blue)
-                    Text("Orange").tag(DeviceColor.orange)
-                }
-                if track.deviceSize != .android || deviceName == "Tablet" {
-                    Toggle("Logo", isOn: $track.deviceLogo)
-                }
-            }
             InspectorSegmented("Style", selection: $track.flat,
                                items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
-            Toggle("Clay", isOn: $track.clay)
-            if track.clay {
-                InspectorColorRow("Clay colour", selection: Binding(
+            DeviceFinishSwatches(finish: Binding(
+                get: { track.clay ? .clay : track.flat ? .plain : .frame(track.deviceColor) },
+                set: { f in
+                    switch f {
+                    case .frame(let c): track.clay = false; track.deviceColor = c
+                    case .plain: track.clay = false
+                    case .clay: track.clay = true
+                    }
+                }), clayColor: Binding(
                     get: { model.color(track.clayColor) },
-                    set: { track.clayColor = model.rgbColor($0) }
-                ))
+                    set: { track.clayColor = model.rgbColor($0); track.clay = true }),
+                flat: track.flat, hasFrameColours: true, clayRgb: track.clayColor)
+            if !track.flat && !track.clay && (track.deviceSize != .android || deviceName == "Tablet") {
+                Toggle("Logo", isOn: $track.deviceLogo)
+            }
+            ValueSlider("Corner radius", value: $track.cornerRadius, in: 0...1, format: .percent, default: 0.42)
+        }
+
+        InspectorGroupHeader("Transform")
+        InspectorSection("Transform", id: "extra.transform") {
+            ValueSlider("Size", value: $track.scale, in: 0.35...1.6, format: .percent, default: 0.9, ends: ("iphone", "iphone"))
+            let frame = model.aspect.size(.hd1080)
+            PositionControl(title: "Position", x: $track.posX, y: $track.posY, z: $track.posZ,
+                            xRange: -1.4...1.4, yRange: -1...1, zRange: -1...0.8,
+                            aspect: CGFloat(frame.width) / CGFloat(max(1, frame.height)), centre: (0, 0),
+                            defaults: (0.34, 0, 0)) {
+                track.posX = 0.34; track.posY = 0; track.posZ = 0
+            }
+            RotationControl(title: "Rotation", pitch: $track.pitchDeg, yaw: $track.yawDeg, roll: $track.rollDeg,
+                            pitchRange: -40...40, yawRange: -60...60, rollRange: -45...45) {
+                track.pitchDeg = 0; track.yawDeg = -16; track.rollDeg = 0
             }
         }
 
-        InspectorGroupHeader("Placement")
-        InspectorSection("3D Transform", id: "extra.transform") {
-            ValueSlider("Scale", value: $track.scale, in: 0.35...1.6, format: .percent)
-            ValueSlider("Across", value: $track.posX, in: -1.4...1.4, format: .percent)
-            ValueSlider("Down", value: $track.posY, in: -1.0...1.0, format: .percent)
-            ValueSlider("Depth", value: $track.posZ, in: -1.0...0.8, format: .percent)
-            ValueSlider("Turn", value: $track.yawDeg, in: -60...60, format: .degrees)
-            ValueSlider("Tilt", value: $track.pitchDeg, in: -40...40, format: .degrees)
-            ValueSlider("Roll", value: $track.rollDeg, in: -45...45, format: .degrees)
-        }
-
-        InspectorGroupHeader("Timing & Motion")
-        InspectorSection("Schedule", id: "extra.timing") {
-            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(maxTime), format: .seconds)
-            ValueSlider("Lasts", value: seconds(\.duration), in: 0.2...Float(max(maxTime, preview.extraMediaDurations[track.id] ?? 10)), format: .seconds)
-            Toggle("Link to Primary Group", isOn: $track.linked)
+        InspectorGroupHeader("Animation")
+        InspectorSection("Timing", id: "extra.timing") {
+            InspectorPair {
+                ValueSlider("Starts", value: seconds(\.start), in: 0...Float(maxTime), format: .seconds)
+                ValueSlider("Lasts", value: seconds(\.duration), in: 0.2...Float(max(maxTime, preview.extraMediaDurations[track.id] ?? 10)), format: .seconds)
+            }
+            Toggle("Move With Device 1", isOn: $track.linked)
                 .help("When linked, moves together with Device 1. Turn off for an independent entrance, motion preset, and exit.")
-            if !track.linked {
-                InspectorPicker("Motion", selection: $track.motion) {
+        }
+        if !track.linked {
+            InspectorSection("Motion", id: "extra.motion") {
+                InspectorPicker("Preset", selection: $track.motion) {
                     ForEach(motionPresets) { info in
                         Text(info.title).tag(info.preset)
                     }
                 }
-                ValueSlider("Speed", value: $track.motionSpeed, in: 0.5...2, format: .multiplier)
-                ValueSlider("Bounciness", value: $track.motionBounce, in: 0...1, format: .bounce)
-                InspectorPicker("Enter", selection: $track.enter) {
-                    Text("None").tag(TransitionKind?.none)
-                    ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
+                InspectorPair {
+                    ValueSlider("Speed", value: $track.motionSpeed, in: 0.5...2, format: .multiplier, default: 1)
+                    ValueSlider("Bounce", value: $track.motionBounce, in: 0...1, format: .bounce, default: 0.5)
                 }
-                InspectorPicker("Leave", selection: $track.leave) {
-                    Text("None").tag(TransitionKind?.none)
-                    ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
-                }
+            }
+            InspectorSection("Transition", id: "extra.transition") {
+                InspectorSegmented(nil, selection: $leaving, items: [SegmentItem(false, "In"), SegmentItem(true, "Out")])
+                TransitionTiles(selection: leaving ? $track.leave : $track.enter, noneTitle: "None")
             }
         }
 

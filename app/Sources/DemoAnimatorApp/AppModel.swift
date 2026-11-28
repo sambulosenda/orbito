@@ -141,16 +141,14 @@ final class AppModel {
     /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
     var audioLengths: [URL: Double] = [:]
     var audioPeaks: [URL: [Float]] = [:]
-    var titles: [Title] = [] { didSet { pushTitles(); backTitlesOverZooms() } }
+    var titles: [Title] = [] { didSet { pushTitles() } }
     var captions = CaptionTrack() { didSet { preview.setCaptions(captions) } }
     var transcribingCaptions = false
     var captionStatus = ""
     var cards = CardSettings() { didSet { pushTitles() } }
     /// A card just switched on, whose first empty field takes the cursor (see CardWords).
     var cardToFocus: CardKind?
-    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(liveShots); backTitlesOverZooms() } }
-    /// The titles that share their time with a camera zoom (see `backTitlesOverZooms`).
-    @ObservationIgnored private var titlesOverZooms: Set<UUID> = []
+    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(liveShots) } }
     /// The keyframe being edited in the selected custom move (nil: its first).
     var selectedKeyframe: UUID?
     /// While on, dragging on the preview draws the area for a Zoom to Area move.
@@ -2186,11 +2184,12 @@ final class AppModel {
 
     private func pushTitles() { preview.setTitles(liveTitles, cards: cards) }
 
-    /// A title with no background can't be read once the camera zooms in: the device fills the
-    /// frame and the words sit on its screen (white on white, for most apps). So a title that
-    /// comes to share its time with a zoom, whichever of the two was added, moved or stretched,
-    /// is given a pill. Only on arriving there: set back to None, it stays None.
-    private func backTitlesOverZooms() {
+    /// A title with no background can't be read once the camera zooms in over it: the phone
+    /// fills the frame and the words sit on its screen (white on white, for most apps). This is
+    /// the first moment that happens to `t`, in output seconds, else nil. The Text inspector
+    /// offers a background then; nothing is changed by itself.
+    func titleOverZoomedScreen(_ t: Title) -> Double? {
+        guard t.depth == .front, t.background == .none else { return nil }
         let zooms = shots.filter { shot in
             guard !shot.isDevice else { return false }
             switch shot.kind {
@@ -2199,17 +2198,24 @@ final class AppModel {
             default: return false
             }
         }
-        let over = Set(titles.filter { t in
-            t.depth == .front && zooms.contains { $0.start < t.start + t.duration && t.start < $0.start + $0.duration }
-        }.map(\.id))
-        let arrived = over.subtracting(titlesOverZooms)
-        titlesOverZooms = over
-        // Putting back a saved project or an undo step changes nothing: it is as it was left.
-        guard !restoring, titles.contains(where: { arrived.contains($0.id) && $0.background == .none }) else { return }
-        var backed = titles
-        for i in backed.indices where arrived.contains(backed[i].id) && backed[i].background == .none { backed[i].background = .pill }
-        titles = backed
-        notify("The title has a background now, so it can be read while the camera is zoomed in. Background in its settings takes it off.")
+        let frame = aspect.size(.hd1080)
+        let size = TitleRenderer.box(t, frame: CGSize(width: frame.width, height: frame.height))
+        let box = CGRect(x: CGFloat(t.x) - size.width / 2, y: CGFloat(t.y) - size.height / 2,
+                         width: size.width, height: size.height)
+        let corners: [(Float, Float)] = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        for shot in zooms.sorted(by: { $0.start < $1.start }) {
+            let from = max(t.start, shot.start), to = min(t.start + t.duration, shot.start + shot.duration)
+            guard to > from else { continue }
+            for i in 0...10 {
+                let time = from + (to - from) * Double(i) / 10
+                let pts = corners.compactMap { preview.framePoint(at: time, x: $0.0, y: $0.1) }
+                guard pts.count == 4 else { continue }
+                let xs = pts.map(\.x), ys = pts.map(\.y)
+                let screen = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+                if screen.intersects(box) { return time }
+            }
+        }
+        return nil
     }
 
     /// Adds a title at the playhead and selects it.
@@ -2418,6 +2424,31 @@ final class AppModel {
         alert.addButton(withTitle: "Replace")
         alert.addButton(withTitle: "Cancel")
         return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Puts the frame under the playhead on the clipboard as a PNG, rendered as an export would
+    /// render it (at the project's size, with titles, and watermarked the same way).
+    func copySnapshot() {
+        guard let footage else { return }
+        var options = baseOptions()
+        options.kind = .png
+        options.stillTime = preview.outputTime(at: preview.time)
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Orbito Snapshot \(UUID().uuidString).png")
+        Task { @MainActor in
+            defer { try? FileManager.default.removeItem(at: url) }
+            do {
+                _ = try await Exporter().export(footage: footage, output: url, options: options)
+                let data = try Data(contentsOf: url)
+                let pb = NSPasteboard.general
+                pb.clearContents()
+                pb.setData(data, forType: .png)
+                let (w, h) = outputSize()
+                notify("Snapshot copied (\(w)×\(h) PNG)")
+            } catch {
+                notify("Couldn't copy the snapshot: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// `only`: in a batch, export just these destinations (Try Again after some failed).

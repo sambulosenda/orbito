@@ -15,7 +15,7 @@ struct StyleMode: View {
                 Divider()
                 // The same inspector as Edit's, with the next step pinned under it.
                 InspectorView(preview: preview)
-                    .frame(width: 300)
+                    .frame(width: 340)
             }
             PresetTray()
         }

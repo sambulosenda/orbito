@@ -190,7 +190,7 @@ struct CanvasDevice: View {
                         .onTapGesture {
                             if model.hasMultipleDevices {
                                 model.select(nil)
-                                model.inspectorTab = .scene
+                                model.inspectorTab = .item
                             }
                         }
                         .gesture(DragGesture(minimumDistance: 3)

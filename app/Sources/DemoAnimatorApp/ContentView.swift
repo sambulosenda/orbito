@@ -29,7 +29,7 @@ struct ContentView: View {
                     .modifier(SelectionKeys())
                     .inspector(isPresented: $model.showInspector) {
                         InspectorView(preview: model.preview)
-                            .inspectorColumnWidth(min: 280, ideal: 300, max: 380)
+                            .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
                     }
             }
         }

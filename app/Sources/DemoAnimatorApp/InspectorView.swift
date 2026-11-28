@@ -4,8 +4,9 @@ import SwiftUI
 // MARK: - The inspector
 
 /// The sidebar beside the canvas, the same in Style and Edit. Two tabs hold what applies to
-/// the whole video (Canvas; Device & Scene), and a third, there only while something is
-/// selected, holds that one thing's settings and opens by itself when it is picked. The
+/// the whole video (Canvas; Scene & Lighting), and a third holds the selection's settings and
+/// opens by itself when something is picked; with nothing picked it holds the recording's
+/// (the device: look, place, shadow, transitions; crop, privacy, taps). The
 /// timeline is the list of things in the video; the inspector never lists them again.
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
@@ -15,7 +16,9 @@ struct InspectorView: View {
 
     var body: some View {
         @Bindable var model = model
-        let item = model.inspectedItem
+        // The third tab is the selection; with nothing selected, it's the recording itself (the
+        // device and what's in it), so the device's settings are always a click away.
+        let item = model.inspectedItem ?? (model.input != nil ? InspectedItem.video : nil)
         let tab: InspectorTab = model.inspectorTab == .item && item == nil ? .canvas : model.inspectorTab
         VStack(spacing: 0) {
             InspectorTabBar(selection: $model.inspectorTab, shown: tab, item: item)
@@ -57,6 +60,9 @@ struct InspectedItem: Equatable {
     let key: String
     let symbol: String
     let name: String
+
+    /// The recording, when nothing in particular is selected.
+    static let video = InspectedItem(key: "video", symbol: "film", name: "Video")
 }
 
 extension AppModel {
@@ -97,7 +103,7 @@ extension AppModel {
             return InspectedItem(key: "card.\(kind.rawValue)", symbol: kind.symbol, name: kind.title)
         case nil:
             guard let i = selectedClip else { return nil }
-            return InspectedItem(key: "clip.\(i)", symbol: "film", name: "Clip")
+            return InspectedItem(key: "clip.\(i)", symbol: "film", name: "Video")
         }
     }
 
@@ -123,7 +129,7 @@ extension AppModel {
     }
 }
 
-/// Icon tabs on one track: Canvas, Device & Scene, and the selection's own.
+/// Icon tabs on one track: Canvas, Scene, and the selection's own (the video when nothing is).
 struct InspectorTabBar: View {
     @Binding var selection: InspectorTab
     /// The tab on screen (the selection's tab falls back to Canvas when nothing is selected).
@@ -133,7 +139,7 @@ struct InspectorTabBar: View {
     var body: some View {
         HStack(spacing: 2) {
             segment(.canvas, symbol: "square.on.square", name: "Canvas")
-            segment(.scene, symbol: "globe", name: "Device & Scene")
+            segment(.scene, symbol: "globe", name: "Scene & Lighting")
             if let item { segment(.item, symbol: item.symbol, name: item.name) }
         }
         .padding(3)
@@ -169,7 +175,7 @@ struct InspectorFooter: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            Group {
+            VStack(spacing: 8) {
                 if model.mode == .style {
                     Button {
                         model.switchMode(to: .edit)
@@ -198,6 +204,20 @@ struct InspectorFooter: View {
                     .disabled(model.input == nil)
                     .help("Background, device and light set together (⌘L)")
                     .popover(isPresented: $showLooks, arrowEdge: .leading) { LooksPopover() }
+                    Button {
+                        model.copySnapshot()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "camera")
+                            Text("Copy Snapshot")
+                            Spacer(minLength: 4)
+                            Text("⇧⌘C").foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
+                    .accessibilityLabel("Copy Snapshot")
+                    .disabled(model.input == nil)
+                    .help("Copies the frame under the playhead as a PNG, as it would export (⇧⌘C)")
                 }
             }
             .padding(12)
@@ -376,7 +396,7 @@ struct InspectorColorRow: View {
 
     var body: some View {
         InspectorRow(title) {
-            ColorPicker(title, selection: selection, supportsOpacity: false).labelsHidden()
+            ColorWell(title: title, color: selection)
         }
     }
 }
@@ -527,55 +547,6 @@ enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimet
 /// fraction of the frame's shorter side).
 func titlePoints(_ size: Float) -> String { "\(Int((size * 1080).rounded())) pt" }
 
-/// The name and value on one line, the slider the full width under them.
-struct ValueSlider: View {
-    let title: String
-    @Binding var value: Float
-    let range: ClosedRange<Float>
-    let format: SliderFormat
-
-    init(_ title: String, value: Binding<Float>, in range: ClosedRange<Float>, format: SliderFormat) {
-        self.title = title
-        _value = value
-        self.range = range
-        self.format = format
-    }
-
-    private var text: String {
-        switch format {
-        case .percent: return "\(Int((value * 100).rounded()))%"
-        case .degrees: return "\(Int(value.rounded()))°"
-        case .multiplier: return String(format: "%.1f×", value)
-        case .seconds: return String(format: "%.1f s", value)
-        case .millimetres: return "\(Int(value.rounded())) mm"
-        case .points: return titlePoints(value)
-        case .bounce:
-            return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(title).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(text)
-                    .font(.system(size: 11).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.07)))
-            }
-            .accessibilityHidden(true)
-            Slider(value: $value, in: range)
-                .labelsHidden()
-                .controlSize(.small)
-                .accessibilityLabel(title)
-                .accessibilityValue(text)
-        }
-    }
-}
-
 struct NeedsVideo: View {
     var body: some View {
         Text("Open a recording to style and edit it.")
@@ -598,28 +569,20 @@ struct SwatchRow: View {
 
     var body: some View {
         let swatches = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0)] + model.preview.palette
-        InspectorRow(title) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).accessibilityHidden(true)
+            HStack(spacing: 8) {
                 ForEach(Array(swatches.enumerated()), id: \.offset) { idx, c in
-                    let on = abs(c.r - selection.r) + abs(c.g - selection.g) + abs(c.b - selection.b) < 0.02
-                    Button {
-                        selection = c
-                    } label: {
-                        Circle()
-                            .fill(model.color(c))
-                            .overlay(Circle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: on ? 2 : 1))
-                            .frame(width: 17, height: 17)
-                    }
-                    .buttonStyle(.plain)
-                    .help(idx == 0 ? "White" : idx == 1 ? "Black" : "From the video")
-                    .accessibilityLabel(idx == 0 ? "\(title): white" : idx == 1 ? "\(title): black" : "\(title): video palette colour \(idx - 1)")
+                    SwatchChip(color: model.color(c),
+                               name: idx == 0 ? "\(title): white" : idx == 1 ? "\(title): black" : "\(title): from the video",
+                               size: 20, selected: c.near(selection)) { selection = c }
                 }
-                ColorPicker(title, selection: Binding(get: { model.color(selection) },
-                                                      set: { selection = model.rgbColor($0) }),
-                            supportsOpacity: false)
-                    .labelsHidden()
-                    .help("Any colour")
+                ColorWell(title: title, color: Binding(get: { model.color(selection) },
+                                                       set: { selection = model.rgbColor($0) }), look: .chip)
+                Spacer(minLength: 0)
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
         }
     }
 }
@@ -678,221 +641,6 @@ struct CanvasPage: View {
     }
 }
 
-struct BackgroundSection: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorSection("Background") {
-            InspectorPicker("Style", selection: $model.backgroundMode) {
-                ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
-            }
-            switch model.backgroundMode {
-            case .auto:
-                LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
-                if preview.palette.count == 2 {
-                    Button("Edit as Gradient") { model.usePaletteAsGradient() }
-                        .buttonStyle(InspectorPillButtonStyle())
-                        .help("Start a custom gradient from the video's colours")
-                }
-            case .gradient:
-                InspectorColorRow("Top", selection: $model.color1)
-                InspectorColorRow("Bottom", selection: $model.color2)
-                if preview.palette.count == 2 {
-                    LabeledContent(preview.isStill ? "From screenshot" : "From video") {
-                        Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
-                            .buttonStyle(.plain)
-                            .help("Use the video's colours")
-                    }
-                }
-            case .solid:
-                InspectorColorRow("Colour", selection: $model.color1)
-            case .image:
-                LabeledContent("Image") {
-                    Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            case .blur:
-                Text("The recording itself, blurred and dimmed behind the device.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            case .video:
-                LabeledContent("Video") {
-                    Button(model.backgroundVideo?.lastPathComponent ?? "Choose…") { model.chooseBackgroundVideo() }
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                ValueSlider("Soften", value: $model.style.bgVideoBlur, in: 0...1, format: .percent)
-                    .help("Blurs the background video so the device stays the subject")
-                ValueSlider("Darken", value: $model.style.bgVideoDim, in: 0...0.9, format: .percent)
-            case .transparent:
-                Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        if [.auto, .gradient, .solid].contains(model.backgroundMode) {
-            InspectorSection("Pattern", isOn: Binding(
-                get: { model.style.pattern != .none },
-                set: { model.style.pattern = $0 ? .dots : .none })) {
-                InspectorPicker("Kind", selection: $model.style.pattern) {
-                    ForEach(BackgroundPattern.allCases.filter { $0 != .none }, id: \.self) { Text($0.title).tag($0) }
-                }
-                InspectorColorRow("Colour", selection: Binding(get: { model.color(model.style.patternColor) },
-                                                              set: { model.style.patternColor = model.rgbColor($0) }))
-                ValueSlider("Opacity", value: $model.style.patternOpacity, in: 0.02...0.6, format: .percent)
-                ValueSlider("Spacing", value: $model.style.patternSize, in: 0.01...0.2, format: .percent)
-                ValueSlider("Weight", value: $model.style.patternWeight, in: 0.05...0.9, format: .percent)
-                ValueSlider("Rotation", value: $model.style.patternRotationDeg, in: -90...90, format: .degrees)
-            }
-        }
-    }
-}
-
-// MARK: - Device & Scene tab
-
-struct ScenePage: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        MultiDeviceSection()
-        InspectorGroupHeader("Look")
-        DeviceSection(preview: preview)
-        InspectorGroupHeader("Motion")
-        MotionTuningSection()
-        InspectorGroupHeader("Lighting")
-        ShadowLightSection()
-        Button("Reset All Styling") { model.style = model.restingStyle }
-            .buttonStyle(.plain)
-            .foregroundStyle(.red)
-            .font(.system(size: 13, weight: .medium))
-            .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .help("Puts the device, background and light back as the look had them")
-    }
-}
-
-struct DeviceSection: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorSection("Device") {
-            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
-            if model.style.deviceModel.isEmpty {
-                if !model.style.flat && !model.style.clay {
-                    InspectorPicker("Colour", selection: $model.style.deviceColor) {
-                        Text("Silver").tag(DeviceColor.silver)
-                        Text("Black").tag(DeviceColor.black)
-                        Text("Blue").tag(DeviceColor.blue)
-                        Text("Orange").tag(DeviceColor.orange)
-                    }
-                    // The Android phone carries no mark.
-                    if model.style.deviceSize != .android || preview.deviceName == "Tablet" {
-                        Toggle("Logo", isOn: $model.style.deviceLogo)
-                            .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
-                    }
-                }
-                InspectorSegmented("Style", selection: $model.style.flat,
-                                   items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
-                    .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
-                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
-            }
-            if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
-                Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)
-                    .help("Shows the top of the screenshot and scrolls down to the bottom over the video")
-            }
-            Toggle("Clay", isOn: $model.style.clay)
-                .help("The whole device in one soft matte colour, like a clay model. The screen still shows your recording.")
-            if model.style.clay {
-                InspectorColorRow("Clay colour", selection: Binding(get: { model.color(model.style.clayColor) },
-                                                                   set: { model.style.clayColor = model.rgbColor($0) }))
-            }
-        }
-        InspectorGroupHeader("Transform")
-        InspectorSection("Size & Placement", id: "Transform") {
-            ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent)
-            DevicePlacementControls()
-        }
-        InspectorSection("Position & Angle", collapsed: true) {
-            DevicePoseSliders()
-        }
-        .help("Or drag the device on the canvas")
-    }
-}
-
-struct MotionTuningSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorSection("Timing & Transitions", id: "Motion") {
-            ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
-            ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
-            ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
-            InspectorPicker("Enter", selection: Binding(get: { model.entrance }, set: { model.setEntrance($0) })) {
-                Text("With the Motion").tag(TransitionKind?.none)
-                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
-            }
-            .help("How the device arrives at the start of the video, on top of the motion preset")
-            InspectorPicker("Leave", selection: Binding(get: { model.exitMove }, set: { model.setExit($0) })) {
-                Text("Stay").tag(TransitionKind?.none)
-                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
-            }
-            .help("How the device leaves at the end of the video")
-            if model.motion != .static {
-                Button("Edit as Keyframes") { model.editMotionAsKeyframes() }
-                    .buttonStyle(InspectorPillButtonStyle())
-                    .help("Turn this motion into device keyframes you can change one by one (it stops following Speed and Bounciness)")
-            }
-            Text(model.currentPreset.summary)
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-struct ShadowLightSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorSection("Shadow") {
-            ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
-            ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
-            ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
-        }
-        InspectorSection("Studio Light") {
-            InspectorPicker("Studio", selection: $model.style.studio) {
-                ForEach(Studio.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier)
-            ValueSlider("Turn", value: $model.style.envYawDeg, in: -180...180, format: .degrees)
-            ValueSlider("Screen light", value: $model.style.screenLight, in: 0...1, format: .percent)
-        }
-        InspectorGroupHeader("Effects")
-        InspectorSection("Bloom", isOn: Binding(get: { model.style.bloom > 0 },
-                                                set: { model.style.bloom = $0 ? 0.4 : 0 })) {
-            ValueSlider("Amount", value: $model.style.bloom, in: 0.05...1, format: .percent)
-            ValueSlider("Threshold", value: $model.style.bloomThreshold, in: 0.5...1.5, format: .multiplier)
-            ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent)
-        }
-        InspectorSection("Lens Blur", isOn: Binding(get: { model.style.lensBlur > 0 },
-                                                    set: { model.style.lensBlur = $0 ? 0.3 : 0 })) {
-            ValueSlider("Amount", value: $model.style.lensBlur, in: 0.05...1, format: .percent)
-            ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier)
-        }
-        InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
-                                                     set: { model.style.reflection = $0 ? 0.6 : 0 })) {
-            ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
-        }
-    }
-}
-
 // MARK: - Selection tab
 
 struct ItemPage: View {
@@ -923,7 +671,7 @@ struct ItemPage: View {
         case .card(let kind):
             CardInspector(kind: kind)
         case nil:
-            if let i = model.selectedClip { VideoClipInspector(index: i, preview: preview) }
+            VideoPage(index: model.selectedClip, preview: preview)
         }
     }
 }
@@ -963,8 +711,9 @@ struct TitleInspector: View {
         return lead...lead + Float(length)
     }
 
-    private var position: Binding<String> {
+    private var place: Binding<String> {
         Binding(get: {
+            guard abs(title.x - 0.5) < 0.01 else { return "custom" }
             switch title.y {
             case 0.07...0.16: return "top"
             case 0.49...0.51: return "middle"
@@ -976,13 +725,14 @@ struct TitleInspector: View {
             case "top": title.y = 0.1
             case "middle": title.y = 0.5
             case "bottom": title.y = 0.87
-            default: break
+            default: return
             }
-            if $0 != "custom" { title.x = 0.5 }
+            title.x = 0.5
         })
     }
 
     var body: some View {
+        let frame = model.aspect.size(.hd1080)
         InspectorActions {
             Button {
                 showPresets.toggle()
@@ -1003,7 +753,12 @@ struct TitleInspector: View {
         InspectorSection("Text") {
             TextField("Text", text: $title.text, axis: .vertical)
                 .lineLimit(3...6)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(textFocused ? Color.accentColor.opacity(0.8) : Color.primary.opacity(0.08), lineWidth: 1))
                 .focused($textFocused)
                 .onAppear {
                     if model.editingTitle == title.id { textFocused = true }
@@ -1015,27 +770,36 @@ struct TitleInspector: View {
                     if !focused && model.editingTitle == title.id { model.editingTitle = nil }
                 }
                 .onExitCommand { textFocused = false; model.editingTitle = nil }
-            ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
-            ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
+            InspectorPair {
+                ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
+                ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds, default: 3)
+            }
         }
 
         InspectorGroupHeader("Transform")
-        InspectorSection("Position") {
+        InspectorSection("Transform", id: "title.transform") {
             InspectorSegmented("Layering", selection: $title.depth, items: [
                 SegmentItem(LayerDepth.scene, "3D"), SegmentItem(LayerDepth.front, "Front"), SegmentItem(LayerDepth.back, "Back"),
             ])
             .help("Front: over the device. Back: behind it. 3D: beside the device in the scene, moving with the camera")
-            InspectorPicker("Place", selection: position) {
-                Text("Top").tag("top")
-                Text("Middle").tag("middle")
-                Text("Bottom").tag("bottom")
-                Text("Custom").tag("custom")
+            InspectorSegmented("Place", selection: place, items: [
+                SegmentItem("top", "Top", symbol: "align.vertical.top"),
+                SegmentItem("middle", "Middle", symbol: "align.vertical.center"),
+                SegmentItem("bottom", "Bottom", symbol: "align.vertical.bottom"),
+            ])
+            PositionControl(title: "Position", x: $title.x, y: $title.y, xRange: 0...1, yRange: 0...1,
+                            aspect: CGFloat(frame.width) / CGFloat(max(1, frame.height)), centre: (0.5, 0.5),
+                            defaults: (0.5, 0.13, 0)) {
+                title.x = 0.5
+                title.y = 0.13
             }
+            .help("Or drag the title on the canvas")
             if let band = model.coveredBand(of: title) {
                 CoveredTitleWarning(band: band) { model.moveClear(title.id) }
             }
-            ValueSlider("Across", value: $title.x, in: 0...1, format: .percent)
-            ValueSlider("Down", value: $title.y, in: 0...1, format: .percent)
+            if let at = model.titleOverZoomedScreen(title) {
+                TitleOverScreenWarning(at: at) { title.background = .pill }
+            }
         }
 
         InspectorGroupHeader("Animation")
@@ -1046,20 +810,59 @@ struct TitleInspector: View {
 
         InspectorGroupHeader("Appearance")
         InspectorSection("Font") {
-            InspectorPicker("Font", selection: $title.font) {
-                ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
+            FontPicker(family: $title.font)
+                .frame(maxWidth: .infinity)
+            HStack(spacing: 8) {
+                Text("Weight").accessibilityHidden(true)
+                Spacer(minLength: 4)
+                Picker("Weight", selection: $title.weight) {
+                    ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                StyleToggle(symbol: "bold", name: "Bold", isOn: Binding(
+                    get: { title.weight == .bold || title.weight == .heavy },
+                    set: { title.weight = $0 ? .bold : .regular }))
+                StyleToggle(symbol: "italic", name: "Italic", isOn: $title.italic)
             }
-            InspectorPicker("Weight", selection: $title.weight) {
-                ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-            }
-            InspectorSegmented("Alignment", selection: $title.align, items: [
-                SegmentItem(TitleAlign.left, "Left", symbol: "text.alignleft"),
-                SegmentItem(TitleAlign.center, "Centre", symbol: "text.aligncenter"),
-                SegmentItem(TitleAlign.right, "Right", symbol: "text.alignright"),
-            ])
-            ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points)
+            ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points, default: 0.075)
                 .help("Text size, in points on a 1080p video")
-            SwatchRow("Colour", selection: $title.color)
+            HStack(spacing: 8) {
+                InspectorSegmented(nil, selection: $title.align, items: [
+                    SegmentItem(TitleAlign.left, "Left", symbol: "text.alignleft"),
+                    SegmentItem(TitleAlign.center, "Centre", symbol: "text.aligncenter"),
+                    SegmentItem(TitleAlign.right, "Right", symbol: "text.alignright"),
+                ])
+                .frame(width: 118)
+                IconField(symbol: "textformat.characters", name: "Letter spacing", value: $title.tracking,
+                          range: -0.1...0.5, format: .percent, resetTo: 0)
+                IconField(symbol: "arrow.up.and.down.text.horizontal", name: "Line height", value: $title.lineHeight,
+                          range: 0.6...1.8, format: .multiplier, resetTo: 0.95)
+            }
+        }
+        InspectorSection("Colour", id: "title.colour") {
+            InspectorSegmented(nil, selection: $title.gradient, items: [SegmentItem(false, "Solid"), SegmentItem(true, "Gradient")])
+            SwatchRow(title.gradient ? "Top" : "Colour", selection: $title.color)
+            if title.gradient {
+                SwatchRow("Bottom", selection: $title.color2)
+            }
+        }
+        InspectorSection("Stroke", id: "title.outline", isOn: $title.stroke) {
+            ValueSlider("Width", value: $title.strokeWidth, in: 0.02...0.3, format: .percent, default: 0.14)
+            SwatchRow("Colour", selection: $title.strokeColor)
+        }
+        InspectorSection("Shadow", id: "title.shadow", isOn: $title.shadow) {
+            HStack(alignment: .center, spacing: 14) {
+                VStack(spacing: 12) {
+                    ValueSlider("Strength", value: $title.shadowStrength, in: 0...2.2, format: .percent, default: 1)
+                    ValueSlider("Blur", value: $title.shadowBlur, in: 0...3, format: .multiplier, default: 1)
+                    InspectorColorRow("Colour", selection: Binding(get: { model.color(title.shadowColor) },
+                                                                  set: { title.shadowColor = model.rgbColor($0) }))
+                }
+                XYPad(title: "Shadow offset", x: $title.shadowX, y: $title.shadowY, xRange: -0.3...0.3, yRange: -0.3...0.3,
+                      aspect: 1, centre: (0, 0))
+                    .frame(width: 92)
+            }
         }
         InspectorSection("Background", id: "title.background", isOn: Binding(
             get: { title.background != .none },
@@ -1069,13 +872,50 @@ struct TitleInspector: View {
             ])
             SwatchRow("Colour", selection: $title.backgroundColor)
         }
-        InspectorSection("Outline", id: "title.outline", isOn: $title.stroke) {
-            SwatchRow("Colour", selection: $title.strokeColor)
-        }
-        InspectorSwitchSection("Shadow", isOn: $title.shadow)
         InspectorDeleteButton(model.deleteLabel(singular: "Title", plural: "Titles")) {
             model.deleteAllSelected()
         }
+    }
+}
+
+/// A small on/off button with a symbol (bold, italic).
+struct StyleToggle: View {
+    let symbol: String
+    let name: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 28, height: 24)
+                .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(isOn ? 0.16 : 0.06)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A boxed value with a symbol for what it is (letter spacing, line height).
+struct IconField: View {
+    let symbol: String
+    let name: String
+    @Binding var value: Float
+    let range: ClosedRange<Float>
+    let format: SliderFormat
+    var resetTo: Float?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(.tertiary).accessibilityHidden(true)
+            ScrubValue(title: name, value: $value, range: range, format: format, look: .box, resetTo: resetTo)
+        }
+        .help(name)
     }
 }
 
@@ -1128,6 +968,35 @@ struct TitlePresetList: View {
         }
         .padding(6)
         .frame(width: 220)
+    }
+}
+
+/// Shown under a title's position when a zoom brings the phone's screen in behind the words,
+/// where they may not read. Offers a background; never adds one by itself.
+struct TitleOverScreenWarning: View {
+    @Environment(AppModel.self) private var model
+    /// When it first happens, in output seconds.
+    let at: Double
+    let addBackground: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("A zoom puts the phone's screen behind this title at \(formatTime(at + model.preview.introLead)), where the words may be hard to read.",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Add Background", action: addBackground)
+                    .help("A pill behind the words")
+                Button("Show") {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + at)
+                }
+                .help("Moves the playhead to that moment")
+            }
+            .controlSize(.small)
+        }
     }
 }
 
@@ -1185,8 +1054,10 @@ struct ShotInspector: View {
                     }
                 }
             }
-            ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
-            ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
+            InspectorPair {
+                ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
+                ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
+            }
             if shot.kind == .zoomToArea {
                 HStack(spacing: 8) {
                     Button("Edit on Canvas") {
@@ -1332,7 +1203,9 @@ struct AudioClipInspector: View {
         if let clip = model.audio.clips.first(where: { $0.id == id }) {
             InspectorSection("Audio", id: "audio") {
                 LabeledContent("File") { Text(clip.name).lineLimit(1).truncationMode(.middle) }
-                ValueSlider("Volume", value: binding(\.volume, 0.8), in: 0...1.5, format: .percent)
+                Toggle("Mute", isOn: Binding(get: { clip.volume == 0 },
+                                             set: { m in model.updateAudio(id) { $0.volume = m ? 0 : 0.8 } }))
+                ValueSlider("Volume", value: binding(\.volume, 0.8), in: 0...1.5, format: .percent, default: 0.8)
                 Toggle("Loop to the End", isOn: Binding(
                     get: { clip.loop },
                     set: { v in model.updateAudio(id) { $0.loop = v; $0.duration = nil } }))
@@ -1341,12 +1214,14 @@ struct AudioClipInspector: View {
                 }
             }
             InspectorSection("Timing", id: "audio.timing") {
-                ValueSlider("Starts", value: seconds(\.start), in: 0...Float(model.outputLength), format: .seconds)
-                ValueSlider("Start in file", value: seconds(\.sourceIn), in: 0...Float(max(1, model.audioLengths[clip.url] ?? 60)), format: .seconds)
-                    .help("Skip into the file (an intro, say)")
+                InspectorPair {
+                    ValueSlider("Starts", value: seconds(\.start), in: 0...Float(model.outputLength), format: .seconds)
+                    ValueSlider("From", value: seconds(\.sourceIn), in: 0...Float(max(1, model.audioLengths[clip.url] ?? 60)), format: .seconds, default: 0)
+                        .help("Where in the file it starts playing (to skip an intro, say)")
+                }
             }
             InspectorSection("Fade", id: "audio.fade") {
-                HStack(alignment: .top, spacing: 16) {
+                InspectorPair {
                     ValueSlider("In", value: seconds(\.fadeIn), in: 0...5, format: .seconds)
                     ValueSlider("Out", value: seconds(\.fadeOut), in: 0...6, format: .seconds)
                 }
@@ -1387,139 +1262,6 @@ struct MusicInspector: View {
                     .buttonStyle(InspectorPillButtonStyle())
             }
             InspectorDeleteButton("Delete Music") { model.deleteSelection() }
-        }
-    }
-}
-
-/// A clip of the recording: its sound, what is cropped and blurred, and its taps.
-struct VideoClipInspector: View {
-    @Environment(AppModel.self) private var model
-    let index: Int
-    let preview: PreviewController
-
-    private func edge(_ key: WritableKeyPath<CropSettings, Float>) -> Binding<Float> {
-        Binding(get: { model.crop[keyPath: key] }, set: { model.crop[keyPath: key] = $0 })
-    }
-
-    private var tapSourceText: String {
-        let n = model.touches.tracks.count
-        let what = n == 1 ? "1 tap" : "\(n) taps"
-        switch model.touches.source {
-        case .detected: return "\(what) found"
-        case .imported: return "\(what) imported"
-        case .manual: return "\(what) added"
-        case .none: return "No taps"
-        }
-    }
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorActions {
-            Button {
-                model.findPrivateInfo()
-            } label: {
-                Label("Auto-Blur", systemImage: "text.viewfinder")
-            }
-            .disabled(model.scanningPrivacy)
-            .help("Reads the recording on this Mac and blurs emails, phone numbers, card and bank account numbers and API keys")
-            Button {
-                model.drawCensor()
-            } label: {
-                Label("Blur Area", systemImage: "eye.slash")
-            }
-            .help("Drag over anything else to hide")
-        }
-        .buttonStyle(InspectorPillButtonStyle())
-
-        if preview.hasRecordingAudio {
-            InspectorGroupHeader("Sound")
-            InspectorSection("Recording Sound", id: "clip.sound") {
-                ValueSlider("Volume", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
-                    .help("The recording's own sound. 0% mutes it.")
-            }
-        }
-
-        InspectorGroupHeader("Privacy")
-        InspectorSection("Crop") {
-            Toggle("Hide Status Bar", isOn: Binding(
-                get: { model.crop.top >= CropSettings.statusBar - 0.001 },
-                set: { model.crop.top = $0 ? CropSettings.statusBar : 0 }))
-                .help("Crops the clock, signal and battery off the top of the recording")
-            Toggle("Hide Home Indicator", isOn: Binding(
-                get: { model.crop.bottom >= CropSettings.homeIndicator - 0.001 },
-                set: { model.crop.bottom = $0 ? CropSettings.homeIndicator : 0 }))
-        }
-        InspectorSection("Crop Edges", collapsed: true) {
-            ValueSlider("Top", value: edge(\.top), in: 0...0.4, format: .percent)
-            ValueSlider("Bottom", value: edge(\.bottom), in: 0...0.4, format: .percent)
-            ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent)
-            ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent)
-        }
-        InspectorSection("Private Info", id: "clip.private") {
-            if model.scanningPrivacy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Reading the recording…").foregroundStyle(.secondary)
-                }
-            } else if !model.privacyStatus.isEmpty {
-                Text(model.privacyStatus).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Auto-Blur finds emails, phone numbers, card and bank numbers and API keys, and blurs them. The recording is read on this Mac.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            let found = Dictionary(grouping: model.censors.filter { $0.label != "Area" }, by: \.label)
-            ForEach(found.keys.sorted(), id: \.self) { label in
-                FoundRow(label: label, count: found[label]?.count ?? 0)
-            }
-        }
-
-        if !preview.isStill || !model.touches.isEmpty {
-            InspectorGroupHeader("Taps")
-            InspectorSection("Detection", id: "clip.taps") {
-                HStack(spacing: 8) {
-                    if model.detectingTaps {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: model.touches.isEmpty ? "hand.tap" : "hand.tap.fill")
-                            .foregroundStyle(model.touches.isEmpty ? Color.secondary : Color.accentColor)
-                            .accessibilityHidden(true)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(model.detectingTaps ? "Looking for taps…" : tapSourceText)
-                        if !model.tapStatus.isEmpty && !model.detectingTaps && !model.touches.isEmpty {
-                            Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Menu {
-                        if !preview.isStill {
-                            Button("Find Taps in Recording") { model.detectTaps() }
-                        }
-                        Button("Import Tap Log…") { model.importTapLog() }
-                        Divider()
-                        Button("Remove All Taps", role: .destructive) { model.clearTaps() }
-                            .disabled(model.touches.isEmpty)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Find, import or clear taps")
-                    .accessibilityLabel("Tap options")
-                }
-                Toggle("Click Preview to Add Taps", isOn: $model.addingTaps)
-                    .help("Pause where the finger lands, then click that spot on the device")
-            }
-            if !model.touches.isEmpty { TapEffectsSections() }
-        }
-
-        if model.canDeleteClip {
-            InspectorDeleteButton("Delete Clip") {
-                model.selectedClip = index
-                model.deleteClipAtPlayhead()
-            }
         }
     }
 }
@@ -1622,7 +1364,7 @@ struct LookTile: View {
 // MARK: - Shared pickers
 
 /// Generic phone (shaped to the recording) or an installed device model, and its colour.
-private struct DeviceModelPicker: View {
+struct DeviceModelPicker: View {
     @Environment(AppModel.self) private var model
     /// What the recording's shape says the device is ("Phone" or "Tablet"), when there's one.
     let genericName: String?
