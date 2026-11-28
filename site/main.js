@@ -176,6 +176,19 @@
   // Closer orbit holds still for reduced motion.
   if (calm) { const o = $('#orbit'); if (o.pauseAnimations) o.pauseAnimations(); }
 
+  // The film plays while it is on screen.
+  const film = $('#filmVideo');
+  if (calm) { load(film); film.controls = true; }
+  else seen(film, on => { if (on) { load(film); play(film); } else film.pause(); }, .3);
+
+  // Copy buttons: the command beside them. Where the clipboard is refused, the text is selected instead.
+  $$('.copy').forEach(b => b.addEventListener('click', async () => {
+    const source = document.getElementById(b.dataset.copy);
+    try { await navigator.clipboard.writeText(source.textContent); b.textContent = 'Copied'; }
+    catch { const r = document.createRange(); r.selectNodeContents(source); const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = 'Selected'; }
+    setTimeout(() => { b.textContent = 'Copy'; }, 1600);
+  }));
+
   // Dock: each clip is as long as its section; the playhead and timecode follow the scroll.
   const links = $$('#track a'), head = $('#head'), tc = $('#tc');
   const secs = links.map(a => document.querySelector(a.getAttribute('href')));
