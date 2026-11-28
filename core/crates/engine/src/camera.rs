@@ -223,15 +223,19 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
 
 /// Cubic Hermite between keys `i` and `i + 1` with Catmull-Rom slopes from the neighbours
 /// (zero at the first and last keyframe), so motion carries through keyframes without corners.
+/// Where a value is the same at two keyframes in a row it holds still between them: its slope is
+/// zero at both, or the curve would swing past and back (a hold before a move drifted the wrong
+/// way first).
 fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
     let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1], k.lens.max(1.0).ln(), k.focus, k.blur];
     let slope = |j: usize| -> [f32; 9] {
         if j == 0 || j + 1 >= keys.len() {
             return [0.0; 9];
         }
-        let (p, n) = (ch(&keys[j - 1]), ch(&keys[j + 1]));
+        let (p, here, n) = (ch(&keys[j - 1]), ch(&keys[j]), ch(&keys[j + 1]));
         let dt = (keys[j + 1].t - keys[j - 1].t).max(1e-6) as f32;
-        std::array::from_fn(|c| (n[c] - p[c]) / dt)
+        let held = |c: usize| (here[c] - p[c]).abs() < 1e-5 || (n[c] - here[c]).abs() < 1e-5;
+        std::array::from_fn(|c| if held(c) { 0.0 } else { (n[c] - p[c]) / dt })
     };
     let (a, b) = (&keys[i], &keys[i + 1]);
     let span = (b.t - a.t).max(1e-6) as f32;
@@ -617,6 +621,23 @@ mod tests {
         // Speed just before and after the middle key matches (no corner).
         let (before, after) = ((yaw(3.0) - yaw(2.99)) / 0.01, (yaw(3.01) - yaw(3.0)) / 0.01);
         assert!((before - after).abs() < 0.02, "{before} vs {after}");
+    }
+
+    #[test]
+    fn smooth_holds_still_between_equal_keys() {
+        // A hold, then a move: the camera stays put until the hold ends, not easing back first.
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, -0.5, 1.0, Ease::Smooth), key(3.0, -0.5, 1.0, Ease::Smooth), key(4.5, 0.5, 2.0, Ease::Smooth)];
+        for i in 0..=100 {
+            let t = 2.0 + i as f64 / 100.0;
+            let o = offset_at(std::slice::from_ref(&m), t);
+            assert!((o.yaw + 0.5).abs() < 1e-5, "yaw at {t}: {}", o.yaw);
+            assert!((o.dist_scale - 1.0).abs() < 1e-5, "distance at {t}: {}", o.dist_scale);
+        }
+        // And after it, the move still leaves the held keyframe smoothly and reaches the next.
+        let yaw = |t: f64| offset_at(std::slice::from_ref(&m), t).yaw;
+        assert!((yaw(4.5) - 0.5).abs() < 1e-4);
+        assert!(yaw(3.75) > -0.5 && yaw(3.75) < 0.5);
     }
 
     #[test]
