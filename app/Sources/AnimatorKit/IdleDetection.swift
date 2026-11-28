@@ -14,10 +14,11 @@ public struct Pause: Equatable, Sendable {
 }
 
 public enum IdleDetection {
-    /// Finds stretches of at least `minPause` seconds where the screen doesn't change.
-    /// Frames are decoded tiny (about 96 px wide, grey) at up to 15 fps; a frame counts as
-    /// changed when more than a sliver of its pixels move (so a ticking clock doesn't count,
-    /// but a recorded touch dot does). `breaks` (recording seconds, e.g. tap times) split a pause.
+    /// Finds stretches of at least `minPause` seconds where the screen doesn't change and the
+    /// recording is silent. Frames are decoded tiny (about 96 px wide, grey) at up to 15 fps; a
+    /// frame counts as changed when more than a sliver of its pixels move (so a ticking clock
+    /// doesn't count, but a recorded touch dot does). `breaks` (recording seconds, e.g. tap
+    /// times) split a pause, and so does sound.
     public static func find(_ footage: Footage, minPause: Double = 0.8, breaks: [Double] = [],
                             progress: (@Sendable (Double) -> Void)? = nil) async throws -> [Pause] {
         let asset = try await footage.asset()
@@ -99,9 +100,35 @@ public enum IdleDetection {
                 }
                 split += pieces
             }
+            // Someone talking over a still screen is not a pause: cutting there chops their words.
+            if let audio = try await asset.loadTracks(withMediaType: .audio).first {
+                let loud = try await AudioMixBuilder.loudness(audio, start: 0, seconds: duration)
+                split = removing(sound: loud, window: 0.1, from: split)
+            }
             return split.filter { $0.duration >= minPause }
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+
+    /// The pauses without the stretches where the recording has sound. `loud` says, for each
+    /// `window` seconds from the start, whether it has sound; each sounding stretch is widened by
+    /// a quarter second either side, for the soft start and end of words the level misses.
+    static func removing(sound loud: [Bool], window: Double, from pauses: [Pause]) -> [Pause] {
+        let pad = 0.25
+        var sounds: [Pause] = []
+        for (i, on) in loud.enumerated() where on {
+            let s = Pause(start: Double(i) * window - pad, end: Double(i + 1) * window + pad)
+            if let last = sounds.last, s.start <= last.end { sounds[sounds.count - 1].end = s.end } else { sounds.append(s) }
+        }
+        return sounds.reduce(pauses) { ps, s in
+            ps.flatMap { p -> [Pause] in
+                guard s.end > p.start && s.start < p.end else { return [p] }
+                var rest: [Pause] = []
+                if s.start > p.start { rest.append(Pause(start: p.start, end: s.start)) }
+                if s.end < p.end { rest.append(Pause(start: s.end, end: p.end)) }
+                return rest
+            }
+        }
     }
 
     /// What to cut from each pause so it lasts `keep` seconds: a beat after the last change

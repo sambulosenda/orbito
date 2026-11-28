@@ -436,7 +436,7 @@ struct ClipTools: View {
                         set: { _ in model.setClipSpeed(x) }))
                 }
             } label: {
-                ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil)
+                ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil, name: "Speed")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -449,7 +449,7 @@ struct ClipTools: View {
                     Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
                 }
             } label: {
-                ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil)
+                ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil, name: "Freeze frame")
             }
             .menuStyle(.button)
             .buttonStyle(.borderless)
@@ -531,7 +531,7 @@ struct AddKindMenu<Items: View>: View {
         Menu {
             items()
         } label: {
-            ToolIcon(symbol: symbol, title: named ? title : nil)
+            ToolIcon(symbol: symbol, title: named ? title : nil, name: title)
         }
         .menuStyle(.button)
         .buttonStyle(.borderless)
@@ -628,8 +628,11 @@ struct TimelineNoticeView: View {
 struct ToolIcon: View {
     let symbol: String
     var title: String?
+    /// What VoiceOver calls it. A menu's own label gives way to its icon's symbol name once the
+    /// toolbar is rebuilt (the speed menu was read as "Gauge With Dots And Needle At 67 Percent").
+    var name: String?
     var body: some View {
-        HStack(spacing: 5) {
+        let icon = HStack(spacing: 5) {
             Image(systemName: symbol).font(.system(size: 14))
             if let title { Text(title).font(.system(size: 12)) }
         }
@@ -637,6 +640,11 @@ struct ToolIcon: View {
         .frame(minWidth: 30)
         .frame(height: 26)
         .contentShape(Rectangle())
+        if let name {
+            icon.accessibilityElement(children: .ignore).accessibilityLabel(name)
+        } else {
+            icon
+        }
     }
 }
 

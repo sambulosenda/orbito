@@ -26,6 +26,8 @@ public enum OutputAspect: String, CaseIterable, Sendable, Codable {
     case appStore1080 = "appstore-1080x1920"
 
     public var isAppStore: Bool { self == .appStore886 || self == .appStore1080 }
+    /// How long App Store Connect lets an app preview be (seconds); it refuses anything else.
+    public static let appStorePreviewLengths: ClosedRange<Double> = 15...30
 
     public func size(_ quality: OutputPreset) -> (width: Int, height: Int) {
         let s = quality.shortEdge

@@ -32,6 +32,20 @@ struct Track {
     started_busy: bool,
 }
 
+impl Track {
+    /// How far the track got from where it started, as reached by a quarter of its points (at
+    /// least three). A UI circle (a decimal point, a tab icon) sits still for seconds, then, as
+    /// the screen changes, the tracker follows a neighbouring circle for its last few frames:
+    /// those few points are not travel. A drag spends much of its life away from where it began.
+    fn travel(&self) -> f32 {
+        let start = self.points[0];
+        let mut d: Vec<f32> =
+            self.points.iter().map(|p| ((p.x - start.x).powi(2) + (p.y - start.y).powi(2)).sqrt()).collect();
+        d.sort_by(|a, b| b.total_cmp(a));
+        d.get((d.len() / 4).max(2)).copied().unwrap_or(0.0)
+    }
+}
+
 pub struct TouchDetector {
     w: usize,
     h: usize,
@@ -141,22 +155,12 @@ impl TouchDetector {
             .filter(|tr| {
                 // Seen to appear from nothing, or a grey disc sliding smoothly for a while (a drag
                 // whose start was hidden over busy content).
-                let moved = tr
-                    .points
-                    .iter()
-                    .map(|p| ((p.x - tr.points[0].x).powi(2) + (p.y - tr.points[0].y).powi(2)).sqrt())
-                    .fold(0.0, f32::max);
-                !tr.started_busy && ((tr.appeared && tr.points.len() >= 2) || (tr.points.len() >= 6 && moved > 0.05))
+                !tr.started_busy && ((tr.appeared && tr.points.len() >= 2) || (tr.points.len() >= 6 && tr.travel() > 0.05))
             })
             .filter(|tr| {
                 // A circle that is there for (nearly) the whole recording without moving is UI.
                 let dur = tr.points.last().unwrap().t - tr.points[0].t;
-                let moved = tr
-                    .points
-                    .iter()
-                    .map(|p| ((p.x - tr.points[0].x).powi(2) + (p.y - tr.points[0].y).powi(2)).sqrt())
-                    .fold(0.0, f32::max);
-                !(dur > 5.0 || (span > 1.0 && dur > 0.8 * span)) || moved > 0.05
+                !(dur > 5.0 || (span > 1.0 && dur > 0.8 * span)) || tr.travel() > 0.05
             })
             .collect();
         // Indicators all share one size: keep tracks near the most common radius.
@@ -422,6 +426,24 @@ mod tests {
         let drag = &found.tracks[1];
         assert!(drag.points.last().unwrap().x > drag.points[0].x + 0.3);
         assert!((found.radius * h as f32 - 8.0).abs() < 1.5);
+    }
+
+    #[test]
+    fn ignores_a_circle_that_sits_still_then_slides_off_with_the_page() {
+        // A UI dot on screen from the start (so never seen to appear) that the tracker follows for
+        // a few frames as the page slides away. Found in the bundled sample: a decimal point, a tab
+        // icon and a unit label came out as drags and were painted over.
+        let (w, h) = (200usize, 430usize);
+        let mut det = TouchDetector::new(w as u32, h as u32);
+        for i in 0..240 {
+            let dot = match i {
+                0..=90 => Some((100.0, 200.0, 8.0)),
+                91..=93 => Some((100.0 + (i - 90) as f32 * 16.0, 200.0, 8.0)),
+                _ => None,
+            };
+            det.push_frame(i as f32 / 30.0, &frame(w, h, dot));
+        }
+        assert!(det.finish().tracks.is_empty());
     }
 
     #[test]

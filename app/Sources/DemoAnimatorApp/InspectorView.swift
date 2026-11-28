@@ -953,6 +953,16 @@ struct TitleInspector: View {
         Binding(get: { Float(title[keyPath: key]) }, set: { title[keyPath: key] = Double($0) })
     }
 
+    /// The start as the timeline shows it: past an intro card the video starts later, and so this.
+    private var shownStart: Binding<Float> {
+        let lead = model.preview.introLead
+        return Binding(get: { Float(title.start + lead) }, set: { title.start = Double($0) - lead })
+    }
+    private var shownStarts: ClosedRange<Float> {
+        let lead = Float(model.preview.introLead)
+        return lead...lead + Float(length)
+    }
+
     private var position: Binding<String> {
         Binding(get: {
             switch title.y {
@@ -1005,7 +1015,7 @@ struct TitleInspector: View {
                     if !focused && model.editingTitle == title.id { model.editingTitle = nil }
                 }
                 .onExitCommand { textFocused = false; model.editingTitle = nil }
-            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+            ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
             ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
         }
 
@@ -1156,6 +1166,16 @@ struct ShotInspector: View {
         Binding(get: { Float(shot[keyPath: key]) }, set: { shot[keyPath: key] = Double($0) })
     }
 
+    /// The start as the timeline shows it: past an intro card the video starts later, and so this.
+    private var shownStart: Binding<Float> {
+        let lead = model.preview.introLead
+        return Binding(get: { Float(shot.start + lead) }, set: { shot.start = Double($0) - lead })
+    }
+    private var shownStarts: ClosedRange<Float> {
+        let lead = Float(model.preview.introLead)
+        return lead...lead + Float(length)
+    }
+
     var body: some View {
         InspectorSection(shot.isDevice ? "Device Move" : "Camera Move", id: "shot") {
             if !shot.isDevice {
@@ -1165,7 +1185,7 @@ struct ShotInspector: View {
                     }
                 }
             }
-            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+            ValueSlider("Starts", value: shownStart, in: shownStarts, format: .seconds)
             ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
             if shot.kind == .zoomToArea {
                 HStack(spacing: 8) {

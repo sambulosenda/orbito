@@ -90,6 +90,12 @@ struct ExportSheet: View {
                     if model.outputKind == .mp4 && model.aspect.isAppStore {
                         Text("App Store previews export as H.264 at 30 fps.")
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if !OutputAspect.appStorePreviewLengths.contains(model.preview.outputLength) {
+                            Label("App Store Connect only takes previews 15 to 30 seconds long. This video is \(formatTime(model.preview.outputLength)).",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.orange)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     } else if model.outputKind == .gif {
                         Text("Dithered, looping, and kept under 15 MB by shrinking if needed.")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -196,6 +202,12 @@ struct BatchForm: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(spec.name)
                             Text(spec.detail).font(.caption).foregroundStyle(.secondary)
+                            if spec.kind == .mp4 && spec.aspect.isAppStore
+                                && !OutputAspect.appStorePreviewLengths.contains(model.preview.outputLength) {
+                                Label("Needs 15–30 s; this is \(formatTime(model.preview.outputLength))",
+                                      systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption).foregroundStyle(.orange)
+                            }
                         }
                     }
                 }

@@ -291,15 +291,17 @@ struct CaptionCueInspector: View {
             TextField("Text", text: $cue.text, axis: .vertical)
                 .lineLimit(2...4)
                 .textFieldStyle(.roundedBorder)
+            // Shown as the timeline shows it: past an intro card the video starts later.
+            let lead = model.preview.introLead
             ValueSlider("Starts", value: Binding(
-                get: { Float(cue.start) },
+                get: { Float(cue.start + lead) },
                 set: {
                     let len = cue.duration
-                    let s = min(max(0, Double($0)), max(0, maxDuration - 0.1))
+                    let s = min(max(0, Double($0) - lead), max(0, maxDuration - 0.1))
                     cue.start = s
                     cue.end = min(maxDuration, s + len)
                 }
-            ), in: 0...Float(max(0.2, maxDuration)), format: .seconds)
+            ), in: Float(lead)...Float(lead + max(0.2, maxDuration)), format: .seconds)
             ValueSlider("Lasts", value: Binding(
                 get: { Float(cue.duration) },
                 set: { cue.end = min(maxDuration, cue.start + max(0.15, Double($0))) }

@@ -213,16 +213,28 @@ private struct DestinationCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(spec.name), \(spec.detail)")
+        .accessibilityLabel("\(spec.name), \(spec.detail)\(wrongLength ? ", needs 15 to 30 seconds" : "")")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// An App Store preview that this video is the wrong length for: App Store Connect takes 15 to 30 seconds only.
+    private var wrongLength: Bool {
+        spec.kind == .mp4 && spec.aspect.isAppStore && !OutputAspect.appStorePreviewLengths.contains(model.preview.outputLength)
     }
 
     @ViewBuilder private var statusLine: some View {
         switch status {
         case .none:
-            Text("About \(ByteCountFormatter.string(fromByteCount: Int64(model.estimatedBytes(for: spec)), countStyle: .file))")
-                .font(.system(size: 11).monospacedDigit())
-                .foregroundStyle(.secondary)
+            if wrongLength {
+                // App Store Connect refuses a preview outside 15–30 s; say so before it's exported.
+                Label("Needs 15–30 s", systemImage: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11)).foregroundStyle(.orange)
+                    .help("App Store Connect only takes previews 15 to 30 seconds long. This video is \(formatTime(model.preview.outputLength)).")
+            } else {
+                Text("About \(ByteCountFormatter.string(fromByteCount: Int64(model.estimatedBytes(for: spec)), countStyle: .file))")
+                    .font(.system(size: 11).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         case .queued:
             Label("Waiting", systemImage: "clock").font(.system(size: 11)).foregroundStyle(.secondary)
         case .running(let p):

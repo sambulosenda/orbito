@@ -1845,8 +1845,11 @@ final class AppModel {
         var e = workingEdits
         e.removeSource(cuts)
         e.exit = .drop
+        // The recording starts playing as it opens; a reload pauses it, which here nobody asked for.
+        let wasPlaying = preview.isPlaying
         await reload(edits: e)?.value
         guard sameFootage(footage), !Task.isCancelled else { return }
+        if wasPlaying { preview.play() }
         let zooms = zoomSuggestions
         for t in zooms { addTapZoom(atEdited: t) }
         // No zoom runs into the ending: each is over a second before the device leaves.

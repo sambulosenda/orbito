@@ -233,6 +233,12 @@ extension AppModel {
             if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative, let dir {
                 video = URL(fileURLWithPath: rel, relativeTo: dir).standardizedFileURL
             }
+            // A project made with Try Sample names the sample inside the copy of Orbito that made
+            // it; once that copy is moved or renamed (or it's opened in another), use this one's.
+            if !FileManager.default.fileExists(atPath: video.path),
+               ref.path.hasSuffix(".app/Contents/Resources/Sample.mp4"), let sample = Self.sampleURL {
+                video = sample
+            }
             guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
             return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
         })

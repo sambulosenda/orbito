@@ -59,7 +59,9 @@ public struct EditList: Equatable, Sendable, Codable {
     public func segmentIndex(at t: Double) -> Int? {
         var start = 0.0
         for (i, s) in segments.enumerated() {
-            if t < start + s.duration || i == segments.count - 1 { return t >= start - 1e-6 ? i : nil }
+            // A cut is where the lengths before it add up to, which rounding can put a hair past
+            // a time that is on it (the playhead after a split): that time is the next clip's.
+            if t < start + s.duration - 1e-6 || i == segments.count - 1 { return t >= start - 1e-6 ? i : nil }
             start += s.duration
         }
         return nil
