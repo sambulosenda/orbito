@@ -491,7 +491,8 @@ public enum CaptionRenderer {
                             durIn: durIn,
                             durOut: durOut,
                             depth: .front,
-                            pieces: []
+                            pieces: [],
+                            rotationDeg: 0
                         ))
                     }
                 }
@@ -516,7 +517,8 @@ public enum CaptionRenderer {
                     durIn: 0.18,
                     durOut: 0.14,
                     depth: .front,
-                    pieces: []
+                    pieces: [],
+                    rotationDeg: 0
                 ))
             }
         }

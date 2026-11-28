@@ -60,6 +60,18 @@ fn main() {
     if let Some(v) = knob("PITCH") { cfg.style.device_pitch_deg = v; }
     if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
+    if std::env::var("SHADOW_BELOW").is_ok() { cfg.style.shadow_below = true; }
+    if let Some(v) = knob("SHADOW_DISTANCE") { cfg.style.shadow_distance = v; }
+    if let Ok(c) = std::env::var("SHADOW_TINT") {
+        let p: Vec<f32> = c.split(',').filter_map(|v| v.parse().ok()).collect();
+        if p.len() == 3 { cfg.style.shadow_tinted = true; cfg.style.shadow_tint = [p[0], p[1], p[2]]; }
+    }
+    if let Some(v) = knob("ROLL") { cfg.style.device_roll_deg = v; }
+    if let Some(v) = knob("CAM_YAW") { cfg.style.camera_yaw_deg = v; }
+    if let Some(v) = knob("CAM_PITCH") { cfg.style.camera_pitch_deg = v; }
+    if let Some(v) = knob("CAM_PAN_X") { cfg.style.camera_pan_x = v; }
+    if let Some(v) = knob("CAM_DIST") { cfg.style.camera_distance = v; }
+    if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
     // SIZE=max: the larger phone. SIZE=android: the Android phone.

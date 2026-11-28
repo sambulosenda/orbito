@@ -52,6 +52,8 @@ struct ProjectFile: Codable {
     var offLanes: [TrackLane]? = nil
     var lockedLanes: [TrackLane]? = nil
     var lockedDeviceTracks: [UUID]? = nil
+    /// A picture lighting the device in place of the studio.
+    var environmentImage: URL? = nil
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
     /// app (see FileAccess). Nil when saved by the copy that isn't sandboxed.
     var bookmarks: [String: Data]? = nil
@@ -60,7 +62,7 @@ struct ProjectFile: Codable {
     var files: [URL] {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
-        let others = [backgroundImage, backgroundVideo, cards.logo].compactMap { $0 }
+        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage].compactMap { $0 }
         return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url)
     }
 
@@ -77,6 +79,7 @@ struct ProjectFile: Codable {
         backgroundImage = now(backgroundImage)
         backgroundVideo = now(backgroundVideo)
         cards.logo = now(cards.logo)
+        environmentImage = now(environmentImage)
         for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
     }
 }
@@ -147,7 +150,8 @@ extension AppModel {
             captions: captions.isEmpty ? nil : captions,
             offLanes: offLanes.isEmpty ? nil : offLanes.sorted { $0.rawValue < $1.rawValue },
             lockedLanes: lockedLanes.isEmpty ? nil : lockedLanes.sorted { $0.rawValue < $1.rawValue },
-            lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString })
+            lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString },
+            environmentImage: environmentImage)
         file.bookmarks = FileAccess.bookmarks(for: file.files)
         return file
     }

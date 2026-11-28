@@ -762,6 +762,16 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// A picture lighting the device in place of the studio (see `EnvironmentPicture`).
+    public private(set) var environment: URL?
+
+    public func setEnvironment(_ url: URL?) {
+        guard url != environment else { return }
+        environment = url
+        if let renderer { EnvironmentPicture.apply(url, to: renderer) }
+        renderCurrent()
+    }
+
     private func makeRenderer() throws {
         guard let media else { return }
         DeviceModels.configure()
@@ -784,6 +794,7 @@ public final class PreviewController {
                                       posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushExtraDevices()
         renderer?.setCensors(regions: censors)
+        if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 
     public func play() {

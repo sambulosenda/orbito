@@ -128,7 +128,9 @@ extension Style: Codable {
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, deviceLogo,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
-             bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen
+             bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen,
+             shadowBelow, shadowDistance, shadowTinted, shadowTint,
+             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -180,6 +182,21 @@ extension Style: Codable {
         s.clay = try b(.clay) ?? s.clay
         s.clayColor = try c.decodeIfPresent(Rgb.self, forKey: .clayColor) ?? s.clayColor
         s.scrollScreen = try b(.scrollScreen) ?? s.scrollScreen
+        // Newer settings are kept to the ranges the inspector sets (a file can say anything).
+        func bounded(_ k: K, _ range: ClosedRange<Float>, _ fallback: Float) throws -> Float {
+            guard let v = try f(k), v.isFinite else { return fallback }
+            return min(range.upperBound, max(range.lowerBound, v))
+        }
+        s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
+        s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
+        s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
+        s.shadowTint = try c.decodeIfPresent(Rgb.self, forKey: .shadowTint) ?? s.shadowTint
+        s.cameraYawDeg = try bounded(.cameraYawDeg, -80...80, s.cameraYawDeg)
+        s.cameraPitchDeg = try bounded(.cameraPitchDeg, -60...60, s.cameraPitchDeg)
+        s.cameraPanX = try bounded(.cameraPanX, -1...1, s.cameraPanX)
+        s.cameraPanY = try bounded(.cameraPanY, -1...1, s.cameraPanY)
+        s.cameraDistance = try bounded(.cameraDistance, 0.3...3, s.cameraDistance)
+        s.cameraLens = try bounded(.cameraLens, 0.4...3, s.cameraLens)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -234,5 +251,18 @@ extension Style: Codable {
             try c.encode(clay, forKey: .clay)
             try c.encode(clayColor, forKey: .clayColor)
         }
+        // Only what differs from the default, so files from before read the same.
+        if shadowBelow { try c.encode(shadowBelow, forKey: .shadowBelow) }
+        if shadowDistance != 1 { try c.encode(shadowDistance, forKey: .shadowDistance) }
+        if shadowTinted {
+            try c.encode(shadowTinted, forKey: .shadowTinted)
+            try c.encode(shadowTint, forKey: .shadowTint)
+        }
+        if cameraYawDeg != 0 { try c.encode(cameraYawDeg, forKey: .cameraYawDeg) }
+        if cameraPitchDeg != 0 { try c.encode(cameraPitchDeg, forKey: .cameraPitchDeg) }
+        if cameraPanX != 0 { try c.encode(cameraPanX, forKey: .cameraPanX) }
+        if cameraPanY != 0 { try c.encode(cameraPanY, forKey: .cameraPanY) }
+        if cameraDistance != 1 { try c.encode(cameraDistance, forKey: .cameraDistance) }
+        if cameraLens != 1 { try c.encode(cameraLens, forKey: .cameraLens) }
     }
 }

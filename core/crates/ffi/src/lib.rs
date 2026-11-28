@@ -95,6 +95,20 @@ pub struct Style {
     pub scroll_travel: f32,
     pub scroll_start: f32,
     pub scroll_duration: f32,
+    /// The shadow on a floor under the device (else a wall behind it), how far away (a
+    /// multiple, 0.3..3), and a colour of its own when `shadow_tinted`.
+    pub shadow_below: bool,
+    pub shadow_distance: f32,
+    pub shadow_tinted: bool,
+    pub shadow_tint: Rgb,
+    /// The scene camera: orbit (degrees), look aside (device heights), distance and lens
+    /// (multiples of the usual).
+    pub camera_yaw_deg: f32,
+    pub camera_pitch_deg: f32,
+    pub camera_pan_x: f32,
+    pub camera_pan_y: f32,
+    pub camera_distance: f32,
+    pub camera_lens: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -404,6 +418,8 @@ pub struct OverlayLayer {
     pub depth: LayerDepth,
     /// The picture cut into letters for staggered text animations (empty: one piece).
     pub pieces: Vec<OverlayPiece>,
+    /// A clockwise turn of the whole layer about its centre, degrees.
+    pub rotation_deg: f32,
 }
 
 /// A part of an overlay's picture: x, y, w, h (0..1, y down) and the letter, word and line it
@@ -594,6 +610,16 @@ impl From<Style> for engine::Style {
             scroll_travel: s.scroll_travel,
             scroll_start: s.scroll_start,
             scroll_duration: s.scroll_duration,
+            shadow_below: s.shadow_below,
+            shadow_distance: s.shadow_distance,
+            shadow_tinted: s.shadow_tinted,
+            shadow_tint: [s.shadow_tint.r, s.shadow_tint.g, s.shadow_tint.b],
+            camera_yaw_deg: s.camera_yaw_deg,
+            camera_pitch_deg: s.camera_pitch_deg,
+            camera_pan_x: s.camera_pan_x,
+            camera_pan_y: s.camera_pan_y,
+            camera_distance: s.camera_distance,
+            camera_lens: s.camera_lens,
         }
     }
 }
@@ -870,6 +896,16 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 scroll_travel: d.scroll_travel,
                 scroll_start: d.scroll_start,
                 scroll_duration: d.scroll_duration,
+                shadow_below: d.shadow_below,
+                shadow_distance: d.shadow_distance,
+                shadow_tinted: d.shadow_tinted,
+                shadow_tint: Rgb { r: d.shadow_tint[0], g: d.shadow_tint[1], b: d.shadow_tint[2] },
+                camera_yaw_deg: d.camera_yaw_deg,
+                camera_pitch_deg: d.camera_pitch_deg,
+                camera_pan_x: d.camera_pan_x,
+                camera_pan_y: d.camera_pan_y,
+                camera_distance: d.camera_distance,
+                camera_lens: d.camera_lens,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -1202,6 +1238,7 @@ impl FrameRenderer {
                     .iter()
                     .map(|p| engine::Piece { rect: [p.x, p.y, p.w, p.h], letter: p.letter, word: p.word, line: p.line })
                     .collect(),
+                rotation_deg: if l.rotation_deg.is_finite() { l.rotation_deg } else { 0.0 },
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_overlays(layers);
@@ -1216,6 +1253,19 @@ impl FrameRenderer {
     /// path goes back to the studio. Loaded files are cached for the process.
     pub fn set_environment_hdr(&self, path: String) -> Result<(), RenderError> {
         let env = if path.is_empty() { None } else { Some(environment_hdr(&path)?) };
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_environment_hdr(env);
+        Ok(())
+    }
+
+    /// Lights the device with a picture (sRGB RGBA8, an equirectangular panorama ideally)
+    /// instead of the style's studio. Empty pixels go back to the studio.
+    pub fn set_environment_image(&self, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), RenderError> {
+        let env = if rgba.is_empty() {
+            None
+        } else {
+            let map = engine::envmap::from_srgb8(width, height, &rgba).map_err(|message| RenderError::InvalidSurface { message })?;
+            Some(std::sync::Arc::new(map))
+        };
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_environment_hdr(env);
         Ok(())
     }

@@ -199,6 +199,8 @@ public struct ExportOptions: Sendable {
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
+    /// A picture lighting the device in place of the studio.
+    public var environment: URL? = nil
     public var style: Style = defaultStyle
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
@@ -449,6 +451,7 @@ public final class Exporter: @unchecked Sendable {
             settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
+            if options.environment != nil { EnvironmentPicture.apply(options.environment, to: renderer) }
             // Everything is timed from the video's start, which the intro moves `lead` in.
             let lead = timing.lead, origin = start - lead
             func moves(_ device: Bool) -> [CameraMove] {

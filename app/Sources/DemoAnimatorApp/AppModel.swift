@@ -115,6 +115,8 @@ final class AppModel {
     var color2 = Color(red: 0.09, green: 0.07, blue: 0.25) { didSet { pushBackground() } }
     var backgroundImage: URL? { didSet { pushBackground() } }
     var backgroundVideo: URL? { didSet { pushBackground() } }
+    /// A picture lighting the device in place of the studio (Scene › Studio Light).
+    var environmentImage: URL? { didSet { preview.setEnvironment(environmentImage) } }
     /// The device's resting size for an output shape. A wide frame takes a larger phone: at the
     /// usual 78% of the height, most of a 16:9 picture is backdrop.
     nonisolated static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
@@ -692,7 +694,8 @@ final class AppModel {
                              primaryVisibleEnd: file.primaryVisibleEnd,
                              rotationMarkers: file.rotationMarkers ?? [],
                              captions: file.captions ?? CaptionTrack(),
-                             offLanes: Set(file.offLanes ?? [])))
+                             offLanes: Set(file.offLanes ?? []),
+                             environmentImage: file.environmentImage))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
             preview.setTouches(editedTouches)
@@ -780,6 +783,14 @@ final class AppModel {
             backgroundVideo = url
             backgroundMode = .video
         }
+    }
+
+    /// A picture to light the device with in place of the studio (a panorama ideally).
+    func chooseEnvironmentImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.message = "Choose a panorama (HDR, JPEG or PNG) to light the device with"
+        if panel.runModal() == .OK, let url = panel.url { environmentImage = url }
     }
 
     func chooseBackgroundImage() {
@@ -920,6 +931,7 @@ final class AppModel {
         var rotationMarkers: [DeviceRotation] = []
         var captions = CaptionTrack()
         var offLanes: Set<TrackLane> = []
+        var environmentImage: URL? = nil
     }
 
     /// The in and out points, in seconds of the edited video. They are kept by the preview,
@@ -951,7 +963,8 @@ final class AppModel {
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
-                 rotationMarkers: rotationMarkers, captions: captions, offLanes: offLanes)
+                 rotationMarkers: rotationMarkers, captions: captions, offLanes: offLanes,
+                 environmentImage: environmentImage)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -1039,7 +1052,11 @@ final class AppModel {
             (a.cornerRadius != b.cornerRadius, "Corner Radius"),
             (size || place || turn, [size, place, turn].filter { $0 }.count > 1 ? "Placement"
                 : size ? "Device Size" : place ? "Device Position" : "Device Rotation"),
-            (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg, "Shadow"),
+            (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg
+                || a.shadowBelow != b.shadowBelow || a.shadowDistance != b.shadowDistance || a.shadowTinted != b.shadowTinted
+                || a.shadowTint != b.shadowTint, "Shadow"),
+            (a.cameraYawDeg != b.cameraYawDeg || a.cameraPitchDeg != b.cameraPitchDeg || a.cameraPanX != b.cameraPanX
+                || a.cameraPanY != b.cameraPanY || a.cameraDistance != b.cameraDistance || a.cameraLens != b.cameraLens, "Camera"),
             (a.studio != b.studio || a.envIntensity != b.envIntensity || a.envYawDeg != b.envYawDeg || a.screenLight != b.screenLight, "Studio Light"),
             (a.pattern != b.pattern || a.patternColor != b.patternColor || a.patternOpacity != b.patternOpacity
                 || a.patternSize != b.patternSize || a.patternWeight != b.patternWeight || a.patternRotationDeg != b.patternRotationDeg, "Pattern"),
@@ -1103,6 +1120,7 @@ final class AppModel {
         if a.audio != b.audio { return "Audio Change" }
         if a.motion != b.motion { return "Motion Preset" }
         if a.aspect != b.aspect { return "Format" }
+        if a.environmentImage != b.environmentImage { return "Studio Light" }
         if a.style != b.style { return Self.styleStepName(a.style, b.style) }
         return "Background Change"
     }
@@ -1146,6 +1164,7 @@ final class AppModel {
         color2 = s.color2
         backgroundImage = s.backgroundImage
         backgroundVideo = s.backgroundVideo
+        environmentImage = s.environmentImage
         style = s.style
         audio = s.audio
         titles = s.titles
@@ -2462,6 +2481,7 @@ final class AppModel {
         options.fps = fps
         options.motion = motion
         options.background = background
+        options.environment = environmentImage
         options.style = style
         options.primaryPlacement = primaryPlacement
         options.primaryVisibleEnd = primaryVisibleEnd

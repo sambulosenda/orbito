@@ -177,6 +177,8 @@ pub struct OverlayLayer {
     pub depth: Depth,
     /// Letter pieces of the picture; empty: the picture is one piece.
     pub pieces: Vec<Piece>,
+    /// A clockwise turn of the whole layer about its centre, degrees (its animations turn on top).
+    pub rotation_deg: f32,
 }
 
 /// How a layer (or one piece) looks at one moment.
@@ -564,6 +566,7 @@ mod tests {
             dur_out: 0.5,
             depth: Depth::Front,
             pieces,
+            rotation_deg: 0.0,
         }
     }
 

@@ -658,7 +658,7 @@ private struct AudioClipBar: View {
             // Tinted like the bars above: a wash of green, the waveform in it.
             RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
             RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(colour.opacity(selected ? 0.36 : 0.22))
-            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0), seconds: shownLen,
+            Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0) * clip.rate, seconds: shownLen * clip.rate,
                      loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
                 .foregroundStyle(colour.opacity(0.7))
                 .padding(.vertical, 3)
@@ -743,7 +743,7 @@ private struct AudioClipBar: View {
     /// Maximum length this clip can extend to without running past a non-looping audio file.
     private var maxTrimLength: Double {
         guard !clip.loop, let fileLen = model.audioLengths[clip.url], fileLen > 0 else { return .infinity }
-        return max(0.1, fileLen - clip.sourceIn)
+        return max(0.1, (fileLen - clip.sourceIn) / clip.rate)
     }
 
     /// A grab strip on an edge: the start trims into the file; the end sets the clip's length.
@@ -755,7 +755,7 @@ private struct AudioClipBar: View {
                     let len = model.length(of: clip)
                     let d = scale.seconds(v.translation.width)
                     if leading {
-                        dragLead = max(-min(clip.start, clip.sourceIn), min(d, len - 0.1))
+                        dragLead = max(-min(clip.start, clip.sourceIn / clip.rate), min(d, len - 0.1))
                     } else {
                         let clampedLen = min(maxTrimLength, max(0.1, len + d))
                         dragTail = clampedLen - len
@@ -769,9 +769,9 @@ private struct AudioClipBar: View {
                     dragTail = nil
                     model.updateAudio(clip.id) { c in
                         if leading {
-                            let dd = max(-min(c.start, c.sourceIn), min(d, len - 0.1))
+                            let dd = max(-min(c.start, c.sourceIn / c.rate), min(d, len - 0.1))
                             c.start += dd
-                            c.sourceIn += dd
+                            c.sourceIn += dd * c.rate
                             c.duration = len - dd
                         } else {
                             c.duration = min(limit, max(0.1, len + d))

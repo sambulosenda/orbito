@@ -22,7 +22,7 @@ extension AppModel {
         if let d = clip.duration { return max(0.05, min(d, outputLength - clip.start)) }
         if clip.loop { return max(0.05, outputLength - clip.start) }
         let file = audioLengths[clip.url] ?? 0
-        return max(0.05, min(file - clip.sourceIn, outputLength - clip.start))
+        return max(0.05, min((file - clip.sourceIn) / clip.rate, outputLength - clip.start))
     }
 
     /// Loads a file's length and waveform for the timeline (once).
@@ -150,7 +150,8 @@ extension AppModel {
         second.fadeIn = 0
         // Where the file is at the cut; a looping clip wraps around.
         let period = (audioLengths[first.url] ?? 0) - first.sourceIn
-        second.sourceIn = first.sourceIn + (first.loop && period > 0.05 ? offset.truncatingRemainder(dividingBy: period) : offset)
+        let played = offset * first.rate // seconds of the file the first part plays
+        second.sourceIn = first.sourceIn + (first.loop && period > 0.05 ? played.truncatingRemainder(dividingBy: period) : played)
         audio.clips[i] = first
         audio.clips.insert(second, at: i + 1)
         selectedAudio = second.id

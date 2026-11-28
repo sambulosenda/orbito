@@ -407,11 +407,14 @@ struct SegmentItem<Value: Hashable> {
     let value: Value
     let title: String
     var symbol: String?
+    /// Turns the symbol (degrees, clockwise): one phone drawn four ways for orientation.
+    var turn: Double
 
-    init(_ value: Value, _ title: String, symbol: String? = nil) {
+    init(_ value: Value, _ title: String, symbol: String? = nil, turn: Double = 0) {
         self.value = value
         self.title = title
         self.symbol = symbol
+        self.turn = turn
     }
 }
 
@@ -450,7 +453,7 @@ struct InspectorSegmented<Value: Hashable>: View {
         } label: {
             Group {
                 if let symbol = item.symbol {
-                    Image(systemName: symbol)
+                    Image(systemName: symbol).rotationEffect(.degrees(item.turn))
                 } else {
                     Text(item.title).lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -801,6 +804,13 @@ struct TitleInspector: View {
                 title.y = 0.13
             }
             .help("Or drag the title on the canvas")
+            HStack(spacing: 8) {
+                Text("Rotation").accessibilityHidden(true)
+                Spacer(minLength: 8)
+                IconField(symbol: "rotate.right", name: "Title rotation", value: $title.rotation,
+                          range: -180...180, format: .degrees, resetTo: 0)
+                    .frame(width: 92)
+            }
             if let band = model.coveredBand(of: title) {
                 CoveredTitleWarning(band: band) { model.moveClear(title.id) }
             }
@@ -1218,6 +1228,10 @@ struct AudioClipInspector: View {
                 Toggle("Mute", isOn: Binding(get: { clip.volume == 0 },
                                              set: { m in model.updateAudio(id) { $0.volume = m ? 0 : 0.8 } }))
                 ValueSlider("Volume", value: binding(\.volume, 0.8), in: 0...1.5, format: .percent, default: 0.8)
+                ValueSlider("Speed", value: Binding(get: { Float(clip.rate) },
+                                                    set: { v in model.updateAudio(id) { $0.speed = Double(v) } }),
+                            in: 0.5...2, format: .multiplier, default: 1)
+                    .help("Faster or slower, at the same pitch")
                 Toggle("Loop to the End", isOn: Binding(
                     get: { clip.loop },
                     set: { v in model.updateAudio(id) { $0.loop = v; $0.duration = nil } }))

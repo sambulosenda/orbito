@@ -287,6 +287,35 @@ pub fn load_hdr(path: &std::path::Path) -> Result<EnvMap, String> {
             })
             .collect(),
     };
+    Ok(from_level(src))
+}
+
+/// An ordinary picture (sRGB, 8 bits a channel, RGBA) as an environment, read as an
+/// equirectangular panorama with its centre facing the camera. A picture has no light brighter
+/// than white, so its brightest parts are lifted to stand in for lamps and windows.
+pub fn from_srgb8(w: u32, h: u32, rgba: &[u8]) -> Result<EnvMap, String> {
+    if w == 0 || h == 0 || rgba.len() < (w as usize) * (h as usize) * 4 {
+        return Err("the picture's size doesn't match its pixels".into());
+    }
+    let lin = |c: u8| {
+        let c = c as f32 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let px = rgba
+        .chunks_exact(4)
+        .take((w * h) as usize)
+        .map(|p| {
+            let c = [lin(p[0]), lin(p[1]), lin(p[2])];
+            let luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+            let lift = 1.0 + 5.0 * luma.powi(4);
+            [c[0] * lift, c[1] * lift, c[2] * lift]
+        })
+        .collect();
+    Ok(from_level(Level { w, h, px }))
+}
+
+/// Resamples a panorama to the base size and prefilters it.
+fn from_level(src: Level) -> EnvMap {
     // Resample to the base size (box-ish via supersampled bilinear lookups).
     let mut px = vec![[0.0f32; 3]; (BASE_W * BASE_H) as usize];
     for y in 0..BASE_H {
@@ -302,7 +331,7 @@ pub fn load_hdr(path: &std::path::Path) -> Result<EnvMap, String> {
             px[(y * BASE_W + x) as usize] = acc;
         }
     }
-    Ok(build(Level { w: BASE_W, h: BASE_H, px }))
+    build(Level { w: BASE_W, h: BASE_H, px })
 }
 
 fn decode_rgbe(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {

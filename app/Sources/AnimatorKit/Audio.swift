@@ -33,11 +33,39 @@ public struct AudioClip: Identifiable, Equatable, Sendable, Codable {
     public var loop = false
     /// Lower it while the recording has sound (speech, UI sounds).
     public var duck = false
+    /// Playback speed (1 = as recorded; 0.5 half, 2 double), keeping the pitch. Its times
+    /// (`start`, `duration`, fades) are output seconds; `sourceIn` is seconds of the file.
+    public var speed: Double = 1
 
     public init(url: URL, lane: AudioLane = .music, start: Double = 0) {
         self.url = url
         self.lane = lane
         self.start = start
+    }
+
+    /// How much of the file one output second plays.
+    public var rate: Double { speed.isFinite ? min(4, max(0.25, speed)) : 1 }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, url, lane, start, sourceIn, duration, volume, fadeIn, fadeOut, loop, duck, speed
+    }
+
+    /// Reads clips saved before a setting existed with its default.
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        url = try c.decode(URL.self, forKey: .url)
+        lane = try c.decodeIfPresent(AudioLane.self, forKey: .lane) ?? .music
+        start = try c.decodeIfPresent(Double.self, forKey: .start) ?? 0
+        sourceIn = try c.decodeIfPresent(Double.self, forKey: .sourceIn) ?? 0
+        duration = try c.decodeIfPresent(Double.self, forKey: .duration)
+        volume = try c.decodeIfPresent(Float.self, forKey: .volume) ?? 0.8
+        fadeIn = try c.decodeIfPresent(Double.self, forKey: .fadeIn) ?? 0
+        fadeOut = try c.decodeIfPresent(Double.self, forKey: .fadeOut) ?? 0
+        loop = try c.decodeIfPresent(Bool.self, forKey: .loop) ?? false
+        duck = try c.decodeIfPresent(Bool.self, forKey: .duck) ?? false
+        let s = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        speed = s.isFinite ? min(4, max(0.25, s)) : 1
     }
 
     public var name: String { url.deletingPathExtension().lastPathComponent }
@@ -155,15 +183,23 @@ public enum AudioMixBuilder {
             let begin = bed ? 0 : lead + max(0, clip.start)
             guard begin < seconds - 0.01 else { continue }
             // Where the clip ends: its own length, else the file's end (or the video's, if looping).
-            let natural = clip.loop ? seconds - begin : length - sourceIn
+            // At another speed each piece of the file is stretched or squeezed in time.
+            let rate = clip.rate
+            let natural = clip.loop ? seconds - begin : (length - sourceIn) / rate
             let end = min(seconds, begin + max(0.05, clip.duration.map { bed ? $0 + lead : $0 } ?? natural))
             var at = begin
             var from = sourceIn
             while at < end - 0.01, length - from > 0.05 {
-                let piece = min(length - from, end - at)
+                let piece = min((length - from) / rate, end - at)
+                let source = piece * rate
                 try ct.insertTimeRange(CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600),
-                                                   duration: CMTime(seconds: piece, preferredTimescale: 600)),
+                                                   duration: CMTime(seconds: source, preferredTimescale: 600)),
                                        of: track, at: CMTime(seconds: at, preferredTimescale: 600))
+                if abs(rate - 1) > 0.001 {
+                    ct.scaleTimeRange(CMTimeRange(start: CMTime(seconds: at, preferredTimescale: 600),
+                                                  duration: CMTime(seconds: source, preferredTimescale: 600)),
+                                      toDuration: CMTime(seconds: piece, preferredTimescale: 600))
+                }
                 at += piece
                 from = clip.loop ? sourceIn : length
             }
@@ -173,6 +209,8 @@ public enum AudioMixBuilder {
                 loud = loudFlags ?? nil
             }
             let p = AVMutableAudioMixInputParameters(track: ct)
+            // Faster or slower without going higher or lower.
+            if abs(rate - 1) > 0.001 { p.audioTimePitchAlgorithm = .spectral }
             applyEnvelope(p, clip: clip, begin: begin, end: at, seconds: seconds, loud: loud, loudFrom: lead)
             params.append(p)
             hasMusic = true

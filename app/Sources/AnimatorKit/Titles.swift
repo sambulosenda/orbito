@@ -69,6 +69,8 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     /// How far the shadow falls beyond the usual, as fractions of the font size (y down).
     public var shadowX: Float = 0
     public var shadowY: Float = 0
+    /// A clockwise turn about the title's centre, degrees.
+    public var rotation: Float = 0
 
     public init() {}
 
@@ -76,7 +78,7 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         case id, text, font, weight, size, color, background, backgroundColor, stroke, strokeColor, shadow,
              x, y, depth, start, duration, animIn, animOut, align,
              italic, tracking, lineHeight, gradient, color2, strokeWidth, shadowColor, shadowStrength, shadowBlur,
-             shadowX, shadowY
+             shadowX, shadowY, rotation
     }
 
     /// Reads titles saved before a setting existed with its default.
@@ -113,6 +115,7 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         shadowBlur = try c.decodeIfPresent(Float.self, forKey: .shadowBlur) ?? base.shadowBlur
         shadowX = try c.decodeIfPresent(Float.self, forKey: .shadowX) ?? base.shadowX
         shadowY = try c.decodeIfPresent(Float.self, forKey: .shadowY) ?? base.shadowY
+        rotation = try c.decodeIfPresent(Float.self, forKey: .rotation) ?? base.rotation
         clampNumbers()
     }
 
@@ -132,6 +135,7 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         shadowBlur = bound(shadowBlur, 0...3, base.shadowBlur)
         shadowX = bound(shadowX, -0.3...0.3, base.shadowX)
         shadowY = bound(shadowY, -0.3...0.3, base.shadowY)
+        rotation = bound(rotation, -180...180, base.rotation)
     }
 }
 
@@ -420,7 +424,7 @@ public enum TitleRenderer {
         if let bg = gradientPicture(width: bgW, height: bgH, top: colors.0, bottom: colors.1) {
             out.append(OverlayLayer(rgba: bg, width: UInt32(bgW), height: UInt32(bgH), x: 0.5, y: 0.5, size: 1.0,
                                     start: start, end: end, animIn: fadeIn.0, animOut: leave.0,
-                                    durIn: fadeIn.1, durOut: leave.1, depth: .front, pieces: []))
+                                    durIn: fadeIn.1, durOut: leave.1, depth: .front, pieces: [], rotationDeg: 0))
         }
         let dark = luminance(colors.0) * 0.5 + luminance(colors.1) * 0.5 < 0.55
         let ink = dark ? Rgb(r: 1, g: 1, b: 1) : Rgb(r: 0.07, g: 0.07, b: 0.09)
@@ -486,7 +490,7 @@ public enum TitleRenderer {
             out.append(OverlayLayer(rgba: logo.data, width: UInt32(logo.width), height: UInt32(logo.height),
                                     x: Float(logoC.x), y: Float(logoC.y), size: Float(CGFloat(logo.height) / frame.height),
                                     start: start + lead, end: end, animIn: c.logoAnim.wholeEquivalent, animOut: leave.0,
-                                    durIn: c.logoAnim == .pop ? 0.5 : 0.75, durOut: leave.1, depth: .front, pieces: []))
+                                    durIn: c.logoAnim == .pop ? 0.5 : 0.75, durOut: leave.1, depth: .front, pieces: [], rotationDeg: 0))
         }
         let textLead = start + lead + (logo != nil ? 0.2 : 0)
         if hasName {
@@ -517,7 +521,7 @@ public enum TitleRenderer {
             out.append(OverlayLayer(rgba: box.data, width: UInt32(box.width), height: UInt32(box.height),
                                     x: x, y: y, size: Float(CGFloat(box.height) / frame.height),
                                     start: start, end: end, animIn: animIn.wholeEquivalent, animOut: animOut.wholeEquivalent,
-                                    durIn: durIn, durOut: durOut, depth: depth, pieces: []))
+                                    durIn: durIn, durOut: durOut, depth: depth, pieces: [], rotationDeg: t.rotation))
         }
         guard let pic = picture(t, shortSide: short, maxWidth: width, drawBox: !splitBox) else { return out }
         let data = opacity < 1 ? Data(pic.data.map { UInt8(Double($0) * opacity) }) : pic.data
@@ -525,7 +529,8 @@ public enum TitleRenderer {
                                 x: x, y: y, size: Float(CGFloat(pic.height) / frame.height),
                                 start: start, end: end, animIn: animIn, animOut: animOut,
                                 durIn: durIn, durOut: durOut, depth: depth,
-                                pieces: staggered ? pieces(t, shortSide: short, maxWidth: width, picture: (pic.width, pic.height)) : []))
+                                pieces: staggered ? pieces(t, shortSide: short, maxWidth: width, picture: (pic.width, pic.height)) : [],
+                                rotationDeg: t.rotation))
         return out
     }
 

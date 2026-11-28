@@ -160,6 +160,23 @@ pub struct Style {
     /// When the scroll starts and how long it takes (output seconds).
     pub scroll_start: f32,
     pub scroll_duration: f32,
+    /// The shadow falls on a floor under the device instead of a wall behind it.
+    pub shadow_below: bool,
+    /// How far behind (or under) the device the shadow falls, as a multiple of the usual (0.3..3).
+    pub shadow_distance: f32,
+    /// The shadow in a colour of its own (sRGB, `shadow_tint`) instead of a darkened background
+    /// colour. A bright tint on a dark background reads as a glow.
+    pub shadow_tinted: bool,
+    pub shadow_tint: [f32; 3],
+    /// The scene's camera, on top of the motion and the timeline's camera moves: orbit around
+    /// the device (degrees), look aside (device heights, x right, y down), distance (a multiple)
+    /// and lens (a multiple of the usual focal length: longer flattens, shorter widens).
+    pub camera_yaw_deg: f32,
+    pub camera_pitch_deg: f32,
+    pub camera_pan_x: f32,
+    pub camera_pan_y: f32,
+    pub camera_distance: f32,
+    pub camera_lens: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -238,6 +255,16 @@ impl Default for Style {
             scroll_travel: 0.0,
             scroll_start: 0.0,
             scroll_duration: 0.0,
+            shadow_below: false,
+            shadow_distance: 1.0,
+            shadow_tinted: false,
+            shadow_tint: [0.0, 0.0, 0.0],
+            camera_yaw_deg: 0.0,
+            camera_pitch_deg: 0.0,
+            camera_pan_x: 0.0,
+            camera_pan_y: 0.0,
+            camera_distance: 1.0,
+            camera_lens: 1.0,
         }
     }
 }
@@ -338,6 +365,10 @@ struct Globals {
     bg_video: [f32; 4],
     /// clay: linear colour, 1 when on
     clay: [f32; 4],
+    /// shadow: linear tint, 1 when tinted
+    shadow_tint: [f32; 4],
+    /// shadow: 1 on the floor (else a wall), floor y, unused x2
+    shadow_geo: [f32; 4],
 }
 
 struct GpuMesh {
@@ -1325,6 +1356,26 @@ impl Engine {
         Some([(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0])
     }
 
+    /// The device's half width and height as framed: swapped when the style turns it on its
+    /// side (an orientation of 90 or 270 degrees), so a landscape phone fits the frame too.
+    fn fit_halves(&self) -> (f32, f32) {
+        let quarter = (self.cfg.style.device_roll_deg / 90.0).round() as i32;
+        if quarter.rem_euclid(2) == 1 {
+            (self.dims.half_h, self.dims.half_w)
+        } else {
+            (self.dims.half_w, self.dims.half_h)
+        }
+    }
+
+    /// Where the shadow falls: the wall's z behind the device, and the floor's y under it, both
+    /// moved away by the style's shadow distance.
+    fn shadow_planes(&self) -> (f32, f32) {
+        let k = self.cfg.style.shadow_distance.clamp(0.3, 3.0);
+        // The floor goes under the device as it stands (on its side, its width is its height).
+        let (_, fit_h) = self.fit_halves();
+        (SHADOW_PLANE_Z * k, -(fit_h + (FLOOR_GAP + 0.12) * k))
+    }
+
     /// Displayed-video coordinates to screen coordinates (they differ when cropped).
     fn display_to_screen(&self, [x, y]: [f32; 2]) -> [f32; 2] {
         let [cx, cy, cw, ch] = self.cfg.crop;
@@ -1489,8 +1540,9 @@ impl Engine {
         let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
         let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let dist_h = self.dims.half_h / fill / tan_half;
-        let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
+        let (fit_w, fit_h) = self.fit_halves();
+        let dist_h = fit_h / fill / tan_half;
+        let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
         let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
         (dist_h.max(dist_w), lift)
     }
@@ -1505,8 +1557,10 @@ impl Engine {
         self.overlays
             .iter()
             .map(|o| {
-                let Some(st) = o.layer.state_at(t) else { return false };
+                let Some(mut st) = o.layer.state_at(t) else { return false };
                 let l = &o.layer;
+                // The layer's own turn; its letters turn about its centre with it.
+                st.rot += l.rotation_deg.to_radians();
                 let pic_aspect = l.width as f32 / l.height as f32;
                 // Frame-fraction centre of the layer.
                 let (cx, cy) = (l.x + st.dx, l.y + st.dy);
@@ -1597,8 +1651,9 @@ impl Engine {
         let with_reflection = reflection > 0.0;
         let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let dist_h = self.dims.half_h / fill / tan_half;
-        let dist_w = self.dims.half_w / (fill * 0.8) / (tan_half * aspect);
+        let (fit_w, fit_h) = self.fit_halves();
+        let dist_h = fit_h / fill / tan_half;
+        let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
         let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
         let pose = self.cfg.preset.pose_tuned(
             (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
@@ -1686,15 +1741,16 @@ impl Engine {
             dist = dist * (1.0 - k) + fit * k;
             focus_k = focus_k.max(k);
         }
-        dist *= cm.dist_scale;
-        // Keyframed camera: look at another part of the device.
-        target += Vec3::new(cm.pan[0], -cm.pan[1], 0.0) * (2.0 * self.dims.half_h);
+        dist *= cm.dist_scale * st.camera_distance.clamp(0.2, 5.0);
+        // Keyframed camera, and the scene camera: look at another part of the device.
+        target += Vec3::new(cm.pan[0] + st.camera_pan_x, -(cm.pan[1] + st.camera_pan_y), 0.0) * (2.0 * self.dims.half_h);
         // Lens: a narrower view from further away keeps the framing and flattens perspective.
-        let lens = cm.lens.clamp(0.3, 5.0);
+        let lens = (cm.lens * st.camera_lens.clamp(0.3, 5.0)).clamp(0.3, 5.0);
         let fov_y = 2.0 * ((FOV_Y_DEG.to_radians() * 0.5).tan() / lens).atan();
         dist *= lens;
         let far = (dist * 4.0).max(50.0);
-        let orbit = Mat4::from_rotation_y(cm.yaw) * Mat4::from_rotation_x(-cm.pitch);
+        let orbit = Mat4::from_rotation_y(cm.yaw + st.camera_yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-(cm.pitch + st.camera_pitch_deg.to_radians()));
         let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
         // Lens shift: moves the whole rendered scene in the frame without changing its perspective.
         let shift = 1.0 - focus_k;
@@ -1734,7 +1790,8 @@ impl Engine {
         // Fade the shadow out before the device passes behind the shadow plane so it never
         // projects forward toward the light.
         let device_z = model.w_axis.z;
-        let depth_shadow = ((device_z - SHADOW_PLANE_Z) / 0.65).clamp(0.0, 1.0);
+        let (shadow_z, shadow_floor_y) = self.shadow_planes();
+        let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
@@ -1749,7 +1806,7 @@ impl Engine {
                 let [cx, cy, cw, ch] = self.cfg.crop;
                 [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + self.scroll_offset(t)]
             },
-            phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
+            phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, shadow_z],
             shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32, t as f32, aspect],
             resolution: [
                 self.cfg.width as f32,
@@ -1802,6 +1859,17 @@ impl Engine {
                 let c = lin4(st.clay_color);
                 [c[0], c[1], c[2], if st.clay { 1.0 } else { 0.0 }]
             },
+            shadow_tint: {
+                let c = lin4(st.shadow_tint);
+                [c[0], c[1], c[2], if st.shadow_tinted { 1.0 } else { 0.0 }]
+            },
+            shadow_geo: [
+                if st.shadow_below { 1.0 } else { 0.0 },
+                shadow_floor_y,
+                self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0),
+                // 1 when the device is on its side: its long side lies along the floor.
+                if self.fit_halves().0 > self.dims.half_w + 1e-4 { 1.0 } else { 0.0 },
+            ],
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -1892,14 +1960,15 @@ impl Engine {
         }
         let ripple_rgb = if cfg.ripple_auto_color { self.cfg.bg_top } else { cfg.ripple_color };
         let device_z = model.w_axis.z;
-        let depth_shadow = ((device_z - SHADOW_PLANE_Z) / 0.65).clamp(0.0, 1.0);
+        let (shadow_z, _) = self.shadow_planes();
+        let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         g.model = model.to_cols_array_2d();
         g.inv_model = model.inverse().to_cols_array_2d();
         g.screen_uv = [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5];
-        g.phone = [dev.dims.half_w, dev.dims.half_h, dev.dims.corner_r, SHADOW_PLANE_Z];
+        g.phone = [dev.dims.half_w, dev.dims.half_h, dev.dims.corner_r, shadow_z];
         g.shadow = [
             self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp_shadow * depth_shadow,
             ((cfg.input_quarter_turns + rot_turns) % 4) as f32,

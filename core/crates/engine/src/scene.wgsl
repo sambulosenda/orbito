@@ -31,6 +31,8 @@ struct Globals {
     pattern_color: vec4<f32>, // linear colour, opacity
     bg_video: vec4<f32>,     // blur radius (frame heights), dim 0..1, unused x2
     clay: vec4<f32>,         // linear colour, 1 = clay mode
+    shadow_tint: vec4<f32>,  // linear colour, 1 = tinted
+    shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -309,10 +311,27 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
     let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
-    // Project the phone's mid-plane onto the shadow plane along the light direction (never forward).
-    let travel = -g.light_dir.xyz;
-    let s = max((g.phone.w - world.z) / travel.z, 0.0);
-    let p = world.xyz + travel * s;
+    var p: vec3<f32>;
+    if (g.shadow_geo.x > 0.5) {
+        // On the floor: a soft footprint under the device's lower edge, lying flat, deeper the
+        // further the shadow distance, nudged away from the light.
+        let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+        let depth = g.shadow_geo.z;
+        var across = local.x;
+        var along = local.y / (g.phone.y + SHADOW_MARGIN);
+        if (g.shadow_geo.w > 0.5) {
+            across = local.y;
+            along = local.x / (g.phone.x + SHADOW_MARGIN);
+        }
+        p = vec3<f32>(centre.x + across - g.light_dir.x * depth * 0.5,
+                      g.shadow_geo.y,
+                      centre.z + along * depth * 1.6);
+    } else {
+        // Project the phone's mid-plane onto the shadow plane along the light direction (never forward).
+        let travel = -g.light_dir.xyz;
+        let s = max((g.phone.w - world.z) / travel.z, 0.0);
+        p = world.xyz + travel * s;
+    }
     var o: ShOut;
     o.pos = g.view_proj * vec4<f32>(p, 1.0);
     o.local = local;
@@ -332,7 +351,7 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     let tight = 1.0 - smoothstep(-0.12 * k, 0.28 * k, d);
     let wide = 1.0 - smoothstep(-0.3 * k, 0.9 * k, d);
     let a = g.shadow.x * (0.55 * tight + 0.45 * wide * wide);
-    let tint = g.bg_bottom.rgb * 0.25;
+    let tint = select(g.bg_bottom.rgb * 0.25, g.shadow_tint.rgb, g.shadow_tint.w > 0.5);
     return vec4<f32>(tint * a, a);
 }
 

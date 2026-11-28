@@ -403,6 +403,8 @@ struct ScenePage: View {
         @Bindable var model = model
         let resting = model.restingStyle
         MultiDeviceSection()
+        InspectorGroupHeader("Camera")
+        SceneCameraSection()
         InspectorGroupHeader("Effects")
         InspectorSection("Motion Blur", isOn: Binding(get: { model.style.motionBlur > 0 },
                                                       set: { model.style.motionBlur = $0 ? max(0.5, resting.motionBlur) : 0 })) {
@@ -432,8 +434,13 @@ struct ScenePage: View {
         InspectorGroupHeader("Lighting")
             .task(id: model.studioImageKey) { model.refreshStudioImages() }
         InspectorSection("Studio Light", id: "Studio Light") {
-            InspectorTiles(title: "Studio", selection: $model.style.studio, items: Studio.allCases.map { s in
-                TileItem(s, s.shortTitle, help: s.title) {
+            InspectorTiles(title: "Studio", selection: Binding<Studio?>(
+                get: { model.environmentImage == nil ? model.style.studio : nil },
+                set: { s in
+                    model.environmentImage = nil
+                    if let s { model.style.studio = s }
+                }), items: Studio.allCases.map { s in
+                TileItem(Studio?.some(s), s.shortTitle, help: s.title) {
                     if let img = model.studioImages[s] {
                         // The device lit by this studio, with the lights' layout in a corner.
                         Color.clear
@@ -450,12 +457,13 @@ struct ScenePage: View {
                         StudioArt(studio: s)
                     }
                 }
-            }, columns: 5, height: 60, fills: true, onHover: { s in
-                guard let s else { model.previewStyle(nil); return }
+            }, columns: 5, height: 60, fills: true, onHover: { hovered in
+                guard let hovered, let s = hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.studio = s
                 model.previewStyle(look, name: s.title)
             })
+            EnvironmentPictureRow()
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
                     ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier,
@@ -474,6 +482,59 @@ struct ScenePage: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .help("Puts the device, background and light back as the look had them")
+    }
+}
+
+/// Your own picture lighting the device: drop or choose one; once set, its name, Use as
+/// Background and Remove.
+struct EnvironmentPictureRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let url = model.environmentImage {
+            HStack(spacing: 8) {
+                Group {
+                    if let img = NSImage(contentsOf: url) {
+                        Image(nsImage: img).resizable().scaledToFill()
+                    } else {
+                        Image(systemName: "photo")
+                    }
+                }
+                .frame(width: 52, height: 30)
+                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.accentColor, lineWidth: 2))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(url.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle)
+                    Button("Use as Background") {
+                        model.backgroundImage = url
+                        model.backgroundMode = .image
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                    .help("The same picture behind the device")
+                }
+                Spacer(minLength: 4)
+                Button {
+                    model.environmentImage = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Back to the studio light")
+                .accessibilityLabel("Remove the lighting picture")
+            }
+        } else {
+            DropZone(text: "Light with your own picture (HDR, JPEG or PNG)", symbol: "photo.on.rectangle.angled",
+                     accepts: { url in
+                         guard let type = UTType(filenameExtension: url.pathExtension),
+                               type.conforms(to: .image) || url.pathExtension.lowercased() == "hdr" else { return false }
+                         model.environmentImage = url
+                         return true
+                     }, choose: { model.chooseEnvironmentImage() })
+                .help("A panorama works best: its middle faces the camera. The device reflects it and takes its light.")
+        }
     }
 }
 
@@ -631,6 +692,15 @@ struct DeviceLookSection: View {
                                    items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
                     .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
             }
+            InspectorSegmented("Orientation", selection: Binding(
+                get: { model.style.deviceRollDeg },
+                set: { model.style.deviceRollDeg = $0 }), items: [
+                    SegmentItem(Float(0), "Upright", symbol: "iphone"),
+                    SegmentItem(Float(90), "Turned Right", symbol: "iphone", turn: 90),
+                    SegmentItem(Float(180), "Upside Down", symbol: "iphone", turn: 180),
+                    SegmentItem(Float(-90), "Turned Left", symbol: "iphone", turn: -90),
+                ])
+                .help("Turns the device and what's on it. To turn it during the video, add a Rotation Marker (Insert menu).")
             DeviceFinishSwatches(finish: finish, clayColor: Binding(
                 get: { model.color(model.style.clayColor) },
                 set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
@@ -730,7 +800,7 @@ struct DeviceTransformSection: View {
                 .help("Or drag the device on the canvas")
             }
             RotationControl(title: "Rotation", pitch: $model.style.devicePitchDeg, yaw: $model.style.deviceYawDeg,
-                            roll: $model.style.deviceRollDeg, pitchRange: -40...40, yawRange: -60...60, rollRange: -45...45) {
+                            roll: $model.style.deviceRollDeg, pitchRange: -40...40, yawRange: -60...60, rollRange: -180...180) {
                 model.style.devicePitchDeg = resting.devicePitchDeg
                 model.style.deviceYawDeg = resting.deviceYawDeg
                 model.style.deviceRollDeg = resting.deviceRollDeg
@@ -776,14 +846,128 @@ struct DeviceShadowSection: View {
         InspectorSection("Shadow", isOn: Binding(
             get: { model.style.shadowOpacity > 0 },
             set: { model.style.shadowOpacity = $0 ? max(0.3, resting.shadowOpacity) : 0 })) {
+            InspectorSegmented("Falls", selection: $model.style.shadowBelow,
+                               items: [SegmentItem(false, "Behind"), SegmentItem(true, "Below")])
+                .help("Behind: on a wall behind the device. Below: on a floor under it.")
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
                     ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent,
                                 default: resting.shadowOpacity)
                     ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent,
                                 default: resting.shadowSoftness)
+                    ValueSlider("Distance", value: $model.style.shadowDistance, in: 0.3...3, format: .multiplier,
+                                default: 1)
+                        .help("How far behind (or under) the device the shadow falls")
                 }
                 AngleDial(title: "Light", degrees: $model.style.lightAngleDeg, range: -180...180, size: 70)
+            }
+            ShadowTintRow()
+        }
+    }
+}
+
+/// The shadow's colour: the background's own (darkened), or a tint. A bright tint on a dark
+/// background reads as a glow.
+struct ShadowTintRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var hover = HoverReporter<Int>()
+
+    private static let tints: [(String, Rgb)] = [
+        ("Black", Rgb(r: 0, g: 0, b: 0)), ("Blue Glow", Rgb(r: 0.2, g: 0.55, b: 1)),
+        ("Purple Glow", Rgb(r: 0.62, g: 0.36, b: 1)), ("Pink Glow", Rgb(r: 1, g: 0.35, b: 0.65)),
+        ("Orange Glow", Rgb(r: 1, g: 0.55, b: 0.15)), ("White Glow", Rgb(r: 1, g: 1, b: 1)),
+    ]
+
+    var body: some View {
+        @Bindable var model = model
+        let current: Int = model.style.shadowTinted
+            ? (Self.tints.firstIndex { $0.1.near(model.style.shadowTint) } ?? 99) : -1
+        let _ = (hover.report = { i in
+            guard let i else { model.previewStyle(nil); return }
+            var look = model.style
+            if i < 0 { look.shadowTinted = false } else { look.shadowTinted = true; look.shadowTint = Self.tints[i].1 }
+            model.previewStyle(look, name: i < 0 ? "Shadow From the Background" : Self.tints[i].0)
+        })
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Tint").accessibilityHidden(true)
+            HStack(spacing: 8) {
+                SwatchChip(color: model.color(model.style.shadowTinted ? Rgb(r: 0.1, g: 0.1, b: 0.12) : model.rgbColor(model.color2)),
+                           name: "Shadow from the background", size: 20, selected: current == -1,
+                           onHover: { hover.changed(-1, inside: $0) }) {
+                    model.style.shadowTinted = false
+                }
+                .overlay { Image(systemName: "wand.and.stars").font(.system(size: 8, weight: .bold)).foregroundStyle(.white).allowsHitTesting(false) }
+                ForEach(Self.tints.indices, id: \.self) { i in
+                    SwatchChip(color: Self.tints[i].1.swiftUI, name: "Shadow: \(Self.tints[i].0)", size: 20, selected: current == i,
+                               onHover: { hover.changed(i, inside: $0) }) {
+                        model.style.shadowTint = Self.tints[i].1
+                        model.style.shadowTinted = true
+                    }
+                }
+                ColorWell(title: "Shadow tint", color: Binding(
+                    get: { model.color(model.style.shadowTint) },
+                    set: { model.style.shadowTint = model.rgbColor($0); model.style.shadowTinted = true }), look: .chip)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Shadow tint")
+        }
+        .onDisappear { hover.end() }
+    }
+}
+
+/// The scene's own camera, on top of the motion and the timeline's camera moves: orbit around
+/// the device, look aside, come closer or go further, and change the lens.
+struct SceneCameraSection: View {
+    @Environment(AppModel.self) private var model
+
+    /// The lens as a focal length (the engine's usual view is about a 45 mm lens).
+    private var focal: Binding<Float> {
+        Binding(get: { model.style.cameraLens * 45 }, set: { model.style.cameraLens = $0 / 45 })
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Camera", id: "scene.camera") {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 6) {
+                    AxisField(letter: "X", name: "Camera tilt", value: $model.style.cameraPitchDeg, range: -60...60, format: .degrees, resetTo: 0)
+                    AxisField(letter: "Y", name: "Camera orbit", value: $model.style.cameraYawDeg, range: -80...80, format: .degrees, resetTo: 0)
+                }
+                RotationBall(title: "Camera angle", yaw: $model.style.cameraYawDeg, pitch: $model.style.cameraPitchDeg,
+                             yawRange: -80...80, pitchRange: -60...60)
+                    .frame(maxWidth: .infinity)
+                ResetButton(help: "Reset camera angle") {
+                    model.style.cameraYawDeg = 0
+                    model.style.cameraPitchDeg = 0
+                }
+            }
+            .help("Drag the ball to move the camera around the device")
+            InspectorPair {
+                ValueSlider("Pan X", value: $model.style.cameraPanX, in: -1...1, format: .percent, default: 0)
+                ValueSlider("Pan Y", value: $model.style.cameraPanY, in: -1...1, format: .percent, default: 0)
+            }
+            InspectorPair {
+                ValueSlider("Distance", value: $model.style.cameraDistance, in: 0.3...3, format: .multiplier, default: 1)
+                ValueSlider("Focal", value: focal, in: 20...135, format: .millimetres, default: 45)
+                    .help("Longer flattens the perspective; shorter widens it")
+            }
+            HStack(spacing: 8) {
+                Text("Animate it with Insert › Camera Move.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Reset") {
+                    model.style.cameraYawDeg = 0
+                    model.style.cameraPitchDeg = 0
+                    model.style.cameraPanX = 0
+                    model.style.cameraPanY = 0
+                    model.style.cameraDistance = 1
+                    model.style.cameraLens = 1
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.red)
+                .font(.system(size: 13, weight: .medium))
+                .help("The camera back where the motion puts it")
             }
         }
     }
