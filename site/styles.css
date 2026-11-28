@@ -59,9 +59,11 @@ button { font: inherit; color: inherit; }
 .sec { padding-block: clamp(80px, 11vw, 152px); }
 .band { background: var(--stage); color: var(--stage-ink); }
 
-h1 { font: 650 clamp(3rem, 8.4vw, 7.25rem)/.9 var(--display); letter-spacing: -.055em; }
-/* "Demo video out." starts above the Program monitor: the hero's two lines name its two screens. */
-h1 .l2 { display: block; padding-left: calc(var(--sp) + (100cqi - 2 * var(--sp) - var(--sg)) * .2056 + var(--sg)); }
+h1 { font: 650 clamp(2.6rem, 6vw, 5.25rem)/1 var(--display); letter-spacing: -.05em; }
+.hero h1 { text-align: center; }
+/* Two tones: the recording that goes in, quiet; the video that comes out, in full ink. */
+h1 .l1, h1 .l2 { display: block; text-wrap: balance; }
+h1 .l1 { color: var(--mute); }
 h2 { font: 620 clamp(2.25rem, 5vw, 4.25rem)/.98 var(--display); letter-spacing: -.048em; text-wrap: balance; }
 h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -101,16 +103,16 @@ h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
 
 /* Hero */
 .hero { --sp: clamp(10px, 1.7vw, 22px); --sg: clamp(10px, 1.6vw, 18px); padding-block: clamp(32px, 6vw, 80px) clamp(64px, 8vw, 112px); }
-.hero > .wrap { container-type: inline-size; }
-/* The small print wraps to the buttons' width, so the block has one clean right edge. */
-.act { display: grid; justify-items: start; }
-.act .terms { width: 0; min-width: 100%; }
-.kicker { font: 500 .8125rem/1 var(--mono); letter-spacing: .02em; color: var(--mute); margin-bottom: clamp(18px, 2.4vw, 28px); display: flex; gap: 10px; align-items: center; }
+/* Centred, as one column: headline, the line under it, the buttons and their small print. */
+.act { display: grid; justify-items: center; }
+.kicker { font: 500 .8125rem/1 var(--mono); letter-spacing: .02em; color: var(--mute); margin-bottom: clamp(18px, 2.4vw, 28px); display: flex; gap: 10px; align-items: center; justify-content: center; }
 .kicker .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--rec); box-shadow: 0 0 0 4px color-mix(in srgb, var(--rec) 22%, transparent); }
-.hero-foot { display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 28px 48px; margin-top: clamp(26px, 3.4vw, 44px); }
-.lede { font-size: clamp(1.125rem, 1.5vw, 1.3125rem); line-height: 1.5; color: var(--mute); max-width: 42ch; }
-.cta { display: flex; flex-wrap: wrap; gap: 10px; }
-.terms { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 14px; font: 400 .75rem/1.4 var(--mono); color: var(--mute); }
+.hero-foot { display: grid; justify-items: center; gap: 28px; margin-top: clamp(20px, 2.6vw, 30px); text-align: center; }
+.lede { font-size: clamp(1.0625rem, 1.4vw, 1.25rem); line-height: 1.55; color: var(--mute); max-width: 50ch; text-wrap: balance; }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.terms { margin-top: 14px; font: 400 .75rem/1.6 var(--mono); color: var(--mute); }
+.terms span { white-space: nowrap; }
+.terms i { font-style: normal; }
 
 .stage { margin-top: clamp(36px, 5vw, 64px); background: var(--stage); color: var(--stage-ink); border-radius: clamp(14px, 2vw, 26px); padding: var(--sp); container-type: inline-size; box-shadow: 0 40px 90px -50px rgba(16, 15, 38, .7); }
 .monitors { --g: var(--sg); display: grid; gap: var(--g); grid-template-columns: calc((100cqi - var(--g)) * .2056) minmax(0, 1fr); }
@@ -394,7 +396,8 @@ h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
   .monitors { grid-template-columns: calc((100cqi - var(--g)) * .3651) minmax(0, 1fr); }
   #program { aspect-ratio: 4 / 5; }
   .mon-h span { display: none; }
-  h1 .l2 { padding-left: clamp(0px, calc(14vw - 48px), 220px); }
+  .terms span { display: block; }
+  .terms i { display: none; }
   .facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .fact { padding-block: 22px 24px; }
   .shapes { display: grid; gap: 22px; }
