@@ -1,6 +1,6 @@
 # Getting started with Orbito
 
-Your download should start by itself. If it didn't, [download Orbito.dmg](/Orbito.dmg).
+[Download Orbito for Mac](/Orbito.dmg), then follow the steps below. It needs macOS 14 or later on Apple silicon.
 
 ## Install
 1. Open Orbito.dmg from your Downloads folder.

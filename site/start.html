@@ -10,7 +10,16 @@
 <link rel="stylesheet" href="/styles.css">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#F7F7FA">
-<script>if (new URLSearchParams(location.search).has('dl')) addEventListener('load', () => { const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove(); });</script>
+<script>
+addEventListener('load', () => {
+  const lead = document.querySelector('main p');
+  const handheld = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  if (handheld) { lead.textContent = 'Orbito is a Mac app. Open this page on your Mac to download it, then follow the steps below.'; return; }
+  if (!new URLSearchParams(location.search).has('dl')) return;
+  lead.innerHTML = 'Orbito is downloading. If nothing happened, <a href="/Orbito.dmg">download it again</a>.';
+  const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove();
+});
+</script>
 </head>
 <body>
 <header class="top">
@@ -22,7 +31,7 @@
 </header>
 <main class="wrap doc">
 <h1>Getting started with Orbito</h1>
-<p>Your download should start by itself. If it didn't, <a href="/Orbito.dmg">download Orbito.dmg</a>.</p>
+<p><a href="/Orbito.dmg">Download Orbito for Mac</a>, then follow the steps below. It needs macOS 14 or later on Apple silicon.</p>
 <h2>Install</h2>
 <ol>
 <li>Open Orbito.dmg from your Downloads folder.</li>

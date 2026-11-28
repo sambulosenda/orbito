@@ -17,7 +17,18 @@ DESCRIPTIONS = {
 }
 # The download buttons on the site lead to /start?dl: the page starts the download, then shows what to do next.
 SCRIPTS = {
-    "start": "<script>if (new URLSearchParams(location.search).has('dl')) addEventListener('load', () => { const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove(); });</script>\n",
+    # With ?dl the download starts and the first line says so; a phone or tablet is told to use a Mac.
+    "start": """<script>
+addEventListener('load', () => {
+  const lead = document.querySelector('main p');
+  const handheld = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  if (handheld) { lead.textContent = 'Orbito is a Mac app. Open this page on your Mac to download it, then follow the steps below.'; return; }
+  if (!new URLSearchParams(location.search).has('dl')) return;
+  lead.innerHTML = 'Orbito is downloading. If nothing happened, <a href="/Orbito.dmg">download it again</a>.';
+  const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove();
+});
+</script>
+""",
 }
 
 
