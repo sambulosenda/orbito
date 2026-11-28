@@ -82,7 +82,7 @@ for name, title in PAGES.items():
 <body>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
     <div class="end"><a class="btn primary sm" href="/start?dl">Download</a></div>
   </div>

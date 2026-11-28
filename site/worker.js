@@ -21,6 +21,9 @@ export default {
 
     const headers = new Headers(whole.headers);
     if (whole.ok) headers.set('Accept-Ranges', 'bytes');
+    // Videos and pictures keep their names when they change, so an hour, not a year: a repeat visit
+    // doesn't ask again for each one, and a new version still shows the same day.
+    if (whole.ok && url.pathname.startsWith('/media/')) headers.set('Cache-Control', 'public, max-age=3600');
     if (DISK_IMAGE.test(url.pathname)) {
       headers.set('Content-Disposition', `attachment; filename="${url.pathname.split('/').pop()}"`);
       headers.set('Cache-Control', url.pathname === '/Orbito.dmg' ? 'public, max-age=300' : 'public, max-age=31536000, immutable');

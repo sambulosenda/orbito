@@ -2,6 +2,10 @@
 // monitor, the speed replay, the dock, and what phones get instead of a download.
 (() => {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // On Save-Data or a slow connection nothing plays by itself: each video waits for its play button.
+  const net = navigator.connection;
+  const frugal = !!net && (net.saveData || /(^|-)2g$|^3g$/.test(net.effectiveType || ''));
+  const auto = !calm && !frugal;
   const $ = s => document.querySelector(s);
   const $$ = s => [...document.querySelectorAll(s)];
   // A video someone paused stays paused until they press play again: nothing starts it by itself.
@@ -11,6 +15,16 @@
     if (!('IntersectionObserver' in window)) { fn(true); return; }
     new IntersectionObserver(es => es.forEach(e => fn(e.isIntersecting)), { threshold }).observe(el);
   };
+  // Posters below the hero are fetched as they come within a screen or so, not with the page.
+  const later = $$('video[data-poster]');
+  if ('IntersectionObserver' in window) {
+    const near = new IntersectionObserver(es => es.forEach(e => {
+      if (!e.isIntersecting) return;
+      if (!e.target.getAttribute('poster')) e.target.poster = e.target.dataset.poster;
+      near.unobserve(e.target);
+    }), { rootMargin: '800px 0px' });
+    later.forEach(v => near.observe(v));
+  } else later.forEach(v => { v.poster = v.dataset.poster; });
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   const fmt = t => {
     t = Math.max(0, t);
@@ -44,10 +58,9 @@
   // In and out: one playhead drives both. Each loop of the export starts as the phone comes in,
   // not on the empty frames before it.
   const program = $('#program'), raw = $('#raw'), scrub = $('#scrub'), now = $('#tcNow'), dur = $('#tcDur'), pp = $('#pp');
+  // Its poster and file are set beside the element in the page, by width.
   const narrow = matchMedia('(max-width: 640px)').matches;
   const START = .3;
-  program.poster = narrow ? 'media/hero-runnel-tall.jpg' : 'media/hero-runnel.jpg';
-  program.src = narrow ? 'media/hero-runnel-tall.mp4' : 'media/hero-runnel.mp4';
   let dragging = false, resume = false, held = false, first = true;
   const length = () => program.duration || 10;
   const paint = () => {
@@ -82,7 +95,9 @@
   });
   const release = () => { if (!dragging) return; dragging = false; if (resume) play(program); };
   ['pointerup', 'pointercancel', 'change'].forEach(e => scrub.addEventListener(e, release));
-  seen($('#stage'), on => { if (!on) program.pause(); else if (!calm && !held) play(program); }, .25);
+  // On a phone the monitors start low on the first screen; they play once half is in view, so a
+  // visitor who never scrolls there doesn't download the video.
+  seen($('#stage'), on => { if (!on) program.pause(); else if (auto && !held) play(program); }, narrow ? .5 : .25);
 
   // Pause buttons: one per monitor, one for all four shapes.
   $$('.vpp').forEach(b => {
@@ -167,8 +182,8 @@
   let mStarted = false;
   seen(mv, on => {
     if (!on) return mv.pause();
-    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'tilt-slide'), false); if (!calm) play(mv); }
-    else if (!calm) play(mv);
+    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'tilt-slide'), false); if (auto) play(mv); }
+    else if (auto) play(mv);
   });
   if (calm) mv.controls = true;
 
@@ -234,8 +249,8 @@
   });
   seen(tv, on => {
     if (!on) return tv.pause();
-    if (!tStarted) { tStarted = true; showTpl(tbtns.find(b => b.getAttribute('aria-pressed') === 'true') || tbtns[0], !calm); }
-    else if (!calm) play(tv);
+    if (!tStarted) { tStarted = true; showTpl(tbtns.find(b => b.getAttribute('aria-pressed') === 'true') || tbtns[0], auto); }
+    else if (auto) play(tv);
   });
   if (calm) { tv.controls = true; tv.loop = true; tlist.classList.remove('auto'); }
 
@@ -244,8 +259,9 @@
   const lead = shapes[0];
   seen($('#shapesRow'), on => shapes.forEach(v => {
     if (!on) return v.pause();
+    if (calm) { load(v); v.controls = true; return; }
+    if (!auto) return;
     load(v);
-    if (calm) { v.controls = true; return; }
     if (v !== lead && lead.readyState > 0) v.currentTime = lead.currentTime;
     play(v);
   }), .2);
@@ -274,8 +290,8 @@
   let eStarted = false;
   seen(ev, on => {
     if (!on) return ev.pause();
-    if (!eStarted) { eStarted = true; showEdit(ebtns[0], !calm); }
-    else if (!calm) play(ev);
+    if (!eStarted) { eStarted = true; showEdit(ebtns[0], auto); }
+    else if (auto) play(ev);
   });
   if (calm) { ev.controls = true; ev.loop = true; elist.classList.remove('auto'); }
 
@@ -314,7 +330,7 @@
   // The film plays while it is on screen.
   const film = $('#filmVideo');
   if (calm) { load(film); film.controls = true; }
-  else seen(film, on => { if (on) { load(film); play(film); } else film.pause(); }, .3);
+  else seen(film, on => { if (!on) film.pause(); else if (auto) { load(film); play(film); } }, .3);
 
   // Copy buttons: the command beside them. Where the clipboard is refused, the text is selected instead.
   $$('.copy').forEach(b => b.addEventListener('click', async () => {

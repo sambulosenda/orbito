@@ -58,7 +58,7 @@
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#top" aria-label="Orbito, back to top"><img src="media/icon.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="#top" aria-label="Orbito, back to top"><img src="media/icon-60.png" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Sections">
       <a href="#pass">First pass</a>
       <a href="#motion">Motion</a>
@@ -96,11 +96,12 @@
       <div class="monitors">
         <figure class="mon source">
           <figcaption class="mon-h"><b>In</b><span>your recording</span></figcaption>
-          <video id="raw" muted playsinline loop preload="auto" poster="media/runnel-raw.jpg" src="media/runnel-raw.mp4" aria-label="The plain screen recording of a running app, playing in step with the exported video"></video>
+          <video id="raw" muted playsinline loop preload="metadata" poster="media/runnel-raw.jpg" src="media/runnel-raw.mp4" aria-label="The plain screen recording of a running app, playing in step with the exported video"></video>
         </figure>
         <figure class="mon program">
           <figcaption class="mon-h"><b>Out</b><span>Orbito's export, untouched</span></figcaption>
-          <video id="program" muted playsinline loop preload="auto" poster="media/hero-runnel.jpg" aria-label="The same recording on a 3D phone on its own colours. The camera moves in on each tap, then pulls back."></video>
+          <video id="program" muted playsinline loop preload="metadata" aria-label="The same recording on a 3D phone on its own colours. The camera moves in on each tap, then pulls back."></video>
+          <script>{const v = document.getElementById('program'), tall = matchMedia('(max-width: 640px)').matches; v.poster = tall ? 'media/hero-runnel-tall.jpg' : 'media/hero-runnel.jpg'; v.src = tall ? 'media/hero-runnel-tall.mp4' : 'media/hero-runnel.mp4';}</script>
         </figure>
       </div>
       <div class="transport">
@@ -127,7 +128,7 @@
       <p>One 10-second recording of a made-up running app, with an intro card, a title, the Grand Entrance motion and a zoom on every tap. Orbito rendered all 12.5 seconds, at 1080p and 60 fps, in 3.4 seconds on an M4 Pro.</p>
     </div>
     <figure class="film">
-      <video id="filmVideo" muted playsinline loop preload="none" poster="media/film-poster.jpg" data-src="media/film.mp4" aria-label="A running app called Runnel: an intro card, the phone swoops in under the title Your week at a glance, the camera moves in on each tap, then an outro card."></video>
+      <video id="filmVideo" muted playsinline loop preload="none" data-poster="media/film-poster.jpg" data-src="media/film.mp4" aria-label="A running app called Runnel: an intro card, the phone swoops in under the title Your week at a glance, the camera moves in on each tap, then an outro card."></video>
       <button class="vpp" type="button" data-for="filmVideo" aria-label="Pause the film" data-label="the film"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
     </figure>
   </div>
@@ -142,7 +143,7 @@
     <div class="pass">
       <div class="ui" id="ui">
         <div class="ui-cam" id="uiCam">
-          <img src="media/app-style.webp" width="2478" height="1888" alt="The Orbito window just after a recording was opened. The toolbar note reads: Shortened 2 pauses and added 1 zoom, with an Undo button. Motion settings are on the right and motion cards run along the bottom.">
+          <img src="media/app-style.webp" loading="lazy" width="2478" height="1888" alt="The Orbito window just after a recording was opened. The toolbar note reads: Shortened 2 pauses and added 1 zoom, with an Undo button. Motion settings are on the right and motion cards run along the bottom.">
           <span class="hot" style="--x:.016;--y:.159;--w:.724;--h:.535"></span>
           <span class="hot" style="--x:.44;--y:.006;--w:.27;--h:.05"></span>
           <span class="hot" style="--x:.765;--y:.065;--w:.23;--h:.31"></span>
@@ -184,7 +185,7 @@
     </div>
     <figure class="screen">
       <div class="screen-v">
-        <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-tilt-slide.jpg" aria-label="Preview of the selected motion"></video>
+        <video id="motionVideo" muted playsinline loop preload="none" data-poster="media/motion-tilt-slide.jpg" aria-label="Preview of the selected motion"></video>
         <button class="vpp" type="button" data-for="motionVideo" aria-label="Pause the motion preview" data-label="the motion preview"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
       </div>
       <figcaption id="motionCap"><b>Tilt &amp; Slide</b><span>Springs up into frame and untilts, then sways.</span><em>Mirror look</em></figcaption>
@@ -205,28 +206,28 @@
     <div class="styles-panel" id="p-looks" role="tabpanel" aria-labelledby="st-looks">
     <div class="looks" id="looksBox">
       <div class="look-stage" id="lookStage" role="tabpanel" aria-labelledby="tab-studio">
-        <img class="on" src="media/look-studio.jpg" width="1280" height="720" alt="Phone on an amber gradient taken from the app's colours">
-        <img src="media/look-daylight.jpg" width="1280" height="720" alt="Phone on a pale background with a very soft shadow">
-        <img src="media/look-dramatic.jpg" width="1280" height="720" alt="Phone on a dark background with a hard, deep shadow">
-        <img src="media/look-floating.jpg" width="1280" height="720" alt="Smaller phone hovering over a wide, diffuse shadow">
-        <img src="media/look-mirror.jpg" width="1280" height="720" alt="Phone on a black stage, reflected in a glossy floor">
-        <img src="media/look-mockup.jpg" width="1280" height="720" alt="Flat matte phone on white, like a 2D mockup">
+        <img class="on" src="media/look-studio.jpg" loading="lazy" width="1280" height="720" alt="Phone on an amber gradient taken from the app's colours">
+        <img src="media/look-daylight.jpg" loading="lazy" width="1280" height="720" alt="Phone on a pale background with a very soft shadow">
+        <img src="media/look-dramatic.jpg" loading="lazy" width="1280" height="720" alt="Phone on a dark background with a hard, deep shadow">
+        <img src="media/look-floating.jpg" loading="lazy" width="1280" height="720" alt="Smaller phone hovering over a wide, diffuse shadow">
+        <img src="media/look-mirror.jpg" loading="lazy" width="1280" height="720" alt="Phone on a black stage, reflected in a glossy floor">
+        <img src="media/look-mockup.jpg" loading="lazy" width="1280" height="720" alt="Flat matte phone on white, like a 2D mockup">
       </div>
       <p class="look-cap" id="lookCap" aria-live="polite"><b>Studio</b><span>Your recording's own colours, with a soft key light from the upper left.</span></p>
       <div class="look-tabs" role="tablist" aria-label="Looks">
-        <button type="button" role="tab" id="tab-studio" aria-selected="true" aria-controls="lookStage" data-name="Studio" data-glow="#FFB02E" data-d="Your recording's own colours, with a soft key light from the upper left."><img src="media/look-studio.jpg" alt="">Studio</button>
-        <button type="button" role="tab" id="tab-daylight" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Daylight" data-glow="#BFCBE2" data-d="Bright and calm: a pale ground and a very soft shadow."><img src="media/look-daylight.jpg" alt="">Daylight</button>
-        <button type="button" role="tab" id="tab-dramatic" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Dramatic" data-glow="#3A3C66" data-d="A low, hard light and a deep shadow."><img src="media/look-dramatic.jpg" alt="">Dramatic</button>
-        <button type="button" role="tab" id="tab-floating" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Floating" data-glow="#F2A43A" data-d="The device hovers over a wide, diffuse shadow."><img src="media/look-floating.jpg" alt="">Floating</button>
-        <button type="button" role="tab" id="tab-mirror" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mirror" data-glow="#4A4FB8" data-d="A dark stage with a glossy floor reflection."><img src="media/look-mirror.jpg" alt="">Mirror</button>
-        <button type="button" role="tab" id="tab-mockup" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mockup" data-glow="#D8D8E4" data-d="A flat, matte bezel, like a 2D mockup."><img src="media/look-mockup.jpg" alt="">Mockup</button>
+        <button type="button" role="tab" id="tab-studio" aria-selected="true" aria-controls="lookStage" data-name="Studio" data-glow="#FFB02E" data-d="Your recording's own colours, with a soft key light from the upper left."><img src="media/look-studio.jpg" loading="lazy" alt="">Studio</button>
+        <button type="button" role="tab" id="tab-daylight" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Daylight" data-glow="#BFCBE2" data-d="Bright and calm: a pale ground and a very soft shadow."><img src="media/look-daylight.jpg" loading="lazy" alt="">Daylight</button>
+        <button type="button" role="tab" id="tab-dramatic" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Dramatic" data-glow="#3A3C66" data-d="A low, hard light and a deep shadow."><img src="media/look-dramatic.jpg" loading="lazy" alt="">Dramatic</button>
+        <button type="button" role="tab" id="tab-floating" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Floating" data-glow="#F2A43A" data-d="The device hovers over a wide, diffuse shadow."><img src="media/look-floating.jpg" loading="lazy" alt="">Floating</button>
+        <button type="button" role="tab" id="tab-mirror" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mirror" data-glow="#4A4FB8" data-d="A dark stage with a glossy floor reflection."><img src="media/look-mirror.jpg" loading="lazy" alt="">Mirror</button>
+        <button type="button" role="tab" id="tab-mockup" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mockup" data-glow="#D8D8E4" data-d="A flat, matte bezel, like a 2D mockup."><img src="media/look-mockup.jpg" loading="lazy" alt="">Mockup</button>
       </div>
     </div>
     </div>
     <div class="styles-panel" id="p-tpl" role="tabpanel" aria-labelledby="st-tpl" hidden>
     <div class="tpl">
       <figure class="tpl-mon">
-        <div class="tpl-screen"><video id="tplVideo" muted playsinline preload="none" poster="media/tpl-headline.jpg" aria-label="Runnel with the Headline template"></video><button class="vpp" type="button" data-for="tplVideo" aria-label="Pause the template video" data-label="the template video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button></div>
+        <div class="tpl-screen"><video id="tplVideo" muted playsinline preload="none" data-poster="media/tpl-headline.jpg" aria-label="Runnel with the Headline template"></video><button class="vpp" type="button" data-for="tplVideo" aria-label="Pause the template video" data-label="the template video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button></div>
         <figcaption id="tplCap">Runnel with the Headline template. Exported from the free version, so the mark is in the corner.</figcaption>
       </figure>
       <div class="tpl-side">
@@ -254,7 +255,7 @@
     </div>
     <div class="edit">
       <figure class="edit-mon">
-        <video id="editVideo" muted playsinline preload="none" poster="media/feat-taps.jpg" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video>
+        <video id="editVideo" muted playsinline preload="none" data-poster="media/feat-taps.jpg" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video>
         <button class="vpp" type="button" data-for="editVideo" aria-label="Pause the edit video" data-label="the edit video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
         <figcaption id="editCap">Taps and zooms</figcaption>
       </figure>
@@ -280,12 +281,12 @@
     </div>
     <div class="shapes" id="shapesRow">
       <div class="pair">
-        <figure style="--r:1.7778;--ar:16/9"><video muted playsinline loop preload="none" poster="media/fmt-16x9.jpg" data-src="media/fmt-16x9.mp4" aria-label="The demo in 16:9"></video><figcaption><b>16:9</b>YouTube, your website</figcaption></figure>
-        <figure style="--r:1;--ar:1/1"><video muted playsinline loop preload="none" poster="media/fmt-1x1.jpg" data-src="media/fmt-1x1.mp4" aria-label="The demo in 1:1"></video><figcaption><b>1:1</b>Square</figcaption></figure>
+        <figure style="--r:1.7778;--ar:16/9"><video muted playsinline loop preload="none" data-poster="media/fmt-16x9.jpg" data-src="media/fmt-16x9.mp4" aria-label="The demo in 16:9"></video><figcaption><b>16:9</b>YouTube, your website</figcaption></figure>
+        <figure style="--r:1;--ar:1/1"><video muted playsinline loop preload="none" data-poster="media/fmt-1x1.jpg" data-src="media/fmt-1x1.mp4" aria-label="The demo in 1:1"></video><figcaption><b>1:1</b>Square</figcaption></figure>
       </div>
       <div class="pair">
-        <figure style="--r:.5625;--ar:9/16"><video muted playsinline loop preload="none" poster="media/fmt-9x16.jpg" data-src="media/fmt-9x16.mp4" aria-label="The demo in 9:16"></video><figcaption><b>9:16</b>Reels, Shorts, TikTok</figcaption></figure>
-        <figure style="--r:.8;--ar:4/5"><video muted playsinline loop preload="none" poster="media/fmt-4x5.jpg" data-src="media/fmt-4x5.mp4" aria-label="The demo in 4:5"></video><figcaption><b>4:5</b>Feed posts</figcaption></figure>
+        <figure style="--r:.5625;--ar:9/16"><video muted playsinline loop preload="none" data-poster="media/fmt-9x16.jpg" data-src="media/fmt-9x16.mp4" aria-label="The demo in 9:16"></video><figcaption><b>9:16</b>Reels, Shorts, TikTok</figcaption></figure>
+        <figure style="--r:.8;--ar:4/5"><video muted playsinline loop preload="none" data-poster="media/fmt-4x5.jpg" data-src="media/fmt-4x5.mp4" aria-label="The demo in 4:5"></video><figcaption><b>4:5</b>Feed posts</figcaption></figure>
       </div>
     </div>
     <div class="shapes-foot">
@@ -410,7 +411,7 @@
     </g>
   </svg>
   <div class="wrap">
-    <img class="icon" src="media/icon.png" width="84" height="84" alt="">
+    <img class="icon" src="media/icon-168.png" width="84" height="84" alt="" loading="lazy">
     <h2 id="get-h">Got a recording?<br>That's all it needs.</h2>
     <div class="cta" style="justify-content:center">
       <a class="btn amber" href="/start?dl" data-get><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download free for Mac</a>
@@ -425,7 +426,7 @@
 <footer class="foot">
   <div class="wrap">
     <div class="grid">
-      <div><a class="brand" href="#top"><img src="media/icon.png" width="30" height="30" alt="">Orbito</a><p class="tag">Demo videos from screen recordings, made on your Mac.</p></div>
+      <div><a class="brand" href="#top"><img src="media/icon-60.png" width="30" height="30" alt="" loading="lazy">Orbito</a><p class="tag">Demo videos from screen recordings, made on your Mac.</p></div>
       <div><h4>Product</h4><ul><li><a href="#pass">First pass</a></li><li><a href="#motion">Motion</a></li><li><a href="#styles">Styles</a></li><li><a href="#edit">Edit</a></li><li><a href="#export">Export</a></li><li><a href="#agents">Agents</a></li></ul></div>
       <div><h4>Get Orbito</h4><ul><li><a href="/start?dl" data-get data-away="Send to my Mac">Download</a></li><li><a href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence</a></li><li><a href="https://polar.sh/screencraft/portal">Manage your licence on Polar</a></li></ul></div>
       <div><h4>Help</h4><ul><li><a href="/start">Getting started</a></li><li><a href="/whats-new">What's new</a></li><li><a href="/support">Support</a></li><li><a href="/privacy">Privacy</a></li><li><a href="#questions">Questions</a></li></ul></div>
