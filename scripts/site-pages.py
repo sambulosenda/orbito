@@ -58,14 +58,16 @@ for name, title in PAGES.items():
 <link rel="canonical" href="https://orbitostudio.app/{name}">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
-<meta name="theme-color" content="#FFFFFF">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F7F7FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0A19" media="(prefers-color-scheme: dark)">
 </head>
 <body>
 <header class="top">
   <div class="wrap">
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="28" height="28" alt="">Orbito</a>
-    <div class="end"><a class="btn primary" href="/Orbito.dmg" download>Download</a></div>
+    <div class="end"><a class="btn primary sm" href="/Orbito.dmg" download>Download</a></div>
   </div>
 </header>
 <main class="wrap doc">

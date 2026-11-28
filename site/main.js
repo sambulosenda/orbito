@@ -1,96 +1,205 @@
-// Orbito landing page: hero playback, the motion and look pickers, and clips that play while on screen.
+// Orbito landing page: the source and program monitors, the first-pass tour, the motion wall, looks,
+// shapes, the edit monitor, the speed replay, and the timeline dock.
 (() => {
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const play = v => v.play().catch(() => {});
-  const load = v => { if (!v.src && v.dataset.src) v.src = v.dataset.src; };
-  const watch = (el, fn, threshold = .35) => {
-    if (!('IntersectionObserver' in window)) return fn(true);
-    new IntersectionObserver(([e]) => fn(e.isIntersecting), { threshold }).observe(el);
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const play = v => { if (!v) return; const p = v.play(); if (p) p.catch(() => {}); };
+  const load = v => { if (v.dataset.src && !v.getAttribute('src')) v.src = v.dataset.src; };
+  const seen = (el, fn, threshold = .35) => {
+    if (!('IntersectionObserver' in window)) { fn(true); return; }
+    new IntersectionObserver(es => es.forEach(e => fn(e.isIntersecting)), { threshold }).observe(el);
+  };
+  const fmt = t => {
+    t = Math.max(0, t);
+    const m = Math.floor(t / 60), s = Math.floor(t % 60), c = Math.floor((t * 100) % 100);
+    return `${m}:${String(s).padStart(2, '0')}.${String(c).padStart(2, '0')}`;
   };
 
-  // Hero: a 4:5 cut on narrow screens, 16:9 otherwise. The plain recording beside it keeps the same time.
-  const hero = document.getElementById('heroVideo');
-  const raw = document.getElementById('rawVideo');
-  const toggle = document.getElementById('heroToggle');
-  const dot = document.getElementById('heroDot');
-  const tall = matchMedia('(max-width: 600px)').matches;
-  hero.poster = tall ? 'media/hero-tall-poster.jpg' : 'media/hero-poster.jpg';
-  hero.src = tall ? 'media/hero-tall.mp4' : 'media/hero.mp4';
-
-  const showState = () => {
-    toggle.classList.toggle('paused', hero.paused);
-    toggle.setAttribute('aria-label', hero.paused ? 'Play video' : 'Pause video');
-    hero.paused ? raw.pause() : play(raw);
+  // Source and program monitors: one playhead drives both.
+  const program = $('#program'), raw = $('#raw'), scrub = $('#scrub'), now = $('#tcNow'), dur = $('#tcDur'), pp = $('#pp');
+  const narrow = matchMedia('(max-width: 640px)').matches;
+  program.poster = narrow ? 'media/hero-tall-poster.jpg' : 'media/hero-poster.jpg';
+  program.src = narrow ? 'media/hero-tall.mp4' : 'media/hero.mp4';
+  let dragging = false, resume = false, held = false;
+  const length = () => program.duration || 11.48;
+  const paint = () => {
+    const t = program.currentTime;
+    if (!dragging) scrub.value = String(Math.round(t / length() * 1000));
+    scrub.style.setProperty('--p', scrub.value / 10 + '%');
+    now.textContent = fmt(t);
   };
-  toggle.addEventListener('click', () => { hero.paused ? play(hero) : hero.pause(); });
-  hero.addEventListener('play', showState);
-  hero.addEventListener('pause', showState);
-  if (!calm) play(hero);
-  showState();
-
-  const tick = () => {
-    if (hero.duration) {
-      dot.style.left = (100 * hero.currentTime / hero.duration) + '%';
-      if (raw.readyState > 1 && Math.abs(raw.currentTime - hero.currentTime) > .25) raw.currentTime = hero.currentTime;
-    }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
-
-  // Motion picker: each button swaps in that motion's render.
-  const motion = document.getElementById('motionVideo');
-  const motionButtons = [...document.querySelectorAll('.picker button')];
-  const showMotion = (name, go) => {
-    motionButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.m === name)));
-    motion.poster = `media/motion-${name}.jpg`;
-    motion.src = `media/motion-${name}.mp4`;
-    if (go) play(motion);
-  };
-  motionButtons.forEach(b => b.addEventListener('click', () => showMotion(b.dataset.m, true)));
-  let motionStarted = false;
-  watch(motion, on => {
-    if (!on) return motion.pause();
-    if (!motionStarted) { motionStarted = true; showMotion('float', !calm); }
-    else if (!calm) play(motion);
+  const loop = () => { paint(); if (!program.paused) requestAnimationFrame(loop); };
+  program.addEventListener('loadedmetadata', () => { dur.textContent = fmt(program.duration); paint(); });
+  program.addEventListener('play', () => { pp.classList.remove('paused'); pp.setAttribute('aria-label', 'Pause both monitors'); play(raw); requestAnimationFrame(loop); });
+  program.addEventListener('pause', () => { pp.classList.add('paused'); pp.setAttribute('aria-label', 'Play both monitors'); raw.pause(); paint(); });
+  program.addEventListener('timeupdate', () => {
+    if (raw.readyState > 1 && Math.abs(raw.currentTime - program.currentTime) > .2) raw.currentTime = program.currentTime;
   });
-  if (calm) motion.controls = true;
+  pp.addEventListener('click', () => { if (program.paused) { held = false; play(program); } else { held = true; program.pause(); } });
+  scrub.addEventListener('pointerdown', () => { dragging = true; resume = !program.paused; program.pause(); });
+  scrub.addEventListener('input', () => {
+    const t = scrub.value / 1000 * length();
+    program.currentTime = t;
+    if (raw.readyState > 0) raw.currentTime = Math.min(t, raw.duration || t);
+    scrub.style.setProperty('--p', scrub.value / 10 + '%');
+    now.textContent = fmt(t);
+  });
+  const release = () => { if (!dragging) return; dragging = false; if (resume) play(program); };
+  ['pointerup', 'pointercancel', 'change'].forEach(e => scrub.addEventListener(e, release));
+  seen($('#stage'), on => { if (!on) program.pause(); else if (!calm && !held) play(program); }, .25);
 
-  // Looks: rest the pointer on a look to preview it, as in the app. Click or focus keeps it.
-  const lookButtons = [...document.querySelectorAll('.look-list button')];
-  const lookImages = [...document.querySelectorAll('.look-stage img')];
-  let chosen = 'studio';
-  // A hover only swaps the picture; the list stays put so nothing moves under the pointer.
-  const showLook = (name, keep) => {
-    lookImages.forEach(i => i.classList.toggle('on', i.dataset.look === name));
-    if (keep) lookButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.look === name)));
+  // First pass: the camera moves to each part of the window in turn, as Orbito moves to a tap.
+  const ui = $('#ui'), cam = $('#uiCam'), stepBtns = $$('#steps button'), hots = $$('#uiCam .hot');
+  const boxes = hots.map(h => ['x', 'y', 'w', 'h'].map(k => parseFloat(h.style.getPropertyValue('--' + k))));
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  let at = -1;
+  const focusStep = i => {
+    at = i;
+    stepBtns.forEach((b, j) => b.setAttribute('aria-pressed', String(j === i)));
+    hots.forEach((h, j) => h.classList.toggle('on', j === i));
+    ui.classList.toggle('zoomed', i >= 0);
+    if (i < 0) { cam.style.setProperty('--s', 1); cam.style.setProperty('--tx', 0); cam.style.setProperty('--ty', 0); return; }
+    const [x, y, w, h] = boxes[i];
+    const s = Math.min(3.2, .9 / w, .9 / h);
+    cam.style.setProperty('--s', s.toFixed(3));
+    cam.style.setProperty('--tx', clamp(.5 - (x + w / 2) * s, 1 - s, 0).toFixed(4));
+    cam.style.setProperty('--ty', clamp(.5 - (y + h / 2) * s, 1 - s, 0).toFixed(4));
   };
-  lookButtons.forEach(b => {
-    const name = b.dataset.look;
-    b.addEventListener('click', () => { chosen = name; showLook(name, true); });
-    b.addEventListener('focus', () => { chosen = name; showLook(name, true); });
-    b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') showLook(name); });
-    b.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') showLook(chosen); });
+  let tour = null, chosen = false;
+  const tick = () => focusStep(at >= 3 ? -1 : at + 1);
+  const startTour = () => { if (calm || chosen || tour) return; tour = setInterval(tick, 2700); };
+  const stopTour = () => { clearInterval(tour); tour = null; };
+  seen(ui, on => on ? startTour() : stopTour(), .5);
+  stepBtns.forEach((b, i) => {
+    b.addEventListener('click', () => { chosen = true; stopTour(); focusStep(at === i ? -1 : i); });
+    b.addEventListener('mouseenter', () => { if (!chosen) { stopTour(); focusStep(i); } });
+  });
+  $('#steps').addEventListener('mouseleave', () => { if (!chosen) startTour(); });
+
+  // Motion wall: the eight with a clip swap the monitor.
+  const mv = $('#motionVideo'), mcap = $('#motionCap'), mbtns = $$('.wall button');
+  const showMotion = (b, go) => {
+    mbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    mv.poster = `media/motion-${b.dataset.m}.jpg`;
+    mv.src = `media/motion-${b.dataset.m}.mp4`;
+    mcap.querySelector('b').textContent = b.textContent;
+    mcap.querySelector('span').textContent = b.dataset.s;
+    if (go) play(mv);
+  };
+  mbtns.forEach(b => b.addEventListener('click', () => showMotion(b, true)));
+  let mStarted = false;
+  seen(mv, on => {
+    if (!on) return mv.pause();
+    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'float'), !calm); }
+    else if (!calm) play(mv);
+  });
+  if (calm) mv.controls = true;
+
+  // Looks: swap the frame and relight the section.
+  const tabs = $$('.look-tabs [role=tab]'), layers = $$('#lookStage img'), lcap = $('#lookCap'), lbox = $('#looksBox'), lstage = $('#lookStage');
+  const pick = (i, focus) => {
+    tabs.forEach((t, j) => { t.setAttribute('aria-selected', String(j === i)); t.tabIndex = j === i ? 0 : -1; });
+    layers.forEach((l, j) => l.classList.toggle('on', j === i));
+    lcap.querySelector('b').textContent = tabs[i].dataset.name;
+    lcap.querySelector('span').textContent = tabs[i].dataset.d;
+    lbox.style.setProperty('--glow', tabs[i].dataset.glow);
+    lstage.setAttribute('aria-labelledby', tabs[i].id);
+    if (focus) tabs[i].focus();
+  };
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => pick(i));
+    t.addEventListener('keydown', e => {
+      const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      if (d) { e.preventDefault(); pick((i + d + tabs.length) % tabs.length, true); }
+    });
   });
 
-  // Formats: four cuts of one recording, started together so they stay in step.
-  const shapes = [...document.querySelectorAll('#shapes video')];
-  if (shapes.length) {
-    const lead = shapes[0];
-    watch(document.getElementById('shapes'), on => {
-      shapes.forEach(v => {
-        if (!on) return v.pause();
-        load(v);
-        if (calm) { v.controls = true; return; }
-        if (v !== lead) v.currentTime = lead.currentTime;
-        play(v);
-      });
-    }, .2);
-    lead.addEventListener('seeked', () => shapes.forEach(v => { if (v !== lead && Math.abs(v.currentTime - lead.currentTime) > .3) v.currentTime = lead.currentTime; }));
-  }
+  // Shapes: four cuts of one recording, started together.
+  const shapes = $$('#shapesRow video');
+  const lead = shapes[0];
+  seen($('#shapesRow'), on => shapes.forEach(v => {
+    if (!on) return v.pause();
+    load(v);
+    if (calm) { v.controls = true; return; }
+    if (v !== lead && lead.readyState > 0) v.currentTime = lead.currentTime;
+    play(v);
+  }), .2);
 
-  // Feature clips play only while they are on screen.
-  document.querySelectorAll('video[data-auto]').forEach(v => {
-    if (calm) { load(v); v.controls = true; return; }
-    watch(v, on => { if (on) { load(v); play(v); } else v.pause(); }, .5);
+  // Edit: one monitor; it plays the features in turn until you pick one.
+  const ev = $('#editVideo'), ecap = $('#editCap'), ebtns = $$('.tracks button');
+  let picked = false;
+  const showEdit = (b, go) => {
+    ebtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    ev.poster = `media/feat-${b.dataset.v}.jpg`;
+    ev.src = `media/feat-${b.dataset.v}.mp4`;
+    ev.setAttribute('aria-label', b.dataset.a);
+    ecap.textContent = b.querySelector('.t').textContent;
+    if (go) play(ev);
+  };
+  ebtns.forEach(b => b.addEventListener('click', () => { picked = true; showEdit(b, true); }));
+  ev.addEventListener('ended', () => {
+    if (picked) { ev.currentTime = 0; play(ev); return; }
+    const i = ebtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    showEdit(ebtns[(i + 1) % ebtns.length], true);
   });
+  let eStarted = false;
+  seen(ev, on => {
+    if (!on) return ev.pause();
+    if (!eStarted) { eStarted = true; showEdit(ebtns[0], !calm); }
+    else if (!calm) play(ev);
+  });
+  if (calm) { ev.controls = true; ev.loop = true; }
+
+  // Speed: replay the exports against the clock.
+  const rb = $('#raceBtn'), clock = $('#raceClock'), fills = $$('#race .bar i'), vals = $$('#race .val');
+  let raf = 0;
+  rb.addEventListener('click', () => {
+    cancelAnimationFrame(raf);
+    fills.forEach(f => { f.style.transition = 'none'; f.style.width = '0%'; });
+    void rb.offsetWidth;
+    fills.forEach(f => { const v = +f.dataset.v; f.style.transition = `width ${v}s linear`; f.style.width = (v / 16 * 100) + '%'; });
+    rb.disabled = true; rb.textContent = 'Exporting…';
+    const t0 = performance.now(), end = 15.5;
+    const step = n => {
+      const t = Math.min((n - t0) / 1000, end);
+      clock.textContent = fmt(t);
+      vals.forEach(el => { el.textContent = Math.min(t, +el.dataset.v).toFixed(1) + ' s'; });
+      if (t < end) raf = requestAnimationFrame(step);
+      else { rb.disabled = false; rb.textContent = 'Run again'; }
+    };
+    raf = requestAnimationFrame(step);
+  });
+
+  // Closer orbit holds still for reduced motion.
+  if (calm) { const o = $('#orbit'); if (o.pauseAnimations) o.pauseAnimations(); }
+
+  // Dock: each clip is as long as its section; the playhead and timecode follow the scroll.
+  const links = $$('#track a'), head = $('#head'), tc = $('#tc');
+  const secs = links.map(a => document.querySelector(a.getAttribute('href')));
+  let starts = [], ends = [], total = 1, queued = false;
+  const measure = () => {
+    total = document.documentElement.scrollHeight;
+    starts = secs.map((s, i) => i === 0 ? 0 : s.getBoundingClientRect().top + scrollY);
+    ends = starts.map((s, i) => i < starts.length - 1 ? starts[i + 1] : total);
+    links.forEach((a, i) => { a.style.flexGrow = String(Math.max(1, ends[i] - starts[i])); });
+  };
+  const update = () => {
+    queued = false;
+    const max = total - innerHeight;
+    const p = max > 0 ? clamp(scrollY / max, 0, 1) : 0;
+    const y = p * total;
+    head.style.left = (p * 100) + '%';
+    tc.textContent = fmt(p * 60);
+    links.forEach((a, i) => {
+      const on = (y >= starts[i] && y < ends[i]) || (p >= 1 && i === links.length - 1);
+      a.classList.toggle('on', on);
+      if (on) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
+    });
+  };
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
+  addEventListener('scroll', queue, { passive: true });
+  addEventListener('resize', () => { measure(); queue(); });
+  if ('ResizeObserver' in window) new ResizeObserver(() => { measure(); queue(); }).observe(document.body);
+  measure(); update();
 })();

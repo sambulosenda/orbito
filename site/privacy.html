@@ -4,18 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbito: Privacy</title>
+<meta name="description" content="Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. What the licence and update checks send, and to whom.">
 <link rel="canonical" href="https://orbitostudio.app/privacy">
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/styles.css">
-<meta name="theme-color" content="#F2F3FA">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#F7F7FA" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0A19" media="(prefers-color-scheme: dark)">
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/" aria-label="Orbito, home">
-    <img src="/media/icon.png" width="36" height="36" alt="">
-    <span>Orbito</span>
-  </a>
-  <a class="btn small" href="/#download">Download for Mac</a>
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="30" height="30" alt="">Orbito</a>
+    <nav aria-label="Site"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+    <div class="end"><a class="btn primary sm" href="/Orbito.dmg" download>Download</a></div>
+  </div>
 </header>
 <main class="wrap doc">
 <h1>Orbito Studio: Privacy Policy</h1>
@@ -24,7 +27,7 @@
 <ul>
 <li><strong>No account.</strong> The app has no sign-in.</li>
 <li><strong>Nothing of yours is uploaded.</strong> Your recordings, screenshots, projects and exports stay on your Mac. The Mac App Store version makes no network requests at all.</li>
-<li><strong>Licence keys (the version downloaded from the website).</strong> When you enter a licence key, and about once a day after that, the app sends the key to Polar (polar.sh), which sells the licence, to check that it is valid. Nothing else is sent: nothing about your recordings, and nothing that identifies your Mac.</li>
+<li><strong>Licence keys (the version downloaded from the website).</strong> When you enter a licence key, and about once a day after that, the app sends the key (and its activation ID once activated) to Polar (polar.sh), which sells the licence, to check that it is valid. Like any web request, this carries your IP address. Nothing else is sent: nothing about your recordings, and nothing that identifies your Mac.</li>
 <li><strong>Updates (the version downloaded from the website).</strong> If you allow it (the app asks on its second launch), the app checks orbitostudio.app for a new version about once a day, and whenever you choose Check for Updates. Each check is a request for the list of versions; it carries the app's version and, like any web request, your IP address. orbitostudio.app is hosted by Cloudflare. Nothing else is sent: nothing about your recordings, and nothing that identifies your Mac.</li>
 <li><strong>No analytics or tracking.</strong> The app contains no analytics, advertising or tracking code.</li>
 <li><strong>Files.</strong> The app reads the recordings and other files you open in it, and writes the videos and projects you ask it to save. In the Mac App Store version it can only reach files you have chosen, plus the Orbito folder in Movies.</li>
@@ -33,8 +36,10 @@
 <p>If this changes, this page will be updated before the change ships.</p>
 <p>Contact: <a href="mailto:sambulosendas@gmail.com">sambulosendas@gmail.com</a></p>
 </main>
-<footer class="wrap foot">
-  <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+<footer class="foot">
+  <div class="wrap base">
+    <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+  </div>
 </footer>
 </body>
 </html>
