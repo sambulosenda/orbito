@@ -481,7 +481,9 @@ public final class Exporter: @unchecked Sendable {
                 .placed(in: timing)
             // The cards cover the titles and captions under them; the mark goes over everything.
             layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette)
-            if options.watermark { layers += Watermark.layers(frame: frame, length: timing.total) }
+            if options.watermark {
+                layers += Watermark.layers(frame: frame, length: timing.total, social: !options.aspect.isAppStore)
+            }
             renderer.setOverlays(layers: layers)
             renderer.setTouches(tracks: options.touches.tracks, offset: origin, indicatorRadius: options.touches.indicatorRadius)
             return renderer

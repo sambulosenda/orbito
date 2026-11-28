@@ -26,11 +26,12 @@ public enum Watermark {
     /// Where the mark's centre goes, 0..1 of the frame. In the bottom right corner, except in
     /// a tall frame: the apps that play those full screen draw captions over the bottom fifth
     /// and buttons down the right, so there it sits at the left edge, just above the captions.
-    static func centre(frame: CGSize) -> (x: Float, y: Float) {
+    /// `social` false is for a tall frame no such app plays (an App Store preview): the corner.
+    static func centre(frame: CGSize, social: Bool = true) -> (x: Float, y: Float) {
         let pill = layout(frame: frame).pill
         let box = CGSize(width: pill.width / frame.width, height: pill.height / frame.height)
         let margin = 0.028 * min(frame.width, frame.height)
-        if frame.height > frame.width * 1.5 {
+        if social, frame.height > frame.width * 1.5 {
             return (Float(margin / frame.width + box.width / 2), Float(1 - 0.2 - margin / frame.height - box.height / 2))
         }
         return (Float(1 - margin / frame.width - box.width / 2), Float(1 - margin / frame.height - box.height / 2))
@@ -105,10 +106,10 @@ public enum Watermark {
     }
 
     /// The mark as layers for the renderer, to go after (in front of) every other layer.
-    /// `length` is the output's length in seconds.
-    public static func layers(frame: CGSize, length: Double) -> [OverlayLayer] {
+    /// `length` is the output's length in seconds; `social` as in `centre`.
+    public static func layers(frame: CGSize, length: Double, social: Bool = true) -> [OverlayLayer] {
         guard frame.width > 0, frame.height > 0, let pic = picture(frame: frame) else { return [] }
-        let (x, y) = centre(frame: frame)
+        let (x, y) = centre(frame: frame, social: social)
         // A little see-through, as before.
         let data = Data(pic.data.map { UInt8(Double($0) * 0.78) })
         // Past the end: a layer is gone at its last moment, and the last frame needs it too.
