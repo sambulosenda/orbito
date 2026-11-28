@@ -174,9 +174,10 @@ let toolDefinitions: [[String: Any]] = [
                 ],
                 "title": ["type": "string", "description": "Headline text to overlay on the video."],
                 "title_position": ["type": "string", "description": "top, middle, or bottom."],
-                "intro_name": ["type": "string", "description": "Optional intro card app name."],
-                "outro_name": ["type": "string", "description": "Optional outro card app name."],
-                "tagline": ["type": "string", "description": "Optional tagline for intro/outro cards."],
+                "intro_name": ["type": "string", "description": "Optional intro card with this app name. It plays before the video, which gets longer by it."],
+                "outro_name": ["type": "string", "description": "Optional outro card with this app name. It plays after the video, which gets longer by it."],
+                "tagline": ["type": "string", "description": "Optional line under the name on the intro (and the outro, unless outro_tagline is given)."],
+                "outro_tagline": ["type": "string", "description": "Optional call to action under the outro's name, e.g. 'Download on the App Store'."],
                 "music_path": ["type": "string", "description": "Optional background music file path."],
                 "captions_srt": ["type": "string", "description": "Optional inline SRT/VTT captions."],
                 "captions_file": ["type": "string", "description": "Optional path to a .srt or .vtt caption file."],
@@ -555,8 +556,9 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 options.titles = [t]
             }
             if let intro = args["intro_name"] as? String { options.cards.intro = true; options.cards.name = intro }
-            if let outro = args["outro_name"] as? String { options.cards.outro = true; options.cards.name = outro }
-            if let tag = args["tagline"] as? String { options.cards.tagline = tag }
+            if let outro = args["outro_name"] as? String { options.cards.outro = true; options.cards.outroName = outro }
+            if let tag = args["tagline"] as? String { options.cards.tagline = tag; options.cards.outroTagline = tag }
+            if let cta = args["outro_tagline"] as? String { options.cards.outroTagline = cta }
             if let mp = args["music_path"] as? String {
                 options.audio.music = URL(fileURLWithPath: mp)
             }

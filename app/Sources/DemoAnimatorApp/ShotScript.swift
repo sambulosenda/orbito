@@ -481,12 +481,12 @@ enum ShotScript {
             model.titles = []
             model.cards.outro = true
             model.cards.name = "Northwind"
-            model.cards.tagline = "Plan less. Ship more."
+            model.cards.outroTagline = "Plan less. Ship more."
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
             for anim: TextAnim in [.orbit, .swoop] {
                 model.cards.layout = .logoTop
                 model.cards.logoAnim = anim
-                let cardStart = model.preview.trimEnd - model.cards.duration
+                let cardStart = model.preview.timelineTime(atOutput: model.preview.cardTiming.outroStart)
                 model.preview.seek(to: cardStart + 0.25 + 0.3)
                 await shot("c-logo-\(anim)")
             }
@@ -494,7 +494,7 @@ enum ShotScript {
             for layout in CardLayout.allCases {
                 model.cards.layout = layout
                 model.cards.textAnim = .cascade
-                model.preview.seek(to: model.preview.trimEnd - 0.05)
+                model.preview.seek(to: model.preview.holdTime(.outro))
                 await shot("c-\(layout.rawValue)")
             }
             NSApp.terminate(nil)
@@ -1348,7 +1348,7 @@ enum ShotScript {
             model.cards.name = "Orbito"
             model.cards.tagline = "Screen recordings, made beautiful"
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
-            model.preview.seek(to: 1.2)
+            model.preview.seek(to: model.preview.holdTime(.intro))
             await wait(1.2)
             await appearance(true)
             scrollInspector(to: 0)

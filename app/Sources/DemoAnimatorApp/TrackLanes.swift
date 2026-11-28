@@ -108,7 +108,7 @@ extension AppModel {
         case .music: return .music
         case .tap: return .taps
         case .rotation: return .rotation
-        case .deviceTrack: return nil
+        case .deviceTrack, .card: return nil
         }
     }
 

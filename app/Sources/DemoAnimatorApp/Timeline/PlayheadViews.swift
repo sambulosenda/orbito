@@ -40,18 +40,18 @@ final class TimeReadoutView: NSView {
     init(preview: PreviewController) {
         self.preview = preview
         super.init(frame: .zero)
-        total = formatTime(preview.duration)
+        total = formatTime(preview.displayLength)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel("Time")
-        watch(self, read: { [weak self] in _ = self?.preview.time; _ = self?.preview.duration }, changed: { [weak self] in self?.refresh() })
+        watch(self, read: { [weak self] in _ = self?.preview.time; _ = self?.preview.displayLength }, changed: { [weak self] in self?.refresh() })
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
     private func refresh() {
-        let now = formatTime(preview.duration)
+        let now = formatTime(preview.displayLength)
         // The length sets the width (the digits are all one width), and changes only with an edit.
         if now != total {
             total = now
@@ -67,7 +67,7 @@ final class TimeReadoutView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let time = NSAttributedString(string: formatTime(preview.time), attributes: [.font: Self.timeFont, .foregroundColor: NSColor.labelColor])
+        let time = NSAttributedString(string: formatTime(preview.displayTime(preview.time)), attributes: [.font: Self.timeFont, .foregroundColor: NSColor.labelColor])
         let rest = NSAttributedString(string: "of \(total)", attributes: [.font: Self.totalFont, .foregroundColor: NSColor.secondaryLabelColor])
         // Both on one baseline, the pair centred in the height.
         let baseline = ((bounds.height - time.size().height) / 2 - Self.timeFont.descender).rounded()
@@ -76,10 +76,11 @@ final class TimeReadoutView: NSView {
     }
 
     // Asked for when wanted, so VoiceOver costs nothing while the video plays.
-    override func accessibilityValue() -> Any? { "\(formatTime(preview.time)) of \(formatTime(preview.duration))" }
+    override func accessibilityValue() -> Any? { "\(formatTime(preview.displayTime(preview.time))) of \(formatTime(preview.displayLength))" }
 }
 
-/// The playhead along the trimmed video: drag (or click) to look through it.
+/// The playhead along the output (the trimmed video, with its cards): drag (or click) to look
+/// through it.
 struct Scrubber: NSViewRepresentable {
     let preview: PreviewController
 
@@ -103,15 +104,15 @@ final class ScrubberView: NSView {
         setAccessibilityRole(.slider)
         setAccessibilityLabel("Playhead")
         watch(self, read: { [weak self] in
-            _ = self?.preview.time; _ = self?.preview.trimStart; _ = self?.preview.trimEnd
+            _ = self?.preview.time; _ = self?.preview.trimStart; _ = self?.preview.trimEnd; _ = self?.preview.outputLength
         }, changed: { [weak self] in self?.needsDisplay = true })
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    private var length: Double { max(0.01, preview.trimEnd - preview.trimStart) }
-    private var fraction: CGFloat { CGFloat(min(1, max(0, (preview.time - preview.trimStart) / length))) }
+    private var length: Double { max(0.01, preview.outputLength) }
+    private var fraction: CGFloat { CGFloat(min(1, max(0, preview.outputTime(at: preview.time) / length))) }
 
     override func draw(_ dirtyRect: NSRect) {
         let x = Self.knob / 2 + fraction * (bounds.width - Self.knob), y = bounds.midY
@@ -127,7 +128,7 @@ final class ScrubberView: NSView {
     private func seek(to event: NSEvent) {
         let x = convert(event.locationInWindow, from: nil).x
         let f = min(1, max(0, (x - Self.knob / 2) / max(1, bounds.width - Self.knob)))
-        preview.seek(to: preview.trimStart + Double(f) * length)
+        preview.seek(to: preview.timelineTime(atOutput: Double(f) * length))
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -145,11 +146,12 @@ final class ScrubberView: NSView {
         resumeAfterDrag = false
     }
 
-    override func accessibilityValue() -> Any? { "\(formatTime(preview.time)) of \(formatTime(preview.duration))" }
+    override func accessibilityValue() -> Any? { "\(formatTime(preview.outputTime(at: preview.time))) of \(formatTime(preview.outputLength))" }
 
     private func step(_ seconds: Double) {
         preview.pause()
-        preview.seek(to: min(preview.trimEnd, max(preview.trimStart, preview.time + seconds)))
+        let t = min(preview.outputLength, max(0, preview.outputTime(at: preview.time) + seconds))
+        preview.seek(to: preview.timelineTime(atOutput: t))
         // Said once for a step someone asked for; not while the video plays.
         NSAccessibility.post(element: self, notification: .valueChanged)
     }

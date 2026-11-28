@@ -1,7 +1,9 @@
 import AnimatorKit
 import SwiftUI
 
-/// Seconds along the top of the timeline. Click or drag on it to move the playhead.
+/// Seconds along the top of the timeline, from 0 where the video starts (the intro's start, when
+/// there's one) and across the cards either side of the scene. Click or drag on it to move the
+/// playhead.
 struct TimelineRuler: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -20,31 +22,40 @@ struct TimelineRuler: View {
         // Small ticks at round times between the labels.
         let parts: Int = [0.5: 5, 5: 5, 10: 5, 15: 3, 30: 6, 60: 6, 300: 5][step] ?? 4
         let minor = step / Double(parts)
-        Canvas { ctx, size in
-            let count = Int(scale.duration / minor) + 1
-            for i in 0...count {
-                let t = Double(i) * minor
-                guard t <= scale.duration + 0.0001 else { break }
-                let x = scale.x(t)
-                let major = i % parts == 0
-                // Short ticks only, no rules: each label sits centred over its own tick.
-                let h: CGFloat = major ? 6 : 3
-                ctx.fill(Path(CGRect(x: x, y: size.height - h - 2, width: 1, height: h)), with: .color(.secondary.opacity(major ? 0.6 : 0.3)))
-                if major {
-                    let label = Text(rulerLabel(t, step: step)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
-                    let anchor: UnitPoint = x < 14 ? .topLeading : x > size.width - 14 ? .topTrailing : .top
-                    // The first and last labels stand clear of the In and Out brackets at the ends.
-                    let at = x < 14 ? x + 10 : x > size.width - 14 ? x - 10 : x
-                    ctx.draw(label, at: CGPoint(x: at, y: 1), anchor: anchor)
+        // Drawn over the scene's width and out over the cards' (an overlay, so the cards' room
+        // doesn't change the layout). Times are as shown: from the start of the output.
+        let pps = scale.pointsPerSecond
+        let span = scale.upper - scale.lower
+        Color.clear
+            .frame(width: scale.width, height: TimelineMetrics.rulerHeight)
+            .overlay(alignment: .topLeading) {
+                Canvas { ctx, size in
+                    let count = Int(span / minor) + 1
+                    for i in 0...count {
+                        let t = Double(i) * minor
+                        guard t <= span + 0.0001 else { break }
+                        let x = CGFloat(t) * pps
+                        let major = i % parts == 0
+                        // Short ticks only, no rules: each label sits centred over its own tick.
+                        let h: CGFloat = major ? 6 : 3
+                        ctx.fill(Path(CGRect(x: x, y: size.height - h - 2, width: 1, height: h)), with: .color(.secondary.opacity(major ? 0.6 : 0.3)))
+                        if major {
+                            let label = Text(rulerLabel(t, step: step)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
+                            let anchor: UnitPoint = x < 14 ? .topLeading : x > size.width - 14 ? .topTrailing : .top
+                            // The first and last labels stand clear of the In and Out brackets at the ends.
+                            let at = x < 14 ? x + 10 : x > size.width - 14 ? x - 10 : x
+                            ctx.draw(label, at: CGPoint(x: at, y: 1), anchor: anchor)
+                        }
+                    }
                 }
+                .frame(width: scale.width + scale.leadingPad + scale.trailingPad, height: TimelineMetrics.rulerHeight)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                    preview.pause()
+                    preview.seek(to: scale.t(v.location.x - scale.leadingPad))
+                })
+                .offset(x: -scale.leadingPad)
             }
-        }
-        .frame(width: scale.width, height: TimelineMetrics.rulerHeight)
-        .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { v in
-            preview.pause()
-            preview.seek(to: scale.t(v.location.x))
-        })
         .accessibilityElement()
         .accessibilityLabel("Timeline ruler")
         .modifier(PlayheadAccessibilityValue(preview: preview))
@@ -93,7 +104,7 @@ struct TimelinePlayhead: View {
                 .help("Drag to scrub")
                 .accessibilityElement()
                 .accessibilityLabel("Playhead")
-                .accessibilityValue(formatTime(preview.time))
+                .accessibilityValue(formatTime(preview.displayTime(preview.time)))
         }
         .frame(width: 20, height: height, alignment: .top)
         .offset(x: x - 10)

@@ -151,9 +151,13 @@ if let styleName = take("--caption-style") {
     }
     preset.apply(to: &options.captions.style)
 }
+// The intro plays before the video and the outro after it (the output gets longer by them).
 if let name = take("--intro") { options.cards.intro = true; options.cards.name = name }
-if let name = take("--outro") { options.cards.outro = true; options.cards.name = name }
-if let tag = take("--tagline") { options.cards.tagline = tag }
+if let name = take("--outro") { options.cards.outro = true; options.cards.outroName = name }
+if let tag = take("--tagline") { options.cards.tagline = tag; options.cards.outroTagline = tag }
+if let cta = take("--cta") { options.cards.outroTagline = cta }
+if let s = take("--intro-length").flatMap(Double.init) { options.cards.duration = min(max(s, 1.5), 6) }
+if let s = take("--outro-length").flatMap(Double.init) { options.cards.outroDuration = min(max(s, 1.5), 6) }
 if let logo = take("--logo") { options.cards.logo = URL(fileURLWithPath: logo) }
 if let m = take("--music") { options.audio.music = URL(fileURLWithPath: m) }
 // --sound PATH@SECONDS[:VOLUME]: a sound-effect clip at an output time (repeatable).
@@ -225,7 +229,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME | --outro NAME] [--tagline TEXT] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--corner 0..1] [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])

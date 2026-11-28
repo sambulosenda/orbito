@@ -80,7 +80,7 @@ struct ExportSheet: View {
                         .disabled(model.aspect.isAppStore)
                         Picker("Frame", selection: $model.stillAtPlayhead) {
                             Text("Final pose").tag(false)
-                            Text("At playhead (\(formatTime(model.preview.time)))").tag(true)
+                            Text("At playhead (\(formatTime(model.preview.outputTime(at: model.preview.time))))").tag(true)
                         }
                     }
                     Picker("Aspect", selection: $model.aspect) {
@@ -100,7 +100,7 @@ struct ExportSheet: View {
                     let (w, h) = model.outputSize()
                     LabeledContent("Size", value: "\(w) × \(h)")
                     if model.outputKind != .png {
-                        LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+                        LabeledContent("Length", value: formatTime(model.preview.outputLength))
                     }
                     LabeledContent("Estimated file", value: ByteCountFormatter.string(
                         fromByteCount: Int64(model.estimatedBytes()), countStyle: .file))
@@ -213,7 +213,7 @@ struct BatchForm: View {
                         Button("Change…") { model.chooseExportFolder() }
                     }
                 }
-                LabeledContent("Length", value: formatTime(model.preview.trimEnd - model.preview.trimStart))
+                LabeledContent("Length", value: formatTime(model.preview.outputLength))
             }
         }
         .formStyle(.grouped)

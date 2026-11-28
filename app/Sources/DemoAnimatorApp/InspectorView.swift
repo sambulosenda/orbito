@@ -92,6 +92,9 @@ extension AppModel {
         case .caption(let id):
             guard captions.cues.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "caption.\(id)", symbol: "captions.bubble", name: "Caption")
+        case .card(let kind):
+            guard cards.isOn(kind) else { return nil }
+            return InspectedItem(key: "card.\(kind.rawValue)", symbol: kind.symbol, name: kind.title)
         case nil:
             guard let i = selectedClip else { return nil }
             return InspectedItem(key: "clip.\(i)", symbol: "film", name: "Clip")
@@ -748,57 +751,6 @@ struct BackgroundSection: View {
     }
 }
 
-struct CardsSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        InspectorSection("Intro & Outro") {
-            Toggle("Intro Card", isOn: $model.cards.intro)
-                .help("A title card that opens the video, then fades to the device")
-            Toggle("Outro Card", isOn: $model.cards.outro)
-                .help("A closing card that fades in over the end")
-            if model.cards.intro || model.cards.outro {
-                TextField("Name", text: $model.cards.name, prompt: Text("App Name"))
-                    .textFieldStyle(.roundedBorder)
-                TextField("Tagline", text: $model.cards.tagline, prompt: Text("Tagline (optional)"))
-                    .textFieldStyle(.roundedBorder)
-                LabeledContent("Logo") {
-                    if let logo = model.cards.logo {
-                        HStack(spacing: 6) {
-                            Text(logo.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            Button {
-                                model.cards.logo = nil
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Remove logo")
-                        }
-                    } else {
-                        Button("Choose…") { model.chooseLogo() }
-                    }
-                }
-                InspectorPicker("Layout", selection: $model.cards.layout) {
-                    ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .help("Where the logo sits next to the name and tagline")
-                InspectorPicker("Logo arrives", selection: $model.cards.logoAnim) {
-                    ForEach([("Pop", TextAnim.pop), ("Rise", .rise), ("Fade", .fade), ("Orbit", .orbit),
-                             ("Swoop", .swoop), ("Zoom", .zoom), ("Twist", .swing)], id: \.0) { Text($0.0).tag($0.1) }
-                }
-                .help("How the logo arrives")
-                TextAnimPicker(label: "Text arrives", selection: $model.cards.textAnim)
-                    .help("How the name and tagline arrive")
-                ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },
-                                                    set: { model.cards.duration = Double($0) }),
-                            in: 1.5...5, format: .seconds)
-            }
-        }
-    }
-}
-
 // MARK: - Device & Scene tab
 
 struct ScenePage: View {
@@ -968,6 +920,8 @@ struct ItemPage: View {
             if let marker = model.binding(rotation: id) { RotationInspector(marker: marker, maxDuration: preview.duration) }
         case .caption(let id):
             if let cue = model.binding(caption: id) { CaptionCueInspector(cue: cue, maxDuration: preview.duration) }
+        case .card(let kind):
+            CardInspector(kind: kind)
         case nil:
             if let i = model.selectedClip { VideoClipInspector(index: i, preview: preview) }
         }

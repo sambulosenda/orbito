@@ -115,14 +115,20 @@ public enum AudioMixBuilder {
     /// How much quieter the music gets under recording sound.
     static let duckLevel: Float = 0.3
 
-    /// `recording` is nil for stills. `start` is the trim start (input seconds). `includeRecording`
-    /// false leaves the recording out (the preview's player already plays it).
+    /// `recording` is nil for stills. `start` is the trim start (input seconds) and `seconds` the
+    /// video's length. `includeRecording` false leaves the recording out (the preview's player
+    /// already plays it). With cards the video starts `lead` seconds into the mix and the mix runs
+    /// `tail` seconds past its end: clips move with the video, except music from the video's start,
+    /// which starts with the intro instead.
     public static func build(recording: AVAsset?, start: Double, seconds: Double, settings: AudioSettings,
-                             includeRecording: Bool = true) async throws -> AudioMix? {
+                             includeRecording: Bool = true, lead: Double = 0, tail: Double = 0) async throws -> AudioMix? {
         let comp = AVMutableComposition()
         var params: [AVMutableAudioMixInputParameters] = []
         let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600),
                                 duration: CMTime(seconds: seconds, preferredTimescale: 600))
+        let lead = max(0, lead)
+        let video = seconds
+        let seconds = lead + video + max(0, tail)
         var recordingTrack: AVAssetTrack?
         if let recording, let track = try await recording.loadTracks(withMediaType: .audio).first {
             recordingTrack = track
@@ -130,7 +136,7 @@ public enum AudioMixBuilder {
         let useRecording = recordingTrack != nil && settings.recordingVolume > 0
         if includeRecording, useRecording, let track = recordingTrack,
            let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
-            try ct.insertTimeRange(range, of: track, at: .zero)
+            try ct.insertTimeRange(range, of: track, at: CMTime(seconds: lead, preferredTimescale: 600))
             let p = AVMutableAudioMixInputParameters(track: ct)
             p.setVolume(settings.recordingVolume, at: .zero)
             params.append(p)
@@ -144,11 +150,13 @@ public enum AudioMixBuilder {
                   let ct = comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             let length = try await asset.load(.duration).seconds
             let sourceIn = min(max(0, clip.sourceIn), max(0, length - 0.05))
-            let begin = max(0, clip.start)
+            // Music laid from the video's start is the bed: it starts under the intro.
+            let bed = clip.lane == .music && clip.start <= 0.01 && lead > 0
+            let begin = bed ? 0 : lead + max(0, clip.start)
             guard begin < seconds - 0.01 else { continue }
             // Where the clip ends: its own length, else the file's end (or the video's, if looping).
             let natural = clip.loop ? seconds - begin : length - sourceIn
-            let end = min(seconds, begin + max(0.05, clip.duration ?? natural))
+            let end = min(seconds, begin + max(0.05, clip.duration.map { bed ? $0 + lead : $0 } ?? natural))
             var at = begin
             var from = sourceIn
             while at < end - 0.01, length - from > 0.05 {
@@ -161,11 +169,11 @@ public enum AudioMixBuilder {
             }
             var loud: [Bool]?
             if clip.duck && useRecording, let rec = recordingTrack {
-                if loudFlags == nil { loudFlags = .some(try await loudness(rec, start: start, seconds: seconds)) }
+                if loudFlags == nil { loudFlags = .some(try await loudness(rec, start: start, seconds: video)) }
                 loud = loudFlags ?? nil
             }
             let p = AVMutableAudioMixInputParameters(track: ct)
-            applyEnvelope(p, clip: clip, begin: begin, end: at, seconds: seconds, loud: loud)
+            applyEnvelope(p, clip: clip, begin: begin, end: at, seconds: seconds, loud: loud, loudFrom: lead)
             params.append(p)
             hasMusic = true
         }
@@ -177,15 +185,16 @@ public enum AudioMixBuilder {
 
     /// A clip's volume over time: its level, fades at its own start and end, and ducking where
     /// the recording is loud. Sampled every 0.1 s into linear ramps.
+    /// `loud` covers the video, which starts `loudFrom` seconds into the mix.
     static func applyEnvelope(_ p: AVMutableAudioMixInputParameters, clip: AudioClip, begin: Double, end: Double,
-                              seconds: Double, loud: [Bool]?) {
+                              seconds: Double, loud: [Bool]?, loudFrom: Double = 0) {
         let step = 0.1
         func duckAmount(_ t: Double) -> Float {
             guard let loud, !loud.isEmpty else { return 0 }
             // Ducked when sound is near (0.3 s look-ahead and release), eased in and out.
             var best: Double = 0
             for k in stride(from: -0.5, through: 0.5, by: step) {
-                let i = Int(((t + k) / step).rounded())
+                let i = Int(((t - loudFrom + k) / step).rounded())
                 if i >= 0, i < loud.count, loud[i] {
                     best = max(best, 1 - abs(k) / 0.5)
                 }

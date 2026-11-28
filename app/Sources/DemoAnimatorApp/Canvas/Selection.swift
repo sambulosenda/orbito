@@ -19,6 +19,8 @@ enum Selection: Equatable {
     case rotation(UUID)
     /// A caption cue on the timeline.
     case caption(UUID)
+    /// The intro or outro card.
+    case card(CardKind)
 
     var isTitle: Bool { if case .title = self { true } else { false } }
 }
@@ -102,6 +104,7 @@ extension AppModel {
         case .deviceTrack(let id): removeDeviceTrack(id)
         case .rotation(let id): removeRotationMarker(id)
         case .caption(let id): removeCaptionCue(id)
+        case .card(let kind): setCard(kind, on: false)
         case nil: return
         }
         selection = nil

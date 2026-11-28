@@ -92,14 +92,14 @@ private struct SuggestionPill: View {
             }
             .buttonStyle(.plain)
             .help("Dismiss this suggestion")
-            .accessibilityLabel("Dismiss suggested zoom at \(formatTime(time))")
+            .accessibilityLabel("Dismiss suggested zoom at \(formatTime(model.preview.displayTime(time)))")
             Button { model.acceptSuggestion(time) } label: {
                 Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
                     .frame(width: 16, height: 16).background(Circle().fill(Color.accentColor))
             }
             .buttonStyle(.plain)
             .help("Add this zoom")
-            .accessibilityLabel("Add suggested zoom at \(formatTime(time))")
+            .accessibilityLabel("Add suggested zoom at \(formatTime(model.preview.displayTime(time)))")
         }
         .foregroundStyle(.secondary)
         .padding(.leading, 7)
@@ -109,8 +109,8 @@ private struct SuggestionPill: View {
         .background(shape.fill(tint.opacity(0.1)))
         .overlay(shape.strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
         .offset(x: scale.x(start))
-        .help(model.touches.isEmpty ? "Suggested: zoom in where the screen changes at \(formatTime(time))"
-                                    : "Suggested: zoom in on the tap at \(formatTime(time))")
+        .help(model.touches.isEmpty ? "Suggested: zoom in where the screen changes at \(formatTime(model.preview.displayTime(time)))"
+                                    : "Suggested: zoom in on the tap at \(formatTime(model.preview.displayTime(time)))")
         .accessibilityElement(children: .contain)
     }
 }

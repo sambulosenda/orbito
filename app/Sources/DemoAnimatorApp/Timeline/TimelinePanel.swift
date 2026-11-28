@@ -38,17 +38,22 @@ struct TimelinePanel: View {
                 .frame(width: TrackLabels.width)
             GeometryReader { geo in
                 let width = max(geo.size.width - TimelineMetrics.horizontalInset * 2, 10) * model.timelineZoom
-                let scale = TimelineScale(duration: preview.duration, width: width)
+                // The cards take room either side of the scene, at the same seconds-to-points.
+                let lead = preview.introLead, tail = preview.outroTail
+                let pps = width / CGFloat(max(0.001, max(preview.duration, 0.001) + lead + tail))
+                let scale = TimelineScale(duration: preview.duration, width: pps * CGFloat(max(preview.duration, 0.001)),
+                                          before: lead, after: tail)
                 ScrollView(.horizontal, showsIndicators: model.timelineZoom > 1.01) {
                     TimelineContent(preview: preview, scale: scale, videoHeight: videoHeight)
-                        .padding(.horizontal, TimelineMetrics.horizontalInset)
+                        .padding(.leading, TimelineMetrics.horizontalInset + scale.leadingPad)
+                        .padding(.trailing, TimelineMetrics.horizontalInset + scale.trailingPad)
                         .background(EnclosingScrollView(box: scrollBox))
                 }
                 .scrollDisabled(model.timelineZoom <= 1.01)
                 // Zoom around the playhead, not the left edge. SwiftUI's scrollTo ignores its anchor
                 // on macOS, so set the NSScrollView's offset directly, after the wider layout lands.
                 .onChange(of: width) { _, w in
-                    let target = scale.x(preview.time) + TimelineMetrics.horizontalInset - geo.size.width / 2
+                    let target = scale.x(preview.time) + scale.leadingPad + TimelineMetrics.horizontalInset - geo.size.width / 2
                     let maxOffset = max(0, w + TimelineMetrics.horizontalInset * 2 - geo.size.width)
                     DispatchQueue.main.async {
                         guard let sv = scrollBox.view else { return }
@@ -272,8 +277,8 @@ struct TimelineContent: View {
         let suggest = ownRow ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
         let extraDevices = DeviceTracksView.height(model)
         let extraGap = extraDevices > 0 ? gap : 0
-        let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
-            + videoHeight + TimelineMetrics.tapStrip(model) + extraGap + extraDevices + gap + AudioTrack.height(model)
+        let videoTop = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
+        let total = videoTop + videoHeight + TimelineMetrics.tapStrip(model) + extraGap + extraDevices + gap + AudioTrack.height(model)
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: gap) {
                 TimelineRuler(preview: preview, scale: scale)
@@ -294,6 +299,9 @@ struct TimelineContent: View {
                 }
                 AudioTrack(preview: preview, scale: scale)
             }
+            // The intro and outro, left and right of the scene, level with the video.
+            CardTiles(preview: preview, scale: scale, height: videoHeight)
+                .offset(y: videoTop)
             // Outside In and Out every lane is shaded, so what the export leaves out reads across
             // the whole timeline, not only on the video. Brackets on the ruler set them.
             TrimShade(preview: preview, scale: scale, height: total)
@@ -478,7 +486,7 @@ struct ClipTools: View {
 // in the Captions inspector; layout and linking in the Devices section; paste is ⌘V.
 // The same items fill the menu bar's Insert menu (see DemoAnimatorApp), so the two can't differ.
 
-/// Things drawn over the video: titles, captions, blurs, taps.
+/// Things drawn over the video: titles, captions, blurs, taps; and the cards before and after it.
 struct OverlayItems: View {
     let model: AppModel
     var body: some View {
@@ -486,6 +494,10 @@ struct OverlayItems: View {
         Button("Caption") { model.addCaptionCue() }
         Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
         Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }
+        Divider()
+        ForEach(CardKind.allCases, id: \.self) { kind in
+            Button(model.cards.isOn(kind) ? "Edit \(kind.title)" : kind.title) { model.insertCard(kind) }
+        }
     }
 }
 
@@ -647,7 +659,7 @@ struct Transport: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button { preview.seek(to: preview.trimStart) } label: {
+            Button { preview.seek(to: preview.playStart) } label: {
                 Image(systemName: "backward.end.fill").font(.system(size: 12))
                     .frame(width: 26, height: 26).contentShape(Rectangle())
             }
@@ -748,8 +760,8 @@ struct PlayheadAccessibilityValue: ViewModifier {
         if preview.isPlaying {
             content.accessibilityValue(prefix.map { "\($0), playing" } ?? "Playing")
         } else {
-            let time = formatTime(preview.time)
-            content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.duration))")
+            let time = formatTime(preview.displayTime(preview.time))
+            content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.displayLength))")
         }
     }
 }

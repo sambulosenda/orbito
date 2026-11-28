@@ -140,7 +140,7 @@ struct VideoTrack: View {
             }
 
             if let start = trimming {
-                Text("\(start ? "Start" : "End") \(formatTime(start ? preview.trimStart : preview.trimEnd)) · Length \(formatTime(preview.trimEnd - preview.trimStart))")
+                Text("\(start ? "Start" : "End") \(formatTime(preview.displayTime(start ? preview.trimStart : preview.trimEnd))) · Length \(formatTime(preview.trimEnd - preview.trimStart))")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
@@ -266,7 +266,7 @@ private struct SkimLine: View {
         ZStack(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.7)).frame(width: 1, height: height)
                 .shadow(color: .black.opacity(0.6), radius: 1)
-            Text(formatTime(preview.time))
+            Text(formatTime(preview.displayTime(preview.time)))
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.black)
                 .padding(.horizontal, 5)
@@ -380,7 +380,7 @@ struct TapMarks: View {
     var body: some View {
         ForEach(model.editedTouches.tracks, id: \.begin) { track in
             let a = scale.x(track.begin), b = scale.x(track.end)
-            let label = track.isDrag ? "Drag at \(formatTime(track.begin))" : "Tap at \(formatTime(track.begin))"
+            let label = track.isDrag ? "Drag at \(formatTime(preview.displayTime(track.begin)))" : "Tap at \(formatTime(preview.displayTime(track.begin)))"
             let selected = model.selection == .tap(track.begin)
             Capsule()
                 .fill(Color.orange)

@@ -1,18 +1,30 @@
 import SwiftUI
 
-/// Maps timeline seconds to points along the (zoomed) timeline width and back.
+/// Maps timeline seconds to points along the (zoomed) timeline width and back. `width` covers
+/// the scene, 0 to `duration`; the intro card sits left of 0 and the outro right of `duration`,
+/// `before` and `after` seconds long, and `t(_:)` reaches into them.
 struct TimelineScale {
     let duration: Double
     let width: CGFloat
+    /// The earliest and latest times `t(_:)` gives.
+    let lower: Double
+    let upper: Double
 
-    init(duration: Double, width: CGFloat) {
+    init(duration: Double, width: CGFloat, before: Double = 0, after: Double = 0) {
         self.duration = max(duration, 0.001)
         self.width = max(width, 1)
+        lower = -max(0, before)
+        upper = self.duration + max(0, after)
     }
 
     var pointsPerSecond: CGFloat { width / CGFloat(duration) }
     func x(_ t: Double) -> CGFloat { CGFloat(t / duration) * width }
-    func t(_ x: CGFloat) -> Double { Double(min(max(x, 0), width) / width) * duration }
+    func t(_ x: CGFloat) -> Double { min(max(Double(x / pointsPerSecond), lower), upper) }
+    /// A time as the ruler shows it (from the start of the intro).
+    func display(_ t: Double) -> Double { t - lower }
+    /// Points taken by the cards either side of the scene.
+    var leadingPad: CGFloat { CGFloat(-lower) * pointsPerSecond }
+    var trailingPad: CGFloat { CGFloat(upper - duration) * pointsPerSecond }
     /// Seconds covered by a horizontal distance in points (signed).
     func seconds(_ dx: CGFloat) -> Double { Double(dx / pointsPerSecond) }
 

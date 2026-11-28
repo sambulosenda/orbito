@@ -589,7 +589,7 @@ struct EventPill: View {
         .zIndex(dragOrigin != nil ? 1 : 0)
         .help(help)
         .accessibilityElement()
-        .accessibilityLabel("\(event.label), \(formatTime(event.start)) to \(formatTime(event.end))")
+        .accessibilityLabel("\(event.label), \(formatTime(scale.display(event.start))) to \(formatTime(scale.display(event.end)))")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { onSelect() }
         .accessibilityAction(named: "Move Earlier") { nudge(-0.25, resize: false) }
@@ -609,7 +609,7 @@ struct EventPill: View {
     private func dragTimeOverlay(width: CGFloat) -> some View {
         if let kd = keyDrag, kd.moved, let mark = event.marks.first(where: { $0.id == kd.id }) {
             let kt = event.start + mark.at * (event.end - event.start)
-            Text(formatTime(kt))
+            Text(formatTime(scale.display(kt)))
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)
@@ -618,7 +618,7 @@ struct EventPill: View {
                 .offset(x: max(0, CGFloat(mark.at) * width - 22), y: -20)
                 .allowsHitTesting(false)
         } else if dragOrigin != nil {
-            Text("\(formatTime(event.start)) – \(formatTime(event.end))")
+            Text("\(formatTime(scale.display(event.start))) – \(formatTime(scale.display(event.end)))")
                 .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 6).padding(.vertical, 2)

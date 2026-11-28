@@ -86,15 +86,31 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     }
 }
 
-/// Intro and outro cards: a full-frame background with an optional logo, a name and a tagline.
+/// The two cards: the intro before the video, the outro after it.
+public enum CardKind: String, CaseIterable, Sendable, Codable {
+    case intro, outro
+
+    public var title: String { self == .intro ? "Intro Card" : "Outro Card" }
+}
+
+/// Intro and outro cards: a full-frame background with an optional logo, a name and a line under
+/// it. The intro plays before the video and the outro after it, so neither hides any of the
+/// recording (see `CardTiming`).
 public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var intro = false
     public var outro = false
     /// Empty until the user types it, so a forgotten placeholder never ends up in an export.
     public var name = ""
     public var tagline = ""
+    /// The outro's own name; empty: the intro's.
+    public var outroName = ""
+    /// The outro's line under the name: what to do next ("Download on the App Store").
+    public var outroTagline = ""
     public var logo: URL? = nil
+    /// The intro's length.
     public var duration: Double = 2.5
+    /// The outro's length, from when it starts to arrive to the end of the video.
+    public var outroDuration: Double = 3
     /// nil: the background palette.
     public var colors: (top: Rgb, bottom: Rgb)? = nil
     public var layout: CardLayout = .logoTop
@@ -105,13 +121,20 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
 
     public init() {}
 
+    /// Lengths the cards can have (seconds).
+    public static let lengths: ClosedRange<Double> = 1.5...6
+
     public static func == (a: CardSettings, b: CardSettings) -> Bool {
-        a.intro == b.intro && a.outro == b.outro && a.name == b.name && a.tagline == b.tagline && a.logo == b.logo
-            && a.duration == b.duration && a.colors?.top == b.colors?.top && a.colors?.bottom == b.colors?.bottom
+        a.intro == b.intro && a.outro == b.outro && a.name == b.name && a.tagline == b.tagline
+            && a.outroName == b.outroName && a.outroTagline == b.outroTagline && a.logo == b.logo
+            && a.duration == b.duration && a.outroDuration == b.outroDuration
+            && a.colors?.top == b.colors?.top && a.colors?.bottom == b.colors?.bottom
             && a.layout == b.layout && a.textAnim == b.textAnim && a.logoAnim == b.logoAnim
     }
 
-    private enum CodingKeys: String, CodingKey { case intro, outro, name, tagline, logo, duration, top, bottom, layout, textAnim, logoAnim }
+    private enum CodingKeys: String, CodingKey {
+        case intro, outro, name, tagline, outroName, outroTagline, logo, duration, outroDuration, top, bottom, layout, textAnim, logoAnim
+    }
 
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: CodingKeys.self)
@@ -119,8 +142,12 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         outro = try c.decode(Bool.self, forKey: .outro)
         name = try c.decode(String.self, forKey: .name)
         tagline = try c.decode(String.self, forKey: .tagline)
+        outroName = try c.decodeIfPresent(String.self, forKey: .outroName) ?? ""
         logo = try c.decodeIfPresent(URL.self, forKey: .logo)
         duration = try c.decode(Double.self, forKey: .duration)
+        // Before the outro had its own words, it showed the intro's tagline, for as long as the intro.
+        outroTagline = try c.decodeIfPresent(String.self, forKey: .outroTagline) ?? tagline
+        outroDuration = try c.decodeIfPresent(Double.self, forKey: .outroDuration) ?? duration
         if let top = try c.decodeIfPresent(Rgb.self, forKey: .top), let bottom = try c.decodeIfPresent(Rgb.self, forKey: .bottom) {
             colors = (top, bottom)
         }
@@ -135,8 +162,11 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         try c.encode(outro, forKey: .outro)
         try c.encode(name, forKey: .name)
         try c.encode(tagline, forKey: .tagline)
+        try c.encode(outroName, forKey: .outroName)
+        try c.encode(outroTagline, forKey: .outroTagline)
         try c.encodeIfPresent(logo, forKey: .logo)
         try c.encode(duration, forKey: .duration)
+        try c.encode(outroDuration, forKey: .outroDuration)
         try c.encodeIfPresent(colors?.top, forKey: .top)
         try c.encodeIfPresent(colors?.bottom, forKey: .bottom)
         try c.encode(layout, forKey: .layout)
@@ -144,8 +174,91 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         try c.encode(logoAnim, forKey: .logoAnim)
     }
 
+    private static func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// The name the outro shows.
+    public var outroHeadline: String { Self.blank(outroName) ? name : outroName }
+
+    /// The words a card shows: its name and the line under it.
+    public func words(_ kind: CardKind) -> (name: String, line: String) {
+        kind == .intro ? (name, tagline) : (outroHeadline, outroTagline)
+    }
+
+    /// Switched on and with something to show. A card with no name and no logo would be a blank
+    /// background, so it isn't played, exported or shown on the timeline until it has one.
+    public func shows(_ kind: CardKind) -> Bool {
+        guard kind == .intro ? intro : outro else { return false }
+        let w = words(kind)
+        return logo != nil && layout != .textOnly || !Self.blank(w.name) || !Self.blank(w.line)
+    }
+
+    public func isOn(_ kind: CardKind) -> Bool { kind == .intro ? intro : outro }
+    public func length(_ kind: CardKind) -> Double { kind == .intro ? duration : outroDuration }
+
+    public func timing(content: Double) -> CardTiming {
+        CardTiming(content: content, intro: shows(.intro) ? duration : 0, outro: shows(.outro) ? outroDuration : 0)
+    }
+
     /// How long the motion preset waits: it starts as the intro card leaves.
-    public var motionDelay: Float { intro ? Float(max(0, duration - 0.5)) : 0 }
+    public var motionDelay: Float { Float(timing(content: 1).lead) }
+}
+
+/// Where the cards sit in the output, in output seconds. The intro plays first and the video
+/// starts as it leaves, so its exit dissolves into the video's first moment; the outro arrives
+/// over the video's last moment and then holds. Nothing of the recording is covered for longer
+/// than those dissolves.
+public struct CardTiming: Equatable, Sendable {
+    /// How much of the intro's exit plays over the start of the video.
+    public static let introOverlap = 0.5
+    /// How much of the outro's entrance plays over the end of the video.
+    public static let outroOverlap = 0.6
+
+    /// The video's length (the trim).
+    public let content: Double
+    /// The intro's length; 0 without one.
+    public let intro: Double
+    /// The outro's length; 0 without one.
+    public let outro: Double
+
+    public init(content: Double, intro: Double = 0, outro: Double = 0) {
+        self.content = max(0, content)
+        self.intro = max(0, intro)
+        self.outro = max(0, outro)
+    }
+
+    /// Where the video starts.
+    public var lead: Double { intro > 0 ? max(0, intro - Self.introOverlap) : 0 }
+    /// How much of the outro plays over the video.
+    var outroIn: Double { outro > 0 ? min(Self.outroOverlap, content / 2, outro) : 0 }
+    /// How long the output runs on after the video ends.
+    public var tail: Double { outro > 0 ? outro - outroIn : 0 }
+    /// The whole output.
+    public var total: Double { lead + content + tail }
+    /// Where the video ends.
+    public var contentEnd: Double { lead + content }
+    /// Where the outro starts to arrive.
+    public var outroStart: Double { contentEnd - outroIn }
+    public var hasCards: Bool { intro > 0 || outro > 0 }
+
+    /// A moment where the card stands complete: the intro just before it starts to leave, the
+    /// outro's last frame.
+    public func holdTime(_ kind: CardKind) -> Double {
+        kind == .intro ? max(0, min(lead - 0.05, 1.6)) : max(outroStart, total - 1.0 / 60)
+    }
+}
+
+public extension Array where Element == OverlayLayer {
+    /// Layers timed from the video's start (captions), moved to where the video plays in the
+    /// output and kept inside it, so none shows over a card.
+    func placed(in timing: CardTiming) -> [OverlayLayer] {
+        guard timing.hasCards else { return self }
+        return compactMap { layer in
+            var l = layer
+            l.start += timing.lead
+            l.end = Swift.min(l.end + timing.lead, timing.contentEnd)
+            return l.end > l.start ? l : nil
+        }
+    }
 }
 
 public extension TextAnim {
@@ -212,20 +325,33 @@ public enum CardLayout: String, CaseIterable, Sendable, Codable {
 
 /// Draws titles and cards into pictures for the renderer.
 public enum TitleRenderer {
-    /// `frame` is the output size in pixels; `length` the output length in seconds (for the outro).
-    public static func layers(titles: [Title], cards: CardSettings, frame: CGSize, length: Double,
+    /// `frame` is the output size in pixels. Titles are timed from the video's start, which the
+    /// intro card moves `timing.lead` seconds into the output; the cards come last, so they
+    /// cover the titles under them.
+    public static func layers(titles: [Title], cards: CardSettings, frame: CGSize, timing: CardTiming,
                               palette: (Rgb, Rgb)?) -> [OverlayLayer] {
+        titleLayers(titles, frame: frame, lead: timing.lead) + cardLayers(cards, frame: frame, timing: timing, palette: palette)
+    }
+
+    /// Titles alone, `lead` seconds into the output (where the video starts).
+    public static func titleLayers(_ titles: [Title], frame: CGSize, lead: Double) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
         for t in titles where !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            out += textLayers(t, frame: frame, x: t.x, y: t.y, start: t.start, end: t.start + t.duration,
+            out += textLayers(t, frame: frame, x: t.x, y: t.y, start: lead + t.start, end: lead + t.start + t.duration,
                               animIn: t.animIn, animOut: t.animOut, durIn: 0.6, durOut: 0.45, depth: t.depth)
         }
+        return out
+    }
+
+    /// The cards alone, at the times `timing` gives them.
+    public static func cardLayers(_ cards: CardSettings, frame: CGSize, timing: CardTiming, palette: (Rgb, Rgb)?) -> [OverlayLayer] {
+        var out: [OverlayLayer] = []
         let colors = cards.colors ?? palette ?? (Rgb(r: 0.36, g: 0.42, b: 0.98), Rgb(r: 0.09, g: 0.07, b: 0.25))
-        if cards.intro {
-            out += card(cards, colors: colors, frame: frame, start: 0, end: cards.duration, entering: false)
+        if timing.intro > 0 {
+            out += card(cards, .intro, colors: colors, frame: frame, start: 0, end: timing.intro, entering: false)
         }
-        if cards.outro {
-            out += card(cards, colors: colors, frame: frame, start: max(0, length - cards.duration), end: length, entering: true)
+        if timing.outro > 0 {
+            out += card(cards, .outro, colors: colors, frame: frame, start: timing.outroStart, end: timing.total, entering: true)
         }
         return out
     }
@@ -233,11 +359,12 @@ public enum TitleRenderer {
     /// An intro is on screen from the first frame and leaves; an outro arrives and stays.
     /// The logo and text are arranged by `c.layout`: logo above the text, beside it (text
     /// aligned to the logo), or text alone.
-    static func card(_ c: CardSettings, colors: (Rgb, Rgb), frame: CGSize, start: Double, end: Double,
+    static func card(_ c: CardSettings, _ kind: CardKind, colors: (Rgb, Rgb), frame: CGSize, start: Double, end: Double,
                      entering: Bool) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
-        let fadeIn: (TextAnim, Double) = entering ? (.fade, 0.6) : (.none, 0)
-        let leave: (TextAnim, Double) = entering ? (.none, 0) : (.fade, 0.5)
+        let words = c.words(kind)
+        let fadeIn: (TextAnim, Double) = entering ? (.fade, CardTiming.outroOverlap) : (.none, 0)
+        let leave: (TextAnim, Double) = entering ? (.none, 0) : (.fade, CardTiming.introOverlap)
         let aspect = frame.width / frame.height
         // Background: a vertical gradient picture stretched to the frame.
         let bgH = 128, bgW = max(1, Int((CGFloat(bgH) * aspect).rounded()))
@@ -248,25 +375,26 @@ public enum TitleRenderer {
         }
         let dark = luminance(colors.0) * 0.5 + luminance(colors.1) * 0.5 < 0.55
         let ink = dark ? Rgb(r: 1, g: 1, b: 1) : Rgb(r: 0.07, g: 0.07, b: 0.09)
-        let hasTag = !c.tagline.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasTag = !words.line.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
         let lead = entering ? 0.25 : 0.1
         let beside = c.layout == .logoLeft || c.layout == .logoRight
         let logoSide = Int(frame.height * (beside ? 0.15 : 0.17))
         let logo = c.layout == .textOnly ? nil : c.logo.flatMap { logoPicture($0, side: logoSide) }
 
         var name = Title()
-        name.text = c.name
+        name.text = words.name
         name.size = beside ? 0.075 : 0.085
         name.color = ink
         name.shadow = false
         var tag = Title()
-        tag.text = c.tagline
+        tag.text = words.line
         tag.size = beside ? 0.038 : 0.042
         tag.weight = .medium
         tag.color = ink
         tag.shadow = false
         let maxText = frame.width * (beside ? 0.55 : 0.85)
-        let nameBox = c.name.isEmpty ? CGSize.zero : box(name, frame: frame, maxWidth: maxText)
+        let nameBox = !hasName ? CGSize.zero : box(name, frame: frame, maxWidth: maxText)
         let tagBox = hasTag ? box(tag, frame: frame, maxWidth: maxText) : .zero
 
         // Text block: name over tagline. Centres in frame fractions.
@@ -312,7 +440,7 @@ public enum TitleRenderer {
                                     durIn: c.logoAnim == .pop ? 0.5 : 0.75, durOut: leave.1, depth: .front, pieces: []))
         }
         let textLead = start + lead + (logo != nil ? 0.2 : 0)
-        if !c.name.isEmpty {
+        if hasName {
             out += textLayers(name, frame: frame, x: Float(nameC.x), y: Float(nameC.y), start: textLead, end: end,
                               animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front,
                               maxWidth: maxText)
@@ -541,18 +669,34 @@ public enum TitleRenderer {
         return data
     }
 
-    /// The logo as a rounded square (like an app icon) with a soft shadow.
+    /// The logo, `side` pixels tall. A square picture with no see-through corners is an app icon
+    /// as exported: it gets the icon's rounded corners and a soft shadow. Anything else (a
+    /// wordmark, an icon already cut to shape) is drawn as it is, keeping its proportions, and
+    /// a wide one is shrunk to fit.
     static func logoPicture(_ url: URL, side: Int) -> (data: Data, width: Int, height: Int)? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let img = CGImageSourceCreateImageAtIndex(src, 0, nil), side > 8 else { return nil }
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil), side > 8, img.width > 0, img.height > 0 else { return nil }
+        let aspect = CGFloat(img.width) / CGFloat(img.height)
+        let icon = abs(aspect - 1) < 0.08 && !hasClearCorners(img)
         let margin = side / 6
-        let w = side + 2 * margin
-        var data = Data(count: w * w * 4)
+        var drawW = CGFloat(side), drawH = CGFloat(side)
+        if !icon {
+            // At most 3.5 times as wide as it is tall (a long wordmark gets shorter instead).
+            drawW = min(CGFloat(side) * aspect, CGFloat(side) * 3.5)
+            drawH = drawW / aspect
+        }
+        let w = Int(drawW.rounded()) + 2 * margin, h = Int(drawH.rounded()) + 2 * margin
+        var data = Data(count: w * h * 4)
         let ok = data.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: w, bitsPerComponent: 8, bytesPerRow: w * 4,
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            let rect = CGRect(x: margin, y: margin, width: side, height: side)
+            let rect = CGRect(x: CGFloat(margin), y: CGFloat(margin), width: drawW, height: drawH)
+            ctx.interpolationQuality = .high
+            guard icon else {
+                ctx.draw(img, in: rect)
+                return true
+            }
             let path = CGPath(roundedRect: rect, cornerWidth: CGFloat(side) * 0.225, cornerHeight: CGFloat(side) * 0.225, transform: nil)
             ctx.saveGState()
             ctx.setShadow(offset: CGSize(width: 0, height: -CGFloat(side) * 0.04), blur: CGFloat(side) * 0.12,
@@ -563,10 +707,28 @@ public enum TitleRenderer {
             ctx.restoreGState()
             ctx.addPath(path)
             ctx.clip()
-            ctx.interpolationQuality = .high
             ctx.draw(img, in: rect)
             return true
         }
-        return ok ? (data, w, w) : nil
+        return ok ? (data, w, h) : nil
+    }
+
+    /// Whether any corner of the picture is see-through (a shape cut out of a square).
+    private static func hasClearCorners(_ img: CGImage) -> Bool {
+        switch img.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: return false
+        default: break
+        }
+        let n = 16
+        var px = [UInt8](repeating: 0, count: n * n * 4)
+        let drawn = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard drawn else { return false }
+        return [(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)].contains { x, y in px[(y * n + x) * 4 + 3] < 200 }
     }
 }

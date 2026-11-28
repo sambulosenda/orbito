@@ -243,17 +243,18 @@ public struct EditList: Equatable, Sendable, Codable {
 
     /// Transitions at the cuts, in output seconds from `trimStart`, plus the device's entrance at
     /// the start of the output and its exit at the end (`trimEnd`). An entrance or exit is the
-    /// arriving or leaving half of a transition, so it takes twice the usual length.
-    public func deviceTransitions(from trimStart: Double, to trimEnd: Double) -> [Transition] {
+    /// arriving or leaving half of a transition, so it takes twice the usual length. `lead` is
+    /// where the video starts in the output (after an intro card); every time moves by it.
+    public func deviceTransitions(from trimStart: Double, to trimEnd: Double, lead: Double = 0) -> [Transition] {
         var out = zip(segments, starts).dropFirst().compactMap { s, start -> Transition? in
             guard let kind = s.transition else { return nil }
-            return Transition(at: start - trimStart, kind: kind, duration: s.transitionDuration ?? EditSegment.defaultTransitionDuration)
+            return Transition(at: lead + start - trimStart, kind: kind, duration: s.transitionDuration ?? EditSegment.defaultTransitionDuration)
         }
         if let first = segments.first, let kind = first.transition {
-            out.append(Transition(at: 0, kind: kind, duration: 2 * (first.transitionDuration ?? EditSegment.defaultTransitionDuration)))
+            out.append(Transition(at: lead, kind: kind, duration: 2 * (first.transitionDuration ?? EditSegment.defaultTransitionDuration)))
         }
         if let kind = exit {
-            out.append(Transition(at: trimEnd - trimStart, kind: kind, duration: 2 * EditSegment.defaultTransitionDuration))
+            out.append(Transition(at: lead + trimEnd - trimStart, kind: kind, duration: 2 * EditSegment.defaultTransitionDuration))
         }
         return out
     }

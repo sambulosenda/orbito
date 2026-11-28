@@ -153,6 +153,66 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    // MARK: Cards on the timeline
+    //
+    // `time` is on the scene's timeline: 0 is the start of the (edited) recording. The intro card
+    // plays before it, at times below 0 (from -introLead), and the outro after the scene's end
+    // (to duration + outroTail). Playback runs intro, then the trimmed video, then outro. The
+    // renderer works in output seconds, where the video starts `introLead` in.
+
+    /// Where the cards put the video in the output.
+    public var cardTiming: CardTiming { cards.timing(content: max(0.1, trimEnd - trimStart)) }
+    /// Seconds of intro before the video starts (0 without an intro card).
+    public var introLead: Double { cardTiming.lead }
+    /// Seconds of outro after the video ends (0 without an outro card).
+    public var outroTail: Double { cardTiming.tail }
+    /// The whole output: intro, trimmed video and outro.
+    public var outputLength: Double { cardTiming.total }
+    /// The timeline's ends, cards included.
+    public var timelineStart: Double { -introLead }
+    public var timelineEnd: Double { duration + outroTail }
+    /// Where playback starts and loops.
+    public var playStart: Double { introLead > 0 ? -introLead : trimStart }
+    public var playEnd: Double { outroTail > 0 ? duration + outroTail : trimEnd }
+    /// A timeline time as shown on the ruler, which starts at 0 with the intro.
+    public func displayTime(_ t: Double) -> Double { t + introLead }
+    public var displayLength: Double { duration + introLead + outroTail }
+
+    /// Which card the playhead is in, if any.
+    public func card(at t: Double) -> CardKind? {
+        if introLead > 0 && t < 0 { return .intro }
+        if outroTail > 0 && t > duration { return .outro }
+        return nil
+    }
+
+    /// Output seconds shown at timeline time `t`. Outside the trim, the video's nearest end.
+    public func outputTime(at t: Double) -> Double {
+        let lead = introLead, length = max(0.1, trimEnd - trimStart)
+        if lead > 0 && t < 0 { return max(0, t + lead) }
+        if outroTail > 0 && t > duration { return lead + length + min(t - duration, outroTail) }
+        return lead + min(max(t - trimStart, 0), outroTail > 0 ? length : .infinity)
+    }
+
+    /// Timeline time of output second `t`.
+    public func timelineTime(atOutput t: Double) -> Double {
+        let lead = introLead, length = max(0.1, trimEnd - trimStart)
+        if lead > 0 && t < lead { return t - lead }
+        if outroTail > 0 && t > lead + length { return duration + t - lead - length }
+        return trimStart + t - lead
+    }
+
+    /// The timeline time where a card stands complete (see `CardTiming.holdTime`).
+    public func holdTime(_ kind: CardKind) -> Double { timelineTime(atOutput: cardTiming.holdTime(kind)) }
+
+    /// Recording time whose frame shows at timeline time `t`: the trim's ends in the cards.
+    private func videoTime(at t: Double) -> Double {
+        let v = card(at: t) == .intro ? trimStart : card(at: t) == .outro ? trimEnd : t
+        return max(0, min(v, primaryDuration))
+    }
+
+    /// The scene time where output time 0 falls: a scene time minus this is its output time.
+    private var origin: Double { trimStart - introLead }
+
     /// Whether the loaded input is a still screenshot (animated by the presets).
     public var isStill: Bool { media?.isStill ?? false }
     /// The loaded (and edited) video asset, for on-device speech transcription.
@@ -316,14 +376,19 @@ public final class PreviewController {
     }
 
     private func pushShots() {
-        renderer?.setCameraMoves(moves: shots.filter { !$0.isDevice }.map(\.move))
-        renderer?.setDeviceMoves(moves: shots.filter(\.isDevice).map(\.move))
+        let lead = introLead
+        func moves(_ device: Bool) -> [CameraMove] {
+            shots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+        }
+        renderer?.setCameraMoves(moves: moves(false))
+        renderer?.setDeviceMoves(moves: moves(true))
     }
 
     private func pushTransitions() {
-        var list = edits?.deviceTransitions(from: trimStart, to: trimEnd) ?? []
-        if let handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: primaryVisibleEnd,
+        var list = edits?.deviceTransitions(from: trimStart, to: trimEnd, lead: introLead) ?? []
+        if var handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: primaryVisibleEnd,
                                                              trimStart: trimStart, trimEnd: trimEnd) {
+            handoff.at += introLead
             list.append(handoff)
         }
         renderer?.setTransitions(transitions: list)
@@ -336,16 +401,39 @@ public final class PreviewController {
     }
 
     public func setTitles(_ titles: [Title], cards: CardSettings) {
-        let delayChanged = cards.motionDelay != self.cards.motionDelay
+        let oldTiming = cardTiming
         self.titles = titles
         self.cards = cards
-        if delayChanged {
+        if cardTiming != oldTiming {
+            // The video moved in the output, or the output got longer or shorter: everything
+            // timed from the video's start moves with it, and the playhead stays in range.
             var s = style
             s.motionDelay = cards.motionDelay
             renderer?.setStyle(style: s)
+            pushTimed()
+            scheduleMusicRebuild(delay: 0.25)
+            // In a card that went away or got shorter: to the nearest end of what's left.
+            let lost = time < 0 ? (card(at: time) == nil || time < timelineStart)
+                : time > duration ? (card(at: time) == nil || time > timelineEnd) : false
+            if lost {
+                seek(to: time < 0 ? playStart : outroTail > 0 ? timelineEnd : trimEnd)
+                return
+            }
+        } else {
+            pushOverlays()
         }
-        pushOverlays()
         renderCurrent()
+    }
+
+    /// Everything on the renderer that is timed from the video's start.
+    private func pushTimed() {
+        pushTouches()
+        pushShots()
+        pushTransitions()
+        pushRotations()
+        pushPrimaryVisibleEnd()
+        pushExtraDevices()
+        pushOverlays()
     }
 
     public func setCaptions(_ track: CaptionTrack) {
@@ -358,10 +446,11 @@ public final class PreviewController {
         guard let renderer else { return }
         let palette = background.map { ($0.top, $0.bottom) }
         let frame = CGSize(width: width, height: height)
-        var layers = TitleRenderer.layers(
-            titles: titles, cards: cards, frame: frame,
-            length: max(0.1, trimEnd - trimStart), palette: palette)
-        layers += captionLayers(frame: frame, palette: palette)
+        let timing = cardTiming
+        var layers = TitleRenderer.titleLayers(titles, frame: frame, lead: timing.lead)
+        layers += captionLayers(frame: frame, palette: palette).placed(in: timing)
+        // Last, so they cover the titles and captions under them.
+        layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette)
         renderer.setOverlays(layers: layers)
     }
 
@@ -413,9 +502,11 @@ public final class PreviewController {
             guard !audio.allClips.isEmpty, let media else { return }
             var recording: AVAsset?
             if case .video(let asset, _) = media.kind { recording = asset }
+            let timing = cardTiming
             guard let mix = try? await AudioMixBuilder.build(recording: recording, start: trimStart,
                                                              seconds: max(0.1, trimEnd - trimStart),
-                                                             settings: audio, includeRecording: false),
+                                                             settings: audio, includeRecording: false,
+                                                             lead: timing.lead, tail: timing.tail),
                   !Task.isCancelled else { return }
             let item = AVPlayerItem(asset: mix.composition)
             item.audioMix = mix.mix
@@ -429,7 +520,7 @@ public final class PreviewController {
 
     private func syncMusic() {
         guard let musicPlayer else { return }
-        musicPlayer.seek(to: CMTime(seconds: max(0, time - trimStart), preferredTimescale: 600),
+        musicPlayer.seek(to: CMTime(seconds: outputTime(at: time), preferredTimescale: 600),
                          toleranceBefore: .zero, toleranceAfter: .zero)
         if isPlaying { musicPlayer.play() } else { musicPlayer.pause() }
     }
@@ -441,13 +532,13 @@ public final class PreviewController {
     }
 
     private func pushTouches() {
-        renderer?.setTouches(tracks: touches.tracks, offset: trimStart, indicatorRadius: touches.indicatorRadius)
+        renderer?.setTouches(tracks: touches.tracks, offset: origin, indicatorRadius: touches.indicatorRadius)
     }
 
     /// The point on the device screen under a point of the preview (x, y in 0..1), as normalized
     /// video coordinates, at the current time.
     public func screenPoint(x: Double, y: Double) -> (x: Float, y: Float)? {
-        guard let p = renderer?.screenPoint(t: max(0, time - trimStart), x: Float(x), y: Float(y)), p.count == 2 else { return nil }
+        guard let p = renderer?.screenPoint(t: outputTime(at: time), x: Float(x), y: Float(y)), p.count == 2 else { return nil }
         return (p[0], p[1])
     }
 
@@ -456,19 +547,19 @@ public final class PreviewController {
     /// Where a point of the device's screen (0...1) lands in the frame (0...1) at `t` output
     /// seconds from the trim start, whatever the playhead shows.
     public func framePoint(at t: Double, x: Float, y: Float) -> CGPoint? {
-        guard let p = renderer?.framePoint(t: max(0, t), x: x, y: y), p.count == 2 else { return nil }
+        guard let p = renderer?.framePoint(t: max(0, t + introLead), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
     public func framePoint(x: Float, y: Float) -> CGPoint? {
-        guard let p = renderer?.framePoint(t: max(0, time - trimStart), x: x, y: y), p.count == 2 else { return nil }
+        guard let p = renderer?.framePoint(t: outputTime(at: time), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
     /// Projects a point on extra device track `trackID`'s screen (0..1) into preview coords (0..1).
     public func extraFramePoint(trackID: UUID, x: Float, y: Float) -> CGPoint? {
         guard let idx = visibleExtraIndex(of: trackID),
-              let p = renderer?.extraFramePoint(deviceIndex: UInt32(idx), t: max(0, time - trimStart), x: x, y: y),
+              let p = renderer?.extraFramePoint(deviceIndex: UInt32(idx), t: outputTime(at: time), x: x, y: y),
               p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
@@ -476,7 +567,7 @@ public final class PreviewController {
     /// Hit-tests preview position `(x, y)` (0..1) onto extra device track `trackID`'s screen.
     public func extraScreenPoint(trackID: UUID, x: Double, y: Double) -> (x: Float, y: Float)? {
         guard let idx = visibleExtraIndex(of: trackID),
-              let p = renderer?.extraScreenPoint(deviceIndex: UInt32(idx), t: max(0, time - trimStart), x: Float(x), y: Float(y)),
+              let p = renderer?.extraScreenPoint(deviceIndex: UInt32(idx), t: outputTime(at: time), x: Float(x), y: Float(y)),
               p.count == 2 else { return nil }
         return (p[0], p[1])
     }
@@ -505,17 +596,17 @@ public final class PreviewController {
     }
 
     private func pushRotations() {
-        renderer?.setRotationMarkers(markers: primaryRotations.map { $0.marker(trimStart: trimStart) })
+        renderer?.setRotationMarkers(markers: primaryRotations.map { $0.marker(trimStart: origin) })
     }
 
     private func pushPrimaryVisibleEnd() {
-        renderer?.setPrimaryVisibleEnd(end: primaryVisibleEnd.map { $0 - trimStart })
+        renderer?.setPrimaryVisibleEnd(end: primaryVisibleEnd.map { $0 - origin })
     }
 
     private func pushExtraDevices() {
         let configs: [DeviceLayerConfig] = extraTracks.compactMap { track in
             guard !track.hidden, let state = extraStates[track.id] else { return nil }
-            return track.layerConfig(media: state.media, trimStart: trimStart, baseStyle: style)
+            return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style)
         }
         renderer?.setExtraDevices(devices: configs)
     }
@@ -624,7 +715,16 @@ public final class PreviewController {
     /// The motion preset as an editable device move (see `FrameRenderer.bakeMotion`): Smooth
     /// keyframes from the start of the video that hold the settled pose. Nil without a renderer.
     public func bakeMotion(length: Double) -> CameraShot? {
-        guard let m = renderer?.bakeMotion(length: length), let first = m.keys.first, let last = m.keys.last else { return nil }
+        // From the video's start: device moves are timed from there, and the intro's wait is
+        // added to them as to the preset (baked with the wait, they'd wait twice).
+        var undelayed = style
+        undelayed.motionDelay = 0
+        renderer?.setStyle(style: undelayed)
+        let baked = renderer?.bakeMotion(length: length)
+        var delayed = style
+        delayed.motionDelay = cards.motionDelay
+        renderer?.setStyle(style: delayed)
+        guard let m = baked, let first = m.keys.first, let last = m.keys.last else { return nil }
         let duration = max(last.t - first.t, 0.1)
         var shot = CameraShot(kind: .keyframes, start: first.t, duration: duration)
         shot.target = .device
@@ -688,18 +788,39 @@ public final class PreviewController {
 
     public func play() {
         guard media != nil else { return }
-        if time >= trimEnd - 0.05 || time < trimStart { seek(to: trimStart) }
-        if duration > primaryDuration + 0.02 || player == nil {
+        // From the start at the end, or outside what plays (footage the trim leaves out).
+        if time >= playEnd - 0.05 || !isPlayable(time) { seek(to: playStart) }
+        isPlaying = true
+        startClocks()
+        syncExtraPlayers(to: time)
+        syncMusic()
+    }
+
+    /// In a card or the trimmed video. With an outro, the end of the video too: playing on from
+    /// there goes into it.
+    private func isPlayable(_ t: Double) -> Bool {
+        switch card(at: t) {
+        case .intro: return t >= timelineStart
+        case .outro: return t <= timelineEnd
+        case nil: return t >= trimStart && (t < trimEnd || outroTail > 0 && t <= duration)
+        }
+    }
+
+    /// Starts what moves the playhead on from `time`: the recording's player inside the scene;
+    /// the scene clock in a card, in a scene that runs on past the recording (device tracks),
+    /// or for a screenshot.
+    private func startClocks() {
+        let inScene = card(at: time) == nil
+        if !inScene || duration > primaryDuration + 0.02 || player == nil {
             sceneClockStart = CACurrentMediaTime()
             sceneClockOrigin = time
-            if let player, time < primaryDuration - 0.02 { player.play() }
+            if let player {
+                if inScene && time < primaryDuration - 0.02 { player.play() } else { player.pause() }
+            }
         } else {
             sceneClockStart = nil
             player?.play()
         }
-        isPlaying = true
-        syncExtraPlayers(to: time)
-        syncMusic()
     }
 
     public func pause() {
@@ -722,23 +843,21 @@ public final class PreviewController {
     /// load or a new preset shows the settled pose instead.
     public var reduceMotion = false
 
-    /// Pauses on a frame where the device sits settled (and after any intro card).
+    /// Pauses on a frame where the device sits settled (after any intro card: the motion starts
+    /// with the video).
     public func showSettled() {
         pause()
         let settled = motionPresets.first { $0.preset == motion }?.settledTime ?? 2.5
-        seek(to: min(trimEnd, trimStart + Double(style.motionDelay) + settled))
+        seek(to: min(trimEnd, trimStart + settled))
     }
 
     public func seek(to seconds: Double) {
-        time = max(0, min(seconds, duration))
+        time = max(timelineStart, min(seconds, timelineEnd))
         if stillClockStart != nil { startStillClock() }
-        if sceneClockStart != nil {
-            sceneClockStart = CACurrentMediaTime()
-            sceneClockOrigin = time
-        }
-        player?.seek(to: CMTime(seconds: min(time, primaryDuration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-        // Playing on past the recording's end stopped its player: a seek back into it starts it again.
-        if isPlaying, let player, player.rate == 0, time < primaryDuration - 0.02 { player.play() }
+        player?.seek(to: CMTime(seconds: videoTime(at: time), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Playing on past the recording's end stopped its player: a seek back into it starts it
+        // again. Into a card, the scene clock takes over.
+        if isPlaying { startClocks() }
         syncExtraPlayers(to: time)
         if !isPlaying {
             // This moment now, with the frame in hand (the camera, titles and taps follow the
@@ -769,7 +888,7 @@ public final class PreviewController {
         let request = pausedFetch
         // Past the recording's end (device tracks run on), its last frame, as export holds it:
         // asked for a later time, an edited recording gives a black frame and a plain one none.
-        let t = CMTime(seconds: min(time, max(0, primaryDuration - 1.0 / 120)), preferredTimescale: 600)
+        let t = CMTime(seconds: min(videoTime(at: time), max(0, primaryDuration - 1.0 / 120)), preferredTimescale: 600)
         Task {
             guard let image = try? await gen.image(at: t).image,
                   request == self.pausedFetch, !self.isPlaying,
@@ -800,7 +919,8 @@ public final class PreviewController {
         pushRotations()
         pushPrimaryVisibleEnd()
         pushExtraDevices()
-        if cards.outro || !captions.isEmpty { pushOverlays() }
+        // The outro's place and the captions' follow the trim (titles are timed from it already).
+        if cards.shows(.outro) || !captions.isEmpty { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
     }
 
@@ -808,23 +928,20 @@ public final class PreviewController {
     /// clock carries playback to the trim end (where tick() loops); only a scene that ends with
     /// the recording loops here.
     private func primaryDidEnd() {
-        guard isPlaying, trimEnd > primaryDuration + 0.02 else { loopToStart(); return }
+        guard isPlaying, trimEnd > primaryDuration + 0.02 else {
+            // The video ends with the recording: on into the outro, or round again.
+            if isPlaying && outroTail > 0 && card(at: time) == nil { seek(to: duration + 0.001) } else { loopToStart() }
+            return
+        }
         if sceneClockStart == nil {
             sceneClockStart = CACurrentMediaTime()
             sceneClockOrigin = time
         }
     }
 
+    /// Back to the start (of the intro, if there is one). Playing, it plays on from there.
     private func loopToStart() {
-        seek(to: trimStart)
-        if isPlaying {
-            if duration > primaryDuration + 0.02 || player == nil {
-                sceneClockStart = CACurrentMediaTime()
-                sceneClockOrigin = trimStart
-            }
-            if let player, trimStart < primaryDuration - 0.02 { player.play() }
-            syncExtraPlayers(to: trimStart)
-        }
+        seek(to: playStart)
     }
 
     /// Called once per display refresh. Draws only while the video plays. Paused, the picture
@@ -863,7 +980,14 @@ public final class PreviewController {
         } else if let start = stillClockStart {
             time = stillClockOrigin + (CACurrentMediaTime() - start)
         }
-        if time >= trimEnd { loopToStart() }
+        // The intro hands over to the video, the video to the outro, and the end goes round again.
+        if introLead > 0, sceneClockStart != nil, sceneClockOrigin < 0, time >= 0 {
+            seek(to: trimStart + time)
+        } else if outroTail > 0, card(at: time) == nil, time >= trimEnd {
+            seek(to: duration + 0.001 + (time - trimEnd))
+        } else if time >= playEnd {
+            loopToStart()
+        }
         renderCurrent()
     }
 
@@ -899,7 +1023,7 @@ public final class PreviewController {
         let start = CACurrentMediaTime()
         do {
             // Motion blur as exported (60 fps shutter), with fewer sub-frames to keep playback smooth.
-            let t = max(0, time - trimStart)
+            let t = outputTime(at: time)
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
             if visibleExtras.isEmpty {
@@ -996,21 +1120,33 @@ final class PreviewNSView: NSView {
         guard window != nil else { return }
         // The controller has one render layer. SwiftUI can make a second view that never reaches
         // a window; taking the layer here (not in makeNSView) leaves it with the one on screen.
-        if let layer = controller?.layer, layer.superlayer !== self.layer {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.removeFromSuperlayer()
-            layer.frame = bounds
-            self.layer?.addSublayer(layer)
-            CATransaction.commit()
-        }
+        if let layer = controller?.layer, layer.superlayer !== self.layer { adopt(layer) }
         let link = displayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
         self.link = link
     }
 
+    private func adopt(_ layer: CALayer) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.removeFromSuperlayer()
+        layer.frame = bounds
+        self.layer?.addSublayer(layer)
+        CATransaction.commit()
+    }
+
     @objc private func step(_ link: CADisplayLink) {
-        MainActor.assumeIsolated { controller?.tick() }
+        MainActor.assumeIsolated {
+            guard let controller else { return }
+            // SwiftUI replaces this view now and then (on play and pause, say), and for a moment
+            // two can be in the window. The one holding the layer draws; if that one has left the
+            // window, the layer went with it and the stage was empty: take it back.
+            if controller.layer.superlayer !== self.layer {
+                guard (controller.layer.superlayer?.delegate as? NSView)?.window == nil else { return }
+                adopt(controller.layer)
+            }
+            controller.tick()
+        }
     }
 }
 

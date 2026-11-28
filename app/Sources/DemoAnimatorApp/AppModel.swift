@@ -146,6 +146,8 @@ final class AppModel {
     var transcribingCaptions = false
     var captionStatus = ""
     var cards = CardSettings() { didSet { pushTitles() } }
+    /// A card just switched on, whose first empty field takes the cursor (see CardWords).
+    var cardToFocus: CardKind?
     var shots: [CameraShot] = [] { didSet { preview.setCameraShots(liveShots); backTitlesOverZooms() } }
     /// The titles that share their time with a camera zoom (see `backTitlesOverZooms`).
     @ObservationIgnored private var titlesOverZooms: Set<UUID> = []
@@ -672,7 +674,7 @@ final class AppModel {
     /// Rough file size for a destination preset at the current trim.
     func estimatedBytes(for spec: ExportPresetSpec) -> Double {
         let size = spec.aspect.size(spec.quality)
-        let seconds = max(0, preview.trimEnd - preview.trimStart)
+        let seconds = preview.outputLength
         switch spec.kind {
         case .png: return Double(size.width * size.height) * 1.2
         case .gif:
@@ -692,7 +694,7 @@ final class AppModel {
     /// Rough output size from the encoder bitrate.
     func estimatedBytes() -> Double {
         let (w, h) = outputSize()
-        let seconds = max(0, preview.trimEnd - preview.trimStart)
+        let seconds = preview.outputLength
         switch outputKind {
         case .png: return Double(w * h) * 1.2
         case .gif: return min(15_000_000, Double(w * h * gifFPS) * seconds * 0.18)
@@ -770,7 +772,7 @@ final class AppModel {
     /// Moves the playhead by whole frames (at 30 fps) and pauses.
     func step(frames: Int) {
         preview.pause()
-        preview.seek(to: min(preview.duration, max(0, preview.time + Double(frames) / Double(fpsForStepping))))
+        preview.seek(to: min(preview.timelineEnd, max(preview.timelineStart, preview.time + Double(frames) / Double(fpsForStepping))))
     }
 
     // MARK: Activity and messages
@@ -2332,7 +2334,7 @@ final class AppModel {
         options.kind = outputKind
         options.gifFPS = gifFPS
         options.gifWidth = gifWidth
-        if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
+        if stillAtPlayhead { options.stillTime = preview.outputTime(at: preview.time) }
         if preview.isStill { options.stillDuration = preview.primaryDuration }
         // Also covers an App Store aspect restored from a project or saved settings.
         if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }

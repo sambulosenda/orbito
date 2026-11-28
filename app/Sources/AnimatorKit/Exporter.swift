@@ -311,13 +311,15 @@ public final class Exporter: @unchecked Sendable {
         guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
         var seconds = end - start
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
+        let timing = options.cards.timing(content: seconds)
         let kind = options.kind ?? OutputKind(url: output) ?? .mp4
         var recording: AVAsset?
         if case .video(let asset, _) = media.kind { recording = asset }
         var backgroundVideo: LoopingFrameSource?
         if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
         let audio = kind == .mp4
-            ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio)
+            ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio,
+                                              lead: timing.lead, tail: timing.tail)
             : nil
         return try await Task.detached(priority: .userInitiated) {
             // The file is written in a scratch folder and moved to `output` once it is complete:
@@ -332,7 +334,7 @@ public final class Exporter: @unchecked Sendable {
             }
             defer { try? FileManager.default.removeItem(at: scratch) }
             let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
-                          output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
+                          timing: timing, output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
                           progress: progress, audio: audio, backgroundVideo: backgroundVideo)
             let stats: ExportStats
             switch kind {
@@ -361,7 +363,10 @@ public final class Exporter: @unchecked Sendable {
         let extraMedia: [(track: DeviceTrack, media: MediaInput)]
         let background: ResolvedBackground
         let start: Double
+        /// The video's length (the trim).
         let seconds: Double
+        /// Where the video sits in the output, with the cards around it.
+        let timing: CardTiming
         let output: URL
         let options: ExportOptions
         let progress: (@Sendable (Double) -> Void)?
@@ -395,7 +400,14 @@ public final class Exporter: @unchecked Sendable {
         }
 
         func makeExtraSources() throws -> ExtraSources {
-            try ExtraSources(extraMedia: extraMedia, trimStart: start)
+            try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead)
+        }
+
+        /// The recording's time (from the trim start) shown at output time `t`: held at the
+        /// video's first frame under the intro and its last under the outro.
+        func videoTime(_ t: Double) -> Double {
+            guard timing.hasCards else { return t }
+            return min(max(t - timing.lead, 0), max(0, seconds - 1.0 / 120))
         }
 
         /// Renders output time `t` (with motion blur over `frameDuration` when it's above 0),
@@ -431,34 +443,42 @@ public final class Exporter: @unchecked Sendable {
             settings.preset = options.motion
             background.apply(to: &settings)
             settings.style = options.style
-            settings.style.motionDelay = options.cards.motionDelay
+            settings.style.motionDelay = Float(timing.lead)
             settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
-            renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))
-            renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
-            var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds) ?? []
-            if let handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
+            // Everything is timed from the video's start, which the intro moves `lead` in.
+            let lead = timing.lead, origin = start - lead
+            func moves(_ device: Bool) -> [CameraMove] {
+                options.cameraShots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+            }
+            renderer.setCameraMoves(moves: moves(false))
+            renderer.setDeviceMoves(moves: moves(true))
+            var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds, lead: lead) ?? []
+            if var handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
                                                                  trimStart: start, trimEnd: start + seconds) {
+                handoff.at += lead
                 transitions.append(handoff)
             }
             renderer.setTransitions(transitions: transitions)
             renderer.setCensors(regions: options.censors)
             renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
                                          posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
-            renderer.setPrimaryVisibleEnd(end: options.primaryVisibleEnd.map { $0 - start })
-            renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: start) })
+            renderer.setPrimaryVisibleEnd(end: options.primaryVisibleEnd.map { $0 - origin })
+            renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
             if !extraMedia.isEmpty {
-                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: start, baseStyle: options.style) })
+                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style) })
             }
             let frame = CGSize(width: width, height: height)
-            var layers = TitleRenderer.layers(titles: options.titles, cards: options.cards, frame: frame,
-                                              length: seconds, palette: (background.top, background.bottom))
-            layers += CaptionRenderer.layers(track: options.captions, frame: frame, trimStart: start,
-                                             palette: (background.top, background.bottom))
-            if options.watermark { layers += Watermark.layers(frame: frame, length: seconds) }
+            let palette = (background.top, background.bottom)
+            var layers = TitleRenderer.titleLayers(options.titles, frame: frame, lead: lead)
+            layers += CaptionRenderer.layers(track: options.captions, frame: frame, trimStart: start, palette: palette)
+                .placed(in: timing)
+            // The cards cover the titles and captions under them; the mark goes over everything.
+            layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette)
+            if options.watermark { layers += Watermark.layers(frame: frame, length: timing.total) }
             renderer.setOverlays(layers: layers)
-            renderer.setTouches(tracks: options.touches.tracks, offset: start, indicatorRadius: options.touches.indicatorRadius)
+            renderer.setTouches(tracks: options.touches.tracks, offset: origin, indicatorRadius: options.touches.indicatorRadius)
             return renderer
         }
     }
@@ -537,12 +557,12 @@ public final class Exporter: @unchecked Sendable {
 
         var stats = ExportStats()
         let wallStart = ContinuousClock.now
-        let frameCount = Int((job.seconds * Double(options.fps)).rounded(.down))
+        let frameCount = Int((job.timing.total * Double(options.fps)).rounded(.down))
         for i in 0..<frameCount {
             try checkCancelled()
             let t = Double(i) / Double(options.fps)
             var mark = ContinuousClock.now
-            let input = try source.frame(at: t)
+            let input = try source.frame(at: job.videoTime(t))
             let extras = try extraSources.frames(at: t)
             stats.decodeSeconds += Self.elapsed(mark)
 
@@ -602,10 +622,12 @@ public final class Exporter: @unchecked Sendable {
         let extraSources = try job.makeExtraSources()
         defer { extraSources.finish() }
         let wallStart = ContinuousClock.now
-        // Default: the final pose, one frame before the end.
-        let t = min(max(0, job.options.stillTime ?? job.seconds), max(0, job.seconds - 1.0 / 60))
+        // Default: the video's final pose, one frame before it ends (before the outro card
+        // starts to arrive over it).
+        let t = job.options.stillTime.map { min(max(0, $0), max(0, job.timing.total - 1.0 / 60)) }
+            ?? max(0, (job.timing.outro > 0 ? job.timing.outroStart : job.timing.contentEnd) - 1.0 / 60)
         guard let out = makeIOSurfaceBuffer(width: w, height: h) else { throw ExportError.pixelBuffer("no output buffer") }
-        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: t), extras: try extraSources.frames(at: t), output: out)
+        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: job.videoTime(t)), extras: try extraSources.frames(at: t), output: out)
         guard let image = cgImage(out) else { throw ExportError.pixelBuffer("cannot read frame") }
         try writeImage(image, to: job.output, type: UTType.png)
         var stats = ExportStats()
@@ -634,7 +656,7 @@ public final class Exporter: @unchecked Sendable {
             defer { extraSources.finish() }
             guard let out = makeIOSurfaceBuffer(width: width, height: height),
                   let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
-                                                             Int(job.seconds * Double(fps)), nil) else {
+                                                             Int(job.timing.total * Double(fps)), nil) else {
                 throw ExportError.writer("cannot create GIF")
             }
             CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
@@ -642,11 +664,11 @@ public final class Exporter: @unchecked Sendable {
                 kCGImagePropertyGIFDelayTime: 1.0 / Double(fps),
                 kCGImagePropertyGIFUnclampedDelayTime: 1.0 / Double(fps),
             ]] as CFDictionary
-            let frameCount = Int((job.seconds * Double(fps)).rounded(.down))
+            let frameCount = Int((job.timing.total * Double(fps)).rounded(.down))
             for i in 0..<frameCount {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
-                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: t), extras: try extraSources.frames(at: t), output: out)
+                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: job.videoTime(t)), extras: try extraSources.frames(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
@@ -657,7 +679,7 @@ public final class Exporter: @unchecked Sendable {
             if size <= options.gifMaxBytes || width <= 320 { break }
             width = max(320, Int(Double(width) * 0.75) / 2 * 2)
         }
-        stats.outputSeconds = job.seconds
+        stats.outputSeconds = job.timing.total
         stats.wallSeconds = Self.elapsed(wallStart)
         job.progress?(1)
         return stats
