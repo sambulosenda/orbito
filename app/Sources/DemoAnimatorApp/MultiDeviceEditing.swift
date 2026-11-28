@@ -410,7 +410,16 @@ struct DeviceTrackInspector: View {
                 }), clayColor: Binding(
                     get: { model.color(track.clayColor) },
                     set: { track.clayColor = model.rgbColor($0); track.clay = true }),
-                flat: track.flat, hasFrameColours: true, clayRgb: track.clayColor)
+                flat: track.flat, hasFrameColours: true, clayRgb: track.clayColor, onHover: { f in
+                    guard let f else { model.previewDeviceTrack(track.id, nil); return }
+                    model.previewDeviceTrack(track.id, name: "Finish") { t in
+                        switch f {
+                        case .frame(let c): t.clay = false; t.deviceColor = c
+                        case .plain: t.clay = false
+                        case .clay: t.clay = true
+                        }
+                    }
+                })
             if !track.flat && !track.clay && (track.deviceSize != .android || deviceName == "Tablet") {
                 Toggle("Logo", isOn: $track.deviceLogo)
             }
@@ -456,7 +465,12 @@ struct DeviceTrackInspector: View {
             }
             InspectorSection("Transition", id: "extra.transition") {
                 InspectorSegmented(nil, selection: $leaving, items: [SegmentItem(false, "In"), SegmentItem(true, "Out")])
-                TransitionTiles(selection: leaving ? $track.leave : $track.enter, noneTitle: "None")
+                TransitionTiles(selection: leaving ? $track.leave : $track.enter, noneTitle: "None", onHover: { kind in
+                    guard let kind else { model.previewDeviceTrack(track.id, nil); return }
+                    model.previewDeviceTrack(track.id, name: kind?.title ?? "None", play: leaving ? .leaving : .arriving) { t in
+                        if leaving { t.leave = kind } else { t.enter = kind }
+                    }
+                })
             }
         }
 

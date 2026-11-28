@@ -60,6 +60,8 @@ struct CanvasTitles: View {
             .opacity(showOutline ? 1 : 0)
             .contentShape(Rectangle())
             .frame(width: box.width * size.width + 8, height: box.height * size.height + 8)
+            // Turned with the title (clockwise, as the renderer turns it), and so is where it's grabbed.
+            .rotationEffect(.degrees(Double(title.rotation)))
             // Before `position`: after it the view is as large as the canvas, and so was the hover.
             .onHover { inside in
                 if inside { hovered = title.id } else if hovered == title.id { hovered = nil }

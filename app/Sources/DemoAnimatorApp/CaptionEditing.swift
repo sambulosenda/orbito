@@ -66,17 +66,31 @@ extension AppModel {
                 if !voiceClips.isEmpty {
                     for (idx, clip) in voiceClips.enumerated() {
                         try Task.checkCancellation()
-                        let cues = try await CaptionTranscriber.transcribe(
+                        // Times in the file, then where they play: from the clip's start, at its speed.
+                        let inFile = try await CaptionTranscriber.transcribe(
                             url: clip.url,
                             maxWordsPerCue: maxWords,
-                            timeOffset: trimStart + clip.start - clip.sourceIn
+                            timeOffset: 0
                         ) { p in
                             Task { @MainActor in
                                 guard self.transcribingCaptions else { return }
                                 self.activity = ("Generating captions on device", (Double(idx) + p) / Double(voiceClips.count))
                             }
                         }
-                        allCues += cues
+                        let rate = clip.rate
+                        func played(_ t: Double) -> Double { trimStart + clip.start + (t - clip.sourceIn) / rate }
+                        allCues += inFile.map { cue in
+                            var c = cue
+                            c.start = played(cue.start)
+                            c.end = played(cue.end)
+                            c.words = cue.words.map { w in
+                                var w = w
+                                w.start = played(w.start)
+                                w.end = played(w.end)
+                                return w
+                            }
+                            return c
+                        }
                     }
                 } else if let asset {
                     allCues = try await CaptionTranscriber.transcribe(asset: asset, maxWordsPerCue: maxWords) { p in

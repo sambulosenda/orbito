@@ -386,6 +386,32 @@ final class AppModel {
         }
     }
 
+    /// Shows device track `id` with `change` made, without changing the project; nil puts the
+    /// project's tracks back (and the playhead, if the preview played). `play` plays the track
+    /// arriving (from its start) or leaving (from just before its end).
+    enum TrackPreviewPlay { case arriving, leaving }
+    func previewDeviceTrack(_ id: UUID, name: String? = nil, play: TrackPreviewPlay? = nil,
+                            _ change: ((inout DeviceTrack) -> Void)?) {
+        guard let change else {
+            livePreviewName = nil
+            preview.setExtraTracks(extraTracks)
+            restorePlayback()
+            return
+        }
+        guard let track = extraTracks.first(where: { $0.id == id }) else { return }
+        livePreviewName = name
+        preview.setExtraTracks(extraTracks.map { t in
+            var t = t
+            if t.id == id { change(&t) }
+            return t
+        })
+        guard let play, !preview.reduceMotion else { return }
+        if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+        let from = play == .arriving ? track.start : track.start + max(0, track.duration - 1.6)
+        preview.seek(to: preview.trimStart + from)
+        preview.play()
+    }
+
     /// Plays title `id` arriving (or leaving) with `anim`, without changing the project; nil puts
     /// the project's titles back and the playhead where it was.
     func previewTitleAnim(_ anim: TextAnim?, title id: UUID, leaving: Bool, name: String? = nil) {
