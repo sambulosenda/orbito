@@ -24,6 +24,9 @@ enum ShotScript {
         style.deviceX = Float(tune.n("x", 0))
         style.deviceY = Float(tune.n("y", 0))
         style.cornerRadius = 0.5
+        // The flat device: a plain slab with no island, buttons or metal frame, so the icon shows
+        // a phone without showing any one maker's phone.
+        style.flat = tune.n("flat", 1) != 0
         style.shadowOpacity = 0 // the icon draws the phone's shadow itself, where it wants it
         style.reflection = Float(tune.n("reflection", Double(style.reflection)))
         style.lightAngleDeg = Float(tune.n("lightAngle", Double(style.lightAngleDeg)))
@@ -96,18 +99,18 @@ enum ShotScript {
         CGImageDestinationFinalize(dest)
     }
 
-    /// The ground the phone floats over: a graphite, lighter towards the top left where
+    /// The ground the phone floats over: an indigo (the site's), lighter towards the top left where
     /// the light comes from, with a soft glow behind the phone so its edge never sinks into it.
     private static func drawBackdrop(_ ctx: CGContext, in body: CGRect, tune: IconTune, glow: Bool) {
         let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("bgTop", "0.30,0.32,0.38"), tune.colour("bgMid", "0.15,0.16,0.20"),
-                                                           tune.colour("bgBottom", "0.05,0.05,0.07")] as CFArray,
+        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("bgTop", "0.42,0.44,0.98"), tune.colour("bgMid", "0.30,0.33,0.88"),
+                                                           tune.colour("bgBottom", "0.13,0.12,0.45")] as CFArray,
                               locations: [0, CGFloat(tune.n("bgMidAt", 0.45)), 1])!
         ctx.drawLinearGradient(wash, start: CGPoint(x: body.minX + body.width * 0.2, y: body.maxY),
                                end: CGPoint(x: body.maxX - body.width * 0.2, y: body.minY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         guard glow else { return }
         let centre = CGPoint(x: body.midX + tune.n("glowX", -40), y: body.midY + tune.n("glowY", 90))
-        let light = CGGradient(colorsSpace: space, colors: [tune.colour("glow", "0.55,0.60,0.75,0.35"), tune.colour("glowEdge", "0.55,0.60,0.75,0")] as CFArray,
+        let light = CGGradient(colorsSpace: space, colors: [tune.colour("glow", "0.72,0.74,1.00,0.38"), tune.colour("glowEdge", "0.72,0.74,1.00,0")] as CFArray,
                                locations: [0, 1])!
         ctx.drawRadialGradient(light, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: tune.n("glowRadius", 430), options: [])
     }
@@ -163,9 +166,9 @@ enum ShotScript {
             "fill-specializations": [
                 // (Top to bottom here, where the PNG's runs corner to corner with a glow in it, so
                 // the far end is kept lighter: straight down, the PNG's own would be a dark slab.)
-                ["value": ["linear-gradient": [srgb(tune.colour("bgTop", "0.30,0.32,0.38")), srgb(tune.colour("layeredBottom", "0.07,0.07,0.09"))]]],
+                ["value": ["linear-gradient": [srgb(tune.colour("bgTop", "0.42,0.44,0.98")), srgb(tune.colour("layeredBottom", "0.17,0.16,0.56"))]]],
                 ["appearance": "dark",
-                 "value": ["linear-gradient": ["srgb:0.20000,0.21000,0.25000,1.00000", "srgb:0.03000,0.03000,0.04000,1.00000"]]],
+                 "value": ["linear-gradient": [srgb(tune.colour("darkTop", "0.20,0.20,0.50")), srgb(tune.colour("darkBottom", "0.04,0.04,0.12"))]]],
             ],
             // Front to back.
             "groups": [
@@ -189,7 +192,7 @@ enum ShotScript {
                               locations: [0, 1])!
         ctx.drawLinearGradient(wash, start: CGPoint(x: 0, y: h), end: CGPoint(x: Double(w) * 0.35, y: 0),
                                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        // (The island at the top, which says "phone" where anything can, is the engine's own.)
+        // (No island: the flat device has none, and the slab's shape is what says "phone".)
         return ctx.makeImage()!
     }
 
