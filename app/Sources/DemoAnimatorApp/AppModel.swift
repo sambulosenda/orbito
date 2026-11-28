@@ -85,6 +85,9 @@ final class AppModel {
     /// Stills for the template cards, by template name: its look and where it rests the device.
     private(set) var templateImages: [String: CGImage] = [:]
     @ObservationIgnored private var lookPoster: CGImage?
+    /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
+    private(set) var studioImages: [Studio: CGImage] = [:]
+    @ObservationIgnored private var studioImagesKey: String?
     /// A long task in progress (shown in the toolbar with Cancel).
     var activity: (title: String, progress: Double?)?
     /// The tap scan and the privacy scan can run at once; Cancel stops both. The privacy scan,
@@ -343,6 +346,66 @@ final class AppModel {
         hoverResume = nil
         livePreviewName = nil
         motion = preset
+    }
+
+    // MARK: Live preview (hovering an inspector tile)
+
+    /// Shows `choice` behind the device without changing the project; nil puts the project's back.
+    func previewBackground(_ choice: BackgroundChoice?, name: String? = nil) {
+        livePreviewName = choice == nil ? nil : name
+        let shown = choice ?? background
+        Task { await preview.setBackground(shown) }
+    }
+
+    /// Shows `look` (the device, its light, the pattern) without changing the project; nil puts
+    /// the project's back.
+    func previewStyle(_ look: Style?, name: String? = nil) {
+        livePreviewName = look == nil ? nil : name
+        preview.setStyle(look ?? style)
+    }
+
+    /// Plays the device arriving (or, `leaving`, going) with `kind`, without changing the project.
+    /// `.none` (no argument) puts the project's transitions back and the playhead where it was.
+    func previewTransition(_ kind: TransitionKind?? = .none, leaving: Bool = false, name: String? = nil) {
+        if case .some(let shown) = kind {
+            var e = workingEdits
+            guard !e.segments.isEmpty else { return }
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            if leaving { e.exit = shown } else { e.segments[0].transition = shown }
+            livePreviewName = name
+            preview.setEdits(e)
+            if preview.reduceMotion { preview.showSettled(); return }
+            preview.seek(to: leaving ? max(preview.trimStart, preview.trimEnd - 1.6) : preview.trimStart)
+            preview.play()
+        } else {
+            livePreviewName = nil
+            preview.setEdits(edits)
+            restorePlayback()
+        }
+    }
+
+    /// Plays title `id` arriving (or leaving) with `anim`, without changing the project; nil puts
+    /// the project's titles back and the playhead where it was.
+    func previewTitleAnim(_ anim: TextAnim?, title id: UUID, leaving: Bool, name: String? = nil) {
+        if let anim, let t = titles.first(where: { $0.id == id }) {
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            livePreviewName = name
+            let shown = liveTitles.map { u -> Title in
+                guard u.id == id else { return u }
+                var v = u
+                if leaving { v.animOut = anim } else { v.animIn = anim }
+                return v
+            }
+            preview.setTitles(shown, cards: cards)
+            if preview.reduceMotion { preview.showSettled(); return }
+            let from = leaving ? t.start + max(0, t.duration - 1.2) : max(0, t.start - 0.15)
+            preview.seek(to: preview.trimStart + from)
+            preview.play()
+        } else {
+            livePreviewName = nil
+            pushTitles()
+            restorePlayback()
+        }
     }
 
     private func restorePlayback() {
@@ -964,6 +1027,36 @@ final class AppModel {
         scheduleRecoverySave()
     }
 
+    /// What a style change was about, for the Undo item: the inspector's section names.
+    private static func styleStepName(_ a: Style, _ b: Style) -> String {
+        let size = a.deviceScale != b.deviceScale
+        let place = a.deviceX != b.deviceX || a.deviceY != b.deviceY
+        let turn = a.deviceYawDeg != b.deviceYawDeg || a.devicePitchDeg != b.devicePitchDeg || a.deviceRollDeg != b.deviceRollDeg
+        let groups: [(Bool, String)] = [
+            (a.deviceModel != b.deviceModel || a.deviceSize != b.deviceSize, "Device Model"),
+            (a.flat != b.flat, "Device Style"),
+            (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
+            (a.cornerRadius != b.cornerRadius, "Corner Radius"),
+            (size || place || turn, [size, place, turn].filter { $0 }.count > 1 ? "Placement"
+                : size ? "Device Size" : place ? "Device Position" : "Device Rotation"),
+            (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg, "Shadow"),
+            (a.studio != b.studio || a.envIntensity != b.envIntensity || a.envYawDeg != b.envYawDeg || a.screenLight != b.screenLight, "Studio Light"),
+            (a.pattern != b.pattern || a.patternColor != b.patternColor || a.patternOpacity != b.patternOpacity
+                || a.patternSize != b.patternSize || a.patternWeight != b.patternWeight || a.patternRotationDeg != b.patternRotationDeg, "Pattern"),
+            (a.bgVideoBlur != b.bgVideoBlur || a.bgVideoDim != b.bgVideoDim, "Background"),
+            (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
+            (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
+                || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),
+            (a.rippleSize != b.rippleSize || a.rippleColor != b.rippleColor || a.rippleAutoColor != b.rippleAutoColor
+                || a.autoZoom != b.autoZoom || a.zoomHold != b.zoomHold || a.hideIndicators != b.hideIndicators, "Tap Effects"),
+            (a.scrollScreen != b.scrollScreen || a.scrollTravel != b.scrollTravel || a.scrollStart != b.scrollStart
+                || a.scrollDuration != b.scrollDuration, "Screenshot Scroll"),
+        ]
+        let changed = groups.filter(\.0).map(\.1)
+        if changed.count == 1 { return changed[0] }
+        return changed.count > 2 ? "Look" : "Style Change"
+    }
+
     var canUndo: Bool { historyIndex > 0 || (!history.isEmpty && snapshot != history[historyIndex]) }
     var canRedo: Bool { historyIndex < history.count - 1 }
 
@@ -1010,7 +1103,7 @@ final class AppModel {
         if a.audio != b.audio { return "Audio Change" }
         if a.motion != b.motion { return "Motion Preset" }
         if a.aspect != b.aspect { return "Format" }
-        if a.style != b.style { return "Style Change" }
+        if a.style != b.style { return Self.styleStepName(a.style, b.style) }
         return "Background Change"
     }
 
@@ -2180,6 +2273,42 @@ final class AppModel {
             stills[template.id] = r.image(.static, at: 1, cached: false)
         }
         templateImages = stills
+    }
+
+    /// What the studio tiles show depends on: the device's finish and the recording's picture.
+    var studioImageKey: String {
+        let s = style
+        let poster = preview.poster.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "none"
+        return "\(s.deviceModel)|\(s.deviceSize)|\(s.deviceColor)|\(s.flat)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
+    }
+
+    /// Renders the device under each studio light: turned, so its frame and glass catch the
+    /// light, on a dark neutral ground. Only when what they show has changed.
+    func refreshStudioImages() {
+        let key = studioImageKey
+        guard key != studioImagesKey else { return }
+        studioImagesKey = key
+        let renderer = ThumbnailRenderer(width: 168, height: 112)
+        var s = style
+        s.deviceScale = 1.15
+        s.deviceX = 0
+        s.deviceY = 0.12
+        s.deviceYawDeg = 32
+        s.devicePitchDeg = -8
+        s.deviceRollDeg = 0
+        s.pattern = .none
+        s.bloom = 0
+        s.lensBlur = 0
+        s.reflection = 0
+        s.motionBlur = 0
+        let ground = [Rgb(r: 0.16, g: 0.16, b: 0.18), Rgb(r: 0.05, g: 0.05, b: 0.06)]
+        var images: [Studio: CGImage] = [:]
+        for studio in Studio.allCases {
+            s.studio = studio
+            renderer.configure(poster: preview.poster, palette: ground, style: s)
+            images[studio] = renderer.image(.static, at: 1, cached: false)
+        }
+        studioImages = images
     }
 
     private func pushTitles() { preview.setTitles(liveTitles, cards: cards) }

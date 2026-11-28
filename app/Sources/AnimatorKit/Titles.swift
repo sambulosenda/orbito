@@ -641,7 +641,7 @@ public enum TitleRenderer {
         // Room around the box for what spills out of it: the shadow, and a wide outline.
         let shadowRoom = t.shadow ? px * (0.3 * CGFloat(max(1, t.shadowBlur)) + CGFloat(max(abs(t.shadowX), abs(t.shadowY)))) : 2
         let strokeRoom = t.stroke ? px * CGFloat(t.strokeWidth) * 0.5 : 0
-        return (px, attrs, ceil(bounds.width), ceil(bounds.height), padX, padY, ceil(shadowRoom + strokeRoom))
+        return (px, attrs, ceil(bounds.width), ceil(bounds.height), padX, padY, shadowRoom + strokeRoom)
     }
 
     /// The title's visible box (text plus background, without shadow room) as fractions of the frame.

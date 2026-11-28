@@ -387,16 +387,18 @@ struct InspectorPicker<Value: Hashable, Content: View>: View {
 /// A colour well in a row.
 struct InspectorColorRow: View {
     let title: String
+    let spoken: String?
     let selection: Binding<Color>
 
-    init(_ title: String, selection: Binding<Color>) {
+    init(_ title: String, spoken: String? = nil, selection: Binding<Color>) {
         self.title = title
+        self.spoken = spoken
         self.selection = selection
     }
 
     var body: some View {
         InspectorRow(title) {
-            ColorWell(title: title, color: selection)
+            ColorWell(title: title, color: selection, spoken: spoken)
         }
     }
 }
@@ -560,17 +562,21 @@ struct NeedsVideo: View {
 struct SwatchRow: View {
     @Environment(AppModel.self) private var model
     let title: String
+    /// What VoiceOver calls the row, when the title alone is ambiguous.
+    let spoken: String
     @Binding var selection: Rgb
 
-    init(_ title: String, selection: Binding<Rgb>) {
+    init(_ title: String, spoken: String? = nil, selection: Binding<Rgb>) {
         self.title = title
+        self.spoken = spoken ?? title
         _selection = selection
     }
 
     var body: some View {
+        let title = spoken
         let swatches = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0)] + model.preview.palette
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).accessibilityHidden(true)
+            Text(self.title).accessibilityHidden(true)
             HStack(spacing: 8) {
                 ForEach(Array(swatches.enumerated()), id: \.offset) { idx, c in
                     SwatchChip(color: model.color(c),
@@ -754,6 +760,7 @@ struct TitleInspector: View {
             TextField("Text", text: $title.text, axis: .vertical)
                 .lineLimit(3...6)
                 .textFieldStyle(.plain)
+                .accessibilityLabel("Title text")
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
@@ -803,9 +810,13 @@ struct TitleInspector: View {
         }
 
         InspectorGroupHeader("Animation")
-        InspectorSection("Enter & Leave", id: "Animation") {
-            TextAnimPicker(label: "Enters", selection: $title.animIn)
-            TextAnimPicker(label: "Leaves", selection: $title.animOut)
+        InspectorSection("Animation", id: "Animation") {
+            TextAnimField(label: "In", selection: $title.animIn) { anim in
+                model.previewTitleAnim(anim, title: title.id, leaving: false, name: anim?.title)
+            }
+            TextAnimField(label: "Out", selection: $title.animOut) { anim in
+                model.previewTitleAnim(anim, title: title.id, leaving: true, name: anim?.title)
+            }
         }
 
         InspectorGroupHeader("Appearance")
@@ -842,21 +853,22 @@ struct TitleInspector: View {
         }
         InspectorSection("Colour", id: "title.colour") {
             InspectorSegmented(nil, selection: $title.gradient, items: [SegmentItem(false, "Solid"), SegmentItem(true, "Gradient")])
-            SwatchRow(title.gradient ? "Top" : "Colour", selection: $title.color)
+            SwatchRow(title.gradient ? "Top" : "Colour", spoken: title.gradient ? "Text top colour" : "Text colour",
+                      selection: $title.color)
             if title.gradient {
-                SwatchRow("Bottom", selection: $title.color2)
+                SwatchRow("Bottom", spoken: "Text bottom colour", selection: $title.color2)
             }
         }
         InspectorSection("Stroke", id: "title.outline", isOn: $title.stroke) {
             ValueSlider("Width", value: $title.strokeWidth, in: 0.02...0.3, format: .percent, default: 0.14)
-            SwatchRow("Colour", selection: $title.strokeColor)
+            SwatchRow("Colour", spoken: "Stroke colour", selection: $title.strokeColor)
         }
         InspectorSection("Shadow", id: "title.shadow", isOn: $title.shadow) {
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
                     ValueSlider("Strength", value: $title.shadowStrength, in: 0...2.2, format: .percent, default: 1)
                     ValueSlider("Blur", value: $title.shadowBlur, in: 0...3, format: .multiplier, default: 1)
-                    InspectorColorRow("Colour", selection: Binding(get: { model.color(title.shadowColor) },
+                    InspectorColorRow("Colour", spoken: "Shadow colour", selection: Binding(get: { model.color(title.shadowColor) },
                                                                   set: { title.shadowColor = model.rgbColor($0) }))
                 }
                 XYPad(title: "Shadow offset", x: $title.shadowX, y: $title.shadowY, xRange: -0.3...0.3, yRange: -0.3...0.3,
@@ -870,7 +882,7 @@ struct TitleInspector: View {
             InspectorSegmented(nil, selection: $title.background, items: [
                 SegmentItem(TitleBackground.pill, "Pill"), SegmentItem(TitleBackground.box, "Box"),
             ])
-            SwatchRow("Colour", selection: $title.backgroundColor)
+            SwatchRow("Colour", spoken: "Background colour", selection: $title.backgroundColor)
         }
         InspectorDeleteButton(model.deleteLabel(singular: "Title", plural: "Titles")) {
             model.deleteAllSelected()

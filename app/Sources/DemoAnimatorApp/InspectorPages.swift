@@ -51,6 +51,7 @@ extension Rgb {
 struct BackgroundSection: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
+    @State private var colourHover = HoverReporter<String>()
 
     private static let solids: [(String, Rgb)] = [
         ("White", Rgb(r: 1, g: 1, b: 1)), ("Paper", Rgb(r: 0.96, g: 0.96, b: 0.97)),
@@ -148,7 +149,7 @@ struct BackgroundSection: View {
                     Image(systemName: model.backgroundVideo == nil ? "film" : "film.fill")
                         .font(.system(size: 17)).foregroundStyle(.secondary)
                 },
-            ], columns: 3, height: 54, fills: true)
+            ], columns: 3, height: 54, fills: true, onHover: previewMedia)
         if !Wallpapers.available.isEmpty {
             InspectorTiles(title: "Wallpapers", selection: picked, items: Wallpapers.available.map { name in
                 TileItem("wp:" + name, name) {
@@ -156,7 +157,7 @@ struct BackgroundSection: View {
                         Image(decorative: img, scale: 2).resizable().scaledToFill()
                     }
                 }
-            }, columns: 6, height: 42, fills: true, showsTitles: false)
+            }, columns: 6, height: 42, fills: true, showsTitles: false, onHover: previewMedia)
         }
         DropZone(text: "Drop image or video", accepts: { url in
             guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
@@ -195,18 +196,42 @@ struct BackgroundSection: View {
         }
     }
 
+    /// What a media tile shows on the canvas while the pointer rests on it.
+    private func previewMedia(_ key: String?) {
+        guard let key else { model.previewBackground(nil); return }
+        switch key {
+        case "blur": model.previewBackground(.blurredVideo, name: "Blurred Video")
+        case "image":
+            if let url = model.backgroundImage, Wallpapers.name(of: url) == nil { model.previewBackground(.image(url), name: url.lastPathComponent) }
+        case "video":
+            if let url = model.backgroundVideo { model.previewBackground(.video(url), name: url.lastPathComponent) }
+        default:
+            let name = String(key.dropFirst(3))
+            if let url = Wallpapers.bundled(name) { model.previewBackground(.image(url), name: name) }
+        }
+    }
+
     // Colour: one flat colour.
 
     @ViewBuilder private var colour: some View {
         @Bindable var model = model
         let current = model.rgbColor(model.color1)
+        let _ = (colourHover.report = { name in
+            if let name, let c = Self.solids.first(where: { $0.0 == name })?.1 {
+                model.previewBackground(.solid(c), name: name)
+            } else {
+                model.previewBackground(nil)
+            }
+        })
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
             ForEach(Self.solids, id: \.0) { name, c in
-                SwatchChip(color: c.swiftUI, name: name, size: 26, selected: c.near(current)) {
+                SwatchChip(color: c.swiftUI, name: name, size: 26, selected: c.near(current),
+                           onHover: { colourHover.changed(name, inside: $0) }) {
                     model.color1 = model.color(c)
                 }
             }
         }
+        .onDisappear { colourHover.end() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Colours")
         InspectorColorRow("Custom", selection: $model.color1)
@@ -230,7 +255,15 @@ struct BackgroundSection: View {
                     model.color2 = model.color(p.bottom)
                     model.backgroundMode = .gradient
                 }
-            }), items: gradientTiles, columns: 6, height: 40, fills: true, showsTitles: false)
+            }), items: gradientTiles, columns: 6, height: 40, fills: true, showsTitles: false, onHover: { id in
+                if id == "video" {
+                    model.previewBackground(.auto, name: "Colours From the Video")
+                } else if let id, let p = GradientPreset.all.first(where: { $0.id == id }) {
+                    model.previewBackground(.gradient(top: p.top, bottom: p.bottom), name: p.id)
+                } else {
+                    model.previewBackground(nil)
+                }
+            })
         if model.backgroundMode == .auto {
             LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
             if preview.palette.count == 2 {
@@ -283,8 +316,13 @@ struct PatternSection: View {
             InspectorTiles(title: "Pattern", selection: $model.style.pattern,
                            items: BackgroundPattern.allCases.filter { $0 != .none }.map { p in
                                TileItem(p, p.title) { PatternArt(pattern: p) }
-                           }, columns: 6, height: 40, showsTitles: false)
-            InspectorColorRow("Colour", selection: Binding(get: { model.color(model.style.patternColor) },
+                           }, columns: 6, height: 40, showsTitles: false, onHover: { p in
+                               guard let p else { model.previewStyle(nil); return }
+                               var look = model.style
+                               look.pattern = p
+                               model.previewStyle(look, name: p.title)
+                           })
+            InspectorColorRow("Colour", spoken: "Pattern colour", selection: Binding(get: { model.color(model.style.patternColor) },
                                                           set: { model.style.patternColor = model.rgbColor($0) }))
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
@@ -392,10 +430,32 @@ struct ScenePage: View {
             ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent, default: 0.6)
         }
         InspectorGroupHeader("Lighting")
+            .task(id: model.studioImageKey) { model.refreshStudioImages() }
         InspectorSection("Studio Light", id: "Studio Light") {
             InspectorTiles(title: "Studio", selection: $model.style.studio, items: Studio.allCases.map { s in
-                TileItem(s, s.shortTitle, help: s.title) { StudioArt(studio: s) }
-            }, columns: 5, height: 52, fills: true)
+                TileItem(s, s.shortTitle, help: s.title) {
+                    if let img = model.studioImages[s] {
+                        // The device lit by this studio, with the lights' layout in a corner.
+                        Color.clear
+                            .overlay { Image(decorative: img, scale: 2).resizable().scaledToFill() }
+                            .clipped()
+                            .overlay(alignment: .topTrailing) {
+                                StudioArt(studio: s)
+                                    .frame(width: 22, height: 15)
+                                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 3, style: .continuous).strokeBorder(.white.opacity(0.25)))
+                                    .padding(4)
+                            }
+                    } else {
+                        StudioArt(studio: s)
+                    }
+                }
+            }, columns: 5, height: 60, fills: true, onHover: { s in
+                guard let s else { model.previewStyle(nil); return }
+                var look = model.style
+                look.studio = s
+                model.previewStyle(look, name: s.title)
+            })
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
                     ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier,
@@ -575,7 +635,16 @@ struct DeviceLookSection: View {
                 get: { model.color(model.style.clayColor) },
                 set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
                 flat: model.style.flat, hasFrameColours: model.style.deviceModel.isEmpty,
-                clayRgb: model.style.clayColor)
+                clayRgb: model.style.clayColor, onHover: { f in
+                    guard let f else { model.previewStyle(nil); return }
+                    var look = model.style
+                    switch f {
+                    case .frame(let c): look.clay = false; look.deviceColor = c
+                    case .plain: look.clay = false
+                    case .clay: look.clay = true
+                    }
+                    model.previewStyle(look, name: "Finish")
+                })
             if model.style.deviceModel.isEmpty {
                 if !model.style.flat && !model.style.clay && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
@@ -617,6 +686,7 @@ struct DeviceFinishSwatches: View {
     let flat: Bool
     let hasFrameColours: Bool
     let clayRgb: Rgb
+    var onHover: ((DeviceFinish?) -> Void)?
 
     var body: some View {
         var items: [SwatchItem<DeviceFinish>] = []
@@ -626,7 +696,7 @@ struct DeviceFinishSwatches: View {
             items = [SwatchItem(value: .plain, name: hasFrameColours ? "Plain" : "As Modelled", color: Color(white: 0.16))]
         }
         items.append(SwatchItem(value: .clay, name: "Clay", color: clayRgb.swiftUI))
-        return InspectorSwatches(title: "Finish", selection: finish, items: items, custom: clayColor)
+        return InspectorSwatches(title: "Finish", selection: finish, items: items, custom: clayColor, onHover: onHover)
             .help("A frame colour, or clay: the whole device in one soft matte colour (the well sets it)")
     }
 }
@@ -730,7 +800,14 @@ struct DeviceTransitionSection: View {
             TransitionTiles(selection: Binding(
                 get: { leaving ? model.exitMove : model.entrance },
                 set: { leaving ? model.setExit($0) : model.setEntrance($0) }),
-                noneTitle: leaving ? "Stay" : "With Motion")
+                noneTitle: leaving ? "Stay" : "With Motion",
+                onHover: { kind in
+                    if let kind {
+                        model.previewTransition(.some(kind), leaving: leaving, name: kind?.title ?? (leaving ? "Stay" : "With the Motion"))
+                    } else {
+                        model.previewTransition()
+                    }
+                })
         }
     }
 }
@@ -739,13 +816,14 @@ struct DeviceTransitionSection: View {
 struct TransitionTiles: View {
     @Binding var selection: TransitionKind?
     let noneTitle: String
+    var onHover: ((TransitionKind??) -> Void)?
 
     var body: some View {
         InspectorTiles(title: "Transitions", selection: $selection, items:
             [TileItem(TransitionKind?.none, noneTitle) { Image(systemName: "minus").font(.system(size: 15)) }] +
             TransitionKind.allCases.map { k in
                 TileItem(TransitionKind?.some(k), k.title) { Image(systemName: k.symbol).font(.system(size: 15)) }
-            }, columns: 3, height: 52)
+            }, columns: 3, height: 52, onHover: onHover)
     }
 }
 

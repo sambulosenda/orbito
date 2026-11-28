@@ -121,12 +121,11 @@ struct ScrubValue: View {
             }
         }
         .help(format.typeable ? "Drag to change, click to type" : "Drag to change")
-        .accessibilityElement()
-        .accessibilityLabel(title)
-        .accessibilityValue(format.text(value))
-        .accessibilityAdjustableAction { direction in
-            let step = range.span / 50
-            value = range.clamp(value + (direction == .increment ? step : -step))
+        // To VoiceOver it is the slider it stands for.
+        .accessibilityRepresentation {
+            Slider(value: $value, in: range)
+                .accessibilityLabel(title)
+                .accessibilityValue(format.text(value))
         }
         .accessibilityHidden(!accessible)
     }
@@ -268,6 +267,42 @@ struct InspectorPair<Content: View>: View {
     }
 }
 
+// MARK: - Hover previews
+
+/// Reports which of a group's choices the pointer rests on, for a live preview on the canvas:
+/// the value on entering, nil a moment after leaving the last one (so passing from one to the
+/// next doesn't flash the project's own back in between), and nil when the group goes away.
+@MainActor
+final class HoverReporter<Value: Hashable> {
+    private var current: Value?
+    private var generation = 0
+    var report: ((Value?) -> Void)?
+
+    func changed(_ value: Value, inside: Bool) {
+        guard let report else { return }
+        if inside {
+            current = value
+            generation += 1
+            report(value)
+        } else if current == value {
+            current = nil
+            generation += 1
+            let mine = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                guard let self, self.generation == mine, self.current == nil else { return }
+                report(nil)
+            }
+        }
+    }
+
+    func end() {
+        guard current != nil else { return }
+        current = nil
+        generation += 1
+        report?(nil)
+    }
+}
+
 // MARK: - Swatches
 
 struct SwatchItem<Value: Hashable> {
@@ -284,14 +319,22 @@ struct InspectorSwatches<Value: Hashable>: View {
     var size: CGFloat = 24
     var centred = true
     var custom: Binding<Color>?
+    /// Called with the swatch under the pointer (nil when it leaves), for a live preview.
+    var onHover: ((Value?) -> Void)?
+    @State private var hover = HoverReporter<Value>()
 
     var body: some View {
+        // The latest closure, so it sees what the view sees now (In or Out, say).
+        let _ = (hover.report = onHover)
         VStack(alignment: .leading, spacing: 8) {
             if let title { Text(title).accessibilityHidden(true) }
             HStack(spacing: 10) {
                 ForEach(items.indices, id: \.self) { i in
                     SwatchChip(color: items[i].color, name: items[i].name, size: size,
-                               selected: items[i].value == selection) { selection = items[i].value }
+                               selected: items[i].value == selection,
+                               onHover: onHover == nil ? nil : { hover.changed(items[i].value, inside: $0) }) {
+                        selection = items[i].value
+                    }
                 }
                 if let custom {
                     ColorWell(title: title ?? "Colour", color: custom, look: .chip)
@@ -301,6 +344,7 @@ struct InspectorSwatches<Value: Hashable>: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(title ?? "Colours")
         }
+        .onDisappear { hover.end() }
     }
 }
 
@@ -310,6 +354,7 @@ struct SwatchChip: View {
     let name: String
     var size: CGFloat = 24
     let selected: Bool
+    var onHover: ((Bool) -> Void)?
     let action: () -> Void
     @State private var hovering = false
 
@@ -325,7 +370,7 @@ struct SwatchChip: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering = $0 }
+        .onHover { hovering = $0; onHover?($0) }
         .help(name)
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -333,6 +378,19 @@ struct SwatchChip: View {
 }
 
 // MARK: - Tiles
+
+private struct TileHoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// True inside a tile's picture while the pointer is on the tile (a picture that moves can
+    /// play then).
+    var tileHovered: Bool {
+        get { self[TileHoveredKey.self] }
+        set { self[TileHoveredKey.self] = newValue }
+    }
+}
 
 struct TileItem<Value: Hashable>: Identifiable {
     let value: Value
@@ -361,16 +419,22 @@ struct InspectorTiles<Value: Hashable>: View {
     /// and centred with the name under it (icons).
     var fills = false
     var showsTitles = true
+    /// Called with the tile under the pointer (nil when it leaves), for a live preview.
+    var onHover: ((Value?) -> Void)?
+    @State private var hover = HoverReporter<Value>()
 
     var body: some View {
+        let _ = (hover.report = onHover)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(items) { item in
                 Tile(item: item, selected: item.value == selection, height: height, fills: fills,
-                     showsTitle: showsTitles) { selection = item.value }
+                     showsTitle: showsTitles,
+                     hovered: onHover == nil ? nil : { hover.changed(item.value, inside: $0) }) { selection = item.value }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+        .onDisappear { hover.end() }
     }
 
     private struct Tile: View {
@@ -379,6 +443,7 @@ struct InspectorTiles<Value: Hashable>: View {
         let height: CGFloat
         let fills: Bool
         let showsTitle: Bool
+        let hovered: ((Bool) -> Void)?
         let action: () -> Void
         @State private var hovering = false
 
@@ -388,12 +453,16 @@ struct InspectorTiles<Value: Hashable>: View {
                 ZStack(alignment: .bottom) {
                     shape.fill(Color.primary.opacity(hovering ? 0.1 : 0.06))
                     if fills {
-                        item.art.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                        // The tile sets the size; the picture fills it, whatever its own shape.
+                        Color.clear
+                            .overlay { item.art.environment(\.tileHovered, hovering) }
+                            .clipped()
                         if showsTitle {
                             LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
                         }
                     } else {
                         item.art
+                            .environment(\.tileHovered, hovering)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .padding(.bottom, showsTitle ? 12 : 0)
                             .foregroundStyle(selected ? Color.primary : Color.secondary)
@@ -415,7 +484,7 @@ struct InspectorTiles<Value: Hashable>: View {
                 .contentShape(shape)
             }
             .buttonStyle(.plain)
-            .onHover { hovering = $0 }
+            .onHover { hovering = $0; hovered?($0) }
             .help(item.help ?? item.title)
             .accessibilityLabel(item.title)
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -637,11 +706,10 @@ struct AngleDial: View {
             Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
         }
         .help("Drag around to turn · it snaps to the straight angles")
-        .accessibilityElement()
-        .accessibilityLabel(title)
-        .accessibilityValue("\(Int(degrees.rounded())) degrees")
-        .accessibilityAdjustableAction { direction in
-            degrees = range.clamp(degrees + (direction == .increment ? 5 : -5))
+        .accessibilityRepresentation {
+            Slider(value: $degrees, in: range, step: 5)
+                .accessibilityLabel(title)
+                .accessibilityValue("\(Int(degrees.rounded())) degrees")
         }
     }
 }
@@ -764,6 +832,8 @@ struct ColorWell: View {
     let title: String
     @Binding var color: Color
     var look: Look = .square
+    /// What VoiceOver calls it, when the title alone is ambiguous ("Colour" under Shadow).
+    var spoken: String?
     @State private var id = UUID()
     @State private var hovering = false
 
@@ -793,7 +863,7 @@ struct ColorWell: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help("\(title): any colour")
-        .accessibilityLabel(title)
+        .accessibilityLabel(spoken ?? title)
         .accessibilityHint("Opens the colour panel")
     }
 }

@@ -26,6 +26,7 @@ struct ContentView: View {
             } else {
                 CanvasView(preview: model.preview)
                     .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
+                    .overlay(alignment: .top) { LivePreviewBadge() }
                     .modifier(SelectionKeys())
                     .inspector(isPresented: $model.showInspector) {
                         InspectorView(preview: model.preview)
