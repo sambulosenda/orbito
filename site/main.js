@@ -72,7 +72,9 @@
   const stopTour = () => { clearInterval(tour); tour = null; };
   seen(ui, on => on ? startTour() : stopTour(), .5);
   stepBtns.forEach((b, i) => {
-    b.addEventListener('click', () => { chosen = true; stopTour(); focusStep(at === i ? -1 : i); });
+    // A mouse rests on a step (which zooms to it) before it clicks, so a first click keeps that
+    // zoom; clicking the step that was chosen again goes back to the whole window.
+    b.addEventListener('click', () => { const back = chosen && at === i; chosen = true; stopTour(); focusStep(back ? -1 : i); });
     b.addEventListener('mouseenter', () => { if (!chosen) { stopTour(); focusStep(i); } });
   });
   $('#steps').addEventListener('mouseleave', () => { if (!chosen) startTour(); });
