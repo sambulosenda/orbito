@@ -16,12 +16,15 @@ struct RecoveryFile: Codable {
 }
 
 extension AppModel {
-    /// DEMO_ANIMATOR_RECOVERY_FILE overrides it (tests).
+    /// DEMO_ANIMATOR_RECOVERY_FILE overrides it (tests). A copy under another bundle id (a test
+    /// build) keeps a file of its own, so it never offers the main copy's work or overwrites it.
     static var recoveryURL: URL {
         if let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_RECOVERY_FILE"] { return URL(fileURLWithPath: path) }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return support.appendingPathComponent("Orbito/Recovery/Unsaved Changes.json")
+        let id = Bundle.main.bundleIdentifier ?? "com.sambulosenda.orbito"
+        let name = id == "com.sambulosenda.orbito" ? "Unsaved Changes.json" : "Unsaved Changes (\(id)).json"
+        return support.appendingPathComponent("Orbito/Recovery/" + name)
     }
 
     private static var keepsRecovery: Bool { ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil }
