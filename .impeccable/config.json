@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-11-28T21:00:00.000Z",
+        "reason": "Claude triage 2026-11-28, after the critique fixes: all 9 hits are static false positives checked in the rendered page. Padding set with clamp()/var()/max(env()) the scan can't resolve (.banner, .stage, .speed, .plan), inset from .wrap padding (.band sections, .closer), and frames meant to be filled edge to edge (#ui screenshot, .dock-track clips). The rule has no per-value ignore; re-run without config after layout changes."
+      }
+    ]
+  }
+}
