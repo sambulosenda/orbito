@@ -46,6 +46,11 @@ if [ -d "$F" ]; then
         codesign --force --options runtime --timestamp --sign "$IDENTITY" "$part"
     done
 fi
+# The agent tools' server (orbito-mcp) is a second executable beside the app's: signing the app
+# doesn't sign it, and the notary service turns the whole app down if it isn't.
+if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/orbito-mcp"
+fi
 codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
