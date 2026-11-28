@@ -108,6 +108,8 @@
       const off = vids[0].paused;
       b.classList.toggle('paused', off);
       b.setAttribute('aria-label', `${off ? 'Play' : 'Pause'} ${b.dataset.label}`);
+      const word = b.querySelector('.vpp-t');
+      if (word) word.textContent = off ? 'Play' : 'Pause';
     };
     vids.forEach(v => { v.addEventListener('play', sync); v.addEventListener('pause', sync); });
     b.addEventListener('click', () => {
@@ -292,7 +294,7 @@
     ev.poster = `media/feat-${b.dataset.v}.jpg`;
     ev.src = `media/feat-${b.dataset.v}.mp4`;
     ev.setAttribute('aria-label', b.dataset.a);
-    ecap.textContent = b.querySelector('.t').textContent;
+    ecap.textContent = b.dataset.a;
     if (go) play(ev);
   };
   const eTurns = turns(elist, () => { picked = false; delete ev.dataset.held; play(ev); });
@@ -383,7 +385,7 @@
       if (k === i) a.setAttribute('aria-current', 'location'); else a.removeAttribute('aria-current');
     });
     dockNow.textContent = links[i].textContent;
-    dock.classList.toggle('on', scrollY + innerHeight - 90 > reveal);
+    dock.classList.toggle('on', scrollY > 120 && scrollY + innerHeight - 90 > reveal);
   };
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
   addEventListener('scroll', queue, { passive: true });

@@ -108,7 +108,7 @@
         <button class="pp paused" id="pp" type="button" aria-label="Play both videos">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg>
         </button>
-        <p class="tc"><b id="tcNow">0:00.00</b> of <span id="tcDur">0:10.00</span></p>
+        <p class="tc"><b id="tcNow">0:00.00</b><span class="tc-of"> of <span id="tcDur">0:10.00</span></span></p>
         <input class="scrub" id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub both videos">
       </div>
     </div>
@@ -116,7 +116,7 @@
     <div class="facts">
       <div class="fact"><b>0</b><p class="fact-t">keyframes set by hand</p><p>The entrance is a motion preset and the zooms follow your taps. Drag the playhead above to compare.</p></div>
       <div class="fact"><b>0</b><p class="fact-t">files uploaded</p><p>Recordings, projects and exports stay on your Mac. No account, no analytics.</p></div>
-      <div class="fact"><b>1×</b><p class="fact-t">real time to export</p><p>A 15-second 4K clip renders in 14.5 to 15.5 seconds on an M4 Pro.</p></div>
+      <div class="fact"><b>15 s</b><p class="fact-t">to export 15 seconds of 4K</p><p>Measured on an M4 Pro: 14.5 s in H.264, 15.5 s in HEVC. 1080p takes 4.1 s.</p></div>
     </div>
   </div>
 </section>
@@ -258,7 +258,7 @@
       <figure class="edit-mon">
         <video id="editVideo" muted playsinline preload="none" data-poster="media/feat-taps.jpg" aria-label="The camera moves in on a tapped button and a ripple marks the tap"></video>
         <button class="vpp" type="button" data-for="editVideo" aria-label="Pause the edit video" data-label="the edit video"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
-        <figcaption id="editCap">Taps and zooms</figcaption>
+        <figcaption id="editCap">The camera moves in on a tapped button and a ripple marks the tap</figcaption>
       </figure>
       <div class="edit-side">
       <ul class="tracks auto" id="tracks">
@@ -291,10 +291,9 @@
       </div>
     </div>
     <div class="shapes-foot">
-      <button class="vpp" type="button" data-for="shapesRow" aria-label="Pause all four shapes" data-label="all four shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
+      <button class="vpp wide" type="button" data-for="shapesRow" aria-label="Pause all four shapes" data-label="all four shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg><span class="vpp-t">Pause</span></button>
       <div class="specs" aria-label="Export formats">
-      <span class="key">App Store preview 886×1920</span>
-      <span class="key">App Store preview 1080×1920</span>
+      <span class="key">App Store previews, 886×1920 and 1080×1920</span>
       <span>HEVC or H.264</span>
       <span>Up to 4K at 60 fps</span>
       <span>10-bit</span>
