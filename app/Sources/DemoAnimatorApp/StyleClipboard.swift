@@ -59,6 +59,7 @@ struct TitleStyle: Codable {
         t.shadowBlur = shadowBlur ?? base.shadowBlur
         t.shadowX = shadowX ?? base.shadowX
         t.shadowY = shadowY ?? base.shadowY
+        t.clampNumbers() // the pasteboard can hold anything another app put there
     }
 }
 

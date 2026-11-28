@@ -103,16 +103,35 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         animOut = try c.decodeIfPresent(TextAnim.self, forKey: .animOut) ?? base.animOut
         align = try c.decodeIfPresent(TitleAlign.self, forKey: .align) ?? base.align
         italic = try c.decodeIfPresent(Bool.self, forKey: .italic) ?? base.italic
-        tracking = try c.decodeIfPresent(Float.self, forKey: .tracking) ?? base.tracking
-        lineHeight = try c.decodeIfPresent(Float.self, forKey: .lineHeight) ?? base.lineHeight
         gradient = try c.decodeIfPresent(Bool.self, forKey: .gradient) ?? base.gradient
         color2 = try c.decodeIfPresent(Rgb.self, forKey: .color2) ?? base.color2
-        strokeWidth = try c.decodeIfPresent(Float.self, forKey: .strokeWidth) ?? base.strokeWidth
         shadowColor = try c.decodeIfPresent(Rgb.self, forKey: .shadowColor) ?? base.shadowColor
+        tracking = try c.decodeIfPresent(Float.self, forKey: .tracking) ?? base.tracking
+        lineHeight = try c.decodeIfPresent(Float.self, forKey: .lineHeight) ?? base.lineHeight
+        strokeWidth = try c.decodeIfPresent(Float.self, forKey: .strokeWidth) ?? base.strokeWidth
         shadowStrength = try c.decodeIfPresent(Float.self, forKey: .shadowStrength) ?? base.shadowStrength
         shadowBlur = try c.decodeIfPresent(Float.self, forKey: .shadowBlur) ?? base.shadowBlur
         shadowX = try c.decodeIfPresent(Float.self, forKey: .shadowX) ?? base.shadowX
         shadowY = try c.decodeIfPresent(Float.self, forKey: .shadowY) ?? base.shadowY
+        clampNumbers()
+    }
+
+    /// Keeps the numbers that size the title's picture to what the inspector can set (and puts
+    /// back the default for one that isn't a number). A project file or a pasted style can come
+    /// from anywhere; a bad value mustn't make the picture huge or crash the app.
+    public mutating func clampNumbers() {
+        let base = Title()
+        func bound(_ v: Float, _ range: ClosedRange<Float>, _ fallback: Float) -> Float {
+            v.isFinite ? min(range.upperBound, max(range.lowerBound, v)) : fallback
+        }
+        size = bound(size, 0.005...1, base.size)
+        tracking = bound(tracking, -0.1...0.5, base.tracking)
+        lineHeight = bound(lineHeight, 0.6...1.8, base.lineHeight)
+        strokeWidth = bound(strokeWidth, 0.02...0.3, base.strokeWidth)
+        shadowStrength = bound(shadowStrength, 0...2.2, base.shadowStrength)
+        shadowBlur = bound(shadowBlur, 0...3, base.shadowBlur)
+        shadowX = bound(shadowX, -0.3...0.3, base.shadowX)
+        shadowY = bound(shadowY, -0.3...0.3, base.shadowY)
     }
 }
 
@@ -639,8 +658,12 @@ public enum TitleRenderer {
         let m = metrics(t, shortSide: shortSide, maxWidth: maxWidth)
         let px = m.px, textW = m.textW, textH = m.textH, padX = m.padX, padY = m.padY, margin = m.margin
         var attrs = m.attrs
-        let w = Int(textW + 2 * (padX + margin)), h = Int(textH + 2 * (padY + margin))
-        guard w > 0, h > 0, w < 16384, h < 16384 else { return nil }
+        // Checked before converting: Int() of an infinite or enormous size traps. Nothing on
+        // screen needs more than a few frames' worth of picture.
+        let width = textW + 2 * (padX + margin), height = textH + 2 * (padY + margin)
+        let largest = min(16384, max(256, shortSide * 6))
+        guard width.isFinite, height.isFinite, width >= 1, height >= 1, width < largest, height < largest else { return nil }
+        let w = Int(width), h = Int(height)
         var data = Data(count: w * h * 4)
         let ok = data.withUnsafeMutableBytes { buf -> Bool in
             guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,

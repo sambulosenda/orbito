@@ -22,6 +22,23 @@ final class TitleStyleTests: XCTestCase {
         XCTAssertEqual(again, t, "the new options don't survive saving")
     }
 
+    func testAProjectWithAbsurdTitleNumbersOpensAndRendersWithoutCrashing() throws {
+        let bad = #"{"text":"Hi","size":1e30,"shadow":true,"shadowBlur":1e38,"shadowX":-1e38,"lineHeight":1e20,"stroke":true,"strokeWidth":1e9,"tracking":-1e9}"#
+        let t = try JSONDecoder().decode(Title.self, from: Data(bad.utf8))
+        XCTAssertLessThanOrEqual(t.size, 1)
+        XCTAssertLessThanOrEqual(t.shadowBlur, 3)
+        XCTAssertGreaterThanOrEqual(t.shadowX, -0.3)
+        XCTAssertLessThanOrEqual(t.lineHeight, 1.8)
+        XCTAssertLessThanOrEqual(t.strokeWidth, 0.3)
+        XCTAssertGreaterThanOrEqual(t.tracking, -0.1)
+        // Even set directly, a title too big to draw is left out rather than trapping.
+        var huge = Title()
+        huge.size = .infinity
+        huge.shadowBlur = .greatestFiniteMagnitude
+        XCTAssertTrue(TitleRenderer.titleLayers([huge], frame: CGSize(width: 1920, height: 1080), lead: 0).isEmpty)
+        _ = TitleRenderer.titleLayers([t], frame: CGSize(width: 1920, height: 1080), lead: 0)
+    }
+
     func testAGradientTitleRunsFromItsTopColourToItsBottomColour() throws {
         var t = Title()
         t.text = "HH"
