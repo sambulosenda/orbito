@@ -19,10 +19,10 @@
   // Source and program monitors: one playhead drives both.
   const program = $('#program'), raw = $('#raw'), scrub = $('#scrub'), now = $('#tcNow'), dur = $('#tcDur'), pp = $('#pp');
   const narrow = matchMedia('(max-width: 640px)').matches;
-  program.poster = narrow ? 'media/hero-tall-poster.jpg' : 'media/hero-poster.jpg';
-  program.src = narrow ? 'media/hero-tall.mp4' : 'media/hero.mp4';
+  program.poster = narrow ? 'media/hero-runnel-tall.jpg' : 'media/hero-runnel.jpg';
+  program.src = narrow ? 'media/hero-runnel-tall.mp4' : 'media/hero-runnel.mp4';
   let dragging = false, resume = false, held = false;
-  const length = () => program.duration || 11.48;
+  const length = () => program.duration || 10;
   const paint = () => {
     const t = program.currentTime;
     if (!dragging) scrub.value = String(Math.round(t / length() * 1000));
