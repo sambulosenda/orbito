@@ -148,44 +148,61 @@
     ui.classList.toggle('zoomed', i >= 0);
     if (i < 0) { cam.style.setProperty('--s', 1); cam.style.setProperty('--tx', 0); cam.style.setProperty('--ty', 0); return; }
     const [x, y, w, h] = boxes[i];
-    const s = Math.min(3.2, .9 / w, .9 / h);
+    // No closer than 2.4×: the screenshot goes soft beyond it.
+    const s = Math.min(2.4, .9 / w, .9 / h);
     cam.style.setProperty('--s', s.toFixed(3));
     cam.style.setProperty('--tx', clamp(.5 - (x + w / 2) * s, 1 - s, 0).toFixed(4));
     cam.style.setProperty('--ty', clamp(.5 - (y + h / 2) * s, 1 - s, 0).toFixed(4));
   };
-  let tour = null, chosen = false;
-  const tick = () => focusStep(at >= 3 ? -1 : at + 1);
-  const startTour = () => { if (calm || chosen || tour) return; tour = setInterval(tick, 2700); stepList.classList.add('auto'); };
-  const stopTour = () => { clearInterval(tour); tour = null; stepList.classList.remove('auto'); };
+  // Each step stays as long as its filling line takes (5 s, about the time its words take to read);
+  // the whole window shows for 3.5 s between rounds. A pointer resting on the list holds the line.
+  // A click picks a step and stops the turns.
+  let tour = false, chosen = false, wait = 0;
+  const next = () => {
+    clearTimeout(wait);
+    if (!tour) return;
+    if (at >= 3) { focusStep(-1); wait = setTimeout(next, 3500); } else focusStep(at + 1);
+  };
+  stepList.addEventListener('animationend', () => { if (tour) next(); });
+  const startTour = () => {
+    if (calm || chosen || tour) return;
+    tour = true;
+    stepList.classList.add('auto');
+    if (at < 0) wait = setTimeout(next, 3500);
+  };
+  const stopTour = () => { tour = false; clearTimeout(wait); stepList.classList.remove('auto'); };
   const resumeTour = $('[data-resume="steps"]');
   seen(ui, on => on ? startTour() : stopTour(), .5);
-  stepBtns.forEach((b, i) => {
-    // A mouse rests on a step (which zooms to it) before it clicks, so a first click keeps that
-    // zoom; clicking the step that was chosen again goes back to the whole window.
-    b.addEventListener('click', () => { const back = chosen && at === i; chosen = true; stopTour(); resumeTour.hidden = calm; focusStep(back ? -1 : i); });
-    b.addEventListener('mouseenter', () => { if (!chosen) { stopTour(); focusStep(i); } });
-  });
-  stepList.addEventListener('mouseleave', () => { if (!chosen) startTour(); });
+  stepBtns.forEach((b, i) => b.addEventListener('click', () => { chosen = true; stopTour(); resumeTour.hidden = calm; focusStep(i); }));
   resumeTour.addEventListener('click', () => { chosen = false; resumeTour.hidden = true; focusStep(-1); startTour(); });
 
-  // Motions: the eight with a clip swap the monitor.
-  const mv = $('#motionVideo'), mcap = $('#motionCap'), mbtns = $$('.wall button');
+  // Motions: the eight play in turn until one is picked, as Templates and Edit do.
+  const mv = $('#motionVideo'), mcap = $('#motionCap'), wall = $('#wall'), mbtns = $$('#wall button');
+  let mPicked = false, mStarted = false;
   const showMotion = (b, go) => {
     mbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    b.style.setProperty('--t', 0);
     mv.poster = `media/motion-${b.dataset.m}.jpg`;
     mv.src = `media/motion-${b.dataset.m}.mp4`;
     mcap.querySelector('b').textContent = b.textContent;
     mcap.querySelector('span').textContent = b.dataset.s;
-    if (go) { delete mv.dataset.held; play(mv); }
+    if (go) play(mv);
   };
-  mbtns.forEach(b => b.addEventListener('click', () => showMotion(b, true)));
-  let mStarted = false;
+  const mTurns = turns(wall, () => { mPicked = false; delete mv.dataset.held; play(mv); });
+  mTurns.bind();
+  follow(mv, wall);
+  mbtns.forEach(b => b.addEventListener('click', () => { mPicked = true; mTurns.stop(); delete mv.dataset.held; showMotion(b, true); }));
+  mv.addEventListener('ended', () => {
+    if (mPicked || calm) { mv.currentTime = 0; play(mv); return; }
+    const i = mbtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    showMotion(mbtns[(i + 1) % mbtns.length], true);
+  });
   seen(mv, on => {
     if (!on) return mv.pause();
-    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'tilt-slide'), false); if (auto) play(mv); }
+    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.getAttribute('aria-pressed') === 'true') || mbtns[0], auto); }
     else if (auto) play(mv);
   });
-  if (calm) mv.controls = true;
+  if (calm) { mv.controls = true; mv.loop = true; wall.classList.remove('auto'); }
 
   // Styles: looks or templates.
   const stabs = $$('.seg [role=tab]');

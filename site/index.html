@@ -148,10 +148,10 @@
           <span class="hot" style="--x:.44;--y:.006;--w:.27;--h:.05"></span>
           <span class="hot" style="--x:.765;--y:.065;--w:.23;--h:.31"></span>
           <span class="hot" style="--x:.76;--y:.006;--w:.235;--h:.05"></span>
-          <span class="pin" style="--x:.016;--y:.159;--w:.724;--h:.535" aria-hidden="true">1</span>
-          <span class="pin" style="--x:.44;--y:.006;--w:.27;--h:.05" aria-hidden="true">2</span>
-          <span class="pin" style="--x:.765;--y:.065;--w:.23;--h:.31" aria-hidden="true">3</span>
-          <span class="pin" style="--x:.76;--y:.006;--w:.235;--h:.05" aria-hidden="true">4</span>
+          <span class="pin" style="--px:.378;--py:.694" aria-hidden="true">1</span>
+          <span class="pin" style="--px:.575;--py:.056" aria-hidden="true">2</span>
+          <span class="pin" style="--px:.88;--py:.375" aria-hidden="true">3</span>
+          <span class="pin" style="--px:.76;--py:.031" aria-hidden="true">4</span>
         </div>
       </div>
       <div class="pass-side">
@@ -161,7 +161,7 @@
         <li><button type="button" aria-pressed="false"><span class="n">03</span><span class="t">Change what you like</span><span class="d">Accept or dismiss each zoom, pick a motion, add a headline. Speed, bounce and blur sit on the right.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">04</span><span class="t">Export</span><span class="d">One format or several at once, from a 4K video to a GIF for your README.</span></button></li>
       </ol>
-      <button class="resume" type="button" data-resume="steps" hidden>Play the tour again</button>
+      <button class="resume" type="button" data-resume="steps" hidden>Play them in turn</button>
       </div>
     </div>
   </div>
@@ -172,7 +172,7 @@
     <div class="motion-side">
       <h2 id="motion-h">39 ways to walk on stage.</h2>
       <p class="sub">Every motion is a spring, so nothing stops dead. A new recording starts with Tilt &amp; Slide, so you never have to pick. Eight of the 39 play here; in the app, rest the pointer on any of them to preview it on your own recording.</p>
-      <div class="wall" role="group" aria-label="Eight of the 39 motions; each plays on the monitor">
+      <div class="wall auto" id="wall" role="group" aria-label="Eight of the 39 motions; each plays on the monitor">
         <button type="button" data-m="tilt-slide" data-s="Springs up into frame and untilts, then sways." aria-pressed="true">Tilt &amp; Slide</button>
         <button type="button" data-m="float" data-s="Settles in gently, then bobs and sways." aria-pressed="false">Float</button>
         <button type="button" data-m="spin-reveal" data-s="Starts on the back and spins round to the front." aria-pressed="false">Spin Reveal</button>
@@ -182,10 +182,11 @@
         <button type="button" data-m="rise-from-afar" data-s="Lies flat in the distance and slowly stands up and comes forward." aria-pressed="false">Rise from Afar</button>
         <button type="button" data-m="double-flip" data-s="Turns in from the side, then spins all the way round and lands facing you." aria-pressed="false">Double Flip</button>
       </div>
+      <button class="resume" type="button" data-resume="wall" hidden>Play them in turn</button>
     </div>
     <figure class="screen">
       <div class="screen-v">
-        <video id="motionVideo" muted playsinline loop preload="none" data-poster="media/motion-tilt-slide.jpg" aria-label="Preview of the selected motion"></video>
+        <video id="motionVideo" muted playsinline preload="none" data-poster="media/motion-tilt-slide.jpg" aria-label="Preview of the selected motion"></video>
         <button class="vpp" type="button" data-for="motionVideo" aria-label="Pause the motion preview" data-label="the motion preview"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
       </div>
       <figcaption id="motionCap"><b>Tilt &amp; Slide</b><span>Springs up into frame and untilts, then sways.</span><em>Mirror look</em></figcaption>
