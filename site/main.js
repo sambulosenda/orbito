@@ -387,6 +387,15 @@
     dockNow.textContent = links[i].textContent;
     dock.classList.toggle('on', scrollY > 120 && scrollY + innerHeight - 90 > reveal);
   };
+  // The top bar tucks away while scrolling down and returns on any scroll up.
+  const bar = $('.top');
+  let lastY = scrollY;
+  addEventListener('scroll', () => {
+    const y = scrollY, d = y - lastY;
+    if (Math.abs(d) < 6) return;
+    bar.classList.toggle('tuck', d > 0 && y > 160);
+    lastY = y;
+  }, { passive: true });
   const queue = () => { if (!queued) { queued = true; requestAnimationFrame(update); } };
   addEventListener('scroll', queue, { passive: true });
   addEventListener('resize', () => { measure(); queue(); });
