@@ -6,12 +6,13 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGES = {"privacy": "Privacy", "support": "Support"}
+PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new"}
 # For search results: what the page is, in a sentence.
 DESCRIPTIONS = {
     "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
                "What the licence and update checks send, and to whom.",
     "support": "Getting started with Orbito, answers to common questions, and how to reach support.",
+    "whats-new": "What each version of Orbito added, newest first.",
 }
 
 
@@ -66,7 +67,7 @@ for name, title in PAGES.items():
 <header class="top">
   <div class="wrap">
     <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon.png" width="30" height="30" alt="">Orbito</a>
-    <nav aria-label="Site"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+    <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
     <div class="end"><a class="btn primary sm" href="/Orbito.dmg" download>Download</a></div>
   </div>
 </header>
@@ -75,7 +76,7 @@ for name, title in PAGES.items():
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Orbito · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
   </div>
 </footer>
 </body>
