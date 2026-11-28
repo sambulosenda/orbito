@@ -838,6 +838,12 @@ final class AppModel {
     @ObservationIgnored var trayHasFocus = false
 
     private func handleKey(_ e: NSEvent) -> Bool {
+        // The palette takes the typing: its letters must never reach I/O and trim the video.
+        if showCommands {
+            guard e.keyCode == 53 else { return false }   // escape
+            showCommands = false
+            return true
+        }
         guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
               e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Typing, or a control focused with Full Keyboard Access, keeps its keys. A list (the

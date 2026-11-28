@@ -147,7 +147,8 @@ struct CommandPalette: View {
         .frame(width: 560)
         .floatingGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .materialEdge(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .onAppear { fieldFocused = true }
+        // Not in onAppear: the overlay's field isn't in the window yet then, and the focus is dropped.
+        .task { fieldFocused = true }
         .onChange(of: query) { _, _ in highlighted = 0 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search actions")
