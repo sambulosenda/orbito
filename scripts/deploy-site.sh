@@ -23,7 +23,7 @@ fi
 python3 "$REPO_ROOT/scripts/site-pages.py"
 rm -rf "$STAGE"
 mkdir -p "$STAGE" "$RELEASES"
-rsync -a --exclude img --exclude wrangler.jsonc --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
+rsync -a --exclude img --exclude wrangler.jsonc --exclude worker.js --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
 
 LATEST="$(ls -t "$RELEASES"/Orbito-*.dmg 2>/dev/null | head -1 || true)"
 if [ -n "$LATEST" ]; then
@@ -48,3 +48,13 @@ fi
 
 cd "$REPO_ROOT/site"
 wrangler deploy
+
+# Safari plays video only from a server that answers Range with 206 (worker.js does it): check the
+# live site does, allowing a few seconds for the new version to reach the edge.
+for try in 1 2 3 4 5; do
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-1' https://orbitostudio.app/media/runnel-raw.mp4)"
+    [ "$code" = 206 ] && { echo "==> range requests: 206"; exit 0; }
+    sleep 3
+done
+echo "/media answers Range with $code, not 206: Safari won't play or seek the videos. See site/worker.js." >&2
+exit 1
