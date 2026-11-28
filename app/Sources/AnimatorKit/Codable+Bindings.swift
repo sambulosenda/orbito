@@ -137,7 +137,8 @@ extension Style: Codable {
         var s = defaultStyle
         func f(_ k: K) throws -> Float? { try c.decodeIfPresent(Float.self, forKey: k) }
         func b(_ k: K) throws -> Bool? { try c.decodeIfPresent(Bool.self, forKey: k) }
-        s.cornerRadius = try f(.cornerRadius) ?? s.cornerRadius
+        // cornerRadius isn't read: the device's corners are its design, not a setting, so a radius
+        // saved when it was one opens as the standard device.
         s.deviceScale = try f(.deviceScale) ?? s.deviceScale
         s.shadowSoftness = try f(.shadowSoftness) ?? s.shadowSoftness
         s.shadowOpacity = try f(.shadowOpacity) ?? s.shadowOpacity

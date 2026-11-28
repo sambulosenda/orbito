@@ -720,8 +720,6 @@ struct DeviceLookSection: View {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
                 }
-                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent,
-                            default: model.restingStyle.cornerRadius)
             }
             if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
                 Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)

@@ -88,7 +88,6 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var flat: Bool = false
     public var clay: Bool = false
     public var clayColor: Rgb = Rgb(r: 0.93, g: 0.93, b: 0.92)
-    public var cornerRadius: Float = 0.42
     /// When true, this device is linked to the primary device group and shares its motion preset,
     /// transitions, and device keyframe moves as one rigid 3D composition.
     public var linked: Bool = true
@@ -139,7 +138,8 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             flat: flat,
             clay: clay,
             clayColor: clayColor,
-            cornerRadius: cornerRadius,
+            // The device's own corners: the same on every device, not a setting.
+            cornerRadius: defaultStyle.cornerRadius,
             linked: linked,
             preset: motion,
             motionSpeed: motionSpeed,

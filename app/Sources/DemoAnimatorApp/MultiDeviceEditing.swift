@@ -63,7 +63,6 @@ extension AppModel {
                     track.deviceColor = colors[(extraTracks.count + created.count) % colors.count]
                     track.deviceLogo = style.deviceLogo
                     track.flat = style.flat
-                    track.cornerRadius = style.cornerRadius
                     created.append(track)
                 } catch {
                     notify("Couldn't add \(url.lastPathComponent) as a device track.")
@@ -423,7 +422,6 @@ struct DeviceTrackInspector: View {
             if !track.flat && !track.clay && (track.deviceSize != .android || deviceName == "Tablet") {
                 Toggle("Logo", isOn: $track.deviceLogo)
             }
-            ValueSlider("Corner radius", value: $track.cornerRadius, in: 0...1, format: .percent, default: 0.42)
         }
 
         InspectorGroupHeader("Transform")

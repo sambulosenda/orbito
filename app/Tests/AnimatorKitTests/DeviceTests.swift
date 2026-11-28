@@ -70,12 +70,19 @@ final class StyleCodingTests: XCTestCase {
         // What an older project holds: none of the three keys.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultStyle)) as? [String: Any])
         for key in ["deviceColor", "deviceSize", "deviceLogo"] { XCTAssertNil(json[key], "\(key) is written even at its default") }
-        json["cornerRadius"] = 0.5
+        json["shadowOpacity"] = 0.5
         let style = try JSONDecoder().decode(Style.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertEqual(style.deviceColor, .silver)
         XCTAssertEqual(style.deviceSize, .pro)
         XCTAssertTrue(style.deviceLogo)
-        XCTAssertEqual(style.cornerRadius, 0.5)
+        XCTAssertEqual(style.shadowOpacity, 0.5)
+    }
+
+    func testARadiusSavedWhenItWasASettingOpensAsTheStandardDevice() throws {
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultStyle)) as? [String: Any])
+        json["cornerRadius"] = 0.9
+        let style = try JSONDecoder().decode(Style.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(style.cornerRadius, defaultStyle.cornerRadius)
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
