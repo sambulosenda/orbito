@@ -880,16 +880,21 @@ enum ShotScript {
             await wait(1.0)
             print("first pass: \(model.directedSummary ?? "nothing"); exit \(model.exitMove.map { "\($0)" } ?? "none"), can undo \(model.canUndo)")
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
-            // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied.
+            // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied. DEMO_ANIMATOR_CARD_NAME,
+            // DEMO_ANIMATOR_HEADLINE and DEMO_ANIMATOR_SUBTITLE give its words (the site's
+            // template clips use them); without them it is "Orbito" and "Ship faster".
             if let name = env["DEMO_ANIMATOR_TEMPLATE"], let template = Template.all.first(where: { $0.name == name }) {
-                model.apply(template, cardName: "Orbito")
+                model.apply(template, cardName: env["DEMO_ANIMATOR_CARD_NAME"] ?? "Orbito")
                 await wait(1.0)
                 print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
                 print("stand-in titles: \(model.standInTitles.map(\.text))")
-                if let i = model.titles.indices.first {
-                    model.titles[i].text = "Ship faster"
-                    print("after typing a headline: \(model.standInTitles.map(\.text))")
+                if let i = model.titles.firstIndex(where: { $0.text != Template.secondLine }) {
+                    model.titles[i].text = env["DEMO_ANIMATOR_HEADLINE"] ?? "Ship faster"
                 }
+                if let line = env["DEMO_ANIMATOR_SUBTITLE"], let i = model.titles.firstIndex(where: { $0.text == Template.secondLine }) {
+                    model.titles[i].text = line
+                }
+                print("after typing a headline: \(model.standInTitles.map(\.text))")
             }
             // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
             if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
@@ -908,7 +913,8 @@ enum ShotScript {
                 print("accepted: \(model.shots.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) })")
             }
             model.exportMode = .batch
-            model.batchPresets = ["web-1080"]
+            // DEMO_ANIMATOR_PRESET=<id>: another export preset (a tall template wants "reels").
+            model.batchPresets = [env["DEMO_ANIMATOR_PRESET"] ?? "web-1080"]
             model.exportFolder = URL(fileURLWithPath: folder)
             model.switchMode(to: .share)
             await wait(0.8)

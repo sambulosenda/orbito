@@ -16,9 +16,8 @@
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
 <link rel="canonical" href="https://orbitostudio.app/">
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#F7F7FA" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0B0A19" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F7F7FA">
 <link rel="icon" href="favicon.png">
 <link rel="preload" href="fonts/funnel-display.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/funnel-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -249,6 +248,31 @@
         <button type="button" role="tab" id="tab-mirror" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mirror" data-glow="#4A4FB8" data-d="A dark stage with a glossy floor reflection."><img src="media/look-mirror.jpg" alt="">Mirror</button>
         <button type="button" role="tab" id="tab-mockup" aria-selected="false" tabindex="-1" aria-controls="lookStage" data-name="Mockup" data-glow="#D8D8E4" data-d="A flat, matte bezel, like a 2D mockup."><img src="media/look-mockup.jpg" alt="">Mockup</button>
       </div>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="templates" aria-labelledby="templates-h" style="padding-top: 0">
+  <div class="wrap">
+    <p class="clip"><i></i>Templates</p>
+    <div class="head">
+      <h2 id="templates-h">Seven templates, one click each.</h2>
+      <p>A template sets the look, the motion, where the device sits, a headline and how the video ends. Everything it sets stays editable, and one Undo takes it back.</p>
+    </div>
+    <div class="tpl">
+      <figure class="tpl-mon">
+        <div class="tpl-screen"><video id="tplVideo" muted playsinline preload="none" poster="media/tpl-headline.jpg" aria-label="Runnel with the Headline template"></video></div>
+        <figcaption id="tplCap">Runnel with the Headline template. Exported from the free version, so the mark is in the corner.</figcaption>
+      </figure>
+      <ul class="tpl-list">
+        <li><button type="button" data-t="showcase" aria-pressed="false"><span class="t">Showcase</span><span class="d">The device centred, your recording's colours, and a clean exit. Nothing but the app.</span></button></li>
+        <li><button type="button" data-t="headline" aria-pressed="true"><span class="t">Headline</span><span class="d">The device on the right, turned toward a headline on the left.</span></button></li>
+        <li><button type="button" data-t="feature" aria-pressed="false"><span class="t">Feature</span><span class="d">The device on the left, with a headline and a second line on the right.</span></button></li>
+        <li><button type="button" data-t="spotlight" aria-pressed="false"><span class="t">Spotlight</span><span class="d">The device on the left under a low, hard light, with a headline on the right.</span></button></li>
+        <li><button type="button" data-t="midnight" aria-pressed="false"><span class="t">Midnight</span><span class="d">The device centred on a dark stage with a floor reflection.</span></button></li>
+        <li><button type="button" data-t="vertical" aria-pressed="false"><span class="t">Vertical</span><span class="d">A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.</span></button></li>
+        <li><button type="button" data-t="launch" aria-pressed="false"><span class="t">Launch</span><span class="d">Opens and closes on a card with your app's name, with the app on a bright background between.</span></button></li>
+      </ul>
     </div>
   </div>
 </section>

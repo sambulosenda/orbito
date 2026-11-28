@@ -181,6 +181,31 @@
   if (calm) { load(film); film.controls = true; }
   else seen(film, on => { if (on) { load(film); play(film); } else film.pause(); }, .3);
 
+  // Templates: one recording through each, in turn until one is picked.
+  const tv = $('#tplVideo'), tcap = $('#tplCap'), tbtns = $$('.tpl-list button');
+  let tPicked = false, tStarted = false;
+  const showTpl = (b, go) => {
+    tbtns.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    const name = b.querySelector('.t').textContent;
+    tv.poster = `media/tpl-${b.dataset.t}.jpg`;
+    tv.src = `media/tpl-${b.dataset.t}.mp4`;
+    tv.setAttribute('aria-label', `Runnel with the ${name} template`);
+    tcap.textContent = `Runnel with the ${name} template. Exported from the free version, so the mark is in the corner.`;
+    if (go) play(tv);
+  };
+  tbtns.forEach(b => b.addEventListener('click', () => { tPicked = true; showTpl(b, true); }));
+  tv.addEventListener('ended', () => {
+    if (tPicked) { tv.currentTime = 0; play(tv); return; }
+    const i = tbtns.findIndex(b => b.getAttribute('aria-pressed') === 'true');
+    showTpl(tbtns[(i + 1) % tbtns.length], true);
+  });
+  seen(tv, on => {
+    if (!on) return tv.pause();
+    if (!tStarted) { tStarted = true; showTpl(tbtns.find(b => b.getAttribute('aria-pressed') === 'true') || tbtns[0], !calm); }
+    else if (!calm) play(tv);
+  });
+  if (calm) { tv.controls = true; tv.loop = true; }
+
   // Copy buttons: the command beside them. Where the clipboard is refused, the text is selected instead.
   $$('.copy').forEach(b => b.addEventListener('click', async () => {
     const source = document.getElementById(b.dataset.copy);
