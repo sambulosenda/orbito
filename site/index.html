@@ -156,7 +156,7 @@
       <div class="pass-side">
       <ol class="steps" id="steps">
         <li><button type="button" aria-pressed="false"><span class="n">01</span><span class="t">Drop in a recording</span><span class="d">A video or screenshot from any phone or tablet, or record a running Simulator from inside Orbito.</span></button></li>
-        <li><button type="button" aria-pressed="false"><span class="n">02</span><span class="t">Orbito makes a first pass</span><span class="d">Long pauses shrink to a second. Zooms are suggested where you tapped. The phone leaves at the end.</span></button></li>
+        <li><button type="button" aria-pressed="false"><span class="n">02</span><span class="t">Orbito makes a first pass</span><span class="d">Long pauses shrink to a second and a zoom goes on each tap. The phone springs in with Tilt &amp; Slide on your recording's own colours, and drops away at the end.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">03</span><span class="t">Change what you like</span><span class="d">Accept or dismiss each zoom, pick a motion, add a headline. Speed, bounce and blur sit on the right.</span></button></li>
         <li><button type="button" aria-pressed="false"><span class="n">04</span><span class="t">Export</span><span class="d">One format or several at once, from a 4K video to a GIF for your README.</span></button></li>
       </ol>
@@ -170,10 +170,10 @@
   <div class="wrap motion">
     <div class="motion-side">
       <h2 id="motion-h">39 ways to walk on stage.</h2>
-      <p class="sub">Every motion is a spring, so nothing stops dead. Eight of them play here. In the app, rest the pointer on any of the 39 to preview it on your own recording, or turn it into keyframes and reshape it.</p>
+      <p class="sub">Every motion is a spring, so nothing stops dead. A new recording starts with Tilt &amp; Slide, so you never have to pick. Eight of the 39 play here; in the app, rest the pointer on any of them to preview it on your own recording.</p>
       <div class="wall" role="group" aria-label="Eight of the 39 motions; each plays on the monitor">
-        <button type="button" data-m="float" data-s="Settles in gently, then bobs and sways." aria-pressed="true">Float</button>
-        <button type="button" data-m="tilt-slide" data-s="Springs up into frame and untilts, then sways." aria-pressed="false">Tilt &amp; Slide</button>
+        <button type="button" data-m="tilt-slide" data-s="Springs up into frame and untilts, then sways." aria-pressed="true">Tilt &amp; Slide</button>
+        <button type="button" data-m="float" data-s="Settles in gently, then bobs and sways." aria-pressed="false">Float</button>
         <button type="button" data-m="spin-reveal" data-s="Starts on the back and spins round to the front." aria-pressed="false">Spin Reveal</button>
         <button type="button" data-m="orbit-glide" data-s="Arrives from depth, then the view glides round and back." aria-pressed="false">Orbit Glide</button>
         <button type="button" data-m="turn-around" data-s="Shows its screen, turns all the way round once, and settles." aria-pressed="false">Turn Around</button>
@@ -181,14 +181,13 @@
         <button type="button" data-m="rise-from-afar" data-s="Lies flat in the distance and slowly stands up and comes forward." aria-pressed="false">Rise from Afar</button>
         <button type="button" data-m="double-flip" data-s="Turns in from the side, then spins all the way round and lands facing you." aria-pressed="false">Double Flip</button>
       </div>
-      <p class="also"><b>Also in the app:</b> Parallax Tilt, Zoom to Area, Slide In, Still, High Orbit, Low Orbit, Rise Up, Flip Forward, Flip Back, Turn from Side, Lift Up, Push Top, Push Center, Push Bottom, Drift Across, Hover In, Sweep Up, Twist In, Tilt Pop, Showcase, Flat Glide, Lean In, Dangle, Hoist Down, Edge Reveal, Roll Up, Tip Up, Turn and Sink, Grand Entrance, Rise and Grow, Zoom and Look.</p>
     </div>
     <figure class="screen">
       <div class="screen-v">
-        <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-float.jpg" aria-label="Preview of the selected motion"></video>
+        <video id="motionVideo" muted playsinline loop preload="none" poster="media/motion-tilt-slide.jpg" aria-label="Preview of the selected motion"></video>
         <button class="vpp" type="button" data-for="motionVideo" aria-label="Pause the motion preview" data-label="the motion preview"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="i-pause" d="M4 3h3v10H4zM9 3h3v10H9z"/><path class="i-play" d="M4.5 2.5v11l9-5.5z"/></svg></button>
       </div>
-      <figcaption id="motionCap"><b>Float</b><span>Settles in gently, then bobs and sways.</span><em>Mirror look</em></figcaption>
+      <figcaption id="motionCap"><b>Tilt &amp; Slide</b><span>Springs up into frame and untilts, then sways.</span><em>Mirror look</em></figcaption>
     </figure>
   </div>
 </section>
@@ -380,15 +379,7 @@
     </div>
     <p class="plans-note">Licences are sold through Polar, which handles the payment, your receipt and your key.</p>
 
-    <div class="incl">
-      <h3 id="incl-h">Free or licensed, you get all of Orbito 1.0.</h3>
-      <div class="index">
-        <div><h4>Record</h4><ul><li>A running Simulator, from inside Orbito</li><li>MOV, MP4 or a screenshot</li><li>Taps found and marked</li><li>Private details found and blurred</li><li>Long pauses trimmed</li></ul></div>
-        <div><h4>Edit</h4><ul><li>A timeline to cut, speed up and freeze</li><li>Titles with 40 animations</li><li>Captions, transcribed on your Mac</li><li>Music and voice-over, with ducking</li><li>Intro and outro cards</li></ul></div>
-        <div><h4>Polish</h4><ul><li>39 motions, each open as keyframes</li><li>6 looks and 7 templates</li><li>Orbit, push in, pull back, sweep</li><li>Pro and Pro Max in four colours, an Android phone and a tablet</li><li>More than one device in a video</li></ul></div>
-        <div><h4>Export</h4><ul><li>16:9, 9:16, 4:5 and 1:1 at once</li><li>App Store previews, 886×1920 and 1080×1920</li><li>Up to 4K at 60 fps, HEVC or H.264</li><li>ProRes 4444 with transparency</li><li>GIF and PNG stills</li></ul></div>
-      </div>
-    </div>
+    <p class="incl">Free or licensed, it's all of Orbito 1.0, including what this page doesn't show: captions transcribed on your Mac, music and voice-over, several devices in one video, Android and tablet bodies, and ProRes 4444 with transparency. <a href="/whats-new">Everything in 1.0</a></p>
   </div>
 </section>
 
@@ -400,18 +391,11 @@
       <a class="btn quiet sm" href="/support">Visit support</a>
     </div>
     <div class="faq">
-      <details open><summary>Is it really free?</summary><p>Yes. Every feature works without a licence. Exports carry a small “Made with Orbito” mark until you add one.</p></details>
-      <details><summary>How do I record my app?</summary><p>Record a running Simulator from inside Orbito, or use File › Record Screen in the Simulator. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.</p></details>
-      <details><summary>What does a licence cost?</summary><p>$49, paid once, for up to three Macs. It removes the mark from every export.</p></details>
+      <details open><summary>How do I record my app?</summary><p>Record a running Simulator from inside Orbito, or use File › Record Screen in the Simulator. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.</p></details>
       <details><summary>Is there a refund?</summary><p>Yes. If Orbito isn't right for you, write to us within 15 days of buying your licence and you'll get your money back. The address is on the <a href="/support">support page</a>.</p></details>
-      <details><summary>Can I use Orbito for client work?</summary><p>Yes. A licence covers commercial use: freelance and agency work, and videos you make for clients. What you make with Orbito is yours to use however you like.</p></details>
-      <details><summary>Do you offer team licences?</summary><p>Yes. Teams of five or more get a volume discount: write to us through the <a href="/support">support page</a> for a quote. Each person gets their own key, good for three Macs.</p></details>
-      <details><summary>Which Macs does it run on?</summary><p>macOS 14 or later, on Apple silicon.</p></details>
       <details><summary>Does anything get uploaded?</summary><p>No. Recordings, projects and exports stay on your Mac, and there is no account or analytics. The app checks your licence key with Polar about once a day, and checks for updates only if you allow it.</p></details>
-      <details><summary>Can AI agents use Orbito?</summary><p>Yes. Orbito comes with an MCP server for Claude, Cursor, ChatGPT and VS Code. An agent can inspect a recording, write captions, build a project or render the video, all on your Mac. Set it up under Settings › AI &amp; MCP Server.</p></details>
       <details><summary>How do I move my licence to another Mac?</summary><p>In Settings, Remove from This Mac frees the key; then enter it on the other Mac. One licence covers three Macs at a time. Your key and receipt are in the <a href="https://polar.sh/screencraft/portal">customer portal</a> of Polar, which handles Orbito's sales.</p></details>
       <details><summary>Can I export with a transparent background?</summary><p>Yes. Choose the Transparent background, then export ProRes 4444 or PNG. HEVC and H.264 can't keep transparency, and Orbito says so before you export.</p></details>
-      <details><summary>Can it hide private details?</summary><p>Find Private Info looks for email addresses, phone numbers, keys and card numbers in the recording and offers to blur them. The search runs on your Mac.</p></details>
     </div>
   </div>
 </section>
@@ -432,7 +416,7 @@
       <a class="btn amber" href="/start?dl" data-get><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>Download free for Mac</a>
       <a class="btn dim" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy a licence · $49</a>
     </div>
-    <p class="fine">$49 once, for up to three Macs · macOS 14+ on Apple silicon</p>
+    <p class="fine">macOS 14+ on Apple silicon</p>
   </div>
 </section>
 

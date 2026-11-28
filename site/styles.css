@@ -180,8 +180,7 @@ h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
 .wall button:hover { color: var(--amber); }
 .wall button[aria-pressed="true"] { color: var(--amber); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .18em; }
 .wall button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.also { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--stage-rule); font-size: .875rem; line-height: 1.6; color: var(--stage-mute); }
-.also b { color: var(--stage-ink); font-weight: 600; }
+
 
 /* Styles: looks and templates behind one switch. */
 .seg { display: flex; width: max-content; margin: clamp(28px, 3.5vw, 44px) auto 0; padding: 4px; gap: 4px; border-radius: 999px; background: var(--sunk); }
@@ -268,8 +267,8 @@ h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
 .plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: clamp(40px, 5vw, 64px); }
 .amt.amt-text { font-size: clamp(2rem, 3.6vw, 2.75rem); line-height: 1.05; padding-block: .1em; }
 .plans-note { margin-top: 20px; text-align: center; color: var(--mute); font-size: .9375rem; }
-.incl { margin-top: clamp(56px, 7vw, 96px); }
-.incl > h3 { font: 620 clamp(1.5rem, 2.6vw, 2rem)/1.1 var(--display); letter-spacing: -.035em; text-align: center; text-wrap: balance; }
+.incl { margin: 14px auto 0; max-width: 72ch; text-align: center; color: var(--mute); font-size: .9375rem; text-wrap: balance; }
+.incl a { color: var(--ink); font-weight: 600; text-underline-offset: .18em; white-space: nowrap; }
 @media (max-width: 960px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan.team { grid-column: 1 / -1; } }
 .plan { display: flex; flex-direction: column; gap: 22px; padding: clamp(24px, 3vw, 40px); border-radius: 20px; box-shadow: inset 0 0 0 1px var(--rule); }
 .plan.lic { background: var(--stage); color: var(--stage-ink); box-shadow: none; }
@@ -401,15 +400,10 @@ h3 { font: 600 1.0625rem/1.3 var(--text); letter-spacing: -.01em; }
 .calls b { color: var(--amber); font-weight: 600; }
 .calls span { color: var(--stage-mute); overflow-wrap: anywhere; }
 
-/* What both plans include: the whole of 1.0 in four columns. */
-.index { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px 40px; margin-top: clamp(28px, 3.5vw, 44px); }
-.index h4 { margin: 0; padding-bottom: 12px; border-bottom: 1px solid var(--rule); font: 600 1rem/1.2 var(--text); }
-.index ul { display: grid; gap: 9px; margin-top: 14px; }
-.index li { color: var(--mute); font-size: .9375rem; line-height: 1.45; }
+
 .faq details p a { text-underline-offset: .18em; }
 @media (max-width: 960px) {
   .agent { grid-template-columns: minmax(0, 1fr); }
-  .index { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
   .calls li { grid-template-columns: minmax(0, 1fr); }

@@ -167,7 +167,7 @@
   let mStarted = false;
   seen(mv, on => {
     if (!on) return mv.pause();
-    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'float'), false); if (!calm) play(mv); }
+    if (!mStarted) { mStarted = true; showMotion(mbtns.find(b => b.dataset.m === 'tilt-slide'), false); if (!calm) play(mv); }
     else if (!calm) play(mv);
   });
   if (calm) mv.controls = true;
