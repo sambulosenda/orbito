@@ -48,6 +48,7 @@ public final class PreviewController {
     private var loadedFootage: Footage?
     private var audio = AudioSettings()
     private var titles: [Title] = []
+    private var captions = CaptionTrack()
     private var shots: [CameraShot] = []
     /// The edit being shown (for its transitions at cuts).
     private var edits: EditList?
@@ -65,6 +66,60 @@ public final class PreviewController {
     private var outputPool: CVPixelBufferPool?
     @ObservationIgnored private var lastInput: CVPixelBuffer?
     private var endObserver: NSObjectProtocol?
+
+    // MARK: Multi-device & mid-clip rotation
+    /// Duration of the primary recording/still alone (before extra device tracks extend the timeline).
+    public private(set) var primaryDuration: Double = 0
+    /// Filmstrips for extra device tracks (by track id), for drawing secondary video lanes.
+    public private(set) var extraFilmstrips: [UUID: [CGImage]] = [:]
+    /// Posters for extra device tracks (by track id).
+    public private(set) var extraPosters: [UUID: CGImage] = [:]
+    /// "Phone" or "Tablet" for each loaded extra device track.
+    public private(set) var extraDeviceNames: [UUID: String] = [:]
+    /// Media lengths of loaded extra device tracks.
+    public private(set) var extraMediaDurations: [UUID: Double] = [:]
+    /// World-space offset & scale of the primary device in multi-device scenes.
+    private var primaryPlacement = PrimaryPlacement()
+    /// Mid-clip rotation markers on the primary device.
+    private var primaryRotations: [DeviceRotation] = []
+    /// Optional time after which the primary device is hidden (for sequential device handoffs).
+    private var primaryVisibleEnd: Double?
+    /// Active extra device tracks in layer order.
+    private var extraTracks: [DeviceTrack] = []
+    /// Live decoded media & playback state for each extra device track, keyed by track id.
+    @ObservationIgnored private var extraStates: [UUID: ExtraTrackState] = [:]
+    /// Monotonic clock used when playback extends past the primary clip's duration.
+    @ObservationIgnored private var sceneClockStart: CFTimeInterval?
+    @ObservationIgnored private var sceneClockOrigin: Double = 0
+
+    @MainActor
+    private final class ExtraTrackState {
+        let url: URL
+        let media: MediaInput
+        var player: AVPlayer?
+        var videoOutput: AVPlayerItemVideoOutput?
+        var frameGenerator: AVAssetImageGenerator?
+        var pausedFetch = 0
+        var lastInput: CVPixelBuffer?
+
+        init(url: URL, media: MediaInput) {
+            self.url = url
+            self.media = media
+            switch media.kind {
+            case .still(let image):
+                self.lastInput = makeIOSurfaceBuffer(from: image)
+            case .video(let asset, _):
+                let item = AVPlayerItem(asset: asset)
+                let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
+                item.add(output)
+                self.videoOutput = output
+                let p = AVPlayer(playerItem: item)
+                p.isMuted = true
+                self.player = p
+                self.lastInput = makeIOSurfaceBuffer(from: media.poster)
+            }
+        }
+    }
 
     public init(width: Int = 1280, height: Int = 720) {
         self.width = width
@@ -100,6 +155,11 @@ public final class PreviewController {
 
     /// Whether the loaded input is a still screenshot (animated by the presets).
     public var isStill: Bool { media?.isStill ?? false }
+    /// The loaded (and edited) video asset, for on-device speech transcription.
+    public var loadedVideoAsset: AVAsset? {
+        if case .video(let asset, _)? = media?.kind { return asset }
+        return nil
+    }
     /// "Phone" or "Tablet", from the input's aspect ratio.
     public var deviceName: String { media?.deviceName ?? "Phone" }
 
@@ -173,7 +233,7 @@ public final class PreviewController {
                 endObserver = NotificationCenter.default.addObserver(
                     forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
                 ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.loopToStart() }
+                    MainActor.assumeIsolated { self?.primaryDidEnd() }
                 }
                 self.videoOutput = output
                 self.player = AVPlayer(playerItem: item)
@@ -185,13 +245,15 @@ public final class PreviewController {
                 self.hasRecordingAudio = false
             }
             self.player?.volume = audio.recordingVolume
-            self.duration = media.duration
+            self.primaryDuration = media.duration
+            let extraEnd = extraTracks.filter { !$0.hidden }.map { $0.start + $0.duration }.max() ?? 0
+            self.duration = max(media.duration, extraEnd)
             self.trimStart = 0
-            self.trimEnd = media.duration
+            self.trimEnd = self.duration
             if resume != nil {
                 // An end trimmed to the very end stays at the (new) end.
-                let start = min(oldTrim.start, media.duration)
-                let end = oldTrim.end >= oldTrim.duration - 0.01 ? media.duration : min(oldTrim.end, media.duration)
+                let start = min(oldTrim.start, self.duration)
+                let end = oldTrim.end >= oldTrim.duration - 0.01 ? self.duration : min(oldTrim.end, self.duration)
                 if end - start > 0.1 { trimStart = start; trimEnd = end }
             }
             self.time = 0
@@ -259,7 +321,12 @@ public final class PreviewController {
     }
 
     private func pushTransitions() {
-        renderer?.setTransitions(transitions: edits?.deviceTransitions(from: trimStart, to: trimEnd) ?? [])
+        var list = edits?.deviceTransitions(from: trimStart, to: trimEnd) ?? []
+        if let handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: primaryVisibleEnd,
+                                                             trimStart: trimStart, trimEnd: trimEnd) {
+            list.append(handoff)
+        }
+        renderer?.setTransitions(transitions: list)
     }
 
     public func setCameraShots(_ shots: [CameraShot]) {
@@ -281,12 +348,50 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    public func setCaptions(_ track: CaptionTrack) {
+        captions = track
+        pushOverlays()
+        renderCurrent()
+    }
+
     private func pushOverlays() {
         guard let renderer else { return }
         let palette = background.map { ($0.top, $0.bottom) }
-        renderer.setOverlays(layers: TitleRenderer.layers(
-            titles: titles, cards: cards, frame: CGSize(width: width, height: height),
-            length: max(0.1, trimEnd - trimStart), palette: palette))
+        let frame = CGSize(width: width, height: height)
+        var layers = TitleRenderer.layers(
+            titles: titles, cards: cards, frame: frame,
+            length: max(0.1, trimEnd - trimStart), palette: palette)
+        layers += captionLayers(frame: frame, palette: palette)
+        renderer.setOverlays(layers: layers)
+    }
+
+    /// Caption pictures by cue, timed from the start of the video. Drawing them is slow (with
+    /// highlighted words, one picture per word), and this runs on every title drag, trim change
+    /// and keystroke, so only a cue that changed is drawn again; the rest are re-timed to the trim.
+    /// (The palette isn't part of the key: captions are drawn in their style's own colours.)
+    @ObservationIgnored private var captionCache: (style: CaptionStyle, size: CGSize,
+                                                   cues: [UUID: (cue: CaptionCue, layers: [OverlayLayer])])?
+
+    private func captionLayers(frame: CGSize, palette: (Rgb, Rgb)?) -> [OverlayLayer] {
+        guard captions.enabled, !captions.isEmpty else { return [] }
+        if captionCache?.style != captions.style || captionCache?.size != frame {
+            captionCache = (captions.style, frame, [:])
+        }
+        var kept: [UUID: (cue: CaptionCue, layers: [OverlayLayer])] = [:]
+        var out: [OverlayLayer] = []
+        for cue in captions.cues {
+            let layers: [OverlayLayer]
+            if let hit = captionCache?.cues[cue.id], hit.cue == cue {
+                layers = hit.layers
+            } else {
+                let one = CaptionTrack(enabled: true, cues: [cue], style: captions.style)
+                layers = CaptionRenderer.layers(track: one, frame: frame, trimStart: 0, palette: palette)
+            }
+            kept[cue.id] = (cue, layers)
+            out += CaptionRenderer.retimed(layers, trimStart: trimStart)
+        }
+        captionCache?.cues = kept
+        return out
     }
 
     public func setAudio(_ settings: AudioSettings) {
@@ -360,6 +465,162 @@ public final class PreviewController {
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
+    /// Projects a point on extra device track `trackID`'s screen (0..1) into preview coords (0..1).
+    public func extraFramePoint(trackID: UUID, x: Float, y: Float) -> CGPoint? {
+        guard let idx = visibleExtraIndex(of: trackID),
+              let p = renderer?.extraFramePoint(deviceIndex: UInt32(idx), t: max(0, time - trimStart), x: x, y: y),
+              p.count == 2 else { return nil }
+        return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
+    }
+
+    /// Hit-tests preview position `(x, y)` (0..1) onto extra device track `trackID`'s screen.
+    public func extraScreenPoint(trackID: UUID, x: Double, y: Double) -> (x: Float, y: Float)? {
+        guard let idx = visibleExtraIndex(of: trackID),
+              let p = renderer?.extraScreenPoint(deviceIndex: UInt32(idx), t: max(0, time - trimStart), x: Float(x), y: Float(y)),
+              p.count == 2 else { return nil }
+        return (p[0], p[1])
+    }
+
+    private func visibleExtraIndex(of id: UUID) -> Int? {
+        extraTracks.filter { !$0.hidden && extraStates[$0.id] != nil }.firstIndex { $0.id == id }
+    }
+
+    public func setPrimaryPlacement(_ placement: PrimaryPlacement) {
+        primaryPlacement = placement
+        renderer?.setPrimaryPlacement(posX: placement.posX, posY: placement.posY, posZ: placement.posZ, scale: placement.scale)
+        renderCurrent()
+    }
+
+    public func setPrimaryRotations(_ markers: [DeviceRotation]) {
+        primaryRotations = markers
+        pushRotations()
+        renderCurrent()
+    }
+
+    public func setPrimaryVisibleEnd(_ end: Double?) {
+        primaryVisibleEnd = end
+        pushPrimaryVisibleEnd()
+        pushTransitions() // the Sequence handoff slide sits at this time
+        renderCurrent()
+    }
+
+    private func pushRotations() {
+        renderer?.setRotationMarkers(markers: primaryRotations.map { $0.marker(trimStart: trimStart) })
+    }
+
+    private func pushPrimaryVisibleEnd() {
+        renderer?.setPrimaryVisibleEnd(end: primaryVisibleEnd.map { $0 - trimStart })
+    }
+
+    private func pushExtraDevices() {
+        let configs: [DeviceLayerConfig] = extraTracks.compactMap { track in
+            guard !track.hidden, let state = extraStates[track.id] else { return nil }
+            return track.layerConfig(media: state.media, trimStart: trimStart, baseStyle: style)
+        }
+        renderer?.setExtraDevices(devices: configs)
+    }
+
+    /// Updates the project's extra device tracks. Existing tracks whose URL hasn't changed keep their
+    /// decoded media & AVPlayer without reloading, so dragging/styling stays at 60 fps.
+    public func setExtraTracks(_ tracks: [DeviceTrack]) {
+        extraTracks = tracks
+        // Drop states for removed tracks.
+        let keepIDs = Set(tracks.map(\.id))
+        for (id, st) in extraStates where !keepIDs.contains(id) {
+            st.player?.pause()
+            extraStates.removeValue(forKey: id)
+            extraFilmstrips.removeValue(forKey: id)
+            extraPosters.removeValue(forKey: id)
+            extraDeviceNames.removeValue(forKey: id)
+            extraMediaDurations.removeValue(forKey: id)
+        }
+        // Update total scene duration when extra tracks extend past the primary recording.
+        updateSceneDuration()
+        // Load any new or changed track URLs asynchronously.
+        let toLoad = tracks.filter { t in extraStates[t.id]?.url != t.url }
+        pushExtraDevices()
+        renderCurrent()
+        for track in toLoad {
+            let id = track.id, url = track.url, dur = track.duration
+            Task {
+                guard let loaded = try? await MediaInput.load(url, stillDuration: dur) else { return }
+                guard self.extraTracks.contains(where: { $0.id == id && $0.url == url }) else { return }
+                let state = ExtraTrackState(url: url, media: loaded)
+                self.extraStates[id] = state
+                self.extraPosters[id] = loaded.poster
+                self.extraDeviceNames[id] = loaded.deviceName
+                self.extraMediaDurations[id] = loaded.duration
+                if case .video(let asset, _) = loaded.kind {
+                    Task {
+                        let strip = await Self.makeFilmstrip(asset, duration: loaded.duration)
+                        guard self.extraStates[id] === state else { return }
+                        self.extraFilmstrips[id] = strip
+                    }
+                } else {
+                    self.extraFilmstrips[id] = [loaded.poster]
+                }
+                self.updateSceneDuration()
+                self.pushExtraDevices()
+                self.syncExtraPlayers(to: self.time)
+                self.renderCurrent()
+            }
+        }
+    }
+
+    private func updateSceneDuration() {
+        guard media != nil else { return }
+        let oldDuration = duration
+        let extraEnd = extraTracks.filter { !$0.hidden }.map { $0.start + $0.duration }.max() ?? 0
+        let newDuration = max(primaryDuration, extraEnd)
+        guard abs(newDuration - oldDuration) > 0.01 else { return }
+        let wasAtEnd = trimEnd >= oldDuration - 0.02
+        let oldTrim = (trimStart, trimEnd)
+        duration = newDuration
+        if wasAtEnd || trimEnd > newDuration { trimEnd = newDuration }
+        if trimStart > trimEnd - 0.1 { trimStart = max(0, trimEnd - 0.1) }
+        // A trim moved by the scene's length changes what hangs off it, as setTrim does: the
+        // exit at the end, the music's length, the outro card, and everything timed from the start.
+        if oldTrim != (trimStart, trimEnd) { pushTrimDependents() }
+    }
+
+    private func syncExtraPlayers(to sceneTime: Double) {
+        for track in extraTracks {
+            guard let state = extraStates[track.id] else { continue }
+            guard let p = state.player else { continue }
+            let local = max(0, min(sceneTime - track.start + track.sourceIn, state.media.duration))
+            p.seek(to: CMTime(seconds: local, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            let active = !track.hidden && sceneTime >= track.start - 0.02 && sceneTime <= track.start + track.duration + 0.02
+            if isPlaying && active { p.play() } else { p.pause() }
+        }
+    }
+
+    private func fetchExtraPausedFrames() {
+        for track in extraTracks where !track.hidden {
+            guard let state = extraStates[track.id],
+                  case .video(let asset, _) = state.media.kind else { continue }
+            // Just short of the end, as for the main recording (fetchPausedFrame).
+            let local = max(0, min(time - track.start + track.sourceIn, state.media.duration - 1.0 / 120))
+            if state.frameGenerator == nil {
+                let gen = AVAssetImageGenerator(asset: asset)
+                gen.appliesPreferredTrackTransform = false
+                gen.requestedTimeToleranceBefore = .zero
+                gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+                state.frameGenerator = gen
+            }
+            guard let gen = state.frameGenerator else { continue }
+            state.pausedFetch += 1
+            let req = state.pausedFetch
+            let t = CMTime(seconds: local, preferredTimescale: 600)
+            Task {
+                guard let image = try? await gen.image(at: t).image,
+                      req == state.pausedFetch, !self.isPlaying,
+                      let pb = makeIOSurfaceBuffer(from: image) else { return }
+                state.lastInput = pb
+                self.renderCurrent()
+            }
+        }
+    }
+
     /// The motion preset as an editable device move (see `FrameRenderer.bakeMotion`): Smooth
     /// keyframes from the start of the video that hold the settled pose. Nil without a renderer.
     public func bakeMotion(length: Double) -> CameraShot? {
@@ -389,10 +650,15 @@ public final class PreviewController {
 
     /// Live style change: no renderer rebuild, so sliders stay smooth.
     public func setStyle(_ newStyle: Style) {
+        let rippleChanged = newStyle.rippleSize != style.rippleSize
+            || newStyle.rippleColor != style.rippleColor
+            || newStyle.rippleAutoColor != style.rippleAutoColor
+            || newStyle.hideIndicators != style.hideIndicators
         style = newStyle
         var s = newStyle
         s.motionDelay = cards.motionDelay
         renderer?.setStyle(style: s)
+        if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
         renderCurrent()
     }
 
@@ -412,21 +678,36 @@ public final class PreviewController {
         pushOverlays()
         pushShots()
         pushTransitions()
+        pushRotations()
+        pushPrimaryVisibleEnd()
+        renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
+                                      posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
+        pushExtraDevices()
         renderer?.setCensors(regions: censors)
     }
 
     public func play() {
         guard media != nil else { return }
         if time >= trimEnd - 0.05 || time < trimStart { seek(to: trimStart) }
-        if let player { player.play() } else { startStillClock() }
+        if duration > primaryDuration + 0.02 || player == nil {
+            sceneClockStart = CACurrentMediaTime()
+            sceneClockOrigin = time
+            if let player, time < primaryDuration - 0.02 { player.play() }
+        } else {
+            sceneClockStart = nil
+            player?.play()
+        }
         isPlaying = true
+        syncExtraPlayers(to: time)
         syncMusic()
     }
 
     public func pause() {
         player?.pause()
         stillClockStart = nil
+        sceneClockStart = nil
         isPlaying = false
+        for st in extraStates.values { st.player?.pause() }
         musicPlayer?.pause()
     }
 
@@ -451,12 +732,20 @@ public final class PreviewController {
     public func seek(to seconds: Double) {
         time = max(0, min(seconds, duration))
         if stillClockStart != nil { startStillClock() }
-        player?.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        if sceneClockStart != nil {
+            sceneClockStart = CACurrentMediaTime()
+            sceneClockOrigin = time
+        }
+        player?.seek(to: CMTime(seconds: min(time, primaryDuration), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        // Playing on past the recording's end stopped its player: a seek back into it starts it again.
+        if isPlaying, let player, player.rate == 0, time < primaryDuration - 0.02 { player.play() }
+        syncExtraPlayers(to: time)
         if !isPlaying {
             // This moment now, with the frame in hand (the camera, titles and taps follow the
             // time); then again once the recording's frame for it has been decoded.
             renderCurrent()
             fetchPausedFrame()
+            fetchExtraPausedFrames()
         }
         syncMusic()
     }
@@ -478,7 +767,9 @@ public final class PreviewController {
         guard let gen = frameGenerator else { return }
         pausedFetch += 1
         let request = pausedFetch
-        let t = CMTime(seconds: time, preferredTimescale: 600)
+        // Past the recording's end (device tracks run on), its last frame, as export holds it:
+        // asked for a later time, an edited recording gives a black frame and a plain one none.
+        let t = CMTime(seconds: min(time, max(0, primaryDuration - 1.0 / 120)), preferredTimescale: 600)
         Task {
             guard let image = try? await gen.image(at: t).image,
                   request == self.pausedFetch, !self.isPlaying,
@@ -497,17 +788,43 @@ public final class PreviewController {
         if e < s + 0.1 { if start != nil { s = max(0, e - 0.1) } else { e = min(duration, s + 0.1) } }
         trimStart = s
         trimEnd = e
-        pushTouches()
-        pushTransitions()
-        if cards.outro { pushOverlays() }
-        scheduleMusicRebuild(delay: 0.3)
+        pushTrimDependents()
         if time < s || time > e { seek(to: s) } else { renderCurrent() }
         return (s, e)
     }
 
+    /// Everything timed from the trim, after it changes.
+    private func pushTrimDependents() {
+        pushTouches()
+        pushTransitions()
+        pushRotations()
+        pushPrimaryVisibleEnd()
+        pushExtraDevices()
+        if cards.outro || !captions.isEmpty { pushOverlays() }
+        scheduleMusicRebuild(delay: 0.3)
+    }
+
+    /// The recording reached its last frame. With device tracks running on past it, the scene
+    /// clock carries playback to the trim end (where tick() loops); only a scene that ends with
+    /// the recording loops here.
+    private func primaryDidEnd() {
+        guard isPlaying, trimEnd > primaryDuration + 0.02 else { loopToStart(); return }
+        if sceneClockStart == nil {
+            sceneClockStart = CACurrentMediaTime()
+            sceneClockOrigin = time
+        }
+    }
+
     private func loopToStart() {
         seek(to: trimStart)
-        if isPlaying { player?.play() }
+        if isPlaying {
+            if duration > primaryDuration + 0.02 || player == nil {
+                sceneClockStart = CACurrentMediaTime()
+                sceneClockOrigin = trimStart
+            }
+            if let player, trimStart < primaryDuration - 0.02 { player.play() }
+            syncExtraPlayers(to: trimStart)
+        }
     }
 
     /// Called once per display refresh. Draws only while the video plays. Paused, the picture
@@ -516,8 +833,33 @@ public final class PreviewController {
     /// processor core busy on a picture that wasn't changing.
     func tick() {
         guard media != nil, isPlaying else { return }
-        if let item = player?.currentItem {
+        if let start = sceneClockStart {
+            time = sceneClockOrigin + (CACurrentMediaTime() - start)
+            // Keep extra track AVPlayers running when the playhead enters their span.
+            for track in extraTracks where !track.hidden {
+                guard let st = extraStates[track.id], let p = st.player else { continue }
+                let active = time >= track.start && time <= track.start + track.duration
+                if active && p.rate == 0 {
+                    let local = max(0, min(time - track.start + track.sourceIn, st.media.duration))
+                    p.seek(to: CMTime(seconds: local, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    p.play()
+                } else if !active && p.rate > 0 {
+                    p.pause()
+                }
+            }
+        } else if let item = player?.currentItem {
             time = item.currentTime().seconds
+            for track in extraTracks where !track.hidden {
+                guard let st = extraStates[track.id], let p = st.player else { continue }
+                let active = time >= track.start && time <= track.start + track.duration
+                if active && p.rate == 0 {
+                    let local = max(0, min(time - track.start + track.sourceIn, st.media.duration))
+                    p.seek(to: CMTime(seconds: local, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    p.play()
+                } else if !active && p.rate > 0 {
+                    p.pause()
+                }
+            }
         } else if let start = stillClockStart {
             time = stillClockOrigin + (CACurrentMediaTime() - start)
         }
@@ -535,6 +877,23 @@ public final class PreviewController {
             }
         }
         guard let input = lastInput else { return }
+        // Pull latest frames from active extra device players.
+        let visibleExtras = extraTracks.filter { !$0.hidden && extraStates[$0.id] != nil }
+        var extraBuffers: [CVPixelBuffer?] = []
+        if !visibleExtras.isEmpty {
+            extraBuffers = visibleExtras.map { track in
+                guard let st = extraStates[track.id] else { return nil }
+                if let out = st.videoOutput, let item = st.player?.currentItem {
+                    let it = item.currentTime()
+                    if isPlaying, out.hasNewPixelBuffer(forItemTime: it),
+                       let pb = out.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: nil) {
+                        st.lastInput = pb
+                    }
+                }
+                guard time >= track.start - 0.02, time <= track.start + track.duration + 0.02 else { return nil }
+                return st.lastInput
+            }
+        }
         var out: CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return }
         let start = CACurrentMediaTime()
@@ -542,10 +901,23 @@ public final class PreviewController {
             // Motion blur as exported (60 fps shutter), with fewer sub-frames to keep playback smooth.
             let t = max(0, time - trimStart)
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
-            try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
-                                                   inputSurface: ioSurfacePointer(input),
-                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
-                                                   outputSurface: ioSurfacePointer(out))
+            let bgPtr = try bg.map(ioSurfacePointer) ?? 0
+            if visibleExtras.isEmpty {
+                try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
+                                                       inputSurface: ioSurfacePointer(input),
+                                                       backgroundSurface: bgPtr,
+                                                       outputSurface: ioSurfacePointer(out))
+            } else {
+                let extraPtrs: [UInt64] = try extraBuffers.map { pb in
+                    guard let pb else { return 0 }
+                    return try ioSurfacePointer(pb)
+                }
+                try renderer.renderFrameMulti(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
+                                              inputSurface: ioSurfacePointer(input),
+                                              extraSurfaces: extraPtrs,
+                                              backgroundSurface: bgPtr,
+                                              outputSurface: ioSurfacePointer(out))
+            }
         } catch {
             self.error = describeError(error)
             return

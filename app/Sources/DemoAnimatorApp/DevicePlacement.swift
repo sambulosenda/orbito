@@ -106,41 +106,31 @@ enum Placement: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Device section's placement row and fine-tuning sliders.
+/// The Device section's placement and framing rows.
 struct DevicePlacementControls: View {
     @Environment(AppModel.self) private var model
-    @State private var showAdjust = false
 
     var body: some View {
-        @Bindable var model = model
         let current = Placement.matching(model.style)
         placementRow("Placement", Placement.basics, current: current)
         placementRow("Framing", Placement.framings, current: current)
-        DisclosureGroup("Position & Angle", isExpanded: $showAdjust) {
-            ValueSlider("Across", value: $model.style.deviceX, in: -1...1, format: .percent)
-            ValueSlider("Down", value: $model.style.deviceY, in: -1...1, format: .percent)
-            ValueSlider("Turn", value: $model.style.deviceYawDeg, in: -40...40, format: .degrees)
-            ValueSlider("Tilt", value: $model.style.devicePitchDeg, in: -30...30, format: .degrees)
-            ValueSlider("Roll", value: $model.style.deviceRollDeg, in: -20...20, format: .degrees)
-        }
-        .help("Or drag the device on the canvas")
     }
 
     private func placementRow(_ label: String, _ items: [Placement], current: Placement?) -> some View {
         @Bindable var model = model
-        return LabeledContent(label) {
-            HStack(spacing: 4) {
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(label).accessibilityHidden(true)
+            HStack(spacing: 2) {
                 ForEach(items) { p in
                     Button {
                         withAnimation(.snappy) { p.apply(to: &model.style, resting: AppModel.restingScale(for: model.aspect)) }
                     } label: {
                         Image(systemName: p.symbol)
                             .font(.system(size: 14))
-                            .frame(width: 30, height: 22)
-                            .foregroundStyle(current == p ? Color.accentColor : .secondary)
-                            .background(current == p ? Color.accentColor.opacity(0.15) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            .contentShape(Rectangle())
+                            .frame(maxWidth: .infinity, minHeight: 26)
+                            .foregroundStyle(current == p ? Color.primary : .secondary)
+                            .background(Capsule().fill(current == p ? Color.primary.opacity(0.14) : .clear))
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .help(p.help)
@@ -148,43 +138,73 @@ struct DevicePlacementControls: View {
                     .accessibilityAddTraits(current == p ? [.isButton, .isSelected] : .isButton)
                 }
             }
+            .padding(2)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(label)
         }
     }
 }
 
-/// Drag the device on the canvas to move it. Snaps its centre to the frame's centre lines and
-/// thirds. Sits under titles and areas, so those win where they overlap.
+/// The device's position and angle, one slider each.
+struct DevicePoseSliders: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        ValueSlider("Across", value: $model.style.deviceX, in: -1...1, format: .percent)
+        ValueSlider("Down", value: $model.style.deviceY, in: -1...1, format: .percent)
+        ValueSlider("Turn", value: $model.style.deviceYawDeg, in: -40...40, format: .degrees)
+        ValueSlider("Tilt", value: $model.style.devicePitchDeg, in: -30...30, format: .degrees)
+        ValueSlider("Roll", value: $model.style.deviceRollDeg, in: -20...20, format: .degrees)
+    }
+}
+
+/// Drag any device on the canvas to move it (Option-drag to turn/tilt). Snaps centres to the
+/// frame's centre lines and thirds. Sits under titles and areas, so those win where they overlap.
 struct CanvasDevice: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
-    @State private var drag: (startX: Float, startY: Float, snapX: Float?, snapY: Float?)?
+    @State private var drag: (startX: Float, startY: Float, startYaw: Float, startPitch: Float, rotating: Bool, snapX: Float?, snapY: Float?)?
     @State private var hovering = false
 
     private static let snaps: [Float] = [0, -1.0 / 6, 1.0 / 6]
 
     var body: some View {
         GeometryReader { geo in
-            if let pts = outline(in: geo.size) {
-                let shape = Path { p in p.addLines(pts); p.closeSubpath() }
-                ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if let pts = outline(in: geo.size) {
+                    let shape = Path { p in p.addLines(pts); p.closeSubpath() }
+                    let primarySelected = model.hasMultipleDevices && model.selectedDeviceTrack == nil && model.selection == nil
                     shape
-                        .stroke(Color.white.opacity(hovering || drag != nil ? 0.55 : 0), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .stroke(
+                            primarySelected ? Color.accentColor.opacity(hovering || drag != nil ? 0.9 : 0.45)
+                                            : Color.white.opacity(hovering || drag != nil ? 0.55 : 0),
+                            style: StrokeStyle(lineWidth: primarySelected ? 1.5 : 1, dash: [4, 3])
+                        )
                         .contentShape(shape)
                         .onHover(inside: shape) { inside in
                             hovering = inside
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
+                        .onTapGesture {
+                            if model.hasMultipleDevices {
+                                model.select(nil)
+                                model.inspectorTab = .scene
+                            }
+                        }
                         .gesture(DragGesture(minimumDistance: 3)
-                            .onChanged { v in model.canvasDragging = true; move(by: v.translation, in: geo.size) }
+                            .onChanged { v in model.canvasDragging = true; movePrimary(by: v.translation, in: geo.size) }
                             .onEnded { _ in drag = nil; model.canvasDragging = false })
-                        .help("Drag to place the device")
+                        .help(model.hasMultipleDevices ? "Drag to place Device 1 · Option-drag to turn" : "Drag to place the device")
                         .accessibilityElement()
-                        .accessibilityLabel("Device")
+                        .accessibilityLabel(model.hasMultipleDevices ? "Device 1" : "Device")
                         .accessibilityAction(named: "Move Left") { nudge(dx: -0.02, dy: 0) }
                         .accessibilityAction(named: "Move Right") { nudge(dx: 0.02, dy: 0) }
                         .accessibilityAction(named: "Move Up") { nudge(dx: 0, dy: -0.02) }
                         .accessibilityAction(named: "Move Down") { nudge(dx: 0, dy: 0.02) }
-                    if let d = drag {
+                        .allowsHitTesting(!model.isLocked(.video)) // locked: stays where it is
+                    if let d = drag, !d.rotating {
                         if let x = d.snapX {
                             Rectangle().fill(Color.accentColor).frame(width: 1, height: geo.size.height)
                                 .offset(x: (CGFloat(x) + 0.5) * geo.size.width)
@@ -197,11 +217,17 @@ struct CanvasDevice: View {
                         }
                     }
                 }
+                // Extra 3D device handles (click to select, drag to position, Option-drag to turn).
+                ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
+                    if !track.hidden {
+                        CanvasExtraDevice(index: idx, track: track, preview: preview, size: geo.size)
+                    }
+                }
             }
         }
     }
 
-    /// The device screen's outline on the canvas, where it is right now.
+    /// The primary device screen's outline on the canvas, where it is right now.
     private func outline(in size: CGSize) -> [CGPoint]? {
         let corners: [(Float, Float)] = [(0, 0), (1, 0), (1, 1), (0, 1)]
         let pts = corners.compactMap { preview.framePoint(x: $0.0, y: $0.1) }
@@ -209,13 +235,42 @@ struct CanvasDevice: View {
         return pts.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
     }
 
-    private func move(by t: CGSize, in size: CGSize) {
+    private func movePrimary(by t: CGSize, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         if drag == nil {
             model.preview.pause()
-            drag = (model.style.deviceX, model.style.deviceY, nil, nil)
+            model.checkpoint()
+            let rotating = NSEvent.modifierFlags.contains(.option)
+            if model.hasMultipleDevices {
+                drag = (model.primaryPlacement.posX, model.primaryPlacement.posY, model.style.deviceYawDeg, model.style.devicePitchDeg, rotating, nil, nil)
+            } else {
+                drag = (model.style.deviceX, model.style.deviceY, model.style.deviceYawDeg, model.style.devicePitchDeg, rotating, nil, nil)
+            }
         }
         guard var d = drag else { return }
+        if d.rotating {
+            model.style.deviceYawDeg = min(max(d.startYaw + Float(t.width / size.width) * 120, -60), 60)
+            model.style.devicePitchDeg = min(max(d.startPitch - Float(t.height / size.height) * 90, -40), 40)
+            return
+        }
+        if model.hasMultipleDevices {
+            let worldScale: Float = 1.6
+            var x = d.startX + Float(t.width / size.width) * worldScale
+            var y = d.startY + Float(t.height / size.height) * worldScale
+            let snapDist: Float = 0.03
+            let sx: Float? = abs(x) < snapDist ? 0 : nil
+            let sy: Float? = abs(y) < snapDist ? 0 : nil
+            if (sx != nil && sx != d.snapX) || (sy != nil && sy != d.snapY) {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            }
+            if let sx { x = sx }
+            if let sy { y = sy }
+            d.snapX = sx; d.snapY = sy
+            drag = d
+            model.primaryPlacement.posX = min(max(x, -1.4), 1.4)
+            model.primaryPlacement.posY = min(max(y, -1.0), 1.0)
+            return
+        }
         var x = d.startX + Float(t.width / size.width)
         var y = d.startY + Float(t.height / size.height)
         let tx = Float(6 / size.width), ty = Float(6 / size.height)
@@ -234,8 +289,107 @@ struct CanvasDevice: View {
     }
 
     private func nudge(dx: Float, dy: Float) {
-        model.style.deviceX = min(max(model.style.deviceX + dx, -0.5), 0.5)
-        model.style.deviceY = min(max(model.style.deviceY + dy, -0.5), 0.5)
+        if model.hasMultipleDevices {
+            model.primaryPlacement.posX = min(max(model.primaryPlacement.posX + dx * 2, -1.4), 1.4)
+            model.primaryPlacement.posY = min(max(model.primaryPlacement.posY + dy * 2, -1.0), 1.0)
+        } else {
+            model.style.deviceX = min(max(model.style.deviceX + dx, -0.5), 0.5)
+            model.style.deviceY = min(max(model.style.deviceY + dy, -0.5), 0.5)
+        }
+    }
+}
+
+/// Interactive canvas handle for an additional 3D device track.
+private struct CanvasExtraDevice: View {
+    @Environment(AppModel.self) private var model
+    let index: Int
+    let track: DeviceTrack
+    let preview: PreviewController
+    let size: CGSize
+
+    @State private var hovering = false
+    @State private var drag: (x: Float, y: Float, yaw: Float, pitch: Float, rotating: Bool)?
+
+    private var selected: Bool { model.selectedDeviceTrack == track.id }
+
+    var body: some View {
+        if let pts = outline() {
+            let shape = Path { p in p.addLines(pts); p.closeSubpath() }
+            let topMid = CGPoint(x: (pts[0].x + pts[1].x) / 2, y: min(pts[0].y, pts[1].y) - 14)
+            ZStack(alignment: .topLeading) {
+                shape
+                    .stroke(
+                        selected ? Color.accentColor : Color.white.opacity(hovering || drag != nil ? 0.6 : 0),
+                        style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: selected ? [] : [4, 3])
+                    )
+                    .contentShape(shape)
+                    .onHover(inside: shape) { inside in
+                        hovering = inside
+                        if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+                    }
+                    .onTapGesture {
+                        model.select(.deviceTrack(track.id))
+                    }
+                    .gesture(DragGesture(minimumDistance: 3)
+                        .onChanged { v in
+                            model.canvasDragging = true
+                            move(by: v.translation)
+                        }
+                        .onEnded { _ in
+                            drag = nil
+                            model.canvasDragging = false
+                        })
+                    .help("Drag to move \(track.name) · Option-drag to turn")
+                    .allowsHitTesting(!model.isLocked(deviceTrack: track.id)) // locked: stays where it is
+
+                if hovering || selected || drag != nil {
+                    HStack(spacing: 4) {
+                        if track.linked { Image(systemName: "link").font(.system(size: 9, weight: .bold)) }
+                        Text("Device \(index + 2) · \(track.name)").lineLimit(1)
+                    }
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(selected ? Color.accentColor : Color.black.opacity(0.72)))
+                    .position(x: min(max(60, topMid.x), max(60, size.width - 60)), y: max(14, topMid.y))
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+
+    private func outline() -> [CGPoint]? {
+        let corners: [(Float, Float)] = [(0, 0), (1, 0), (1, 1), (0, 1)]
+        let pts = corners.compactMap { preview.extraFramePoint(trackID: track.id, x: $0.0, y: $0.1) }
+        guard pts.count == 4 else { return nil }
+        return pts.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+    }
+
+    private func move(by t: CGSize) {
+        guard size.width > 0, size.height > 0,
+              let i = model.extraTracks.firstIndex(where: { $0.id == track.id }) else { return }
+        if drag == nil {
+            model.preview.pause()
+            model.checkpoint()
+            model.select(.deviceTrack(track.id))
+            let rotating = NSEvent.modifierFlags.contains(.option)
+            let tr = model.extraTracks[i]
+            drag = (tr.posX, tr.posY, tr.yawDeg, tr.pitchDeg, rotating)
+        }
+        guard let d = drag else { return }
+        if d.rotating {
+            model.extraTracks[i].yawDeg = min(max(d.yaw + Float(t.width / size.width) * 120, -60), 60)
+            model.extraTracks[i].pitchDeg = min(max(d.pitch - Float(t.height / size.height) * 90, -40), 40)
+        } else {
+            let worldScale: Float = 1.6
+            var x = d.x + Float(t.width / size.width) * worldScale
+            var y = d.y + Float(t.height / size.height) * worldScale
+            if abs(y - model.primaryPlacement.posY) < 0.03 { y = model.primaryPlacement.posY }
+            if abs(x) < 0.03 { x = 0 }
+            model.extraTracks[i].posX = min(max(x, -1.4), 1.4)
+            model.extraTracks[i].posY = min(max(y, -1.0), 1.0)
+        }
     }
 }
 

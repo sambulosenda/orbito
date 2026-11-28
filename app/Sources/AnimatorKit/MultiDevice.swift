@@ -1,0 +1,338 @@
+import AnimatorBindings
+import CoreGraphics
+import Foundation
+
+/// World-space offset and scale of the primary device in a multi-device scene.
+/// At default `(0, 0, 0, 1)`, single-device rendering behaves identically to before.
+public struct PrimaryPlacement: Equatable, Sendable, Codable {
+    public var posX: Float = 0
+    public var posY: Float = 0
+    public var posZ: Float = 0
+    public var scale: Float = 1
+
+    public init(posX: Float = 0, posY: Float = 0, posZ: Float = 0, scale: Float = 1) {
+        self.posX = posX
+        self.posY = posY
+        self.posZ = posZ
+        self.scale = scale
+    }
+
+    public var isIdentity: Bool {
+        abs(posX) < 1e-4 && abs(posY) < 1e-4 && abs(posZ) < 1e-4 && abs(scale - 1) < 1e-4
+    }
+}
+
+/// A mid-clip rotation marker (e.g. portrait to landscape) on a device track.
+public struct DeviceRotation: Identifiable, Equatable, Sendable, Codable {
+    public var id = UUID()
+    /// Edited-timeline seconds when the turn begins.
+    public var at: Double
+    /// Target clockwise roll angle in degrees (typically 0, 90, -90, 180).
+    public var angleDeg: Float = 90
+    /// Length of the smooth transition in seconds.
+    public var duration: Double = 0.65
+    /// When true, also counter-rotates the video texture once past the turn's midpoint.
+    public var rotateContent = false
+
+    public init(id: UUID = UUID(), at: Double, angleDeg: Float = 90, duration: Double = 0.65, rotateContent: Bool = false) {
+        self.id = id
+        self.at = at
+        self.angleDeg = angleDeg
+        self.duration = duration
+        self.rotateContent = rotateContent
+    }
+
+    public var label: String {
+        let deg = Int(angleDeg.rounded())
+        switch deg {
+        case 0: return "Portrait (0°)"
+        case 90: return "Landscape Right (90°)"
+        case -90, 270: return "Landscape Left (−90°)"
+        case 180, -180: return "Upside Down (180°)"
+        default: return "Rotate \(deg)°"
+        }
+    }
+
+    /// Converts to the renderer's `RotationMarker` in output time (shifted by `trimStart`).
+    public func marker(trimStart: Double) -> RotationMarker {
+        RotationMarker(at: at - trimStart, angleDeg: angleDeg, duration: max(0.05, duration), rotateContent: rotateContent)
+    }
+}
+
+/// An additional 3D device composited in the same scene on its own video track.
+public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable {
+    public var id = UUID()
+    public var name: String
+    /// Path to the recording or screenshot shown on this device.
+    public var url: URL
+    /// Start on the project's timeline (edited seconds).
+    public var start: Double = 0
+    /// How long this device stays on screen (seconds).
+    public var duration: Double = 6
+    /// Seconds into the source file where playback starts.
+    public var sourceIn: Double = 0
+    /// World-space placement in device heights (x right, y down, z toward camera).
+    public var posX: Float = 0.34
+    public var posY: Float = 0
+    public var posZ: Float = 0
+    /// Scale relative to the primary device.
+    public var scale: Float = 0.9
+    public var yawDeg: Float = -16
+    public var pitchDeg: Float = 0
+    public var rollDeg: Float = 0
+    /// Device hardware & surface finish.
+    public var deviceModel: String = ""
+    public var deviceColor: DeviceColor = .black
+    public var deviceSize: DeviceSize = .pro
+    public var deviceLogo: Bool = false
+    public var flat: Bool = false
+    public var clay: Bool = false
+    public var clayColor: Rgb = Rgb(r: 0.93, g: 0.93, b: 0.92)
+    public var cornerRadius: Float = 0.42
+    /// When true, this device is linked to the primary device group and shares its motion preset,
+    /// transitions, and device keyframe moves as one rigid 3D composition.
+    public var linked: Bool = true
+    /// Used when `linked == false`.
+    public var motion: MotionPreset = .float
+    public var motionSpeed: Float = 1
+    public var motionBounce: Float = 0.5
+    public var enter: TransitionKind? = nil
+    public var leave: TransitionKind? = nil
+    public var crop = CropSettings()
+    public var rotationMarkers: [DeviceRotation] = []
+    public var censors: [Censor] = []
+    public var touches = TouchSet()
+    public var hidden: Bool = false
+
+    public init(id: UUID = UUID(), name: String? = nil, url: URL, duration: Double = 6, start: Double = 0) {
+        self.id = id
+        self.name = name ?? url.deletingPathExtension().lastPathComponent
+        self.url = url
+        self.start = start
+        self.duration = max(0.2, duration)
+    }
+
+    /// Builds the renderer's `DeviceLayerConfig` for this track at the given `trimStart`.
+    public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style) -> DeviceLayerConfig {
+        let r = crop.rect
+        let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
+        return DeviceLayerConfig(
+            screenAspect: croppedAspect,
+            inputQuarterTurns: media.quarterTurns,
+            cropX: r[0],
+            cropY: r[1],
+            cropW: r[2],
+            cropH: r[3],
+            start: start - trimStart,
+            end: start + duration - trimStart,
+            posX: posX,
+            posY: posY,
+            posZ: posZ,
+            scale: scale,
+            yawDeg: yawDeg,
+            pitchDeg: pitchDeg,
+            rollDeg: rollDeg,
+            deviceModel: deviceModel,
+            deviceColor: deviceColor,
+            deviceSize: deviceSize,
+            deviceLogo: deviceLogo,
+            flat: flat,
+            clay: clay,
+            clayColor: clayColor,
+            cornerRadius: cornerRadius,
+            linked: linked,
+            preset: motion,
+            motionSpeed: motionSpeed,
+            motionBounce: motionBounce,
+            enter: enter,
+            leave: leave,
+            rotationMarkers: rotationMarkers.map { $0.marker(trimStart: trimStart) },
+            censors: censors.map(\.region),
+            touches: touches.tracks,
+            touchOffset: sourceIn,
+            indicatorRadius: touches.indicatorRadius,
+            rippleSize: baseStyle.rippleSize,
+            rippleColor: baseStyle.rippleColor,
+            rippleAutoColor: baseStyle.rippleAutoColor,
+            hideIndicators: baseStyle.hideIndicators,
+            deviceMoves: []
+        )
+    }
+}
+
+/// Ready-made multi-device stage compositions (1-click auto-arrange for 2+ devices).
+public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
+    case angledPair
+    case sideBySide
+    case heroAndSupport
+    case fan
+    case sequence
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .angledPair: return "Angled Pair"
+        case .sideBySide: return "Side by Side"
+        case .heroAndSupport: return "Hero + Support"
+        case .fan: return "Fan"
+        case .sequence: return "Sequence"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .angledPair: return "rectangle.2.swap"
+        case .sideBySide: return "rectangle.split.2x1"
+        case .heroAndSupport: return "rectangle.on.rectangle"
+        case .fan: return "square.stack.3d.forward.dottedline"
+        case .sequence: return "film.stack"
+        }
+    }
+
+    /// Device 1 sliding out at a Sequence handoff, in output seconds: it leaves over the moment
+    /// before `primaryVisibleEnd`, as the next device slides in (the same 1.2 s the engine gives
+    /// an extra device's own entrance). Nil when Device 1 stays to the end.
+    public static func handoffTransition(primaryVisibleEnd: Double?, trimStart: Double, trimEnd: Double) -> Transition? {
+        guard let end = primaryVisibleEnd, end > trimStart, end < trimEnd - 0.01 else { return nil }
+        return Transition(at: end - trimStart, kind: .slide, duration: 1.2)
+    }
+
+    public var help: String {
+        switch self {
+        case .angledPair: return "Devices angled inward toward each other as a linked hero pair"
+        case .sideBySide: return "Devices evenly spaced side by side, facing forward"
+        case .heroAndSupport: return "Primary device large in front; extra devices tucked behind to the right"
+        case .fan: return "Devices fanned in a 3D arc with depth stagger"
+        case .sequence: return "Play each device one after another in the centre with smooth transitions"
+        }
+    }
+
+    /// Arranges the primary device and `tracks` into this composition.
+    /// Returns the optional `primaryVisibleEnd` (set only for `.sequence`).
+    @discardableResult
+    public func apply(
+        primaryDuration: Double,
+        primaryStyle: inout Style,
+        primaryPlacement: inout PrimaryPlacement,
+        tracks: inout [DeviceTrack]
+    ) -> Double? {
+        guard !tracks.isEmpty else {
+            primaryPlacement = PrimaryPlacement()
+            return nil
+        }
+        let total = tracks.count + 1
+        // Reset lens-shift offset so the shared camera centers the whole composition.
+        primaryStyle.deviceX = 0
+        primaryStyle.deviceY = 0
+        primaryStyle.devicePitchDeg = 0
+        primaryStyle.deviceRollDeg = 0
+
+        switch self {
+        case .sideBySide:
+            let spacing: Float = total == 2 ? 0.66 : 0.56
+            let scale: Float = total == 2 ? 0.88 : max(0.62, 0.92 - Float(total - 2) * 0.12)
+            let startX = -spacing * Float(total - 1) / 2
+            primaryPlacement = PrimaryPlacement(posX: startX, posY: 0, posZ: 0, scale: scale)
+            primaryStyle.deviceYawDeg = 0
+            for i in tracks.indices {
+                tracks[i].posX = startX + spacing * Float(i + 1)
+                tracks[i].posY = 0
+                tracks[i].posZ = 0
+                tracks[i].scale = scale
+                tracks[i].yawDeg = 0
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = 0
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+            return nil
+
+        case .angledPair:
+            let spacing: Float = total == 2 ? 0.64 : 0.54
+            let scale: Float = total == 2 ? 0.9 : max(0.64, 0.92 - Float(total - 2) * 0.12)
+            let startX = -spacing * Float(total - 1) / 2
+            primaryPlacement = PrimaryPlacement(posX: startX, posY: 0, posZ: 0.04, scale: scale)
+            primaryStyle.deviceYawDeg = 18
+            for i in tracks.indices {
+                let frac = Float(i + 1) / Float(max(1, total - 1)) // 0..1
+                tracks[i].posX = startX + spacing * Float(i + 1)
+                tracks[i].posY = 0
+                tracks[i].posZ = 0.04
+                tracks[i].scale = scale
+                tracks[i].yawDeg = 18 - 36 * frac
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = 0
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+            return nil
+
+        case .heroAndSupport:
+            primaryPlacement = PrimaryPlacement(posX: -0.22, posY: 0, posZ: 0.16, scale: 0.94)
+            primaryStyle.deviceYawDeg = 12
+            for i in tracks.indices {
+                let step = Float(i)
+                tracks[i].posX = 0.30 + step * 0.24
+                tracks[i].posY = 0.02 + step * 0.02
+                tracks[i].posZ = -0.18 - step * 0.14
+                tracks[i].scale = max(0.65, 0.84 - step * 0.06)
+                tracks[i].yawDeg = -16 - step * 4
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = 0
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+            return nil
+
+        case .fan:
+            let scale: Float = total == 2 ? 0.88 : max(0.66, 0.9 - Float(total - 2) * 0.1)
+            let mid = Float(total - 1) / 2
+            let d0 = -mid
+            primaryPlacement = PrimaryPlacement(posX: d0 * 0.42, posY: abs(d0) * 0.04, posZ: -abs(d0) * 0.14, scale: scale)
+            primaryStyle.deviceYawDeg = -d0 * 14
+            primaryStyle.deviceRollDeg = d0 * 7
+            for i in tracks.indices {
+                let d = Float(i + 1) - mid
+                tracks[i].posX = d * 0.42
+                tracks[i].posY = abs(d) * 0.04
+                tracks[i].posZ = -abs(d) * 0.14
+                tracks[i].scale = scale
+                tracks[i].yawDeg = -d * 14
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = d * 7
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+            return nil
+
+        case .sequence:
+            primaryPlacement = PrimaryPlacement()
+            primaryStyle.deviceYawDeg = 0
+            var cursor = max(0.5, primaryDuration)
+            for i in tracks.indices {
+                tracks[i].posX = 0
+                tracks[i].posY = 0
+                tracks[i].posZ = 0
+                tracks[i].scale = 1
+                tracks[i].yawDeg = 0
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = 0
+                tracks[i].linked = false
+                tracks[i].start = cursor
+                tracks[i].enter = .slide
+                tracks[i].leave = i < tracks.count - 1 ? .slide : nil
+                cursor += tracks[i].duration
+            }
+            return primaryDuration
+        }
+    }
+}

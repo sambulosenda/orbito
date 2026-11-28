@@ -72,7 +72,7 @@ struct KeyframeEditor: View {
                                   : "After this keyframe the camera eases back to its resting view."))
                     .font(.callout).foregroundStyle(.secondary)
             } else {
-                Picker("Easing to next", selection: easing(i)) {
+                InspectorPicker("Easing to next", selection: easing(i)) {
                     ForEach(CameraEasing.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 if shot.keys[i].easing.bezier != nil || shot.keys[i].easing == .custom {

@@ -95,6 +95,13 @@ public struct MediaInput: @unchecked Sendable {
             guard let pb = makeIOSurfaceBuffer(from: image) else { throw ExportError.pixelBuffer("cannot upload still") }
             return StillFrameSource(buffer: pb)
         case .video(let asset, let track):
+            // Starting at the recording's end or after it (device tracks run on past it): a reader
+            // there finds no frames, and what shows is the last one, held.
+            if start >= duration - 1.0 / 30 {
+                let tail = try VideoFrameSource(asset: asset, track: track, start: max(0, duration - 1), seconds: 1)
+                defer { tail.finish() }
+                return StillFrameSource(buffer: try tail.frame(at: .greatestFiniteMagnitude))
+            }
             return try VideoFrameSource(asset: asset, track: track, start: start, seconds: seconds)
         }
     }

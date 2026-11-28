@@ -38,8 +38,10 @@ struct CanvasTitles: View {
         }
     }
 
-    /// Titles visible at the playhead (plus the one being dragged or edited inline).
+    /// Titles visible at the playhead (plus the one being dragged or edited inline). None while
+    /// the Titles row is switched off (nothing's drawn to grab) or locked (not to be moved).
     private var onScreen: [Title] {
+        guard !model.isOff(.titles), !model.isLocked(.titles) else { return [] }
         let t = preview.time - preview.trimStart
         return model.titles.filter { title in
             guard title.depth != .scene else { return false }
@@ -96,7 +98,6 @@ struct CanvasTitles: View {
 
     private func select(_ title: Title) {
         model.selectedTitle = title.id
-        model.inspectorTab = .text
     }
 
     private func move(_ title: Title, by translation: CGSize, box: CGSize, in size: CGSize) {

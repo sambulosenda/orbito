@@ -126,6 +126,78 @@ pub struct Transition {
     pub duration: f64,
 }
 
+fn map_transition(kind: TransitionKind) -> engine::TransitionKind {
+    match kind {
+        TransitionKind::Slide => engine::TransitionKind::Slide,
+        TransitionKind::Flip => engine::TransitionKind::Flip,
+        TransitionKind::Tumble => engine::TransitionKind::Tumble,
+        TransitionKind::Drop => engine::TransitionKind::Drop,
+        TransitionKind::Push => engine::TransitionKind::Push,
+    }
+}
+
+/// A mid-clip rotation of a device (e.g. portrait to landscape) at output time `at`.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct RotationMarker {
+    pub at: f64,
+    pub angle_deg: f32,
+    pub duration: f64,
+    pub rotate_content: bool,
+}
+
+fn map_rotation(r: RotationMarker) -> engine::RotationMarker {
+    engine::RotationMarker {
+        at: r.at,
+        angle_deg: r.angle_deg,
+        duration: r.duration,
+        rotate_content: r.rotate_content,
+    }
+}
+
+/// Configuration for an additional 3D device composited into the same scene.
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DeviceLayerConfig {
+    pub screen_aspect: f32,
+    pub input_quarter_turns: u32,
+    pub crop_x: f32,
+    pub crop_y: f32,
+    pub crop_w: f32,
+    pub crop_h: f32,
+    pub start: f64,
+    pub end: f64,
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub pos_z: f32,
+    pub scale: f32,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    pub device_model: String,
+    pub device_color: DeviceColor,
+    pub device_size: DeviceSize,
+    pub device_logo: bool,
+    pub flat: bool,
+    pub clay: bool,
+    pub clay_color: Rgb,
+    pub corner_radius: f32,
+    pub linked: bool,
+    pub preset: MotionPreset,
+    pub motion_speed: f32,
+    pub motion_bounce: f32,
+    pub enter: Option<TransitionKind>,
+    pub leave: Option<TransitionKind>,
+    pub rotation_markers: Vec<RotationMarker>,
+    pub censors: Vec<CensorRegion>,
+    pub touches: Vec<TouchTrack>,
+    pub touch_offset: f64,
+    pub indicator_radius: f32,
+    pub ripple_size: f32,
+    pub ripple_color: Rgb,
+    pub ripple_auto_color: bool,
+    pub hide_indicators: bool,
+    pub device_moves: Vec<CameraMove>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum Studio {
     Soft,
@@ -961,6 +1033,146 @@ impl FrameRenderer {
             .map(|m| to_engine_move(&m))
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_camera_moves(moves);
+    }
+
+    /// Replaces mid-clip rotation markers on the primary device.
+    pub fn set_rotation_markers(&self, markers: Vec<RotationMarker>) {
+        let list = markers.into_iter().map(map_rotation).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_rotation_markers(list);
+    }
+
+    /// Sets world-space offset and scale for the primary device in multi-device scenes.
+    pub fn set_primary_placement(&self, pos_x: f32, pos_y: f32, pos_z: f32, scale: f32) {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_primary_placement(engine::PrimaryPlacement { pos_x, pos_y, pos_z, scale });
+    }
+
+    /// Hides the primary device after `end` seconds (None: always visible).
+    pub fn set_primary_visible_end(&self, end: Option<f64>) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_visible_end(end);
+    }
+
+    /// Replaces the additional 3D devices composited into the scene.
+    pub fn set_extra_devices(&self, devices: Vec<DeviceLayerConfig>) {
+        let configs = devices
+            .into_iter()
+            .map(|d| {
+                let (cw, ch) = (d.crop_w.clamp(0.05, 1.0), d.crop_h.clamp(0.05, 1.0));
+                engine::ExtraDeviceConfig {
+                    screen_aspect: d.screen_aspect,
+                    input_quarter_turns: d.input_quarter_turns % 4,
+                    crop: [d.crop_x.clamp(0.0, 1.0 - cw), d.crop_y.clamp(0.0, 1.0 - ch), cw, ch],
+                    start: d.start,
+                    end: d.end,
+                    pos_x: d.pos_x,
+                    pos_y: d.pos_y,
+                    pos_z: d.pos_z,
+                    scale: d.scale,
+                    yaw_deg: d.yaw_deg,
+                    pitch_deg: d.pitch_deg,
+                    roll_deg: d.roll_deg,
+                    device_model: device_model(&d.device_model),
+                    device_color: map_device_color(d.device_color),
+                    device_size: map_device_size(d.device_size),
+                    device_logo: d.device_logo,
+                    flat: d.flat,
+                    clay: d.clay,
+                    clay_color: [d.clay_color.r, d.clay_color.g, d.clay_color.b],
+                    corner_radius: d.corner_radius,
+                    linked: d.linked,
+                    preset: map_preset(d.preset),
+                    motion_speed: d.motion_speed,
+                    motion_bounce: d.motion_bounce,
+                    enter: d.enter.map(map_transition),
+                    leave: d.leave.map(map_transition),
+                    rotation_markers: d.rotation_markers.into_iter().map(map_rotation).collect(),
+                    censors: d.censors.into_iter().map(|r| engine::Censor { rect: [r.x, r.y, r.w, r.h], start: r.start, end: r.end }).collect(),
+                    touches: to_engine_tracks(d.touches),
+                    touch_offset: d.touch_offset,
+                    indicator_radius: d.indicator_radius,
+                    ripple_size: d.ripple_size,
+                    ripple_color: [d.ripple_color.r, d.ripple_color.g, d.ripple_color.b],
+                    ripple_auto_color: d.ripple_auto_color,
+                    hide_indicators: d.hide_indicators,
+                    device_moves: d.device_moves.iter().map(to_engine_move).collect(),
+                }
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_extra_devices(configs);
+    }
+
+    /// Hit-tests output position `(x, y)` (0..1) onto extra device `device_index`'s screen at time `t`.
+    pub fn extra_screen_point(&self, device_index: u32, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extra_screen_point(device_index as usize, t, x, y)
+            .map(|p| p.to_vec())
+    }
+
+    /// Projects a point of extra device `device_index`'s screen (0..1) into output coords (0..1) at time `t`.
+    pub fn extra_frame_point(&self, device_index: u32, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extra_frame_point(device_index as usize, t, x, y)
+            .map(|p| p.to_vec())
+    }
+
+    /// Renders the primary device plus any extra devices in one 3D scene pass.
+    /// `extra_surfaces` entries correspond to `set_extra_devices` order (0 = inactive/skip).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_multi(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        extra_surfaces: Vec<u64>,
+        background_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let mut extra_textures: Vec<Option<wgpu::Texture>> = Vec::with_capacity(extra_surfaces.len());
+        for ptr in extra_surfaces {
+            if ptr == 0 {
+                extra_textures.push(None);
+            } else {
+                extra_textures.push(Some(unsafe { apple::wrap_surface(&engine, ptr, false)? }));
+            }
+        }
+        let background = if background_surface == 0 {
+            None
+        } else {
+            Some(unsafe { apple::wrap_surface(&engine, background_surface, false)? })
+        };
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let extra_views: Vec<Option<wgpu::TextureView>> = extra_textures
+            .iter()
+            .map(|opt| opt.as_ref().map(|tex| tex.create_view(&Default::default())))
+            .collect();
+        let extra_refs: Vec<Option<&wgpu::TextureView>> = extra_views.iter().map(|v| v.as_ref()).collect();
+        let bg_view = background.as_ref().map(|b| b.create_view(&Default::default()));
+        let idx = engine.render_multi(
+            t,
+            frame_duration,
+            max_samples,
+            &input.create_view(&Default::default()),
+            &extra_refs,
+            bg_view.as_ref(),
+            &output.create_view(&Default::default()),
+        );
+        engine.wait(idx);
+        Ok(())
     }
 
     /// Replaces the title and card layers.

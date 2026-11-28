@@ -185,6 +185,7 @@ public struct ExportOptions: Sendable {
     public var touches = TouchSet()
     public var audio = AudioSettings()
     public var titles: [Title] = []
+    public var captions = CaptionTrack()
     public var cards = CardSettings()
     /// Cuts, speed changes and freezes (nil: the recording as is). Trim and every other time
     /// (titles, touches) are on the edited timeline.
@@ -214,6 +215,14 @@ public struct ExportOptions: Sendable {
     public var stillDuration: Double = MediaInput.defaultStillDuration
     /// Draws the "Made with Orbito" mark over the output (see `Watermark`).
     public var watermark = false
+    /// World-space offset and scale of the primary device in multi-device scenes.
+    public var primaryPlacement = PrimaryPlacement()
+    /// Mid-clip rotation markers on the primary device (edited timeline seconds).
+    public var rotationMarkers: [DeviceRotation] = []
+    /// Optional time after which the primary device hides (used for sequential device handoffs).
+    public var primaryVisibleEnd: Double? = nil
+    /// Additional 3D devices composited in the same scene.
+    public var extraTracks: [DeviceTrack] = []
     public init() {}
 }
 
@@ -239,11 +248,14 @@ public enum ExportError: Error, CustomStringConvertible {
     case reader(String)
     case writer(String)
     case pixelBuffer(String)
+    /// An extra device's recording can't be read (moved or deleted): the message names it.
+    case deviceTrack(String)
     case cancelled
 
     public var description: String {
         switch self {
         case .cancelled: return "cancelled"
+        case .deviceTrack(let m): return m
         case .noVideoTrack: return "input has no video track"
         case .reader(let m): return "reader: \(m)"
         case .writer(let m): return "writer: \(m)"
@@ -283,8 +295,19 @@ public final class Exporter: @unchecked Sendable {
     ) async throws -> ExportStats {
         let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
-        let start = max(0, min(options.start, media.duration))
-        let end = min(options.end ?? media.duration, media.duration)
+        var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
+        for track in options.extraTracks where !track.hidden {
+            do {
+                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration)
+                extraMedia.append((track, loaded))
+            } catch {
+                // Named, so the failure says which device's file to put back (or hide).
+                throw ExportError.deviceTrack("Couldn't read “\(track.url.lastPathComponent)”, the recording on device “\(track.name)” (it was at \(track.url.path)). Put it back, or hide or delete that device.")
+            }
+        }
+        let sceneDuration = max(media.duration, extraMedia.map { $0.track.start + $0.track.duration }.max() ?? 0)
+        let start = max(0, min(options.start, sceneDuration))
+        let end = min(options.end ?? sceneDuration, sceneDuration)
         guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
         var seconds = end - start
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
@@ -308,7 +331,7 @@ public final class Exporter: @unchecked Sendable {
                 throw ExportError.writer(error.localizedDescription)
             }
             defer { try? FileManager.default.removeItem(at: scratch) }
-            let job = Job(media: media, background: background, start: start, seconds: seconds,
+            let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
                           output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
                           progress: progress, audio: audio, backgroundVideo: backgroundVideo)
             let stats: ExportStats
@@ -335,6 +358,7 @@ public final class Exporter: @unchecked Sendable {
 
     private struct Job {
         let media: MediaInput
+        let extraMedia: [(track: DeviceTrack, media: MediaInput)]
         let background: ResolvedBackground
         let start: Double
         let seconds: Double
@@ -345,14 +369,58 @@ public final class Exporter: @unchecked Sendable {
         /// Frames for a video background, looped from the output's start.
         let backgroundVideo: LoopingFrameSource?
 
+        final class ExtraSources {
+            private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
+
+            init(extraMedia: [(track: DeviceTrack, media: MediaInput)], trimStart: Double) throws {
+                var built: [(DeviceTrack, FrameSource, Double)] = []
+                for (track, media) in extraMedia {
+                    let src = try media.makeSource(start: max(0, track.sourceIn), seconds: max(0.1, track.duration))
+                    built.append((track, src, trimStart))
+                }
+                items = built
+            }
+
+            func frames(at outputTime: Double) throws -> [CVPixelBuffer?] {
+                try items.map { track, source, trimStart in
+                    let local = outputTime - (track.start - trimStart)
+                    guard local >= -1e-4, local <= track.duration + 1e-4 else { return nil }
+                    return try source.frame(at: max(0, min(local, track.duration)))
+                }
+            }
+
+            func finish() {
+                for (_, source, _) in items { source.finish() }
+            }
+        }
+
+        func makeExtraSources() throws -> ExtraSources {
+            try ExtraSources(extraMedia: extraMedia, trimStart: start)
+        }
+
         /// Renders output time `t` (with motion blur over `frameDuration` when it's above 0),
-        /// with the background video's frame when there is one.
-        func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer, output: CVPixelBuffer) throws {
+        /// with extra devices and background video when present.
+        func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer,
+                  extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
-            try renderer.renderFrameWithBackground(t: t, frameDuration: frameDuration, maxSamples: frameDuration > 0 ? Exporter.motionBlurSamples : 1,
-                                                   inputSurface: ioSurfacePointer(input),
-                                                   backgroundSurface: try bg.map(ioSurfacePointer) ?? 0,
-                                                   outputSurface: ioSurfacePointer(output))
+            let bgPtr = try bg.map(ioSurfacePointer) ?? 0
+            let samples: UInt32 = frameDuration > 0 ? Exporter.motionBlurSamples : 1
+            if extraMedia.isEmpty {
+                try renderer.renderFrameWithBackground(t: t, frameDuration: frameDuration, maxSamples: samples,
+                                                       inputSurface: ioSurfacePointer(input),
+                                                       backgroundSurface: bgPtr,
+                                                       outputSurface: ioSurfacePointer(output))
+            } else {
+                let extraPtrs: [UInt64] = try extras.map { pb in
+                    guard let pb else { return 0 }
+                    return try ioSurfacePointer(pb)
+                }
+                try renderer.renderFrameMulti(t: t, frameDuration: frameDuration, maxSamples: samples,
+                                              inputSurface: ioSurfacePointer(input),
+                                              extraSurfaces: extraPtrs,
+                                              backgroundSurface: bgPtr,
+                                              outputSurface: ioSurfacePointer(output))
+            }
         }
 
         func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
@@ -369,11 +437,25 @@ public final class Exporter: @unchecked Sendable {
             let renderer = try FrameRenderer(settings: settings)
             renderer.setCameraMoves(moves: options.cameraShots.filter { !$0.isDevice }.map(\.move))
             renderer.setDeviceMoves(moves: options.cameraShots.filter(\.isDevice).map(\.move))
-            renderer.setTransitions(transitions: options.edits?.deviceTransitions(from: start, to: start + seconds) ?? [])
+            var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds) ?? []
+            if let handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
+                                                                 trimStart: start, trimEnd: start + seconds) {
+                transitions.append(handoff)
+            }
+            renderer.setTransitions(transitions: transitions)
             renderer.setCensors(regions: options.censors)
+            renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
+                                         posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
+            renderer.setPrimaryVisibleEnd(end: options.primaryVisibleEnd.map { $0 - start })
+            renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: start) })
+            if !extraMedia.isEmpty {
+                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: start, baseStyle: options.style) })
+            }
             let frame = CGSize(width: width, height: height)
             var layers = TitleRenderer.layers(titles: options.titles, cards: options.cards, frame: frame,
                                               length: seconds, palette: (background.top, background.bottom))
+            layers += CaptionRenderer.layers(track: options.captions, frame: frame, trimStart: start,
+                                             palette: (background.top, background.bottom))
             if options.watermark { layers += Watermark.layers(frame: frame, length: seconds) }
             renderer.setOverlays(layers: layers)
             renderer.setTouches(tracks: options.touches.tracks, offset: start, indicatorRadius: options.touches.indicatorRadius)
@@ -399,8 +481,10 @@ public final class Exporter: @unchecked Sendable {
         let isProRes = options.codec == .prores4444
         let tenBit = isHEVC && options.tenBit
         let renderer = try job.renderer(width: w, height: h, tenBit: tenBit)
-        let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+        let source = try job.media.makeSource(start: job.start, seconds: min(job.seconds, max(0.1, job.media.duration - job.start)))
         defer { source.finish() }
+        let extraSources = try job.makeExtraSources()
+        defer { extraSources.finish() }
 
         try? FileManager.default.removeItem(at: job.output)
         let writer = try AVAssetWriter(outputURL: job.output, fileType: isProRes ? .mov : .mp4)
@@ -459,6 +543,7 @@ public final class Exporter: @unchecked Sendable {
             let t = Double(i) / Double(options.fps)
             var mark = ContinuousClock.now
             let input = try source.frame(at: t)
+            let extras = try extraSources.frames(at: t)
             stats.decodeSeconds += Self.elapsed(mark)
 
             var outBuffer: CVPixelBuffer?
@@ -471,7 +556,7 @@ public final class Exporter: @unchecked Sendable {
             CVBufferSetAttachment(outBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, .shouldPropagate)
 
             mark = ContinuousClock.now
-            try job.draw(renderer, t: t, frameDuration: 1 / Double(options.fps), input: input, output: outBuffer)
+            try job.draw(renderer, t: t, frameDuration: 1 / Double(options.fps), input: input, extras: extras, output: outBuffer)
             stats.renderSeconds += Self.elapsed(mark)
 
             mark = ContinuousClock.now
@@ -512,13 +597,15 @@ public final class Exporter: @unchecked Sendable {
     private func writePNG(_ job: Job) throws -> ExportStats {
         let (w, h) = job.options.aspect.size(job.options.preset)
         let renderer = try job.renderer(width: w, height: h)
-        let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+        let source = try job.media.makeSource(start: job.start, seconds: min(job.seconds, max(0.1, job.media.duration - job.start)))
         defer { source.finish() }
+        let extraSources = try job.makeExtraSources()
+        defer { extraSources.finish() }
         let wallStart = ContinuousClock.now
         // Default: the final pose, one frame before the end.
         let t = min(max(0, job.options.stillTime ?? job.seconds), max(0, job.seconds - 1.0 / 60))
         guard let out = makeIOSurfaceBuffer(width: w, height: h) else { throw ExportError.pixelBuffer("no output buffer") }
-        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: t), output: out)
+        try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: t), extras: try extraSources.frames(at: t), output: out)
         guard let image = cgImage(out) else { throw ExportError.pixelBuffer("cannot read frame") }
         try writeImage(image, to: job.output, type: UTType.png)
         var stats = ExportStats()
@@ -541,8 +628,10 @@ public final class Exporter: @unchecked Sendable {
         for attempt in 0..<4 {
             let height = Int((Double(width) * Double(full.height) / Double(full.width) / 2).rounded()) * 2
             let renderer = try job.renderer(width: width, height: height)
-            let source = try job.media.makeSource(start: job.start, seconds: job.seconds)
+            let source = try job.media.makeSource(start: job.start, seconds: min(job.seconds, max(0.1, job.media.duration - job.start)))
             defer { source.finish() }
+            let extraSources = try job.makeExtraSources()
+            defer { extraSources.finish() }
             guard let out = makeIOSurfaceBuffer(width: width, height: height),
                   let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
                                                              Int(job.seconds * Double(fps)), nil) else {
@@ -557,7 +646,7 @@ public final class Exporter: @unchecked Sendable {
             for i in 0..<frameCount {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
-                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: t), output: out)
+                try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: t), extras: try extraSources.frames(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
                 job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)

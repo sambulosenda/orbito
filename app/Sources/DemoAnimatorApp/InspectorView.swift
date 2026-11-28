@@ -1,6 +1,12 @@
 import AnimatorKit
 import SwiftUI
 
+// MARK: - The inspector
+
+/// The sidebar beside the canvas, the same in Style and Edit. Two tabs hold what applies to
+/// the whole video (Canvas; Device & Scene), and a third, there only while something is
+/// selected, holds that one thing's settings and opens by itself when it is picked. The
+/// timeline is the list of things in the video; the inspector never lists them again.
 struct InspectorView: View {
     @Environment(AppModel.self) private var model
     private let preview: PreviewController
@@ -9,296 +15,506 @@ struct InspectorView: View {
 
     var body: some View {
         @Bindable var model = model
+        let item = model.inspectedItem
+        let tab: InspectorTab = model.inspectorTab == .item && item == nil ? .canvas : model.inspectorTab
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                InspectorTabs(selection: $model.inspectorTab)
-                // The toolbar no longer has an inspector button; this (or ⌥⌘I) puts it away.
-                Button { model.showInspector = false } label: {
-                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("Close (⌥⌘I)")
-                .accessibilityLabel("Close inspector")
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            Divider()
-            Form {
-                if model.input == nil {
-                    NeedsVideo(what: model.inspectorTab.needs)
-                } else {
-                    switch model.inspectorTab {
-                    case .text:
-                        TextSection(preview: preview)
-                        CardsSection()
-                    case .camera:
-                        CameraSection(preview: preview)
-                    case .taps:
-                        TapsSection(preview: preview)
-                    case .audio:
-                        AudioSection(preview: preview)
-                    case .blur:
-                        PrivacySection(preview: preview)
+            InspectorTabBar(selection: $model.inspectorTab, shown: tab, item: item)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if model.input == nil {
+                        NeedsVideo()
+                    } else {
+                        switch tab {
+                        case .canvas: CanvasPage(preview: preview)
+                        case .scene: ScenePage(preview: preview)
+                        case .item: ItemPage(preview: preview)
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 16)
             }
-            .formStyle(.grouped)
+            // A new tab or a new selection starts at the top.
+            .id(tab == .item ? item?.key ?? "item" : "\(tab)")
+            InspectorFooter()
         }
+        .toggleStyle(InspectorToggleStyle())
+        .labeledContentStyle(InspectorLabeledContentStyle())
     }
 }
 
-/// The inspector's tabs: the system's segmented control, sized by SwiftUI's layout alone.
-///
-/// As a SwiftUI `Picker` the control kept a natural width of its own, 320 points, which is more
-/// than the column gives it (256 of the column's 300). Each change of selection had AppKit
-/// widen the inspector to 364 points to fit it, and SwiftUI's next layout put 300 back, so the
-/// inspector, and the canvas beside it, jumped between the two as the tabs were clicked. Here
-/// the control has no width of its own to insist on.
-struct InspectorTabs: NSViewRepresentable {
+/// The inspector's tabs. The third is whatever is selected.
+enum InspectorTab: Hashable {
+    case canvas, scene, item
+}
+
+/// The selected thing, as the third tab shows it.
+struct InspectedItem: Equatable {
+    /// Changes when a different thing is selected.
+    let key: String
+    let symbol: String
+    let name: String
+}
+
+extension AppModel {
+    /// What the third tab is about: the selection, else the clip picked in the timeline.
+    var inspectedItem: InspectedItem? {
+        switch selection {
+        case .title(let id):
+            guard titles.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "title.\(id)", symbol: "textformat", name: "Title")
+        case .shot(let id):
+            guard let shot = shots.first(where: { $0.id == id }) else { return nil }
+            return shot.isDevice
+                ? InspectedItem(key: "shot.\(id)", symbol: "iphone.gen3", name: "Device Move")
+                : InspectedItem(key: "shot.\(id)", symbol: "point.topleft.down.to.point.bottomright.curvepath", name: "Camera Move")
+        case .censor(let id):
+            guard censors.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "censor.\(id)", symbol: "eye.slash", name: "Blur")
+        case .tap(let t):
+            guard tapIndex(atEdited: t) != nil else { return nil }
+            return InspectedItem(key: "tap.\(t)", symbol: "hand.tap", name: "Tap")
+        case .audio(let id):
+            guard audio.clips.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "audio.\(id)", symbol: "waveform", name: "Audio")
+        case .music:
+            guard audio.music != nil else { return nil }
+            return InspectedItem(key: "music", symbol: "waveform", name: "Music")
+        case .deviceTrack(let id):
+            guard let track = extraTracks.first(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "deviceTrack.\(id)", symbol: track.linked ? "link" : "iphone.gen3", name: track.name)
+        case .rotation(let id):
+            guard rotationMarkers.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "rotation.\(id)", symbol: "rotate.right", name: "Rotation")
+        case .caption(let id):
+            guard captions.cues.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "caption.\(id)", symbol: "captions.bubble", name: "Caption")
+        case nil:
+            guard let i = selectedClip else { return nil }
+            return InspectedItem(key: "clip.\(i)", symbol: "film", name: "Clip")
+        }
+    }
+
+    // Bindings to one item by id: still safe to read for a moment after the item is deleted,
+    // where an index into the array would not be.
+
+    func binding(title id: UUID) -> Binding<Title>? {
+        guard let current = titles.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: { self.titles.first { $0.id == id } ?? current },
+                       set: { v in if let i = self.titles.firstIndex(where: { $0.id == id }) { self.titles[i] = v } })
+    }
+
+    func binding(shot id: UUID) -> Binding<CameraShot>? {
+        guard let current = shots.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: { self.shots.first { $0.id == id } ?? current },
+                       set: { v in if let i = self.shots.firstIndex(where: { $0.id == id }) { self.shots[i] = v } })
+    }
+
+    func binding(censor id: UUID) -> Binding<Censor>? {
+        guard let current = censors.first(where: { $0.id == id }) else { return nil }
+        return Binding(get: { self.censors.first { $0.id == id } ?? current },
+                       set: { v in if let i = self.censors.firstIndex(where: { $0.id == id }) { self.censors[i] = v } })
+    }
+}
+
+/// Icon tabs on one track: Canvas, Device & Scene, and the selection's own.
+struct InspectorTabBar: View {
     @Binding var selection: InspectorTab
+    /// The tab on screen (the selection's tab falls back to Canvas when nothing is selected).
+    let shown: InspectorTab
+    let item: InspectedItem?
 
-    final class Control: NSSegmentedControl {
-        override var intrinsicContentSize: NSSize {
-            NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
+    var body: some View {
+        HStack(spacing: 2) {
+            segment(.canvas, symbol: "square.on.square", name: "Canvas")
+            segment(.scene, symbol: "globe", name: "Device & Scene")
+            if let item { segment(.item, symbol: item.symbol, name: item.name) }
         }
+        .padding(3)
+        .background(Capsule().fill(Color.primary.opacity(0.06)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Inspector")
     }
 
-    @MainActor final class Coordinator: NSObject {
-        var selection: Binding<InspectorTab>
-        init(_ selection: Binding<InspectorTab>) { self.selection = selection }
-
-        @objc func changed(_ sender: NSSegmentedControl) {
-            let tabs = InspectorTab.allCases
-            if tabs.indices.contains(sender.selectedSegment) { selection.wrappedValue = tabs[sender.selectedSegment] }
+    private func segment(_ tab: InspectorTab, symbol: String, name: String) -> some View {
+        let on = shown == tab
+        return Button {
+            selection = tab
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .foregroundStyle(on ? Color.primary : Color.secondary)
+                .background(Capsule().fill(on ? Color.primary.opacity(0.13) : Color.clear))
+                .contentShape(Capsule())
         }
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator($selection) }
-
-    func makeNSView(context: Context) -> Control {
-        let control = Control(labels: InspectorTab.allCases.map(\.rawValue), trackingMode: .selectOne,
-                              target: context.coordinator, action: #selector(Coordinator.changed(_:)))
-        control.segmentDistribution = .fillEqually
-        control.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        control.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        control.setAccessibilityLabel("Inspector")
-        return control
-    }
-
-    func updateNSView(_ control: Control, context: Context) {
-        context.coordinator.selection = $selection
-        let index = InspectorTab.allCases.firstIndex(of: selection) ?? 0
-        if control.selectedSegment != index { control.selectedSegment = index }
-    }
-
-    /// As wide as it is given (the segments share it equally), and the control's own height.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: Control, context: Context) -> CGSize? {
-        let natural = nsView.fittingSize
-        return CGSize(width: proposal.width ?? 256, height: natural.height)
+        .buttonStyle(.plain)
+        .help(name)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
-// MARK: Style sections (shown in Style mode's Fine-tune panel)
-
-struct BackgroundSection: View {
+/// Pinned under the settings: the next step in Style, the looks in Edit.
+struct InspectorFooter: View {
     @Environment(AppModel.self) private var model
-    let preview: PreviewController
+    @State private var showLooks = false
 
     var body: some View {
-        @Bindable var model = model
-        Section {
-            Picker("Style", selection: $model.backgroundMode) {
-                ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
-            }
-            switch model.backgroundMode {
-            case .auto:
-                LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
-                if preview.palette.count == 2 {
-                    Button("Edit as Gradient") { model.usePaletteAsGradient() }
-                        .help("Start a custom gradient from the video's colours")
-                }
-            case .gradient:
-                ColorPicker("Top", selection: $model.color1, supportsOpacity: false)
-                ColorPicker("Bottom", selection: $model.color2, supportsOpacity: false)
-                if preview.palette.count == 2 {
-                    LabeledContent(preview.isStill ? "From screenshot" : "From video") {
-                        Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
-                            .buttonStyle(.plain)
-                            .help("Use the video's colours")
+        VStack(spacing: 0) {
+            Divider()
+            Group {
+                if model.mode == .style {
+                    Button {
+                        model.switchMode(to: .edit)
+                    } label: {
+                        Text("Next: Edit").frame(maxWidth: .infinity)
                     }
-                }
-            case .solid:
-                ColorPicker("Colour", selection: $model.color1, supportsOpacity: false)
-            case .image:
-                LabeledContent("Image") {
-                    Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-            case .blur:
-                Text("The recording itself, blurred and dimmed behind the device.")
-                    .font(.callout).foregroundStyle(.secondary)
-            case .video:
-                LabeledContent("Video") {
-                    Button(model.backgroundVideo?.lastPathComponent ?? "Choose…") { model.chooseBackgroundVideo() }
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                ValueSlider("Soften", value: $model.style.bgVideoBlur, in: 0...1, format: .percent)
-                    .help("Blurs the background video so the device stays the subject")
-                ValueSlider("Darken", value: $model.style.bgVideoDim, in: 0...0.9, format: .percent)
-            case .transparent:
-                Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            if [.auto, .gradient, .solid].contains(model.backgroundMode) {
-                Picker("Pattern", selection: $model.style.pattern) {
-                    ForEach(BackgroundPattern.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                if model.style.pattern != .none {
-                    ColorPicker("Pattern Colour", selection: Binding(get: { model.color(model.style.patternColor) },
-                                                                      set: { model.style.patternColor = model.rgbColor($0) }),
-                                supportsOpacity: false)
-                    ValueSlider("Opacity", value: $model.style.patternOpacity, in: 0.02...0.6, format: .percent)
-                    ValueSlider("Spacing", value: $model.style.patternSize, in: 0.01...0.2, format: .percent)
-                    ValueSlider("Weight", value: $model.style.patternWeight, in: 0.05...0.9, format: .percent)
-                    ValueSlider("Rotation", value: $model.style.patternRotationDeg, in: -90...90, format: .degrees)
-                }
-            }
-        } header: {
-            Label("Background", systemImage: "square.fill.on.square.fill")
-        }
-
-    }
-}
-
-struct DeviceSection: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        @Bindable var model = model
-        Section {
-            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
-            if model.style.deviceModel.isEmpty {
-                if !model.style.flat && !model.style.clay {
-                    Picker("Colour", selection: $model.style.deviceColor) {
-                        Text("Silver").tag(DeviceColor.silver)
-                        Text("Black").tag(DeviceColor.black)
-                        Text("Blue").tag(DeviceColor.blue)
-                        Text("Orange").tag(DeviceColor.orange)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .disabled(model.input == nil)
+                    .help("Add titles, zooms and blurs on the timeline (⌘2)")
+                } else {
+                    Button {
+                        showLooks.toggle()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "square.grid.2x2")
+                            Text("Looks")
+                            Spacer(minLength: 4)
+                            Text("⌘L").foregroundStyle(.tertiary)
+                        }
                     }
-                    // The Android phone carries no mark.
-                    if model.style.deviceSize != .android || preview.deviceName == "Tablet" {
-                        Toggle("Logo", isOn: $model.style.deviceLogo)
-                            .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
-                    }
+                    .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
+                    .accessibilityLabel("Looks")
+                    .keyboardShortcut("l", modifiers: .command)
+                    .disabled(model.input == nil)
+                    .help("Background, device and light set together (⌘L)")
+                    .popover(isPresented: $showLooks, arrowEdge: .leading) { LooksPopover() }
                 }
-                Picker("Look", selection: $model.style.flat) {
-                    Text("Realistic").tag(false)
-                    Text("Flat").tag(true)
+            }
+            .padding(12)
+        }
+    }
+}
+
+// MARK: - Building blocks
+
+/// Small grey capitals over a group of sections (CONTENT, APPEARANCE…).
+struct InspectorGroupHeader: View {
+    let title: String
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A bold title that folds its settings away (the chevron, or a click on the title), with an
+/// optional switch beside it for a feature that is on or off. The folded state is remembered.
+struct InspectorSection<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let isOn: Binding<Bool>?
+    @AppStorage private var collapsed: Bool
+    private let content: Content
+
+    init(_ title: String, id: String? = nil, isOn: Binding<Bool>? = nil, collapsed: Bool = false,
+         @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.isOn = isOn
+        _collapsed = AppStorage(wrappedValue: collapsed, "inspector.collapsed." + (id ?? title))
+        self.content = content()
+    }
+
+    private var open: Bool { !collapsed && (isOn?.wrappedValue ?? true) }
+
+    private var sectionAnimation: Animation? { reduceMotion ? nil : .snappy(duration: 0.2) }
+
+    /// Opens a section whose feature is off by turning it on.
+    private func toggleOpen() {
+        withAnimation(sectionAnimation) {
+            if let isOn, !isOn.wrappedValue {
+                isOn.wrappedValue = true
+                collapsed = false
+            } else {
+                collapsed.toggle()
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let isOn {
+                    Toggle(title, isOn: Binding(
+                        get: { isOn.wrappedValue },
+                        set: { next in
+                            withAnimation(sectionAnimation) {
+                                isOn.wrappedValue = next
+                                if next { collapsed = false }
+                            }
+                        }
+                    ))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .controlSize(.small)
                 }
-                .pickerStyle(.segmented)
-                .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
-                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
+                Button(action: toggleOpen) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.tertiary)
+                .accessibilityLabel(open ? "Hide \(title) settings" : "Show \(title) settings")
             }
-            if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
-                Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)
-                    .help("Shows the top of the screenshot and scrolls down to the bottom over the video")
+            .contentShape(Rectangle())
+            .onTapGesture(perform: toggleOpen)
+            if open {
+                VStack(alignment: .leading, spacing: 12) { content }
             }
-            Toggle("Clay", isOn: $model.style.clay)
-                .help("The whole device in one soft matte colour, like a clay model. The screen still shows your recording.")
-            if model.style.clay {
-                ColorPicker("Clay Colour", selection: Binding(get: { model.color(model.style.clayColor) },
-                                                              set: { model.style.clayColor = model.rgbColor($0) }),
-                            supportsOpacity: false)
-            }
-            ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent)
-            DevicePlacementControls()
-        } header: {
-            Label("Device", systemImage: "iphone")
         }
-
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-struct ShadowLightSection: View {
-    @Environment(AppModel.self) private var model
+/// A section that is only a switch (a title's shadow, say).
+struct InspectorSwitchSection: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    init(_ title: String, isOn: Binding<Bool>) {
+        self.title = title
+        _isOn = isOn
+    }
 
     var body: some View {
-        @Bindable var model = model
-        Section {
-            ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
-            ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
-            ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
-            Picker("Studio", selection: $model.style.studio) {
-                ForEach(Studio.allCases, id: \.self) { Text($0.title).tag($0) }
-            }
-            ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier)
-            ValueSlider("Turn", value: $model.style.envYawDeg, in: -180...180, format: .degrees)
-            ValueSlider("Screen light", value: $model.style.screenLight, in: 0...1, format: .percent)
-            ValueSlider("Bloom", value: $model.style.bloom, in: 0...1, format: .percent)
-            if model.style.bloom > 0 {
-                ValueSlider("Threshold", value: $model.style.bloomThreshold, in: 0.5...1.5, format: .multiplier)
-                ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent)
-            }
-            ValueSlider("Lens blur", value: $model.style.lensBlur, in: 0...1, format: .percent)
-            if model.style.lensBlur > 0 {
-                ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier)
-            }
-            Toggle("Reflection", isOn: Binding(
-                get: { model.style.reflection > 0 },
-                set: { model.style.reflection = $0 ? 0.6 : 0 }))
-            if model.style.reflection > 0 {
-                ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
-            }
-        } header: {
-            Label("Shadow & Light", systemImage: "sun.max")
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            Toggle(title, isOn: $isOn).toggleStyle(.switch).labelsHidden().controlSize(.small)
         }
-
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-struct MotionTuningSection: View {
-    @Environment(AppModel.self) private var model
+/// A label on the left, its control on the right.
+struct InspectorRow<Content: View>: View {
+    let title: String
+    private let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
 
     var body: some View {
-        @Bindable var model = model
-        Section {
-            ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
-            ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
-            ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
-            if model.motion != .static {
-                Button("Edit as Keyframes") { model.editMotionAsKeyframes() }
-                    .help("Turn this motion into device keyframes you can change one by one (it stops following Speed and Bounciness)")
-            }
-            Picker("Enter", selection: Binding(get: { model.entrance }, set: { model.setEntrance($0) })) {
-                Text("With the Motion").tag(TransitionKind?.none)
-                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
-            }
-            .help("How the device arrives at the start of the video, on top of the motion preset")
-            Picker("Leave", selection: Binding(get: { model.exitMove }, set: { model.setExit($0) })) {
-                Text("Stay").tag(TransitionKind?.none)
-                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
-            }
-            .help("How the device leaves at the end of the video")
-        } header: {
-            Label("Motion", systemImage: "wind")
-        } footer: {
-            Text(model.currentPreset.summary).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 8) {
+            Text(title).lineLimit(1).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            content
+        }
+        .frame(minHeight: 22)
+    }
+}
+
+/// A pop-up menu in a row.
+struct InspectorPicker<Value: Hashable, Content: View>: View {
+    let title: String
+    @Binding var selection: Value
+    private let content: Content
+
+    init(_ title: String, selection: Binding<Value>, @ViewBuilder content: () -> Content) {
+        self.title = title
+        _selection = selection
+        self.content = content()
+    }
+
+    var body: some View {
+        InspectorRow(title) {
+            Picker(title, selection: $selection) { content }
+                .labelsHidden()
+                .frame(maxWidth: 150, alignment: .trailing)
         }
     }
 }
 
-struct ResetStylingSection: View {
-    @Environment(AppModel.self) private var model
+/// A colour well in a row.
+struct InspectorColorRow: View {
+    let title: String
+    let selection: Binding<Color>
+
+    init(_ title: String, selection: Binding<Color>) {
+        self.title = title
+        self.selection = selection
+    }
 
     var body: some View {
-        Section {
-            Button("Reset All Styling") { model.style = model.restingStyle }
-                .frame(maxWidth: .infinity)
+        InspectorRow(title) {
+            ColorPicker(title, selection: selection, supportsOpacity: false).labelsHidden()
         }
+    }
+}
+
+struct SegmentItem<Value: Hashable> {
+    let value: Value
+    let title: String
+    var symbol: String?
+
+    init(_ value: Value, _ title: String, symbol: String? = nil) {
+        self.value = value
+        self.title = title
+        self.symbol = symbol
+    }
+}
+
+/// A few choices side by side, the label above them. Drawn here rather than by AppKit, so it
+/// never asks for more width than the column has.
+struct InspectorSegmented<Value: Hashable>: View {
+    let title: String?
+    @Binding var selection: Value
+    let items: [SegmentItem<Value>]
+
+    init(_ title: String?, selection: Binding<Value>, items: [SegmentItem<Value>]) {
+        self.title = title
+        _selection = selection
+        self.items = items
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title { Text(title).accessibilityHidden(true) }
+            HStack(spacing: 2) {
+                ForEach(items.indices, id: \.self) { i in
+                    segment(items[i])
+                }
+            }
+            .padding(2)
+            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title ?? "")
+        }
+    }
+
+    private func segment(_ item: SegmentItem<Value>) -> some View {
+        let on = item.value == selection
+        return Button {
+            selection = item.value
+        } label: {
+            Group {
+                if let symbol = item.symbol {
+                    Image(systemName: symbol)
+                } else {
+                    Text(item.title).lineLimit(1).minimumScaleFactor(0.8)
+                }
+            }
+            .font(.system(size: 12, weight: on ? .semibold : .regular))
+            .frame(maxWidth: .infinity, minHeight: 24)
+            .foregroundStyle(on ? Color.primary : Color.secondary)
+            .background(Capsule().fill(on ? Color.primary.opacity(0.14) : Color.clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(item.title)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A wide, quiet button: actions on the selection, and the footer's.
+struct InspectorPillButtonStyle: ButtonStyle {
+    var alignment: Alignment = .center
+
+    func makeBody(configuration: Configuration) -> some View {
+        PillBody(configuration: configuration, alignment: alignment)
+    }
+
+    private struct PillBody: View {
+        let configuration: Configuration
+        let alignment: Alignment
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 30, alignment: alignment)
+                .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0.08)))
+                .contentShape(Capsule())
+                .opacity(isEnabled ? 1 : 0.45)
+        }
+    }
+}
+
+/// Red, at the end of the selection's settings.
+struct InspectorDeleteButton: View {
+    let title: String
+    let action: () -> Void
+
+    init(_ title: String, action: @escaping () -> Void) {
+        self.title = title
+        self.action = action
+    }
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Label(title, systemImage: "trash")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.red)
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+    }
+}
+
+/// Every toggle in the inspector: its label on the left, a switch on the right.
+struct InspectorToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label.lineLimit(1).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+        }
+        .frame(minHeight: 22)
+    }
+}
+
+/// Every LabeledContent in the inspector: label left, content right.
+struct InspectorLabeledContentStyle: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.label.lineLimit(1)
+            Spacer(minLength: 8)
+            configuration.content.foregroundStyle(.secondary)
+        }
+        .frame(minHeight: 22)
     }
 }
 
@@ -308,6 +524,7 @@ enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimet
 /// fraction of the frame's shorter side).
 func titlePoints(_ size: Float) -> String { "\(Int((size * 1080).rounded())) pt" }
 
+/// The name and value on one line, the slider the full width under them.
 struct ValueSlider: View {
     let title: String
     @Binding var value: Float
@@ -335,17 +552,70 @@ struct ValueSlider: View {
     }
 
     var body: some View {
-        LabeledContent(title) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Slider(value: $value, in: range)
-                    .controlSize(.small)
-                    .accessibilityLabel(title)
-                    .accessibilityValue(text)
+                Text(title).lineLimit(1)
+                Spacer(minLength: 8)
                 Text(text)
                     .font(.system(size: 11).monospacedDigit())
                     .foregroundStyle(.secondary)
-                    .frame(width: 46, alignment: .trailing)
-                    .accessibilityHidden(true)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.07)))
+            }
+            .accessibilityHidden(true)
+            Slider(value: $value, in: range)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel(title)
+                .accessibilityValue(text)
+        }
+    }
+}
+
+struct NeedsVideo: View {
+    var body: some View {
+        Text("Open a recording to style and edit it.")
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 24)
+    }
+}
+
+/// White, black and the video's colours, then any colour.
+struct SwatchRow: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    @Binding var selection: Rgb
+
+    init(_ title: String, selection: Binding<Rgb>) {
+        self.title = title
+        _selection = selection
+    }
+
+    var body: some View {
+        let swatches = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0)] + model.preview.palette
+        InspectorRow(title) {
+            HStack(spacing: 6) {
+                ForEach(Array(swatches.enumerated()), id: \.offset) { idx, c in
+                    let on = abs(c.r - selection.r) + abs(c.g - selection.g) + abs(c.b - selection.b) < 0.02
+                    Button {
+                        selection = c
+                    } label: {
+                        Circle()
+                            .fill(model.color(c))
+                            .overlay(Circle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: on ? 2 : 1))
+                            .frame(width: 17, height: 17)
+                    }
+                    .buttonStyle(.plain)
+                    .help(idx == 0 ? "White" : idx == 1 ? "Black" : "From the video")
+                    .accessibilityLabel(idx == 0 ? "\(title): white" : idx == 1 ? "\(title): black" : "\(title): video palette colour \(idx - 1)")
+                }
+                ColorPicker(title, selection: Binding(get: { model.color(selection) },
+                                                      set: { selection = model.rgbColor($0) }),
+                            supportsOpacity: false)
+                    .labelsHidden()
+                    .help("Any colour")
             }
         }
     }
@@ -378,314 +648,352 @@ struct PaletteSwatches: View {
     }
 }
 
-struct TapsSection: View {
+// MARK: - Canvas tab
+
+struct CanvasPage: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let preview: PreviewController
+
+    var body: some View {
+        InspectorSection("Canvas") {
+            InspectorPicker("Aspect Ratio", selection: aspect) {
+                ForEach(FormatMenu.video, id: \.0) { Text($0.1).tag($0.0) }
+                Divider()
+                ForEach(FormatMenu.appStore, id: \.0) { Text($0.1).tag($0.0) }
+            }
+        }
+        BackgroundSection(preview: preview)
+        CardsSection()
+        CaptionsCanvasSection()
+    }
+
+    private var aspect: Binding<OutputAspect> {
+        Binding(get: { model.aspect }, set: { a in
+            withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
+        })
+    }
+}
+
+struct BackgroundSection: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
 
-    private var sourceText: String {
-        let n = model.touches.tracks.count
-        let what = n == 1 ? "1 tap" : "\(n) taps"
-        switch model.touches.source {
-        case .detected: return "\(what) found"
-        case .imported: return "\(what) imported"
-        case .manual: return "\(what) added"
-        case .none: return "No taps"
-        }
-    }
-
     var body: some View {
         @Bindable var model = model
-        Section {
-            HStack(spacing: 8) {
-                if model.detectingTaps {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: model.touches.isEmpty ? "hand.tap" : "hand.tap.fill")
-                        .foregroundStyle(model.touches.isEmpty ? Color.secondary : Color.accentColor)
-                        .accessibilityHidden(true)
+        InspectorSection("Background") {
+            InspectorPicker("Style", selection: $model.backgroundMode) {
+                ForEach(BackgroundMode.allCases) { Text($0.title).tag($0) }
+            }
+            switch model.backgroundMode {
+            case .auto:
+                LabeledContent(preview.isStill ? "From screenshot" : "From video") { PaletteSwatches(colors: preview.palette) }
+                if preview.palette.count == 2 {
+                    Button("Edit as Gradient") { model.usePaletteAsGradient() }
+                        .buttonStyle(InspectorPillButtonStyle())
+                        .help("Start a custom gradient from the video's colours")
                 }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.detectingTaps ? "Looking for taps…" : sourceText)
-                    if !model.tapStatus.isEmpty && !model.detectingTaps && !model.touches.isEmpty {
-                        Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
+            case .gradient:
+                InspectorColorRow("Top", selection: $model.color1)
+                InspectorColorRow("Bottom", selection: $model.color2)
+                if preview.palette.count == 2 {
+                    LabeledContent(preview.isStill ? "From screenshot" : "From video") {
+                        Button { model.usePaletteAsGradient() } label: { PaletteSwatches(colors: preview.palette) }
+                            .buttonStyle(.plain)
+                            .help("Use the video's colours")
                     }
                 }
-                Spacer()
-                Menu {
-                    if !preview.isStill {
-                        Button("Find Taps in Recording") { model.detectTaps() }
-                    }
-                    Button("Import Tap Log…") { model.importTapLog() }
-                    Divider()
-                    Button("Remove All Taps", role: .destructive) { model.clearTaps() }
-                        .disabled(model.touches.isEmpty)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+            case .solid:
+                InspectorColorRow("Colour", selection: $model.color1)
+            case .image:
+                LabeledContent("Image") {
+                    Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .help("Find, import or clear taps")
-                .accessibilityLabel("Tap options")
-            }
-
-            Toggle(isOn: $model.addingTaps) {
-                Label("Click Preview to Add Taps", systemImage: "cursorarrow.click.2")
-            }
-            .help("Pause where the finger lands, then click that spot on the device")
-
-            if !model.touches.isEmpty {
-                ForEach(Array(model.touches.tracks.enumerated()), id: \.element.begin) { i, track in
-                    TapRow(index: i, track: track)
+            case .blur:
+                Text("The recording itself, blurred and dimmed behind the device.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .video:
+                LabeledContent("Video") {
+                    Button(model.backgroundVideo?.lastPathComponent ?? "Choose…") { model.chooseBackgroundVideo() }
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
+                ValueSlider("Soften", value: $model.style.bgVideoBlur, in: 0...1, format: .percent)
+                    .help("Blurs the background video so the device stays the subject")
+                ValueSlider("Darken", value: $model.style.bgVideoDim, in: 0...0.9, format: .percent)
+            case .transparent:
+                Text("Nothing behind the device: export a PNG or ProRes 4444 video to keep the transparency.")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            // Ripple and zoom settings only matter once there are taps.
-            if !model.touches.isEmpty {
-            Toggle("Ripples", isOn: Binding(
-                get: { model.style.rippleSize > 0 },
-                set: { model.style.rippleSize = $0 ? 0.4 : 0 }))
-            if model.style.rippleSize > 0 {
-                ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)
-                Picker("Colour", selection: $model.style.rippleAutoColor) {
-                    Text("From Background").tag(true)
-                    Text("Custom").tag(false)
+        }
+        if [.auto, .gradient, .solid].contains(model.backgroundMode) {
+            InspectorSection("Pattern", isOn: Binding(
+                get: { model.style.pattern != .none },
+                set: { model.style.pattern = $0 ? .dots : .none })) {
+                InspectorPicker("Kind", selection: $model.style.pattern) {
+                    ForEach(BackgroundPattern.allCases.filter { $0 != .none }, id: \.self) { Text($0.title).tag($0) }
                 }
-                if !model.style.rippleAutoColor {
-                    ColorPicker("Custom colour", selection: Binding(
-                        get: { model.color(model.style.rippleColor) },
-                        set: { model.style.rippleColor = model.rgbColor($0) }), supportsOpacity: false)
-                }
+                InspectorColorRow("Colour", selection: Binding(get: { model.color(model.style.patternColor) },
+                                                              set: { model.style.patternColor = model.rgbColor($0) }))
+                ValueSlider("Opacity", value: $model.style.patternOpacity, in: 0.02...0.6, format: .percent)
+                ValueSlider("Spacing", value: $model.style.patternSize, in: 0.01...0.2, format: .percent)
+                ValueSlider("Weight", value: $model.style.patternWeight, in: 0.05...0.9, format: .percent)
+                ValueSlider("Rotation", value: $model.style.patternRotationDeg, in: -90...90, format: .degrees)
             }
-            if model.touches.source == .detected {
-                Toggle("Remove Recorded Touch Dots", isOn: $model.style.hideIndicators)
-                    .help("Paints over the grey touch indicators that were recorded into the video")
-            }
-            Toggle(isOn: Binding(
-                get: { model.style.autoZoom > 0 },
-                set: { model.style.autoZoom = $0 ? 0.5 : 0 })) {
-                Label("Auto-Zoom to Taps", systemImage: "plus.magnifyingglass")
-            }
-            .disabled(model.touches.isEmpty)
-            .help("The camera pushes in on each tap, holds, then springs back. Works best with calmer presets like Float or Still.")
-            if model.style.autoZoom > 0 {
-                ValueSlider("Zoom", value: $model.style.autoZoom, in: 0.1...1, format: .percent)
-                ValueSlider("Hold", value: $model.style.zoomHold, in: 0.2...3, format: .seconds)
-            }
-            }
-        } header: {
-            Label("Taps", systemImage: "hand.tap")
         }
     }
 }
 
-struct TapRow: View {
+struct CardsSection: View {
     @Environment(AppModel.self) private var model
-    let index: Int
-    let track: TouchTrack
-    @State private var hovering = false
-
-    private var editedTime: Double? { model.editedTime(ofSource: track.begin) }
-
-    private var isSelected: Bool {
-        guard let editedTime, case .tap(let t) = model.selection else { return false }
-        return abs(t - editedTime) < 0.02
-    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: track.isDrag ? "hand.draw" : "hand.point.up.left")
-                .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-                .frame(width: 16)
-                .accessibilityHidden(true)
-            Button {
-                model.preview.pause()
-                if let t = editedTime {
-                    model.select(.tap(t))
-                    model.preview.seek(to: max(0, t - 0.3))
+        @Bindable var model = model
+        InspectorSection("Intro & Outro") {
+            Toggle("Intro Card", isOn: $model.cards.intro)
+                .help("A title card that opens the video, then fades to the device")
+            Toggle("Outro Card", isOn: $model.cards.outro)
+                .help("A closing card that fades in over the end")
+            if model.cards.intro || model.cards.outro {
+                TextField("Name", text: $model.cards.name, prompt: Text("App Name"))
+                    .textFieldStyle(.roundedBorder)
+                TextField("Tagline", text: $model.cards.tagline, prompt: Text("Tagline (optional)"))
+                    .textFieldStyle(.roundedBorder)
+                LabeledContent("Logo") {
+                    if let logo = model.cards.logo {
+                        HStack(spacing: 6) {
+                            Text(logo.lastPathComponent).lineLimit(1).truncationMode(.middle)
+                            Button {
+                                model.cards.logo = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel("Remove logo")
+                        }
+                    } else {
+                        Button("Choose…") { model.chooseLogo() }
+                    }
                 }
-            } label: {
-                Text(formatTime(track.begin))
-                    .monospacedDigit()
-                    .fontWeight(isSelected ? .semibold : .regular)
+                InspectorPicker("Layout", selection: $model.cards.layout) {
+                    ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .help("Where the logo sits next to the name and tagline")
+                InspectorPicker("Logo arrives", selection: $model.cards.logoAnim) {
+                    ForEach([("Pop", TextAnim.pop), ("Rise", .rise), ("Fade", .fade), ("Orbit", .orbit),
+                             ("Swoop", .swoop), ("Zoom", .zoom), ("Twist", .swing)], id: \.0) { Text($0.0).tag($0.1) }
+                }
+                .help("How the logo arrives")
+                TextAnimPicker(label: "Text arrives", selection: $model.cards.textAnim)
+                    .help("How the name and tagline arrive")
+                ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },
+                                                    set: { model.cards.duration = Double($0) }),
+                            in: 1.5...5, format: .seconds)
             }
+        }
+    }
+}
+
+// MARK: - Device & Scene tab
+
+struct ScenePage: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    var body: some View {
+        MultiDeviceSection()
+        InspectorGroupHeader("Look")
+        DeviceSection(preview: preview)
+        InspectorGroupHeader("Motion")
+        MotionTuningSection()
+        InspectorGroupHeader("Lighting")
+        ShadowLightSection()
+        Button("Reset All Styling") { model.style = model.restingStyle }
             .buttonStyle(.plain)
-            .help("Jump to this tap")
-            Text(track.isDrag ? "Drag" : "Tap").foregroundStyle(.secondary)
-            Spacer()
-            if let t = editedTime {
-                Button {
-                    model.zoomToTap(atEdited: t)
-                } label: {
-                    Image(systemName: "plus.viewfinder")
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(isSelected || hovering ? Color.accentColor : .secondary)
-                .opacity(hovering || isSelected ? 1 : 0.45)
-                .help("Add a zoom to this tap")
-                .accessibilityLabel("Zoom to tap at \(formatTime(track.begin))")
-            }
-            Button {
-                model.removeTap(at: index)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .opacity(hovering || isSelected ? 1 : 0.35)
-            .help("Remove this tap")
-            .accessibilityLabel("Remove tap at \(formatTime(track.begin))")
-        }
-        .onHover { hovering = $0 }
-        .accessibilityElement(children: .contain)
+            .foregroundStyle(.red)
+            .font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .help("Puts the device, background and light back as the look had them")
     }
 }
 
-struct AudioSection: View {
+struct DeviceSection: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
 
-    private func binding<T>(_ id: UUID, _ key: WritableKeyPath<AudioClip, T>, _ fallback: T) -> Binding<T> {
-        Binding(get: { model.audio.clips.first { $0.id == id }?[keyPath: key] ?? fallback },
-                set: { v in if let i = model.audio.clips.firstIndex(where: { $0.id == id }) { model.audio.clips[i][keyPath: key] = v } })
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Device") {
+            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
+            if model.style.deviceModel.isEmpty {
+                if !model.style.flat && !model.style.clay {
+                    InspectorPicker("Colour", selection: $model.style.deviceColor) {
+                        Text("Silver").tag(DeviceColor.silver)
+                        Text("Black").tag(DeviceColor.black)
+                        Text("Blue").tag(DeviceColor.blue)
+                        Text("Orange").tag(DeviceColor.orange)
+                    }
+                    // The Android phone carries no mark.
+                    if model.style.deviceSize != .android || preview.deviceName == "Tablet" {
+                        Toggle("Logo", isOn: $model.style.deviceLogo)
+                            .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                    }
+                }
+                InspectorSegmented("Style", selection: $model.style.flat,
+                                   items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
+                    .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
+                ValueSlider("Corner radius", value: $model.style.cornerRadius, in: 0...1, format: .percent)
+            }
+            if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
+                Toggle("Scroll Long Screenshot", isOn: $model.style.scrollScreen)
+                    .help("Shows the top of the screenshot and scrolls down to the bottom over the video")
+            }
+            Toggle("Clay", isOn: $model.style.clay)
+                .help("The whole device in one soft matte colour, like a clay model. The screen still shows your recording.")
+            if model.style.clay {
+                InspectorColorRow("Clay colour", selection: Binding(get: { model.color(model.style.clayColor) },
+                                                                   set: { model.style.clayColor = model.rgbColor($0) }))
+            }
+        }
+        InspectorGroupHeader("Transform")
+        InspectorSection("Size & Placement", id: "Transform") {
+            ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent)
+            DevicePlacementControls()
+        }
+        InspectorSection("Position & Angle", collapsed: true) {
+            DevicePoseSliders()
+        }
+        .help("Or drag the device on the canvas")
     }
+}
 
-    private func seconds(_ id: UUID, _ key: WritableKeyPath<AudioClip, Double>) -> Binding<Float> {
-        let b = binding(id, key, 0)
-        return Binding(get: { Float(b.wrappedValue) }, set: { b.wrappedValue = Double($0) })
-    }
+struct MotionTuningSection: View {
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         @Bindable var model = model
-        Section {
-            if preview.hasRecordingAudio {
-                ValueSlider("Recording", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
-                    .help("The recording's own sound. 0% mutes it.")
+        InspectorSection("Timing & Transitions", id: "Motion") {
+            ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier)
+            ValueSlider("Bounciness", value: $model.style.motionBounce, in: 0...1, format: .bounce)
+            ValueSlider("Motion blur", value: $model.style.motionBlur, in: 0...1, format: .percent)
+            InspectorPicker("Enter", selection: Binding(get: { model.entrance }, set: { model.setEntrance($0) })) {
+                Text("With the Motion").tag(TransitionKind?.none)
+                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
             }
-            HStack {
-                Button { model.addAudio(lane: .music) } label: { Label("Music…", systemImage: "music.note") }
-                Button { model.addAudio(lane: .voice) } label: { Label("Voice…", systemImage: "mic") }
-                Button { model.addAudio(lane: .effects) } label: { Label("Sound…", systemImage: "speaker.wave.2") }
+            .help("How the device arrives at the start of the video, on top of the motion preset")
+            InspectorPicker("Leave", selection: Binding(get: { model.exitMove }, set: { model.setExit($0) })) {
+                Text("Stay").tag(TransitionKind?.none)
+                ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
             }
-            .help("Add a music track, a voice-over or sound effects (at the playhead)")
-            ForEach(model.audio.clips) { clip in
-                let selected = model.selectedAudio == clip.id
-                HStack(spacing: 8) {
-                    Image(systemName: clip.lane == .music ? "music.note" : clip.lane == .voice ? "mic" : "speaker.wave.2")
-                        .foregroundStyle(selected ? Color.accentColor : .secondary).frame(width: 18)
-                    Text(clip.name).lineLimit(1).truncationMode(.middle).fontWeight(selected ? .semibold : .regular)
-                    Spacer()
-                    Text(formatTime(clip.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    Button { model.removeAudio(clip.id) } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.borderless).foregroundStyle(.secondary)
-                        .accessibilityLabel("Remove \(clip.name)")
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { model.select(.audio(clip.id)) }
+            .help("How the device leaves at the end of the video")
+            if model.motion != .static {
+                Button("Edit as Keyframes") { model.editMotionAsKeyframes() }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Turn this motion into device keyframes you can change one by one (it stops following Speed and Bounciness)")
             }
-            if let id = model.selectedAudio, let clip = model.audio.clips.first(where: { $0.id == id }) {
-                ValueSlider("Volume", value: binding(id, \.volume, 0.8), in: 0...1.5, format: .percent)
-                ValueSlider("Starts", value: seconds(id, \.start), in: 0...Float(model.outputLength), format: .seconds)
-                ValueSlider("Start in file", value: seconds(id, \.sourceIn), in: 0...Float(max(1, model.audioLengths[clip.url] ?? 60)), format: .seconds)
-                    .help("Skip into the file (an intro, say)")
-                ValueSlider("Fade in", value: seconds(id, \.fadeIn), in: 0...5, format: .seconds)
-                ValueSlider("Fade out", value: seconds(id, \.fadeOut), in: 0...6, format: .seconds)
-                Toggle("Loop to the End", isOn: Binding(
-                    get: { clip.loop },
-                    set: { v in model.updateAudio(id) { $0.loop = v; $0.duration = nil } }))
-                if preview.hasRecordingAudio {
-                    Toggle("Lower Under Recording Sound", isOn: binding(id, \.duck, false))
-                }
-                if !model.editedTouches.tracks.isEmpty {
-                    Button("Put on Every Tap") { model.placeOnEveryTap(id) }
-                        .help("A copy of this sound starting at each tap, on the Sound Effects lane")
-                }
-            }
-        } header: {
-            Label("Audio", systemImage: "speaker.wave.2")
+            Text(model.currentPreset.summary)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-struct TextSection: View {
+struct ShadowLightSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Shadow") {
+            ValueSlider("Softness", value: $model.style.shadowSoftness, in: 0...1, format: .percent)
+            ValueSlider("Opacity", value: $model.style.shadowOpacity, in: 0...1, format: .percent)
+            ValueSlider("Light angle", value: $model.style.lightAngleDeg, in: -180...180, format: .degrees)
+        }
+        InspectorSection("Studio Light") {
+            InspectorPicker("Studio", selection: $model.style.studio) {
+                ForEach(Studio.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier)
+            ValueSlider("Turn", value: $model.style.envYawDeg, in: -180...180, format: .degrees)
+            ValueSlider("Screen light", value: $model.style.screenLight, in: 0...1, format: .percent)
+        }
+        InspectorGroupHeader("Effects")
+        InspectorSection("Bloom", isOn: Binding(get: { model.style.bloom > 0 },
+                                                set: { model.style.bloom = $0 ? 0.4 : 0 })) {
+            ValueSlider("Amount", value: $model.style.bloom, in: 0.05...1, format: .percent)
+            ValueSlider("Threshold", value: $model.style.bloomThreshold, in: 0.5...1.5, format: .multiplier)
+            ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent)
+        }
+        InspectorSection("Lens Blur", isOn: Binding(get: { model.style.lensBlur > 0 },
+                                                    set: { model.style.lensBlur = $0 ? 0.3 : 0 })) {
+            ValueSlider("Amount", value: $model.style.lensBlur, in: 0.05...1, format: .percent)
+            ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier)
+        }
+        InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
+                                                     set: { model.style.reflection = $0 ? 0.6 : 0 })) {
+            ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent)
+        }
+    }
+}
+
+// MARK: - Selection tab
+
+struct ItemPage: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
 
-    private var selectedIndex: Int? { model.titles.firstIndex { $0.id == model.selectedTitle } }
-
     var body: some View {
-        @Bindable var model = model
-        Section {
-            ForEach(model.titles) { title in
-                TitleRow(title: title, selected: title.id == model.selectedTitle)
-            }
-            Button {
-                model.addTitle()
-            } label: {
-                Label("Add Title at Playhead", systemImage: "plus")
-            }
-            .buttonStyle(.borderless)
-            if let i = selectedIndex {
-                TitleEditor(title: $model.titles[i], length: max(0.5, preview.trimEnd - preview.trimStart))
-            }
-        } header: {
-            Label("Text", systemImage: "textformat")
+        let length = max(0.5, preview.trimEnd - preview.trimStart)
+        switch model.selection {
+        case .title(let id):
+            if let title = model.binding(title: id) { TitleInspector(title: title, length: length) }
+        case .shot(let id):
+            if let shot = model.binding(shot: id) { ShotInspector(shot: shot, length: length) }
+        case .censor(let id):
+            if let censor = model.binding(censor: id) { CensorInspector(censor: censor, preview: preview) }
+        case .tap(let t):
+            TapInspector(time: t)
+        case .audio(let id):
+            AudioClipInspector(id: id, preview: preview)
+        case .music:
+            MusicInspector()
+        case .deviceTrack(let id):
+            if let track = model.binding(deviceTrack: id) { DeviceTrackInspector(track: track, preview: preview) }
+        case .rotation(let id):
+            if let marker = model.binding(rotation: id) { RotationInspector(marker: marker, maxDuration: preview.duration) }
+        case .caption(let id):
+            if let cue = model.binding(caption: id) { CaptionCueInspector(cue: cue, maxDuration: preview.duration) }
+        case nil:
+            if let i = model.selectedClip { VideoClipInspector(index: i, preview: preview) }
         }
     }
 }
 
-struct TitleRow: View {
-    @Environment(AppModel.self) private var model
-    let title: Title
-    let selected: Bool
-    @State private var hovering = false
+/// Quick actions on the selection, under the tabs.
+struct InspectorActions<Content: View>: View {
+    private let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "textformat").foregroundStyle(selected ? Color.accentColor : .secondary)
-                .accessibilityHidden(true)
-            Text(title.text.split(separator: "\n").first.map(String.init) ?? "")
-                .lineLimit(1)
-                .fontWeight(selected ? .semibold : .regular)
-            Spacer()
-            Text(formatTime(title.start)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Button {
-                model.removeTitle(title.id)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .opacity(hovering || selected ? 1 : 0.35)
-            .help("Delete this title")
-            .accessibilityLabel("Delete title")
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selectedTitle = selected ? nil : title.id
-            if !selected {
-                model.preview.pause()
-                model.preview.seek(to: model.preview.trimStart + title.start + min(0.8, title.duration * 0.5))
-            }
-        }
-        .onHover { hovering = $0 }
-        .contextMenu {
-            Button("Copy Style") { model.selectedTitle = title.id; model.copyStyle() }
-            Button("Paste Style") { model.selectedTitle = title.id; model.pasteStyle() }
-            Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
-        }
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        HStack(spacing: 8) { content }
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 12)
+            .overlay(alignment: .bottom) { Divider() }
     }
 }
 
-struct TitleEditor: View {
+struct TitleInspector: View {
     @Environment(AppModel.self) private var model
     @Binding var title: Title
     let length: Double
     @FocusState private var textFocused: Bool
-
-    private func color(_ key: WritableKeyPath<Title, Rgb>) -> Binding<Color> {
-        Binding(get: { model.color(title[keyPath: key]) }, set: { title[keyPath: key] = model.rgbColor($0) })
-    }
+    @State private var showPresets = false
 
     private func seconds(_ key: WritableKeyPath<Title, Double>) -> Binding<Float> {
         Binding(get: { Float(title[keyPath: key]) }, set: { title[keyPath: key] = Double($0) })
@@ -711,115 +1019,151 @@ struct TitleEditor: View {
     }
 
     var body: some View {
-        TextField("Text", text: $title.text, axis: .vertical)
-            .lineLimit(1...4)
-            .textFieldStyle(.roundedBorder)
-            .focused($textFocused)
-            .onAppear {
-                if model.editingTitle == title.id { textFocused = true }
-            }
-            .onChange(of: model.editingTitle) { _, id in
-                if id == title.id { textFocused = true }
-            }
-            .onChange(of: textFocused) { _, focused in
-                if !focused && model.editingTitle == title.id { model.editingTitle = nil }
-            }
-            .onExitCommand { textFocused = false; model.editingTitle = nil }
-        LabeledContent("Style") {
-            Menu(TitlePreset.matching(title)?.name ?? "Custom") {
-                ForEach(TitlePreset.all, id: \.name) { preset in
-                    Button {
-                        preset.apply(&title)
-                    } label: {
-                        if TitlePreset.matching(title)?.name == preset.name {
-                            Label(preset.name, systemImage: "checkmark")
-                        } else {
-                            Text(preset.name)
-                        }
-                    }
+        InspectorActions {
+            Button {
+                showPresets.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.grid.2x2")
+                    Text("Text Presets")
+                    Spacer(minLength: 4)
+                    Text(TitlePreset.matching(title)?.name ?? "Custom").foregroundStyle(.secondary)
                 }
             }
-            .fixedSize()
+            .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
+            .help("Size, weight, colour and background together")
+            .popover(isPresented: $showPresets, arrowEdge: .leading) { TitlePresetList(title: $title) }
         }
-        Picker("Font", selection: $title.font) {
-            ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
-        }
-        Picker("Weight", selection: $title.weight) {
-            ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-        }
-        Picker("Alignment", selection: $title.align) {
-            Image(systemName: "text.alignleft").tag(TitleAlign.left)
-            Image(systemName: "text.aligncenter").tag(TitleAlign.center)
-            Image(systemName: "text.alignright").tag(TitleAlign.right)
-        }
-        .pickerStyle(.segmented)
-        ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points)
-            .help("Text size, in points on a 1080p video")
-        swatchRow("Colour", selection: $title.color)
-        Picker("Background", selection: $title.background) {
-            Text("None").tag(TitleBackground.none)
-            Text("Pill").tag(TitleBackground.pill)
-            Text("Box").tag(TitleBackground.box)
-        }
-        .pickerStyle(.segmented)
-        if title.background != .none {
-            swatchRow("Background colour", selection: $title.backgroundColor)
-        }
-        Toggle("Outline", isOn: $title.stroke)
-        if title.stroke {
-            swatchRow("Outline colour", selection: $title.strokeColor)
-        }
-        Toggle("Shadow", isOn: $title.shadow)
-        Picker("Position", selection: position) {
-            Text("Top").tag("top")
-            Text("Middle").tag("middle")
-            Text("Bottom").tag("bottom")
-            Text("Custom").tag("custom")
-        }
-        if let band = model.coveredBand(of: title) {
-            CoveredTitleWarning(band: band) { model.moveClear(title.id) }
-        }
-        ValueSlider("Across", value: $title.x, in: 0...1, format: .percent)
-        ValueSlider("Down", value: $title.y, in: 0...1, format: .percent)
-        Picker("Layer", selection: $title.depth) {
-            Text("In Front").tag(LayerDepth.front)
-            Text("Behind Device").tag(LayerDepth.back)
-            Text("In 3D Scene").tag(LayerDepth.scene)
-        }
-        .help("In 3D Scene: the title sits beside the device and moves with the camera")
-        ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
-        ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
-        TextAnimPicker(label: "Enters", selection: $title.animIn)
-        TextAnimPicker(label: "Leaves", selection: $title.animOut)
-    }
 
-    /// Quick swatches (white, black, palette from the video) alongside the full colour picker.
-    private func swatchRow(_ label: String, selection: Binding<Rgb>) -> some View {
-        let video = model.preview.palette
-        let swatches = [Rgb(r: 1, g: 1, b: 1), Rgb(r: 0, g: 0, b: 0)] + video
-        return LabeledContent(label) {
-            HStack(spacing: 6) {
-                ForEach(Array(swatches.enumerated()), id: \.offset) { idx, c in
-                    let on = abs(c.r - selection.wrappedValue.r) + abs(c.g - selection.wrappedValue.g) + abs(c.b - selection.wrappedValue.b) < 0.02
-                    Button {
-                        selection.wrappedValue = c
-                    } label: {
-                        Circle()
-                            .fill(model.color(c))
-                            .overlay(Circle().strokeBorder(on ? Color.accentColor : Color.secondary.opacity(0.4), lineWidth: on ? 2 : 1))
-                            .frame(width: 17, height: 17)
-                    }
-                    .buttonStyle(.plain)
-                    .help(idx == 0 ? "White" : idx == 1 ? "Black" : "From the video")
-                    .accessibilityLabel(idx == 0 ? "White" : idx == 1 ? "Black" : "Video palette colour \(idx - 1)")
+        InspectorGroupHeader("Content")
+        InspectorSection("Text") {
+            TextField("Text", text: $title.text, axis: .vertical)
+                .lineLimit(3...6)
+                .textFieldStyle(.roundedBorder)
+                .focused($textFocused)
+                .onAppear {
+                    if model.editingTitle == title.id { textFocused = true }
                 }
-                ColorPicker("", selection: Binding(get: { model.color(selection.wrappedValue) },
-                                                   set: { selection.wrappedValue = model.rgbColor($0) }),
-                            supportsOpacity: false)
-                    .labelsHidden()
-                    .help("Any colour")
+                .onChange(of: model.editingTitle) { _, id in
+                    if id == title.id { textFocused = true }
+                }
+                .onChange(of: textFocused) { _, focused in
+                    if !focused && model.editingTitle == title.id { model.editingTitle = nil }
+                }
+                .onExitCommand { textFocused = false; model.editingTitle = nil }
+            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+            ValueSlider("Lasts", value: seconds(\.duration), in: 0.5...max(0.6, Float(length)), format: .seconds)
+        }
+
+        InspectorGroupHeader("Transform")
+        InspectorSection("Position") {
+            InspectorSegmented("Layering", selection: $title.depth, items: [
+                SegmentItem(LayerDepth.scene, "3D"), SegmentItem(LayerDepth.front, "Front"), SegmentItem(LayerDepth.back, "Back"),
+            ])
+            .help("Front: over the device. Back: behind it. 3D: beside the device in the scene, moving with the camera")
+            InspectorPicker("Place", selection: position) {
+                Text("Top").tag("top")
+                Text("Middle").tag("middle")
+                Text("Bottom").tag("bottom")
+                Text("Custom").tag("custom")
+            }
+            if let band = model.coveredBand(of: title) {
+                CoveredTitleWarning(band: band) { model.moveClear(title.id) }
+            }
+            ValueSlider("Across", value: $title.x, in: 0...1, format: .percent)
+            ValueSlider("Down", value: $title.y, in: 0...1, format: .percent)
+        }
+
+        InspectorGroupHeader("Animation")
+        InspectorSection("Enter & Leave", id: "Animation") {
+            TextAnimPicker(label: "Enters", selection: $title.animIn)
+            TextAnimPicker(label: "Leaves", selection: $title.animOut)
+        }
+
+        InspectorGroupHeader("Appearance")
+        InspectorSection("Font") {
+            InspectorPicker("Font", selection: $title.font) {
+                ForEach(TitleRenderer.fontChoices, id: \.self) { Text($0).tag($0) }
+            }
+            InspectorPicker("Weight", selection: $title.weight) {
+                ForEach(TitleWeight.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+            }
+            InspectorSegmented("Alignment", selection: $title.align, items: [
+                SegmentItem(TitleAlign.left, "Left", symbol: "text.alignleft"),
+                SegmentItem(TitleAlign.center, "Centre", symbol: "text.aligncenter"),
+                SegmentItem(TitleAlign.right, "Right", symbol: "text.alignright"),
+            ])
+            ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points)
+                .help("Text size, in points on a 1080p video")
+            SwatchRow("Colour", selection: $title.color)
+        }
+        InspectorSection("Background", id: "title.background", isOn: Binding(
+            get: { title.background != .none },
+            set: { title.background = $0 ? .pill : .none })) {
+            InspectorSegmented(nil, selection: $title.background, items: [
+                SegmentItem(TitleBackground.pill, "Pill"), SegmentItem(TitleBackground.box, "Box"),
+            ])
+            SwatchRow("Colour", selection: $title.backgroundColor)
+        }
+        InspectorSection("Outline", id: "title.outline", isOn: $title.stroke) {
+            SwatchRow("Colour", selection: $title.strokeColor)
+        }
+        InspectorSwitchSection("Shadow", isOn: $title.shadow)
+        InspectorDeleteButton(model.deleteLabel(singular: "Title", plural: "Titles")) {
+            model.deleteAllSelected()
+        }
+    }
+}
+
+/// Ready-made title looks.
+struct TitlePreset {
+    let name: String
+    let apply: (inout Title) -> Void
+    /// What `apply` sets, to tell which style a title currently has.
+    let matches: (Title) -> Bool
+
+    static let all: [TitlePreset] = [
+        TitlePreset(name: "Headline", apply: { $0.weight = .bold; $0.size = 0.075; $0.background = .none; $0.shadow = true },
+                    matches: { $0.weight == .bold && abs($0.size - 0.075) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Big Statement", apply: { $0.weight = .heavy; $0.size = 0.12; $0.background = .none; $0.shadow = true },
+                    matches: { $0.weight == .heavy && abs($0.size - 0.12) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Subtitle", apply: { $0.weight = .regular; $0.size = 0.045; $0.background = .none; $0.shadow = true },
+                    matches: { $0.weight == .regular && abs($0.size - 0.045) < 0.002 && $0.background == .none }),
+        TitlePreset(name: "Caption", apply: { $0.weight = .semibold; $0.size = 0.035; $0.background = .pill; $0.shadow = false },
+                    matches: { $0.background == .pill && abs($0.size - 0.035) < 0.002 }),
+        TitlePreset(name: "Label", apply: { $0.weight = .bold; $0.size = 0.04; $0.background = .box; $0.shadow = false },
+                    matches: { $0.background == .box && abs($0.size - 0.04) < 0.002 }),
+    ]
+
+    static func matching(_ t: Title) -> TitlePreset? { all.first { $0.matches(t) } }
+}
+
+/// The title styles, as a list beside the Text Presets button.
+struct TitlePresetList: View {
+    @Binding var title: Title
+
+    var body: some View {
+        let current = TitlePreset.matching(title)?.name
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(TitlePreset.all, id: \.name) { preset in
+                Button {
+                    preset.apply(&title)
+                } label: {
+                    HStack {
+                        Text(preset.name)
+                        Spacer()
+                        if current == preset.name { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(current == preset.name ? [.isButton, .isSelected] : .isButton)
             }
         }
+        .padding(6)
+        .frame(width: 220)
     }
 }
 
@@ -849,145 +1193,7 @@ struct CoveredTitleWarning: View {
     }
 }
 
-struct CardsSection: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-        Section {
-            Toggle("Intro Card", isOn: $model.cards.intro)
-                .help("A title card that opens the video, then fades to the device")
-            Toggle("Outro Card", isOn: $model.cards.outro)
-                .help("A closing card that fades in over the end")
-            if model.cards.intro || model.cards.outro {
-                TextField("Name", text: $model.cards.name, prompt: Text("App Name"))
-                    .textFieldStyle(.roundedBorder)
-                TextField("Tagline", text: $model.cards.tagline, prompt: Text("Optional"))
-                    .textFieldStyle(.roundedBorder)
-                LabeledContent("Logo") {
-                    if let logo = model.cards.logo {
-                        HStack(spacing: 6) {
-                            Text(logo.lastPathComponent).lineLimit(1).truncationMode(.middle)
-                            Button {
-                                model.cards.logo = nil
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                            }
-                            .buttonStyle(.borderless)
-                            .foregroundStyle(.secondary)
-                            .accessibilityLabel("Remove logo")
-                        }
-                    } else {
-                        Button("Choose…") { model.chooseLogo() }
-                    }
-                }
-                Picker("Layout", selection: $model.cards.layout) {
-                    ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .help("Where the logo sits next to the name and tagline")
-                Picker("Logo", selection: $model.cards.logoAnim) {
-                    ForEach([("Pop", TextAnim.pop), ("Rise", .rise), ("Fade", .fade), ("Orbit", .orbit),
-                             ("Swoop", .swoop), ("Zoom", .zoom), ("Twist", .swing)], id: \.0) { Text($0.0).tag($0.1) }
-                }
-                .help("How the logo arrives")
-                TextAnimPicker(label: "Text", selection: $model.cards.textAnim)
-                    .help("How the name and tagline arrive")
-                ValueSlider("Length", value: Binding(get: { Float(model.cards.duration) },
-                                                    set: { model.cards.duration = Double($0) }),
-                            in: 1.5...5, format: .seconds)
-            }
-        } header: {
-            Label("Intro & Outro", systemImage: "rectangle.on.rectangle")
-        }
-    }
-}
-
-struct CameraSection: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        @Bindable var model = model
-        Section {
-            ForEach(model.shots) { shot in
-                ShotRow(shot: shot, selected: shot.id == model.selectedShot)
-            }
-            Menu {
-                ForEach(CameraMoveKind.choices, id: \.name) { c in
-                    Button {
-                        model.addShot(c.kind)
-                    } label: {
-                        Label(c.kind == .zoomToArea ? "Zoom to Area…" : c.name, systemImage: c.symbol)
-                    }
-                }
-                Divider()
-                Button {
-                    model.addDeviceMove()
-                } label: {
-                    Label("Device Move", systemImage: "iphone.gen3")
-                }
-                Divider()
-                Button {
-                    model.directCamera()
-                } label: {
-                    Label("Direct the Whole Video", systemImage: "film.stack")
-                }
-                .help("One flowing camera move that visits each tap (or the top, middle and bottom of the screen). Replaces the camera moves")
-            } label: {
-                Label("Add Move at Playhead", systemImage: "plus")
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            if let i = model.shots.firstIndex(where: { $0.id == model.selectedShot }) {
-                ShotEditor(shot: $model.shots[i], length: max(0.5, preview.trimEnd - preview.trimStart))
-            }
-        } header: {
-            Label("Camera", systemImage: "video")
-        }
-    }
-}
-
-struct ShotRow: View {
-    @Environment(AppModel.self) private var model
-    let shot: CameraShot
-    let selected: Bool
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: shot.displaySymbol)
-                .foregroundStyle(selected ? Color.purple : .secondary)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            Text(shot.displayTitle).fontWeight(selected ? .semibold : .regular)
-            Spacer()
-            Text("\(formatTime(shot.start)) – \(formatTime(shot.start + shot.duration))")
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Button {
-                model.removeShot(shot.id)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .opacity(hovering || selected ? 1 : 0.35)
-            .help("Delete this move")
-            .accessibilityLabel("Delete \(shot.displayTitle)")
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            model.selectedShot = selected ? nil : shot.id
-            if !selected {
-                model.preview.pause()
-                model.preview.seek(to: model.preview.trimStart + shot.start + shot.duration / 2)
-            }
-        }
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-struct ShotEditor: View {
+struct ShotInspector: View {
     @Environment(AppModel.self) private var model
     @Binding var shot: CameraShot
     let length: Double
@@ -997,20 +1203,18 @@ struct ShotEditor: View {
     }
 
     var body: some View {
-        if !shot.isDevice {
-            Picker("Move", selection: $shot.kind) {
-                ForEach(CameraMoveKind.choices.filter { $0.kind != .keyframes || shot.kind == .keyframes }, id: \.name) {
-                    Label($0.name, systemImage: $0.symbol).tag($0.kind)
+        InspectorSection(shot.isDevice ? "Device Move" : "Camera Move", id: "shot") {
+            if !shot.isDevice {
+                InspectorPicker("Move", selection: $shot.kind) {
+                    ForEach(CameraMoveKind.choices.filter { $0.kind != .keyframes || shot.kind == .keyframes }, id: \.name) {
+                        Label($0.name, systemImage: $0.symbol).tag($0.kind)
+                    }
                 }
             }
-        }
-        ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
-        ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
-        if shot.kind == .keyframes {
-            KeyframeEditor(shot: $shot)
-        } else if shot.kind == .zoomToArea {
-            LabeledContent("Area") {
-                HStack(spacing: 6) {
+            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(length), format: .seconds)
+            ValueSlider("Lasts", value: seconds(\.duration), in: 1...max(1.1, Float(length)), format: .seconds)
+            if shot.kind == .zoomToArea {
+                HStack(spacing: 8) {
                     Button("Edit on Canvas") {
                         // Just before the zoom, the area shows at its real size on the device.
                         model.preview.pause()
@@ -1019,30 +1223,250 @@ struct ShotEditor: View {
                     .help("Shows the area on the device: drag it, or drag a corner to resize")
                     Button("Redraw…") { model.redrawZoom(shot.id) }
                 }
-            }
-        } else {
-            ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)
-            if shot.canEditAsKeyframes {
-                LabeledContent("Shape") {
+                .buttonStyle(InspectorPillButtonStyle())
+            } else if shot.kind != .keyframes {
+                ValueSlider("Amount", value: $shot.amount, in: 0...1, format: .percent)
+                if shot.canEditAsKeyframes {
                     Button("Edit as Keyframes") { model.editAsKeyframes(shot.id) }
+                        .buttonStyle(InspectorPillButtonStyle())
                         .help("Turns this move into a custom move with the same shape, so you can reshape it")
                 }
+            }
+        }
+        if shot.kind == .keyframes {
+            InspectorSection("Keyframes") {
+                KeyframeEditor(shot: $shot)
+            }
+        }
+        InspectorDeleteButton(model.deleteLabel(
+            singular: shot.isDevice ? "Device Move" : "Camera Move",
+            plural: shot.isDevice ? "Device Moves" : "Camera Moves"
+        )) { model.deleteAllSelected() }
+    }
+}
+
+struct CensorInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var censor: Censor
+    let preview: PreviewController
+
+    var body: some View {
+        InspectorSection("Blur", id: "censor") {
+            LabeledContent("Hides", value: censor.label == "Area" ? "An area you drew" : censor.label)
+            if !preview.isStill {
+                Toggle("Whole Video", isOn: $censor.wholeVideo)
+                if !censor.wholeVideo {
+                    // A blur's times are in the recording's seconds, before cuts and speed changes.
+                    let maxStart = max(0.0, model.sourceDuration - 0.2)
+                    ValueSlider("Starts", value: Binding(get: { Float(censor.start) },
+                                                         set: {
+                                                             let len = max(0.2, censor.end - censor.start)
+                                                             let s = min(max(0, Double($0)), maxStart)
+                                                             censor.start = s
+                                                             censor.end = min(model.sourceDuration, max(s + 0.2, s + len))
+                                                         }),
+                                in: 0...Float(max(0.2, maxStart)), format: .seconds)
+                    let maxLen = max(0.2, model.sourceDuration - censor.start)
+                    ValueSlider("Lasts", value: Binding(get: { Float(max(0.2, censor.end - censor.start)) },
+                                                        set: { censor.end = min(model.sourceDuration, censor.start + max(0.2, Double($0))) }),
+                                in: 0.2...Float(max(0.4, maxLen)), format: .seconds)
+                }
+            }
+        }
+        InspectorDeleteButton(model.deleteLabel(singular: "Blur", plural: "Blurs")) {
+            model.deleteAllSelected()
+        }
+    }
+}
+
+struct TapInspector: View {
+    @Environment(AppModel.self) private var model
+    /// When the tap starts on the edited timeline.
+    let time: Double
+
+    var body: some View {
+        if let i = model.tapIndex(atEdited: time) {
+            let track = model.touches.tracks[i]
+            InspectorSection(track.isDrag ? "Drag" : "Tap", id: "tap") {
+                LabeledContent("At", value: formatTime(max(0, time - model.preview.trimStart)))
+                Button {
+                    model.zoomToTap(atEdited: time)
+                } label: {
+                    Label("Zoom to This Tap", systemImage: "plus.viewfinder")
+                }
+                .buttonStyle(InspectorPillButtonStyle())
+                .help("Adds a camera zoom framing this tap")
+            }
+            InspectorGroupHeader("All Taps")
+            TapEffectsSections()
+            InspectorDeleteButton(model.deleteLabel(
+                singular: track.isDrag ? "Drag" : "Tap",
+                plural: "Taps"
+            )) { model.deleteAllSelected() }
+        }
+    }
+}
+
+/// How every tap shows: ripples, zooms, and the recorded touch dots.
+struct TapEffectsSections: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Ripples", isOn: Binding(get: { model.style.rippleSize > 0 },
+                                                  set: { model.style.rippleSize = $0 ? 0.4 : 0 })) {
+            ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)
+            InspectorPicker("Colour", selection: $model.style.rippleAutoColor) {
+                Text("From Background").tag(true)
+                Text("Custom").tag(false)
+            }
+            if !model.style.rippleAutoColor {
+                InspectorColorRow("Custom colour", selection: Binding(
+                    get: { model.color(model.style.rippleColor) },
+                    set: { model.style.rippleColor = model.rgbColor($0) }))
+            }
+        }
+        InspectorSection("Auto-Zoom", isOn: Binding(get: { model.style.autoZoom > 0 },
+                                                     set: { model.style.autoZoom = $0 ? 0.5 : 0 })) {
+            ValueSlider("Zoom", value: $model.style.autoZoom, in: 0.1...1, format: .percent)
+            ValueSlider("Hold", value: $model.style.zoomHold, in: 0.2...3, format: .seconds)
+        }
+        .help("The camera pushes in on each tap, holds, then springs back. Works best with calmer presets like Float or Still.")
+        if model.touches.source == .detected {
+            InspectorSwitchSection("Hide Recorded Touch Dots", isOn: $model.style.hideIndicators)
+                .help("Paints over the grey touch indicators that were recorded into the video")
+        }
+    }
+}
+
+struct AudioClipInspector: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+    let preview: PreviewController
+
+    private func binding<T>(_ key: WritableKeyPath<AudioClip, T>, _ fallback: T) -> Binding<T> {
+        Binding(get: { model.audio.clips.first { $0.id == id }?[keyPath: key] ?? fallback },
+                set: { v in if let i = model.audio.clips.firstIndex(where: { $0.id == id }) { model.audio.clips[i][keyPath: key] = v } })
+    }
+
+    private func seconds(_ key: WritableKeyPath<AudioClip, Double>) -> Binding<Float> {
+        let b = binding(key, 0)
+        return Binding(get: { Float(b.wrappedValue) }, set: { b.wrappedValue = Double($0) })
+    }
+
+    var body: some View {
+        if let clip = model.audio.clips.first(where: { $0.id == id }) {
+            InspectorSection("Audio", id: "audio") {
+                LabeledContent("File") { Text(clip.name).lineLimit(1).truncationMode(.middle) }
+                ValueSlider("Volume", value: binding(\.volume, 0.8), in: 0...1.5, format: .percent)
+                Toggle("Loop to the End", isOn: Binding(
+                    get: { clip.loop },
+                    set: { v in model.updateAudio(id) { $0.loop = v; $0.duration = nil } }))
+                if preview.hasRecordingAudio {
+                    Toggle("Lower Under Recording Sound", isOn: binding(\.duck, false))
+                }
+            }
+            InspectorSection("Timing", id: "audio.timing") {
+                ValueSlider("Starts", value: seconds(\.start), in: 0...Float(model.outputLength), format: .seconds)
+                ValueSlider("Start in file", value: seconds(\.sourceIn), in: 0...Float(max(1, model.audioLengths[clip.url] ?? 60)), format: .seconds)
+                    .help("Skip into the file (an intro, say)")
+            }
+            InspectorSection("Fade", id: "audio.fade") {
+                HStack(alignment: .top, spacing: 16) {
+                    ValueSlider("In", value: seconds(\.fadeIn), in: 0...5, format: .seconds)
+                    ValueSlider("Out", value: seconds(\.fadeOut), in: 0...6, format: .seconds)
+                }
+            }
+            if !model.editedTouches.tracks.isEmpty {
+                Button("Put on Every Tap") { model.placeOnEveryTap(id) }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("A copy of this sound starting at each tap, on the Sound Effects lane")
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
+            }
+            InspectorDeleteButton(model.deleteLabel(singular: "Audio Clip", plural: "Audio Clips")) {
+                model.deleteAllSelected()
             }
         }
     }
 }
 
-struct PrivacySection: View {
+/// The music of projects from before audio clips.
+struct MusicInspector: View {
     @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        if let music = model.audio.music {
+            InspectorSection("Music", id: "music") {
+                LabeledContent("File") {
+                    Text(music.deletingPathExtension().lastPathComponent).lineLimit(1).truncationMode(.middle)
+                }
+                ValueSlider("Volume", value: $model.audio.musicVolume, in: 0...1, format: .percent)
+                HStack(alignment: .top, spacing: 16) {
+                    ValueSlider("Fade in", value: Binding(get: { Float(model.audio.musicFadeIn) }, set: { model.audio.musicFadeIn = Double($0) }),
+                                in: 0...5, format: .seconds)
+                    ValueSlider("Fade out", value: Binding(get: { Float(model.audio.musicFadeOut) }, set: { model.audio.musicFadeOut = Double($0) }),
+                                in: 0...5, format: .seconds)
+                }
+                Button("Replace…") { model.chooseMusic() }
+                    .buttonStyle(InspectorPillButtonStyle())
+            }
+            InspectorDeleteButton("Delete Music") { model.deleteSelection() }
+        }
+    }
+}
+
+/// A clip of the recording: its sound, what is cropped and blurred, and its taps.
+struct VideoClipInspector: View {
+    @Environment(AppModel.self) private var model
+    let index: Int
     let preview: PreviewController
 
     private func edge(_ key: WritableKeyPath<CropSettings, Float>) -> Binding<Float> {
         Binding(get: { model.crop[keyPath: key] }, set: { model.crop[keyPath: key] = $0 })
     }
 
+    private var tapSourceText: String {
+        let n = model.touches.tracks.count
+        let what = n == 1 ? "1 tap" : "\(n) taps"
+        switch model.touches.source {
+        case .detected: return "\(what) found"
+        case .imported: return "\(what) imported"
+        case .manual: return "\(what) added"
+        case .none: return "No taps"
+        }
+    }
+
     var body: some View {
         @Bindable var model = model
-        Section {
+        InspectorActions {
+            Button {
+                model.findPrivateInfo()
+            } label: {
+                Label("Auto-Blur", systemImage: "text.viewfinder")
+            }
+            .disabled(model.scanningPrivacy)
+            .help("Reads the recording on this Mac and blurs emails, phone numbers, card and bank account numbers and API keys")
+            Button {
+                model.drawCensor()
+            } label: {
+                Label("Blur Area", systemImage: "eye.slash")
+            }
+            .help("Drag over anything else to hide")
+        }
+        .buttonStyle(InspectorPillButtonStyle())
+
+        if preview.hasRecordingAudio {
+            InspectorGroupHeader("Sound")
+            InspectorSection("Recording Sound", id: "clip.sound") {
+                ValueSlider("Volume", value: $model.audio.recordingVolume, in: 0...1, format: .percent)
+                    .help("The recording's own sound. 0% mutes it.")
+            }
+        }
+
+        InspectorGroupHeader("Privacy")
+        InspectorSection("Crop") {
             Toggle("Hide Status Bar", isOn: Binding(
                 get: { model.crop.top >= CropSettings.statusBar - 0.001 },
                 set: { model.crop.top = $0 ? CropSettings.statusBar : 0 }))
@@ -1050,63 +1474,78 @@ struct PrivacySection: View {
             Toggle("Hide Home Indicator", isOn: Binding(
                 get: { model.crop.bottom >= CropSettings.homeIndicator - 0.001 },
                 set: { model.crop.bottom = $0 ? CropSettings.homeIndicator : 0 }))
-            DisclosureGroup("Crop Edges") {
-                ValueSlider("Top", value: edge(\.top), in: 0...0.4, format: .percent)
-                ValueSlider("Bottom", value: edge(\.bottom), in: 0...0.4, format: .percent)
-                ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent)
-                ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent)
-            }
-
-            HStack(spacing: 8) {
-                Button {
-                    model.findPrivateInfo()
-                } label: {
-                    Label("Find Private Info", systemImage: "text.viewfinder")
+        }
+        InspectorSection("Crop Edges", collapsed: true) {
+            ValueSlider("Top", value: edge(\.top), in: 0...0.4, format: .percent)
+            ValueSlider("Bottom", value: edge(\.bottom), in: 0...0.4, format: .percent)
+            ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent)
+            ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent)
+        }
+        InspectorSection("Private Info", id: "clip.private") {
+            if model.scanningPrivacy {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Reading the recording…").foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .disabled(model.scanningPrivacy)
-                .help("Reads the recording on this Mac and blurs emails, phone numbers, card and bank account numbers and API keys")
-                Spacer()
-                if model.scanningPrivacy { ProgressView().controlSize(.small) }
-            }
-            Button {
-                model.drawCensor()
-            } label: {
-                Label("Blur an Area…", systemImage: "eye.slash")
-            }
-            .buttonStyle(.borderless)
-            .help("Drag over anything else to hide")
-            if !model.privacyStatus.isEmpty {
+            } else if !model.privacyStatus.isEmpty {
                 Text(model.privacyStatus).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Auto-Blur finds emails, phone numbers, card and bank numbers and API keys, and blurs them. The recording is read on this Mac.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             let found = Dictionary(grouping: model.censors.filter { $0.label != "Area" }, by: \.label)
             ForEach(found.keys.sorted(), id: \.self) { label in
                 FoundRow(label: label, count: found[label]?.count ?? 0)
             }
-            ForEach(model.censors.filter { $0.label == "Area" }) { c in
-                CensorRow(censor: c, selected: c.id == model.selectedCensor)
-            }
-            if let i = model.censors.firstIndex(where: { $0.id == model.selectedCensor }), !preview.isStill {
-                Toggle("Whole Video", isOn: $model.censors[i].wholeVideo)
-                if !model.censors[i].wholeVideo {
-                    // A blur's times are in the recording's seconds, before cuts and speed changes.
-                    let maxStart = max(0.0, model.sourceDuration - 0.2)
-                    ValueSlider("Starts", value: Binding(get: { Float(model.censors[i].start) },
-                                                         set: {
-                                                             let len = max(0.2, model.censors[i].end - model.censors[i].start)
-                                                             let s = min(max(0, Double($0)), maxStart)
-                                                             model.censors[i].start = s
-                                                             model.censors[i].end = min(model.sourceDuration, max(s + 0.2, s + len))
-                                                         }),
-                                in: 0...Float(max(0.2, maxStart)), format: .seconds)
-                    let maxLen = max(0.2, model.sourceDuration - model.censors[i].start)
-                    ValueSlider("Lasts", value: Binding(get: { Float(max(0.2, model.censors[i].end - model.censors[i].start)) },
-                                                        set: { model.censors[i].end = min(model.sourceDuration, model.censors[i].start + max(0.2, Double($0))) }),
-                                in: 0.2...Float(max(0.4, maxLen)), format: .seconds)
+        }
+
+        if !preview.isStill || !model.touches.isEmpty {
+            InspectorGroupHeader("Taps")
+            InspectorSection("Detection", id: "clip.taps") {
+                HStack(spacing: 8) {
+                    if model.detectingTaps {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: model.touches.isEmpty ? "hand.tap" : "hand.tap.fill")
+                            .foregroundStyle(model.touches.isEmpty ? Color.secondary : Color.accentColor)
+                            .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(model.detectingTaps ? "Looking for taps…" : tapSourceText)
+                        if !model.tapStatus.isEmpty && !model.detectingTaps && !model.touches.isEmpty {
+                            Text(model.tapStatus).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Menu {
+                        if !preview.isStill {
+                            Button("Find Taps in Recording") { model.detectTaps() }
+                        }
+                        Button("Import Tap Log…") { model.importTapLog() }
+                        Divider()
+                        Button("Remove All Taps", role: .destructive) { model.clearTaps() }
+                            .disabled(model.touches.isEmpty)
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Find, import or clear taps")
+                    .accessibilityLabel("Tap options")
                 }
+                Toggle("Click Preview to Add Taps", isOn: $model.addingTaps)
+                    .help("Pause where the finger lands, then click that spot on the device")
             }
-        } header: {
-            Label("Privacy", systemImage: "hand.raised")
+            if !model.touches.isEmpty { TapEffectsSections() }
+        }
+
+        if model.canDeleteClip {
+            InspectorDeleteButton("Delete Clip") {
+                model.selectedClip = index
+                model.deleteClipAtPlayhead()
+            }
         }
     }
 }
@@ -1125,7 +1564,7 @@ struct FoundRow: View {
             Spacer()
             Text(count == 1 ? "1 place" : "\(count) places").font(.caption).foregroundStyle(.secondary)
             Button {
-                model.censors.removeAll { $0.label == label }
+                model.removeCensors(labeled: label)
             } label: {
                 Image(systemName: "xmark.circle.fill")
             }
@@ -1134,104 +1573,42 @@ struct FoundRow: View {
             .help("Stop blurring these")
             .accessibilityLabel("Stop blurring \(label)")
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
-struct CensorRow: View {
+// MARK: - Looks
+
+/// The looks, from the footer's Looks button: background, device and light in one click.
+struct LooksPopover: View {
     @Environment(AppModel.self) private var model
-    let censor: Censor
-    let selected: Bool
-    @State private var hovering = false
-
-    private var symbol: String {
-        switch censor.label {
-        case "Email": return "envelope"
-        case "Phone": return "phone"
-        case "Key": return "key"
-        default: return "eye.slash"
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: symbol).foregroundStyle(selected ? Color.accentColor : .secondary).frame(width: 18)
-                .accessibilityHidden(true)
-            Text(censor.label == "Area" ? "Blurred Area" : censor.label)
-            Spacer()
-            Text(censor.wholeVideo ? "Whole video" : "\(formatTime(censor.start)) – \(formatTime(censor.end))")
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            Button {
-                model.removeCensor(censor.id)
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .opacity(hovering || selected ? 1 : 0.35)
-            .help("Stop blurring this")
-            .accessibilityLabel("Remove blur")
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { model.selectedCensor = selected ? nil : censor.id }
-        .onHover { hovering = $0 }
-        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// Edit mode's inspector, named like the timeline's tracks.
-enum InspectorTab: String, CaseIterable, Identifiable {
-    case text = "Text", camera = "Camera", taps = "Taps", audio = "Audio", blur = "Blur"
-    var id: String { rawValue }
-    /// What the tab adds, for the empty state.
-    var needs: String {
-        switch self {
-        case .text: return "titles and cards"
-        case .camera: return "camera moves"
-        case .taps: return "taps"
-        case .audio: return "sound and music"
-        case .blur: return "crop and blur"
-        }
-    }
-}
-
-struct NeedsVideo: View {
-    let what: String
-    var body: some View {
-        Section {
-            Text("Open a recording to add \(what).")
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 12)
-        }
-    }
-}
-
-/// Named looks: background, device and light set together, shown as engine-rendered thumbnails.
-struct LooksSection: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
     private let columns = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Looks").font(.headline)
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(Look.all) { look in
-                    Button {
-                        model.apply(look)
-                    } label: {
-                        LookTile(look: look, image: model.lookImages[look.id], selected: model.isCurrent(look))
-                    }
-                    .buttonStyle(.plain)
-                    .help(look.summary)
+                    tile(look)
+                }
+                ForEach(model.presets.looks) { saved in
+                    tile(saved.look)
                 }
             }
-            .padding(.vertical, 4)
-        } header: {
-            Label("Looks", systemImage: "sparkles")
-        } footer: {
-            Text("A starting point. Fine-tune it below.").font(.caption).foregroundStyle(.secondary)
         }
+        .padding(14)
+        .frame(width: 340)
+        .onAppear { if model.lookImages.isEmpty { model.refreshThumbnails() } }
+    }
+
+    private func tile(_ look: Look) -> some View {
+        Button {
+            model.apply(look)
+        } label: {
+            LookTile(look: look, image: model.lookImages[look.id], selected: model.isCurrent(look))
+        }
+        .buttonStyle(.plain)
+        .help(look.summary)
     }
 }
 
@@ -1268,6 +1645,8 @@ struct LookTile: View {
     }
 }
 
+// MARK: - Shared pickers
+
 /// Generic phone (shaped to the recording) or an installed device model, and its colour.
 private struct DeviceModelPicker: View {
     @Environment(AppModel.self) private var model
@@ -1287,7 +1666,7 @@ private struct DeviceModelPicker: View {
         if tablet && families.isEmpty {
             LabeledContent("Model", value: "iPad Pro")
         } else {
-            Picker("Model", selection: Binding(
+            InspectorPicker("Model", selection: Binding(
                 get: {
                     if let current { return "file:" + current.family.id }
                     return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
@@ -1314,7 +1693,7 @@ private struct DeviceModelPicker: View {
             }
             .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
             if let current, current.family.colors.count > 1 {
-                Picker("Colour", selection: Binding(
+                InspectorPicker("Colour", selection: Binding(
                     get: { current.color },
                     set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
                     ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
@@ -1343,7 +1722,7 @@ struct TextAnimPicker: View {
     @Binding var selection: TextAnim
 
     var body: some View {
-        Picker(label, selection: $selection) {
+        InspectorPicker(label, selection: $selection) {
             Text("None").tag(TextAnim.none)
             ForEach(TextAnim.groups, id: \.0) { group in
                 Section(group.0) {

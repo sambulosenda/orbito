@@ -22,15 +22,29 @@ extension AppModel {
         }
         let editing = hasVideo
         add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
+        add("Auto-Generate Captions (On-Device)", "Captions", "waveform.badge.mic", enabled: editing && !transcribingCaptions) { self.generateCaptions() }
+        add("Add Caption at Playhead", "Captions", "captions.bubble", enabled: editing) { self.addCaptionCue() }
+        add("Import Captions (SRT / VTT)…", "Captions", "doc.text", enabled: editing) { self.importCaptionsSRT() }
+        add("Export Captions (SRT)…", "Captions", "square.and.arrow.up", enabled: !captions.cues.isEmpty) { self.exportCaptionsSRT() }
         add("Zoom to Area at Playhead", "Camera", "plus.viewfinder", enabled: editing) { self.switchMode(to: .edit); self.addShot(.zoomToArea) }
         for choice in CameraMoveKind.choices where choice.kind != .zoomToArea {
             add("Add \(choice.name) at Playhead", "Camera", choice.symbol, enabled: editing) { self.switchMode(to: .edit); self.addShot(choice.kind) }
         }
         add("Add Device Move at Playhead", "Camera", "iphone.motion", enabled: editing) { self.switchMode(to: .edit); self.addDeviceMove() }
+        add("Add Device Track…", "Multi-Device", "plus.rectangle.on.rectangle", "⇧⌘D", enabled: editing) { self.chooseDeviceTrack() }
+        add("Add Rotation Marker at Playhead", "Multi-Device", "rotate.right", enabled: editing) { self.addRotationMarker() }
+        if hasMultipleDevices {
+            for layout in MultiDeviceLayout.allCases {
+                add("Layout: \(layout.title)", "Multi-Device", layout.symbol) { self.applyMultiDeviceLayout(layout) }
+            }
+            add(allDevicesLinked ? "Unlink Device Group" : "Link Device Group", "Multi-Device", allDevicesLinked ? "link.badge.plus" : "link") {
+                self.setAllDevicesLinked(!self.allDevicesLinked)
+            }
+        }
         add("Blur an Area", "Privacy", "eye.slash", enabled: editing) { self.switchMode(to: .edit); self.drawCensor() }
-        add("Find Private Info", "Privacy", "hand.raised", enabled: editing && !scanningPrivacy) { self.switchMode(to: .edit); self.inspectorTab = .blur; self.showInspector = true; self.findPrivateInfo() }
-        add("Add Taps by Clicking", "Taps", "hand.tap", enabled: editing) { self.switchMode(to: .edit); self.addingTaps = true }
-        add("Find Taps", "Taps", "hand.tap.fill", enabled: canEdit && !detectingTaps) { self.switchMode(to: .edit); self.inspectorTab = .taps; self.showInspector = true; self.detectTaps() }
+        add("Find Private Info", "Privacy", "hand.raised", enabled: editing && !scanningPrivacy) { self.inspectClip(); self.findPrivateInfo() }
+        add("Add Taps by Clicking", "Taps", "hand.tap", enabled: editing) { guard !self.refuseLocked(.taps) else { return }; self.switchMode(to: .edit); self.addingTaps = true }
+        add("Find Taps", "Taps", "hand.tap.fill", enabled: canEdit && !detectingTaps) { self.inspectClip(); self.detectTaps() }
         let n = zoomSuggestions.count
         if n > 0 {
             add("Accept \(n) Suggested Zoom\(n == 1 ? "" : "s")", "Suggestions", "sparkles") { self.switchMode(to: .edit); self.acceptAllSuggestions() }

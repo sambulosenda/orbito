@@ -7,10 +7,12 @@ struct TimelineRuler: View {
     let preview: PreviewController
     let scale: TimelineScale
 
-    /// Labelled step: the smallest that leaves room for a label.
+    /// Labelled step: the smallest that leaves room for a label. Tenths ("0:00.5") are wider
+    /// than whole seconds, and the first label sits from the left edge rather than centred on its
+    /// tick, so they need more room or the first two run together.
     private var labelStep: Double {
         let steps: [Double] = [0.5, 1, 2, 5, 10, 15, 30, 60, 120]
-        return steps.first { CGFloat($0) * scale.pointsPerSecond >= 58 } ?? 300
+        return steps.first { CGFloat($0) * scale.pointsPerSecond >= ($0 < 1 ? 76 : 58) } ?? 300
     }
 
     var body: some View {
@@ -31,7 +33,9 @@ struct TimelineRuler: View {
                 if major {
                     let label = Text(rulerLabel(t, step: step)).font(.system(size: 11).monospacedDigit()).foregroundStyle(.secondary)
                     let anchor: UnitPoint = x < 14 ? .topLeading : x > size.width - 14 ? .topTrailing : .top
-                    ctx.draw(label, at: CGPoint(x: x, y: 1), anchor: anchor)
+                    // The first and last labels stand clear of the In and Out brackets at the ends.
+                    let at = x < 14 ? x + 10 : x > size.width - 14 ? x - 10 : x
+                    ctx.draw(label, at: CGPoint(x: at, y: 1), anchor: anchor)
                 }
             }
         }
@@ -53,7 +57,7 @@ struct TimelineRuler: View {
     }
 }
 
-/// The playhead: a line in the text colour (the accent is kept for selection) across every track, with a head in the ruler you drag to scrub.
+/// The playhead: a line in the text colour with dark edges (the accent is kept for selection) across every track, with a head in the ruler you drag to scrub.
 /// Only this view reads `time`, so a playing frame redraws it and nothing else.
 struct TimelinePlayhead: View {
     @Environment(AppModel.self) private var model
@@ -67,10 +71,12 @@ struct TimelinePlayhead: View {
         let head = TimelineMetrics.headSize
         let headTop = TimelineMetrics.rulerHeight - head
         ZStack(alignment: .top) {
+            // Dark edges either side of the line: a shadow alone left it lost over a white screen's
+            // frames, and the accent (red, say) would read as a selection.
             Rectangle()
                 .fill(Color.primary)
                 .frame(width: 1.5, height: max(0, height - TimelineMetrics.rulerHeight + 2))
-                .shadow(color: .black.opacity(0.5), radius: 1) // or it's lost on a white screen's frames
+                .background(Rectangle().fill(Color.black.opacity(0.6)).frame(width: 3.5))
                 .offset(y: TimelineMetrics.rulerHeight - 2)
                 .allowsHitTesting(false)
             PlayheadHead()
@@ -108,6 +114,87 @@ struct PlayheadHead: Shape {
         p.addLine(to: CGPoint(x: r.minX, y: r.minY + c))
         p.addQuadCurve(to: CGPoint(x: r.minX + c, y: r.minY), control: CGPoint(x: r.minX, y: r.minY))
         p.closeSubpath()
+        return p
+    }
+}
+
+/// The shade over every lane before In and after Out.
+struct TrimShade: View {
+    let preview: PreviewController
+    let scale: TimelineScale
+    let height: CGFloat
+
+    var body: some View {
+        let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
+        let top = TimelineMetrics.rulerHeight
+        ZStack(alignment: .topLeading) {
+            Rectangle().fill(.black.opacity(0.28)).frame(width: max(0, x0), height: max(0, height - top))
+            Rectangle().fill(.black.opacity(0.28)).frame(width: max(0, scale.width - x1), height: max(0, height - top)).offset(x: x1)
+        }
+        .offset(y: top)
+        .allowsHitTesting(false)
+    }
+}
+
+/// In and Out as brackets on the ruler, each dragged to set it (as the video's trim handles do,
+/// and I and O at the playhead). Yellow, the trim's colour while it's being dragged.
+struct RulerTrimMarks: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+    let scale: TimelineScale
+    @State private var dragging: Bool? // true: In, false: Out
+
+    var body: some View {
+        let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
+        ZStack(alignment: .topLeading) {
+            mark(start: true).offset(x: x0)
+            mark(start: false).offset(x: x1 - 8)
+        }
+        .frame(width: scale.width, height: TimelineMetrics.rulerHeight, alignment: .topLeading)
+        // A locked video keeps its trim (I and O still set it at the playhead).
+        .allowsHitTesting(!model.isLocked(.video))
+    }
+
+    private func mark(start: Bool) -> some View {
+        TrimBracket(start: start)
+            .fill(Color.yellow.opacity(dragging == start ? 1 : 0.85))
+            .shadow(color: .black.opacity(0.45), radius: 0.6) // a dark edge, or yellow is lost on a light ruler
+            .frame(width: 8, height: TimelineMetrics.rulerHeight - 6)
+            .padding(.top, 3)
+            .contentShape(Rectangle().inset(by: -4))
+            .hoverCursor(.resizeLeftRight)
+            .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineContent"))
+                .onChanged { v in
+                    if dragging == nil { model.checkpoint() } // one undo step for the drag
+                    dragging = start
+                    preview.pause()
+                    let t = scale.t(v.location.x)
+                    if start {
+                        let (s, _) = preview.setTrim(start: t)
+                        preview.seek(to: s)
+                    } else {
+                        let (_, e) = preview.setTrim(end: t)
+                        preview.seek(to: e)
+                    }
+                }
+                .onEnded { _ in dragging = nil })
+            .help(start ? "In: drag to set where the export starts (I at the playhead)" : "Out: drag to set where the export ends (O at the playhead)")
+            .accessibilityElement()
+            .accessibilityLabel(start ? "In point" : "Out point")
+            .accessibilityValue(formatTime(start ? preview.trimStart : preview.trimEnd))
+    }
+}
+
+/// A bracket: a bar down the ruler with a foot at the bottom pointing into the kept range.
+struct TrimBracket: Shape {
+    let start: Bool
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        let bar: CGFloat = 2.5, foot: CGFloat = 3
+        let x = start ? r.minX : r.maxX - bar
+        p.addRoundedRect(in: CGRect(x: x, y: r.minY, width: bar, height: r.height), cornerSize: CGSize(width: 1, height: 1))
+        let fx = start ? r.minX : r.minX
+        p.addRoundedRect(in: CGRect(x: fx, y: r.maxY - foot, width: r.width, height: foot), cornerSize: CGSize(width: 1, height: 1))
         return p
     }
 }

@@ -16,8 +16,10 @@ struct TimelinePanel: View {
         let events = EventTrack.events(model, preview: preview)
         let rows = (events.map(\.row).max() ?? -1) + 1
         let suggest = EventTrack.suggestionsNeedRow(model, events) ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
-        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + AudioTrack.height(model)
-            + TimelineMetrics.tapOverhang + TimelineMetrics.trackGap * 3 + 24 // and room under the last lane
+        let extraDevices = DeviceTracksView.height(model)
+        let extraGap = extraDevices > 0 ? TimelineMetrics.trackGap : 0
+        let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + extraDevices + extraGap + AudioTrack.height(model)
+            + TimelineMetrics.tapStrip(model) + TimelineMetrics.trackGap * 3 + 24 // and room under the last lane
         let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + (preview.isStill ? 40 : TimelineMetrics.minVideo)
         // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
         let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
@@ -30,6 +32,7 @@ struct TimelinePanel: View {
             TimelineHeader(preview: preview)
                 .frame(height: TimelineMetrics.headerHeight)
                 .padding(.horizontal, TimelineMetrics.horizontalInset)
+                .overlay(alignment: .bottom) { Divider() } // the bar ends here; the ruler starts below
             HStack(alignment: .top, spacing: 0) {
             TrackLabels(preview: preview, videoHeight: videoHeight)
                 .frame(width: TrackLabels.width)
@@ -94,12 +97,14 @@ struct TimelinePanel: View {
     }
 }
 
-/// Names of the tracks, beside them and fixed while the timeline scrolls sideways.
+/// Names of the tracks, beside them and fixed while the timeline scrolls sideways. Every row is
+/// named (a kind's further rows by its icon), and each kind has an eye to switch it off and a
+/// lock, always there as Matte's track headers have them: faint until pointed at or in use.
 struct TrackLabels: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let videoHeight: CGFloat
-    static let width: CGFloat = 96
+    static let width: CGFloat = 140
 
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
@@ -107,41 +112,51 @@ struct TrackLabels: View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: TimelineMetrics.rulerHeight + TimelineMetrics.trackGap)
             if kinds.isEmpty {
-                label("Overlays", symbol: "square.stack", color: .secondary)
+                LaneLabel(text: "Overlays", symbol: "square.stack")
                     .frame(height: TimelineMetrics.eventRow)
             }
             ForEach(Array(kinds.enumerated()), id: \.offset) { r, kind in
-                Group {
-                    // Name the first row of each kind; extra rows of the same kind stay blank.
-                    if r == 0 || kinds[r - 1] != kind {
-                        label(kind.lane, symbol: kind.symbol, color: .secondary)
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(height: TimelineMetrics.eventRow)
-                .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
+                // The first row of a kind is named and carries its switches; further rows of the
+                // same kind (bars that overlap) show its icon, so no row is unnamed.
+                let first = r == 0 || kinds[r - 1] != kind
+                LaneLabel(text: first ? kind.lane : nil, symbol: kind.symbol, lane: first ? TrackLane(kind) : nil, dimmed: model.isOff(TrackLane(kind)))
+                    .frame(height: TimelineMetrics.eventRow)
+                    .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
             }
             if EventTrack.suggestionsNeedRow(model, events) {
-                label("Camera", symbol: EventKind.camera.symbol, color: .secondary)
+                LaneLabel(text: "Camera", symbol: EventKind.camera.symbol)
                     .frame(height: TimelineMetrics.eventRow)
                     .padding(.top, TimelineMetrics.eventGap)
             }
             Color.clear.frame(height: TimelineMetrics.trackGap)
-            label("Video", symbol: "film", color: .secondary)
+            LaneLabel(text: model.hasMultipleDevices ? "Device 1" : "Video", symbol: model.hasMultipleDevices ? "iphone.gen3" : "film", lane: .video)
                 .frame(height: videoHeight)
             // The strip of tap markers under the video, named when there are any.
             Group {
-                if model.editedTouches.tracks.isEmpty { Color.clear } else { label("Taps", symbol: "hand.tap", color: .secondary) }
+                if model.editedTouches.tracks.isEmpty { Color.clear } else { LaneLabel(text: "Taps", symbol: "hand.tap", lane: .taps, dimmed: model.isOff(.taps)) }
             }
-            .frame(height: TimelineMetrics.tapOverhang)
+            .frame(height: TimelineMetrics.tapStrip(model))
+            if !model.extraTracks.isEmpty {
+                Color.clear.frame(height: TimelineMetrics.trackGap)
+                ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
+                    LaneLabel(text: "Device \(idx + 2)", symbol: track.linked ? "link" : "iphone.gen3",
+                              deviceTrack: track.id, dimmed: track.hidden,
+                              highlighted: model.selectedDeviceTrack == track.id) {
+                        model.select(.deviceTrack(track.id))
+                    }
+                    .frame(height: DeviceTracksView.rowHeight)
+                    .padding(.bottom, idx < model.extraTracks.count - 1 ? TimelineMetrics.eventGap : 0)
+                }
+            }
             Color.clear.frame(height: TimelineMetrics.trackGap)
             if AudioTrack.lanes(model).isEmpty {
-                label("Audio", symbol: "waveform", color: .secondary)
+                LaneLabel(text: "Audio", symbol: "waveform")
                     .frame(height: TimelineMetrics.audioHeight)
             }
             ForEach(AudioTrack.lanes(model), id: \.self) { lane in
-                label(lane.title, symbol: lane == .music ? "music.note" : lane == .voice ? "mic" : "speaker.wave.2", color: .secondary)
+                // "Sounds": "Sound Effects" doesn't fit beside the eye and the lock.
+                LaneLabel(text: lane == .effects ? "Sounds" : lane.title, symbol: lane == .music ? "music.note" : lane == .voice ? "mic" : "speaker.wave.2",
+                          lane: TrackLane(lane), dimmed: model.isOff(TrackLane(lane)))
                     .frame(height: TimelineMetrics.audioHeight)
                     .padding(.bottom, TimelineMetrics.eventGap)
             }
@@ -149,15 +164,96 @@ struct TrackLabels: View {
         }
         .padding(.top, 2)
         .padding(.leading, 10)
+        .padding(.trailing, 6)
     }
+}
 
-    private func label(_ text: String, symbol: String, color: Color) -> some View {
+/// One row's name, with its eye (off/on) and lock where the row has them.
+struct LaneLabel: View {
+    @Environment(AppModel.self) private var model
+    /// Nil: a further row of a kind already named above, shown by its icon alone.
+    let text: String?
+    let symbol: String
+    var lane: TrackLane?
+    var deviceTrack: UUID?
+    /// The row is switched off: its name is dimmed, as its items are.
+    var dimmed = false
+    var highlighted = false
+    /// Clicking the name (a device track's selects it).
+    var action: (() -> Void)?
+    @State private var hovering = false
+
+    var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 11, weight: .medium)).foregroundStyle(color).frame(width: 16)
-            Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(highlighted ? Color.accentColor : .secondary)
+                    .frame(width: 16)
+                    .opacity(text == nil ? 0.55 : 1)
+                if let text {
+                    Text(text).font(.system(size: 12)).foregroundStyle(highlighted ? .primary : .secondary).lineLimit(1)
+                }
+            }
+            .opacity(dimmed ? 0.45 : 1)
+            .contentShape(Rectangle())
+            .onTapGesture { action?() }
+            Spacer(minLength: 2)
+            HStack(spacing: 0) {
+                if hasEye { eye.opacity(hovering || isOff ? 1 : 0.45) }
+                if hasLock { lock.opacity(hovering || isLocked ? 1 : 0.45) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(text ?? "")
+    }
+
+    private var name: String { text ?? lane?.title ?? "this track" }
+
+    private var hasEye: Bool { deviceTrack != nil || (lane?.canSwitchOff ?? false) }
+    private var hasLock: Bool { deviceTrack != nil || lane != nil }
+
+    private var isOff: Bool {
+        if let deviceTrack { return model.extraTracks.first { $0.id == deviceTrack }?.hidden ?? false }
+        return lane.map { model.isOff($0) } ?? false
+    }
+
+    private var isLocked: Bool {
+        if let deviceTrack { return model.isLocked(deviceTrack: deviceTrack) }
+        return lane.map { model.isLocked($0) } ?? false
+    }
+
+    private var eye: some View {
+        Button {
+            if let deviceTrack { model.toggleDeviceTrackHidden(deviceTrack) } else if let lane { model.setOff(lane, !isOff) }
+        } label: {
+            Image(systemName: isOff ? "eye.slash" : "eye")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isOff ? Color.accentColor : .secondary)
+                .frame(width: 16, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(isOff ? "Turn \(name) back on" : "Turn \(name) off: left out of the preview and the export")
+        .accessibilityLabel(isOff ? "Turn on \(text ?? "track")" : "Turn off \(text ?? "track")")
+    }
+
+    private var lock: some View {
+        Button {
+            if let deviceTrack { model.setLocked(deviceTrack: deviceTrack, !isLocked) } else if let lane { model.setLocked(lane, !isLocked) }
+        } label: {
+            Image(systemName: isLocked ? "lock.fill" : "lock.open")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(isLocked ? Color.accentColor : .secondary)
+                .frame(width: 16, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(isLocked ? "Unlock \(name)" : "Lock \(name): nothing in it can be selected, moved or changed, on the timeline or the canvas")
+        .accessibilityLabel(isLocked ? "Unlock \(text ?? "track")" : "Lock \(text ?? "track")")
     }
 }
 
@@ -174,8 +270,10 @@ struct TimelineContent: View {
         let rows = (events.map(\.row).max() ?? -1) + 1
         let ownRow = EventTrack.suggestionsNeedRow(model, events)
         let suggest = ownRow ? TimelineMetrics.eventRow + TimelineMetrics.eventGap : 0
+        let extraDevices = DeviceTracksView.height(model)
+        let extraGap = extraDevices > 0 ? gap : 0
         let total = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
-            + videoHeight + TimelineMetrics.tapOverhang + gap + AudioTrack.height(model)
+            + videoHeight + TimelineMetrics.tapStrip(model) + extraGap + extraDevices + gap + AudioTrack.height(model)
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: gap) {
                 TimelineRuler(preview: preview, scale: scale)
@@ -191,8 +289,15 @@ struct TimelineContent: View {
                     if ownRow { SuggestionTrack(scale: scale) }
                 }
                 VideoTrack(preview: preview, scale: scale, height: videoHeight)
+                if !model.extraTracks.isEmpty {
+                    DeviceTracksView(preview: preview, scale: scale)
+                }
                 AudioTrack(preview: preview, scale: scale)
             }
+            // Outside In and Out every lane is shaded, so what the export leaves out reads across
+            // the whole timeline, not only on the video. Brackets on the ruler set them.
+            TrimShade(preview: preview, scale: scale, height: total)
+            RulerTrimMarks(preview: preview, scale: scale)
             TimelinePlayhead(preview: preview, scale: scale, height: total)
         }
         .frame(width: scale.width, height: total, alignment: .topLeading)
@@ -218,8 +323,10 @@ struct EnclosingScrollView: NSViewRepresentable {
     }
 }
 
-/// Add and the clip tools on the left, transport in the middle, zoom on the right: three groups
-/// on glass, like the window's toolbar and the canvas's.
+/// The add tools and clip tools on the left, transport in the middle, zoom on the right, laid
+/// flat on the panel as Matte's are. No glass here: nothing scrolls under this row, so glass
+/// would only read as grey pills, and the window's toolbar above is glass already. (Glass is
+/// for controls that float over content, like the canvas's.)
 struct TimelineHeader: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -232,14 +339,11 @@ struct TimelineHeader: View {
         // would be measured again each time it did.
         HeaderLayout {
             ViewThatFits(in: .horizontal) {
-                tools(labels: 2)
                 tools(labels: 1)
                 tools(labels: 0)
             }
             Transport(preview: preview)
-                .padding(.leading, 4).padding(.trailing, 10)
                 .frame(height: 34)
-                .floatingGlass(in: Capsule())
             ViewThatFits(in: .horizontal) {
                 zoom(compact: 0)
                 zoom(compact: 1)
@@ -251,22 +355,19 @@ struct TimelineHeader: View {
     /// `compact` 1: the suggestions as a count, no Fit button. 2: also no zoom slider.
     private func zoom(compact: Int) -> some View {
         ZoomControls(compact: compact)
-            .padding(.horizontal, 10)
             .frame(height: 34)
-            .floatingGlass(in: Capsule())
     }
 
-    /// 2: every tool named. 1: Split, Speed and Freeze named. 0: icons alone.
+    /// 1: the two add menus named, the tools as icons (as Matte's are, each with its tooltip).
+    /// 0: icons alone.
     private func tools(labels: Int) -> some View {
         HStack(spacing: 6) {
-            AddMenu()
+            AddTools(labels: labels)
             Divider().frame(height: 16)
-            ClipTools(labels: labels)
+            ClipTools(labels: 0)
             SelectionTools()
         }
-        .padding(.horizontal, 10)
         .frame(height: 34)
-        .floatingGlass(in: Capsule())
     }
 }
 
@@ -283,7 +384,7 @@ struct HeaderLayout: Layout {
         guard subviews.count == 3 else { return }
         let (leading, middle, trailing) = (subviews[0], subviews[1], subviews[2])
         let mid = middle.sizeThatFits(.unspecified)
-        let gap: CGFloat = 8 // at least this much between neighbours
+        let gap: CGFloat = 20 // at least this much between neighbours: on a flat bar, space is what groups them
         let room = max(0, bounds.width - mid.width - gap * 2)
         var trailingWidth = trailing.sizeThatFits(.unspecified).width
         var leadingOffer = max(0, room - trailingWidth)
@@ -372,45 +473,87 @@ struct ClipTools: View {
     }
 }
 
-/// Add anything at the playhead: titles, moves, blurs, audio, clips, or what you copied.
-struct AddMenu: View {
+// What can be added at the playhead, in two short menus by kind, as Matte splits its Overlays
+// and Animations. Media (clips, device tracks, audio) comes in through Import; captions tools sit
+// in the Captions inspector; layout and linking in the Devices section; paste is ⌘V.
+// The same items fill the menu bar's Insert menu (see DemoAnimatorApp), so the two can't differ.
+
+/// Things drawn over the video: titles, captions, blurs, taps.
+struct OverlayItems: View {
+    let model: AppModel
+    var body: some View {
+        Button("Title") { model.switchMode(to: .edit); model.addTitle() }
+        Button("Caption") { model.addCaptionCue() }
+        Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
+        Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }
+    }
+}
+
+/// How the camera and the device move: zooms, camera and device moves, mid-clip turns.
+struct AnimationItems: View {
+    let model: AppModel
+    var body: some View {
+        Button("Zoom Here") { model.switchMode(to: .edit); model.addShot(.zoomToArea) }
+        Menu("Camera Move") {
+            ForEach(CameraMoveKind.choices.filter { $0.kind != .zoomToArea }, id: \.name) { c in
+                Button(c.name) { model.switchMode(to: .edit); model.addShot(c.kind) }
+            }
+        }
+        Button("Device Move") { model.switchMode(to: .edit); model.addDeviceMove() }
+        Button("Rotation Marker") { model.addRotationMarker() }
+    }
+}
+
+/// A toolbar menu of one kind of thing to add: its icon (and name, where there's room) with the
+/// system's menu chevron, since it opens a menu rather than acting. (A menu button's label keeps
+/// one image and its text, so the chevron can't be drawn into the label.)
+struct AddKindMenu<Items: View>: View {
     @Environment(AppModel.self) private var model
+    let title: String
+    let symbol: String
+    let help: String
+    var named = true
+    @ViewBuilder let items: () -> Items
 
     var body: some View {
         Menu {
-            Section("At the playhead") {
-                Button("Title") { model.switchMode(to: .edit); model.addTitle(); model.inspectorTab = .text }
-                Button("Zoom Here") { model.switchMode(to: .edit); model.addShot(.zoomToArea) }
-                Menu("Camera Move") {
-                    ForEach(CameraMoveKind.choices.filter { $0.kind != .zoomToArea }, id: \.name) { c in
-                        Button(c.name) { model.switchMode(to: .edit); model.addShot(c.kind) }
-                    }
-                }
-                Button("Device Move") { model.switchMode(to: .edit); model.addDeviceMove() }
-                Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
-                Button("Tap") { model.switchMode(to: .edit); model.addingTaps = true; model.inspectorTab = .taps }
-            }
-            Section("Audio") {
-                Button("Music…") { model.addAudio(lane: .music) }
-                Button("Voice-over…") { model.addAudio(lane: .voice) }
-                Button("Sound…") { model.addAudio(lane: .effects) }
-            }
-            Section("Clips") {
-                Button("Recording or Screenshot at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
-                Button("Recording or Screenshot at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
-            }
-            if model.canPasteTimeline {
-                Divider()
-                Button("Paste at Playhead (⌘V)") { model.pasteTimeline() }
-            }
+            items()
         } label: {
-            Label("Add", systemImage: "plus")
-                .font(.system(size: 12, weight: .semibold))
+            ToolIcon(symbol: symbol, title: named ? title : nil)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.visible)
         .fixedSize()
         .disabled(model.input == nil)
-        .help("Add a title, move, blur, audio or clip at the playhead")
+        .help(help)
+        .accessibilityLabel(title)
+    }
+}
+
+/// The timeline's add tools: Overlays, Animations, and Director (one move for the whole video).
+struct AddTools: View {
+    @Environment(AppModel.self) private var model
+    /// 1: the two menus named (the way in to adding anything), Director an icon. 0: icons alone.
+    var labels = 2
+
+    var body: some View {
+        HStack(spacing: 2) {
+            AddKindMenu(title: "Overlays", symbol: "rectangle.on.rectangle",
+                        help: "Add an overlay at the playhead: a title, caption, blur or tap", named: labels > 0) {
+                OverlayItems(model: model)
+            }
+            AddKindMenu(title: "Animations", symbol: "video",
+                        help: "Add an animation at the playhead: a zoom, camera or device move, or a rotation", named: labels > 0) {
+                AnimationItems(model: model)
+            }
+            ToolButton(symbol: "camera.viewfinder", title: nil,
+                       help: "Director: one flowing camera move that visits each tap (or the top, middle and bottom of the screen). Replaces the camera moves") {
+                model.switchMode(to: .edit); model.directCamera()
+            }
+            .disabled(model.input == nil)
+        }
+        .foregroundStyle(.primary)
     }
 }
 
@@ -522,7 +665,12 @@ struct Transport: View {
             .buttonStyle(.borderless)
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
+            // In a recessed field, as an editor's timecode is: the one thing in the row that's a readout.
             TimeReadout(preview: preview)
+                .padding(.horizontal, 8)
+                .frame(height: 26)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.22)))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
         }
         .foregroundStyle(.primary)
     }

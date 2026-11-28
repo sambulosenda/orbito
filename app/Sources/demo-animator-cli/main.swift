@@ -141,6 +141,16 @@ if let text = take("--title") {
     if let d = take("--title-depth") { t.depth = d == "scene" ? .scene : d == "back" ? .back : .front }
     options.titles = [t]
 }
+let captionsPath = take("--captions")
+var autoCaptions = false
+if let i = args.firstIndex(of: "--auto-captions") { autoCaptions = true; args.remove(at: i) }
+if let styleName = take("--caption-style") {
+    guard let preset = CaptionPreset(rawValue: styleName) else {
+        print("unknown --caption-style \(styleName); choose \(CaptionPreset.allCases.map(\.rawValue).joined(separator: ", "))")
+        exit(2)
+    }
+    preset.apply(to: &options.captions.style)
+}
 if let name = take("--intro") { options.cards.intro = true; options.cards.name = name }
 if let name = take("--outro") { options.cards.outro = true; options.cards.name = name }
 if let tag = take("--tagline") { options.cards.tagline = tag }
@@ -291,6 +301,15 @@ do {
         for tr in options.touches.tracks {
             print(String(format: "  %.2f-%.2f s  (%.2f, %.2f)%@", tr.begin, tr.end, tr.points[0].x, tr.points[0].y, tr.isDrag ? " drag" : ""))
         }
+    }
+    if let capFile = captionsPath {
+        let raw = try String(contentsOf: URL(fileURLWithPath: capFile), encoding: .utf8)
+        options.captions.cues = CaptionSRT.parse(raw)
+        print("captions: \(options.captions.cues.count) cues from \(capFile)")
+    } else if autoCaptions {
+        let start = Date()
+        options.captions.cues = try await CaptionTranscriber.transcribe(url: input)
+        print(String(format: "captions: transcribed %d cues in %.1f s", options.captions.cues.count, Date().timeIntervalSince(start)))
     }
     if !deviceSizeGiven {
         options.style.deviceSize = .matching(pixels: try await MediaInput.load(input).pixelSize())

@@ -1,0 +1,540 @@
+import AnimatorKit
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Multi-device, linked groups & mid-clip rotation actions
+
+extension AppModel {
+    var hasMultipleDevices: Bool { !extraTracks.isEmpty }
+
+    var allDevicesLinked: Bool { !extraTracks.isEmpty && extraTracks.allSatisfy(\.linked) }
+
+    func binding(deviceTrack id: UUID) -> Binding<DeviceTrack>? {
+        guard let current = extraTracks.first(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { self.extraTracks.first { $0.id == id } ?? current },
+            set: { v in
+                if let i = self.extraTracks.firstIndex(where: { $0.id == id }) {
+                    self.extraTracks[i] = v
+                }
+            }
+        )
+    }
+
+    func binding(rotation id: UUID) -> Binding<DeviceRotation>? {
+        guard let current = rotationMarkers.first(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { self.rotationMarkers.first { $0.id == id } ?? current },
+            set: { v in
+                if let i = self.rotationMarkers.firstIndex(where: { $0.id == id }) {
+                    self.rotationMarkers[i] = v
+                }
+            }
+        )
+    }
+
+    func chooseDeviceTrack() {
+        guard input != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose a recording or screenshot to add as another 3D device"
+        if panel.runModal() == .OK {
+            addDeviceTracks(panel.urls)
+        }
+    }
+
+    func addDeviceTracks(_ urls: [URL], layout preferredLayout: MultiDeviceLayout? = nil) {
+        guard input != nil, !urls.isEmpty else { return }
+        Task {
+            var created: [DeviceTrack] = []
+            for url in urls {
+                do {
+                    let info = try await ClipCheck.info(url)
+                    var track = DeviceTrack(url: url, duration: info.duration, start: 0)
+                    // Match hardware silhouette to recording dimensions when possible.
+                    if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
+                       let px = try? await loaded.pixelSize() {
+                        track.deviceSize = .matching(pixels: px)
+                    }
+                    // Alternate frame finish so paired phones immediately read as distinct hardware.
+                    let colors: [DeviceColor] = [.black, .silver, .blue, .orange]
+                    track.deviceColor = colors[(extraTracks.count + created.count) % colors.count]
+                    track.deviceLogo = style.deviceLogo
+                    track.flat = style.flat
+                    track.cornerRadius = style.cornerRadius
+                    created.append(track)
+                } catch {
+                    notify("Couldn't add \(url.lastPathComponent) as a device track.")
+                }
+            }
+            guard !created.isEmpty else { return }
+            checkpoint()
+            let wasEmpty = extraTracks.isEmpty
+            extraTracks.append(contentsOf: created)
+            let layout = preferredLayout ?? (wasEmpty ? .angledPair : activeLayout ?? .angledPair)
+            applyLayoutWithoutCheckpoint(layout)
+            if let last = created.last {
+                switchMode(to: .edit)
+                selection = .deviceTrack(last.id)
+                showInspector = true
+            }
+            updateSummary()
+        }
+    }
+
+    func applyMultiDeviceLayout(_ layout: MultiDeviceLayout) {
+        guard !extraTracks.isEmpty else { return }
+        checkpoint()
+        applyLayoutWithoutCheckpoint(layout)
+    }
+
+    private func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
+        var s = style
+        var p = primaryPlacement
+        var tracks = extraTracks
+        let primaryDur = preview.primaryDuration > 0 ? preview.primaryDuration : preview.duration
+        let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks)
+        style = s
+        primaryPlacement = p
+        primaryVisibleEnd = visibleEnd
+        extraTracks = tracks
+        activeLayout = layout
+        // The Sequence handoff slides Device 1 out at `primaryVisibleEnd` by itself (see
+        // MultiDeviceLayout.handoffTransition); the video's own Leave stays the user's choice.
+    }
+
+    func duplicateDeviceTrack(_ id: UUID) {
+        guard var copy = extraTracks.first(where: { $0.id == id }) else { return }
+        checkpoint()
+        copy.id = UUID()
+        copy.name += " Copy"
+        copy.posX = min(1.2, copy.posX + 0.25)
+        copy.posZ = max(-1.0, copy.posZ - 0.1)
+        extraTracks.append(copy)
+        selection = .deviceTrack(copy.id)
+        updateSummary()
+    }
+
+    func removeDeviceTrack(_ id: UUID) {
+        guard extraTracks.contains(where: { $0.id == id }) else { return }
+        checkpoint()
+        extraTracks.removeAll { $0.id == id }
+        if case .deviceTrack(id) = selection { selection = nil }
+        alsoSelected.removeAll { $0 == .deviceTrack(id) }
+        resetPrimaryIfAlone()
+        updateSummary()
+    }
+
+    /// With the last extra device gone, Device 1 goes back to the centre and stays to the end.
+    func resetPrimaryIfAlone() {
+        guard extraTracks.isEmpty else { return }
+        primaryPlacement = PrimaryPlacement()
+        primaryVisibleEnd = nil
+        activeLayout = nil
+    }
+
+    func toggleDeviceTrackLinked(_ id: UUID) {
+        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        checkpoint()
+        extraTracks[i].linked.toggle()
+    }
+
+    func setAllDevicesLinked(_ linked: Bool) {
+        guard !extraTracks.isEmpty else { return }
+        checkpoint()
+        for i in extraTracks.indices { extraTracks[i].linked = linked }
+    }
+
+    func toggleDeviceTrackHidden(_ id: UUID) {
+        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        checkpoint()
+        extraTracks[i].hidden.toggle()
+    }
+
+    // MARK: Mid-clip rotation markers
+
+    func addRotationMarker(angleDeg: Float? = nil, rotateContent: Bool = false) {
+        guard input != nil, !refuseLocked(.rotation) else { return }
+        checkpoint()
+        let at = max(0, min(preview.time, preview.duration))
+        // Smart default: toggle between 0° and 90° relative to the previous marker.
+        let prev = rotationMarkers.filter { $0.at <= at }.sorted { $0.at < $1.at }.last?.angleDeg ?? 0
+        let targetAngle = angleDeg ?? (abs(prev) < 1 ? 90 : 0)
+        let marker = DeviceRotation(at: at, angleDeg: targetAngle, duration: 0.65, rotateContent: rotateContent)
+        rotationMarkers.append(marker)
+        rotationMarkers.sort { $0.at < $1.at }
+        switchMode(to: .edit)
+        selection = .rotation(marker.id)
+        showInspector = true
+    }
+
+    func removeRotationMarker(_ id: UUID) {
+        guard rotationMarkers.contains(where: { $0.id == id }) else { return }
+        checkpoint()
+        rotationMarkers.removeAll { $0.id == id }
+        if case .rotation(id) = selection { selection = nil }
+        alsoSelected.removeAll { $0 == .rotation(id) }
+    }
+
+    func addExtraTrackRotation(_ trackID: UUID, angleDeg: Float? = nil) {
+        guard let i = extraTracks.firstIndex(where: { $0.id == trackID }) else { return }
+        checkpoint()
+        let at = max(extraTracks[i].start, min(preview.time, extraTracks[i].start + extraTracks[i].duration))
+        let prev = extraTracks[i].rotationMarkers.filter { $0.at <= at }.sorted { $0.at < $1.at }.last?.angleDeg ?? 0
+        let targetAngle = angleDeg ?? (abs(prev) < 1 ? 90 : 0)
+        extraTracks[i].rotationMarkers.append(DeviceRotation(at: at, angleDeg: targetAngle, duration: 0.65))
+        extraTracks[i].rotationMarkers.sort { $0.at < $1.at }
+    }
+
+    /// When adding a clip whose shape/orientation differs from the primary device, offer to bring it in
+    /// as a new 3D device track (either side-by-side or sequenced after the current clip).
+    func offerDifferentShapeAsDeviceTrack(_ urls: [URL], problem: ClipCheck.Problem) {
+        let alert = NSAlert()
+        alert.messageText = "Different device or orientation"
+        alert.informativeText = "\(problem.description)\n\nYou can add \(urls.count == 1 ? "it" : "them") on a separate 3D device track — either alongside your current device or playing right after it."
+        alert.addButton(withTitle: "Add Side by Side")
+        alert.addButton(withTitle: "Add in Sequence")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            addDeviceTracks(urls, layout: .angledPair)
+        case .alertSecondButtonReturn:
+            addDeviceTracks(urls, layout: .sequence)
+        default:
+            break
+        }
+    }
+}
+
+// MARK: - Scene Inspector: Multi-Device Layout & Linked Group controls
+
+struct MultiDeviceSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        InspectorGroupHeader("Multi-Device Scene")
+        InspectorSection("Devices & Layout", id: "multidevice") {
+            if model.extraTracks.isEmpty {
+                Button {
+                    model.chooseDeviceTrack()
+                } label: {
+                    Label("Add Another Device…", systemImage: "plus.rectangle.on.rectangle")
+                }
+                .buttonStyle(InspectorPillButtonStyle())
+                .help("Composite a second phone, tablet, or landscape clip in the same 3D scene")
+            } else {
+                // Quick device selector pills.
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("\(model.extraTracks.count + 1) devices in scene")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            model.chooseDeviceTrack()
+                        } label: {
+                            Label("Add", systemImage: "plus")
+                                .font(.caption.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Add another 3D device track")
+                    }
+                    HStack(spacing: 4) {
+                        Button {
+                            model.select(nil)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "iphone.gen3").font(.system(size: 10))
+                                Text("Device 1").lineLimit(1)
+                            }
+                            .font(.system(size: 11, weight: .medium))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(model.selectedDeviceTrack == nil ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06)))
+                            .overlay(Capsule().strokeBorder(model.selectedDeviceTrack == nil ? Color.accentColor : .clear, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
+                            let on = model.selectedDeviceTrack == track.id
+                            Button {
+                                model.select(.deviceTrack(track.id))
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: track.linked ? "link" : "iphone.gen3").font(.system(size: 10))
+                                    Text("Device \(idx + 2)").lineLimit(1)
+                                }
+                                .font(.system(size: 11, weight: .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(on ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.06)))
+                                .overlay(Capsule().strokeBorder(on ? Color.accentColor : .clear, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .opacity(track.hidden ? 0.45 : 1)
+                        }
+                    }
+                }
+
+                // 1-click multi-device layouts.
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Layout")
+                    HStack(spacing: 2) {
+                        ForEach(MultiDeviceLayout.allCases) { layout in
+                            let on = model.activeLayout == layout
+                            Button {
+                                model.applyMultiDeviceLayout(layout)
+                            } label: {
+                                Image(systemName: layout.symbol)
+                                    .font(.system(size: 13))
+                                    .frame(maxWidth: .infinity, minHeight: 26)
+                                    .foregroundStyle(on ? Color.primary : .secondary)
+                                    .background(Capsule().fill(on ? Color.primary.opacity(0.14) : .clear))
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("\(layout.title): \(layout.help)")
+                            .accessibilityLabel(layout.title)
+                        }
+                    }
+                    .padding(2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+                }
+
+                Toggle("Link Device Group", isOn: Binding(
+                    get: { model.allDevicesLinked },
+                    set: { model.setAllDevicesLinked($0) }
+                ))
+                .help("Linked devices share the motion preset, transitions, and device moves as one rigid 3D group")
+            }
+
+            // Mid-clip rotation quick action for primary device.
+            HStack {
+                Text("Mid-Clip Rotation")
+                Spacer()
+                Button {
+                    model.addRotationMarker()
+                } label: {
+                    Label("Add at Playhead", systemImage: "rotate.right")
+                }
+                .controlSize(.small)
+                .help("Smoothly rotate the device (e.g. portrait to landscape) at the playhead")
+            }
+            if !model.rotationMarkers.isEmpty {
+                ForEach(model.rotationMarkers) { m in
+                    HStack(spacing: 6) {
+                        Image(systemName: "rotate.right").font(.caption).foregroundStyle(EventKind.rotation.color)
+                        Text(m.label).font(.caption)
+                        Spacer()
+                        Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button {
+                            model.select(.rotation(m.id))
+                        } label: {
+                            Image(systemName: "slider.horizontal.3").font(.caption)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Edit rotation marker")
+                        Button {
+                            model.removeRotationMarker(m.id)
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Remove rotation marker")
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Device Track Inspector (3rd contextual tab)
+
+struct DeviceTrackInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var track: DeviceTrack
+    let preview: PreviewController
+
+    private func seconds(_ key: WritableKeyPath<DeviceTrack, Double>) -> Binding<Float> {
+        Binding(get: { Float(track[keyPath: key]) }, set: { track[keyPath: key] = Double($0) })
+    }
+
+    var body: some View {
+        let maxTime = max(1, preview.duration)
+        let deviceName = preview.extraDeviceNames[track.id] ?? "Phone"
+
+        InspectorActions {
+            Button {
+                track.linked.toggle()
+            } label: {
+                Label(track.linked ? "Linked to Group" : "Unlinked", systemImage: track.linked ? "link" : "link.badge.plus")
+            }
+            .help("Linked devices move rigidly with Device 1's motion preset and transitions")
+            Button {
+                track.hidden.toggle()
+            } label: {
+                Label(track.hidden ? "Show" : "Hide", systemImage: track.hidden ? "eye" : "eye.slash")
+            }
+            .help("Show or hide this device track")
+        }
+        .buttonStyle(InspectorPillButtonStyle())
+
+        InspectorGroupHeader("Device Track")
+        InspectorSection("Hardware", id: "extra.hardware") {
+            TextField("Name", text: $track.name)
+                .textFieldStyle(.roundedBorder)
+            if deviceName == "Tablet" {
+                LabeledContent("Model", value: "iPad Pro")
+            } else {
+                InspectorPicker("Model", selection: $track.deviceSize) {
+                    Text("iPhone 17 Pro").tag(DeviceSize.pro)
+                    Text("iPhone 17 Pro Max").tag(DeviceSize.proMax)
+                    Text("Android Phone").tag(DeviceSize.android)
+                }
+            }
+            if !track.flat && !track.clay {
+                InspectorPicker("Colour", selection: $track.deviceColor) {
+                    Text("Silver").tag(DeviceColor.silver)
+                    Text("Black").tag(DeviceColor.black)
+                    Text("Blue").tag(DeviceColor.blue)
+                    Text("Orange").tag(DeviceColor.orange)
+                }
+                if track.deviceSize != .android || deviceName == "Tablet" {
+                    Toggle("Logo", isOn: $track.deviceLogo)
+                }
+            }
+            InspectorSegmented("Style", selection: $track.flat,
+                               items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
+            Toggle("Clay", isOn: $track.clay)
+            if track.clay {
+                InspectorColorRow("Clay colour", selection: Binding(
+                    get: { model.color(track.clayColor) },
+                    set: { track.clayColor = model.rgbColor($0) }
+                ))
+            }
+        }
+
+        InspectorGroupHeader("Placement")
+        InspectorSection("3D Transform", id: "extra.transform") {
+            ValueSlider("Scale", value: $track.scale, in: 0.35...1.6, format: .percent)
+            ValueSlider("Across", value: $track.posX, in: -1.4...1.4, format: .percent)
+            ValueSlider("Down", value: $track.posY, in: -1.0...1.0, format: .percent)
+            ValueSlider("Depth", value: $track.posZ, in: -1.0...0.8, format: .percent)
+            ValueSlider("Turn", value: $track.yawDeg, in: -60...60, format: .degrees)
+            ValueSlider("Tilt", value: $track.pitchDeg, in: -40...40, format: .degrees)
+            ValueSlider("Roll", value: $track.rollDeg, in: -45...45, format: .degrees)
+        }
+
+        InspectorGroupHeader("Timing & Motion")
+        InspectorSection("Schedule", id: "extra.timing") {
+            ValueSlider("Starts", value: seconds(\.start), in: 0...Float(maxTime), format: .seconds)
+            ValueSlider("Lasts", value: seconds(\.duration), in: 0.2...Float(max(maxTime, preview.extraMediaDurations[track.id] ?? 10)), format: .seconds)
+            Toggle("Link to Primary Group", isOn: $track.linked)
+                .help("When linked, moves together with Device 1. Turn off for an independent entrance, motion preset, and exit.")
+            if !track.linked {
+                InspectorPicker("Motion", selection: $track.motion) {
+                    ForEach(motionPresets) { info in
+                        Text(info.title).tag(info.preset)
+                    }
+                }
+                ValueSlider("Speed", value: $track.motionSpeed, in: 0.5...2, format: .multiplier)
+                ValueSlider("Bounciness", value: $track.motionBounce, in: 0...1, format: .bounce)
+                InspectorPicker("Enter", selection: $track.enter) {
+                    Text("None").tag(TransitionKind?.none)
+                    ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
+                }
+                InspectorPicker("Leave", selection: $track.leave) {
+                    Text("None").tag(TransitionKind?.none)
+                    ForEach(TransitionKind.allCases, id: \.self) { Text($0.title).tag(TransitionKind?.some($0)) }
+                }
+            }
+        }
+
+        InspectorSection("Mid-Clip Rotations", id: "extra.rotations", collapsed: track.rotationMarkers.isEmpty) {
+            Button {
+                model.addExtraTrackRotation(track.id)
+            } label: {
+                Label("Add Rotation at Playhead", systemImage: "rotate.right")
+            }
+            .buttonStyle(InspectorPillButtonStyle())
+            ForEach($track.rotationMarkers) { $m in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("", selection: $m.angleDeg) {
+                            Text("0°").tag(Float(0))
+                            Text("90°").tag(Float(90))
+                            Text("−90°").tag(Float(-90))
+                            Text("180°").tag(Float(180))
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 150)
+                        Button {
+                            track.rotationMarkers.removeAll { $0.id == m.id }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    Toggle("Rotate Video Content", isOn: $m.rotateContent)
+                        .font(.caption)
+                }
+            }
+        }
+
+        InspectorSection("Crop", id: "extra.crop", collapsed: true) {
+            Toggle("Hide Status Bar", isOn: Binding(
+                get: { track.crop.top >= CropSettings.statusBar - 0.001 },
+                set: { track.crop.top = $0 ? CropSettings.statusBar : 0 }))
+            Toggle("Hide Home Indicator", isOn: Binding(
+                get: { track.crop.bottom >= CropSettings.homeIndicator - 0.001 },
+                set: { track.crop.bottom = $0 ? CropSettings.homeIndicator : 0 }))
+        }
+
+        HStack(spacing: 8) {
+            Button("Duplicate Device") { model.duplicateDeviceTrack(track.id) }
+                .buttonStyle(InspectorPillButtonStyle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+
+        InspectorDeleteButton("Delete Device Track") {
+            model.removeDeviceTrack(track.id)
+        }
+    }
+}
+
+// MARK: - Rotation Marker Inspector (3rd contextual tab)
+
+struct RotationInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var marker: DeviceRotation
+    let maxDuration: Double
+
+    var body: some View {
+        InspectorSection("Mid-Clip Rotation", id: "rotation") {
+            InspectorSegmented("Orientation", selection: $marker.angleDeg, items: [
+                SegmentItem(Float(0), "0°"),
+                SegmentItem(Float(90), "90°"),
+                SegmentItem(Float(-90), "−90°"),
+                SegmentItem(Float(180), "180°"),
+            ])
+            ValueSlider("At", value: Binding(
+                get: { Float(marker.at) },
+                set: { marker.at = Double($0) }
+            ), in: 0...Float(max(0.2, maxDuration)), format: .seconds)
+            ValueSlider("Turn speed", value: Binding(
+                get: { Float(marker.duration) },
+                set: { marker.duration = Double($0) }
+            ), in: 0.15...2.0, format: .seconds)
+            Toggle("Rotate Video Content", isOn: $marker.rotateContent)
+                .help("Counter-rotates the video texture once past halfway so upright footage stays upright inside the turned frame")
+        }
+        InspectorDeleteButton("Delete Rotation Marker") {
+            model.removeRotationMarker(marker.id)
+        }
+    }
+}

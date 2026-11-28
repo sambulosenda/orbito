@@ -13,7 +13,8 @@ struct StyleMode: View {
                 CanvasView(preview: preview, showsTimeline: false)
                     .overlay(alignment: .topLeading) { LivePreviewBadge() }
                 Divider()
-                FineTunePanel(preview: preview)
+                // The same inspector as Edit's, with the next step pinned under it.
+                InspectorView(preview: preview)
                     .frame(width: 300)
             }
             PresetTray()
@@ -49,10 +50,10 @@ struct FormatMenu: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let video: [(OutputAspect, String)] = [
+    static let video: [(OutputAspect, String)] = [
         (.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"), (.square, "1:1 Square"),
     ]
-    private static let appStore: [(OutputAspect, String)] = [
+    static let appStore: [(OutputAspect, String)] = [
         (.appStore886, "App Preview 886×1920"), (.appStore1080, "App Preview 1080×1920"),
     ]
 
@@ -88,39 +89,5 @@ struct FormatMenu: View {
         Binding(get: { model.aspect }, set: { a in
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
         })
-    }
-}
-
-/// The look's settings, beside the canvas.
-struct FineTunePanel: View {
-    @Environment(AppModel.self) private var model
-    let preview: PreviewController
-
-    var body: some View {
-        Form {
-            MotionTuningSection()
-            BackgroundSection(preview: preview)
-            DeviceSection(preview: preview)
-            ShadowLightSection()
-            CardsSection()
-            ResetStylingSection()
-        }
-        .formStyle(.grouped)
-        // The next step stays in view however far the settings are scrolled.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button {
-                model.switchMode(to: .edit)
-            } label: {
-                Text("Next: Edit").frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.return, modifiers: [.command])
-            .help("Add titles, zooms and blurs on the timeline (⌘2)")
-            .padding(12)
-            .background(.bar)
-            // (A Divider here draws upright.)
-            .overlay(alignment: .top) { Rectangle().fill(.separator).frame(height: 1) }
-        }
     }
 }

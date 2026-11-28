@@ -154,6 +154,9 @@ struct DemoAnimatorApp: App {
                 Button("Import Media…") { model.importMedia() }
                     .keyboardShortcut("i")
                     .disabled(model.input == nil)
+                Button("Add Device Track…") { model.chooseDeviceTrack() }
+                    .keyboardShortcut("d", modifiers: [.command, .shift])
+                    .disabled(model.input == nil)
                 Button("Add Clip…") { model.chooseClipsToAdd() }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
                     .disabled(model.input == nil)
@@ -175,6 +178,19 @@ struct DemoAnimatorApp: App {
                 Button("Privacy Policy…") {
                     if let url = URL(string: "https://orbitostudio.app/privacy") { NSWorkspace.shared.open(url) }
                 }
+            }
+            // What the timeline's Overlays and Animations menus add, plus the two generated passes.
+            CommandMenu("Insert") {
+                Group {
+                    OverlayItems(model: model)
+                    Divider()
+                    AnimationItems(model: model)
+                    Divider()
+                    Button("Direct the Whole Video") { model.switchMode(to: .edit); model.directCamera() }
+                    Button("Auto-Generate Captions") { model.generateCaptions() }
+                        .disabled(model.transcribingCaptions)
+                }
+                .disabled(model.input == nil)
             }
             CommandMenu("Playback") {
                 // Single keys (Space, I, O, J, K, L, arrows) are handled by AppModel's key
@@ -260,6 +276,10 @@ struct SettingsView: View {
                 Divider().padding(.vertical, 8)
                 LicenceSettings()
             }
+            #if !APP_STORE
+            Divider().padding(.vertical, 8)
+            MCPSettings()
+            #endif
         }
         .padding(20)
         .frame(width: 460, alignment: .leading)

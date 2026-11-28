@@ -28,6 +28,7 @@ extension AppModel {
 
     /// Replaces the camera moves (not device moves) with one directed move. One undo step.
     func directCamera() {
+        guard !refuseLocked(.camera) else { return }
         let beats = directorBeats(spacing: 1.4)
         guard !beats.isEmpty else { NSSound.beep(); return }
         checkpoint()
@@ -77,6 +78,5 @@ extension AppModel {
         shots.removeAll { !$0.isDevice }
         shots.append(shot)
         selectedShot = shot.id
-        inspectorTab = .camera
     }
 }

@@ -2,27 +2,31 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, camera, device, blur
+    case title, caption, camera, device, rotation, blur
 
     /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
     /// brightest thing on the timeline; names are in the text colour.
     var color: Color {
         switch self {
         case .title: return Color(red: 0.30, green: 0.55, blue: 1.0)
+        case .caption: return Color(red: 0.96, green: 0.68, blue: 0.22)
         case .camera: return Color(red: 0.62, green: 0.48, blue: 1.0)
         case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
+        case .rotation: return Color(red: 0.93, green: 0.40, blue: 0.64) // not Captions' orange
         case .blur: return Color(red: 0.60, green: 0.60, blue: 0.64)
         }
     }
 
     /// Top to bottom on the timeline.
-    static let order: [EventKind] = [.title, .camera, .device, .blur]
+    static let order: [EventKind] = [.title, .caption, .camera, .device, .rotation, .blur]
 
     var lane: String {
         switch self {
         case .title: return "Titles"
+        case .caption: return "Captions"
         case .camera: return "Camera"
         case .device: return "Device"
+        case .rotation: return "Rotation"
         case .blur: return "Blur"
         }
     }
@@ -30,8 +34,10 @@ enum EventKind {
     var symbol: String {
         switch self {
         case .title: return "textformat"
+        case .caption: return "captions.bubble.fill"
         case .camera: return "video.fill"
         case .device: return "iphone.gen3"
+        case .rotation: return "rotate.right"
         case .blur: return "eye.slash.fill"
         }
     }
@@ -76,10 +82,21 @@ struct EventTrack: View {
                                      start: t0 + title.start, end: t0 + title.start + title.duration,
                                      label: text.isEmpty ? "Title" : text))
         }
+        for cue in model.captions.cues {
+            let text = cue.text.split(separator: "\n").first.map(String.init) ?? ""
+            out.append(TimelineEvent(id: "cap" + cue.id.uuidString, kind: .caption, modelID: cue.id,
+                                     start: cue.start, end: cue.end,
+                                     label: text.isEmpty ? "Caption" : text))
+        }
         for shot in model.shots {
             out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: shot.isDevice ? .device : .camera, modelID: shot.id,
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
                                      label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
+        }
+        // Mid-clip turns: a bar for the turn, in a lane of their own rather than a badge over the filmstrip.
+        for m in model.rotationMarkers {
+            out.append(TimelineEvent(id: "r" + m.id.uuidString, kind: .rotation, modelID: m.id,
+                                     start: m.at, end: m.at + m.duration, label: "\(Int(m.angleDeg.rounded()))°"))
         }
         out += blurBars(model.censors, edits: model.edits, duration: preview.duration)
         out.sort { $0.start < $1.start }
@@ -178,6 +195,14 @@ struct EventTrack: View {
         let events = Self.events(model, preview: preview)
         let rows = (events.map(\.row).max() ?? -1) + 1
         ZStack(alignment: .topLeading) {
+            // A faint lane per row, as Audio and the device tracks have, so the rows read as one grid.
+            ForEach(0..<max(rows, 1), id: \.self) { row in
+                RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+                    .frame(width: scale.width, height: TimelineMetrics.eventRow)
+                    .offset(y: CGFloat(row) * Self.rowStep)
+                    .allowsHitTesting(false)
+            }
             // Click empty space to deselect; drag over it to select every bar the box touches.
             Color.clear
                 .contentShape(Rectangle())
@@ -191,7 +216,7 @@ struct EventTrack: View {
                                        width: abs(v.translation.width), height: abs(v.translation.height))
                         marquee = r
                         let hit = events.filter { e in
-                            CGRect(x: scale.x(e.start), y: CGFloat(e.row) * Self.rowStep,
+                            !model.isLocked(TrackLane(e.kind)) && CGRect(x: scale.x(e.start), y: CGFloat(e.row) * Self.rowStep,
                                    width: max(14, scale.x(e.end) - scale.x(e.start)), height: TimelineMetrics.eventRow)
                                 .intersects(r)
                         }.flatMap(selections(for:))
@@ -204,7 +229,7 @@ struct EventTrack: View {
                         marquee = nil
                     })
             if events.isEmpty {
-                Text("Titles, moves and blurs appear here. Use Add on the playhead, or ⌘V to paste.")
+                Text("Titles, moves and blurs appear here. Use Overlays or Animations to add one at the playhead, or ⌘V to paste.")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .frame(height: TimelineMetrics.eventRow)
@@ -222,6 +247,10 @@ struct EventTrack: View {
                           keys: keyActions(for: event))
                     .offset(y: CGFloat(event.row) * Self.rowStep)
                     .contextMenu { menu(for: event) }
+                    // Switched off: dimmed, as it's left out of the video. Locked: not to be clicked,
+                    // dragged or right-clicked until the row is unlocked.
+                    .opacity(model.isOff(TrackLane(event.kind)) ? 0.4 : 1)
+                    .allowsHitTesting(!model.isLocked(TrackLane(event.kind)))
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
             }
             if let marquee {
@@ -242,7 +271,9 @@ struct EventTrack: View {
     private func selection(for e: TimelineEvent) -> Selection {
         switch e.kind {
         case .title: return .title(e.modelID)
+        case .caption: return .caption(e.modelID)
         case .camera, .device: return .shot(e.modelID)
+        case .rotation: return .rotation(e.modelID)
         case .blur: return .censor(e.modelID)
         }
     }
@@ -270,11 +301,6 @@ struct EventTrack: View {
             model.setSelection(mine)
         } else {
             model.select(mine[0])
-        }
-        switch e.kind {
-        case .title: model.inspectorTab = .text
-        case .camera, .device: model.inspectorTab = .camera
-        case .blur: model.inspectorTab = .blur
         }
     }
 
@@ -321,7 +347,6 @@ struct EventTrack: View {
             select: { key in
                 model.select(.shot(id))
                 model.selectedKeyframe = key
-                model.inspectorTab = .camera
                 model.showInspector = true
                 if let shot = model.shots.first(where: { $0.id == id }), let k = shot.keys.first(where: { $0.id == key }) {
                     model.preview.seek(to: model.preview.trimStart + shot.start + k.at * shot.duration)
@@ -341,7 +366,6 @@ struct EventTrack: View {
                 let key = model.shots[i].keys[j].id
                 model.select(.shot(id))
                 model.selectedKeyframe = key
-                model.inspectorTab = .camera
                 model.showInspector = true
             },
             delete: { key in
@@ -363,10 +387,35 @@ struct EventTrack: View {
             guard let i = model.titles.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.titles[i].start = max(0, s - t0)
             model.titles[i].duration = max(0.3, en - s)
+        case .caption:
+            guard let i = model.captions.cues.firstIndex(where: { $0.id == e.modelID }) else { return }
+            let oldStart = model.captions.cues[i].start
+            let newStart = max(0, s)
+            let newEnd = max(newStart + 0.15, en)
+            let shift = newStart - oldStart
+            model.captions.cues[i].start = newStart
+            model.captions.cues[i].end = newEnd
+            if !model.captions.cues[i].words.isEmpty {
+                let oldDur = max(0.1, model.captions.cues[i].words.last!.end - oldStart)
+                let scaleFactor = (newEnd - newStart) / oldDur
+                model.captions.cues[i].words = model.captions.cues[i].words.map { w in
+                    CaptionWord(
+                        text: w.text,
+                        start: newStart + (w.start - oldStart) * scaleFactor,
+                        end: newStart + (w.end - oldStart) * scaleFactor
+                    )
+                }
+            }
+            _ = shift
         case .camera, .device:
             guard let i = model.shots.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.shots[i].start = max(0, s - t0)
             model.shots[i].duration = max(0.8, en - s)
+        case .rotation:
+            guard let i = model.rotationMarkers.firstIndex(where: { $0.id == e.modelID }) else { return }
+            // The bar is the turn: where it starts, and how long it takes (the inspector's Turn speed).
+            model.rotationMarkers[i].at = max(0, s)
+            model.rotationMarkers[i].duration = min(2, max(0.15, en - s))
         case .blur:
             guard let i = model.censors.firstIndex(where: { $0.id == e.modelID }) else { return }
             // Censors are kept in recording time; the bar is in edited time.
@@ -398,8 +447,11 @@ struct EventTrack: View {
 
     @ViewBuilder private func menu(for e: TimelineEvent) -> some View {
         let n = isSelected(e) ? model.allSelected.count : selections(for: e).count
-        Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
-        Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
+        // A turn isn't something the timeline's clipboard carries: no Copy or Duplicate for it.
+        if e.kind != .rotation {
+            Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
+            Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
+        }
         if n > 1 {
             Button("Delete \(n) Items", role: .destructive) { selectForMenu(e); model.deleteAllSelected() }
         }
@@ -411,6 +463,8 @@ struct EventTrack: View {
             Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
             Divider()
             Button("Delete Title", role: .destructive) { model.removeTitle(e.modelID) }
+        case .caption:
+            Button("Delete Caption", role: .destructive) { model.removeCaptionCue(e.modelID) }
         case .camera:
             if let shot = model.shots.first(where: { $0.id == e.modelID }), shot.canEditAsKeyframes {
                 Button("Edit as Keyframes") { model.editAsKeyframes(e.modelID) }
@@ -418,6 +472,16 @@ struct EventTrack: View {
             Button("Delete Camera Move", role: .destructive) { model.removeShot(e.modelID) }
         case .device:
             Button("Delete Device Move", role: .destructive) { model.removeShot(e.modelID) }
+        case .rotation:
+            ForEach([(Float(0), "Portrait (0°)"), (90, "Landscape Right (90°)"), (-90, "Landscape Left (−90°)"), (180, "Upside Down (180°)")], id: \.0) { deg, name in
+                Button(name) {
+                    guard let i = model.rotationMarkers.firstIndex(where: { $0.id == e.modelID }) else { return }
+                    model.checkpoint()
+                    model.rotationMarkers[i].angleDeg = deg
+                }
+            }
+            Divider()
+            Button("Delete Rotation", role: .destructive) { model.removeRotationMarker(e.modelID) }
         case .blur:
             if e.members.count <= 1 {
                 Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
@@ -473,8 +537,9 @@ struct EventPill: View {
         HStack(spacing: 5) {
             Image(systemName: event.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             // The lane and the icon already say Blur: the bar names what is blurred. A bar too
-            // short for a word shows the icon alone instead of a clipped one.
-            if width >= 48 {
+            // short for a word shows the icon alone instead of a clipped one (at 48 pt it showed
+            // one letter and an ellipsis); the whole text is in its tooltip.
+            if width >= 72 {
                 Text(event.kind == .blur ? event.label.replacingOccurrences(of: "Blur · ", with: "") : event.label)
                     .font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.85)
             }
@@ -565,7 +630,7 @@ struct EventPill: View {
     }
 
     private var minLength: Double {
-        event.kind == .camera || event.kind == .device ? 0.8 : 0.3
+        event.kind == .camera || event.kind == .device ? 0.8 : event.kind == .rotation ? 0.15 : 0.3
     }
 
     private func diamond(_ m: KeyMark, width: CGFloat) -> some View {
@@ -574,13 +639,14 @@ struct EventPill: View {
         let inset = min(9, width * 0.25)
         let x = min(max(CGFloat(m.at) * width, inset), width - inset)
         return Image(systemName: "diamond.fill")
-            // Small dots until the bar is selected, so twenty of them don't crowd its name.
-            .font(.system(size: isSel ? 9 : selected ? 5 : 4))
-            .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(selected ? 0.9 : 0.6))
+            // Small dots until the bar is selected, so twenty of them don't crowd its name; along the
+            // foot of the bar, clear of its border (lower, they read as clipped by the edge).
+            .font(.system(size: isSel ? 9 : selected ? 6 : 5))
+            .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(selected ? 0.9 : 0.75))
             .frame(width: 12, height: 10)
             .contentShape(Rectangle())
             .frame(height: TimelineMetrics.eventRow, alignment: .bottom)
-            .offset(x: x - 6, y: 1)
+            .offset(x: x - 6, y: -1)
             .hoverCursor(.pointingHand)
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
                 .onChanged { v in

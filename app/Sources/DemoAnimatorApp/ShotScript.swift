@@ -1269,7 +1269,7 @@ enum ShotScript {
             print("privacy: \(model.privacyStatus), \(model.censors.count) regions")
             model.preview.seek(to: 1.0)
             await wait(1.2)
-            model.mode = .edit; model.inspectorTab = .blur
+            model.mode = .edit; model.inspectClip()
             await wait(0.4)
             await shot("27-privacy")
             NSApp.terminate(nil)
@@ -1295,7 +1295,7 @@ enum ShotScript {
             }
             model.preview.seek(to: 6.4)
             await wait(1.2)
-            model.mode = .edit; model.inspectorTab = .camera
+            model.mode = .edit; model.selectedShot = model.shots.last?.id
             await wait(0.4)
             await shot("25-camera")
             NSApp.terminate(nil)
@@ -1338,7 +1338,7 @@ enum ShotScript {
                 model.titles[i].animIn = .pop
             }
             model.preview.seek(to: 2.0)
-            model.mode = .edit; model.inspectorTab = .text
+            model.mode = .edit; model.selectedTitle = model.titles.last?.id
             await wait(1.2)
             scrollInspector(to: 0)
             await shot("22-text")
@@ -1363,7 +1363,7 @@ enum ShotScript {
             model.motion = .float
             model.audio.music = URL(fileURLWithPath: music)
             await wait(1.5)
-            model.mode = .edit; model.inspectorTab = .audio
+            model.mode = .edit; model.select(.music)
             print("preview: recording audio \(model.preview.hasRecordingAudio), music playing \(model.preview.isMusicPlaying), playing \(model.preview.isPlaying)")
             scrollInspectorToBottom()
             await shot("21-audio")

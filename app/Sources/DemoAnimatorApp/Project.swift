@@ -11,7 +11,7 @@ extension UTType {
 /// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
 struct ProjectFile: Codable {
     /// The newest form of the file this build writes and fully understands.
-    static let currentVersion = 2
+    static let currentVersion = 3
     var version = ProjectFile.currentVersion
     /// The first clip: absolute path, and the path relative to the project file (used if the
     /// absolute one moved). Version 1 projects have only this.
@@ -39,6 +39,19 @@ struct ProjectFile: Codable {
     var trimEnd: Double
     /// How long a screenshot plays (nil: a recording, or the default length).
     var stillDuration: Double? = nil
+    /// Multi-device tracks, primary placement and mid-clip rotation markers (version 3).
+    var extraTracks: [DeviceTrack]? = nil
+    /// Each extra track's recording relative to the project file, by track id (used if the
+    /// absolute one moved), as for the clips.
+    var extraTrackRelatives: [String: String]? = nil
+    var primaryPlacement: PrimaryPlacement? = nil
+    var primaryVisibleEnd: Double? = nil
+    var rotationMarkers: [DeviceRotation]? = nil
+    var captions: CaptionTrack? = nil
+    /// Timeline rows switched off (left out of the export) and locked, as the timeline shows them.
+    var offLanes: [TrackLane]? = nil
+    var lockedLanes: [TrackLane]? = nil
+    var lockedDeviceTracks: [UUID]? = nil
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
     /// app (see FileAccess). Nil when saved by the copy that isn't sandboxed.
     var bookmarks: [String: Data]? = nil
@@ -46,8 +59,9 @@ struct ProjectFile: Codable {
     /// Every file the project reads besides itself.
     var files: [URL] {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
+        let extra = extraTracks?.map(\.url) ?? []
         let others = [backgroundImage, backgroundVideo, cards.logo].compactMap { $0 }
-        return [URL(fileURLWithPath: video)] + recordings + others + audio.clips.map(\.url)
+        return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url)
     }
 
     /// Follows files that have moved since the project was saved (`moved`: old path to where
@@ -57,6 +71,9 @@ struct ProjectFile: Codable {
         func now(_ url: URL?) -> URL? { url.map { moved[$0.path] ?? $0 } }
         video = moved[video]?.path ?? video
         for i in (clips ?? []).indices { clips![i].path = moved[clips![i].path]?.path ?? clips![i].path }
+        for i in (extraTracks ?? []).indices {
+            extraTracks![i].url = moved[extraTracks![i].url.path] ?? extraTracks![i].url
+        }
         backgroundImage = now(backgroundImage)
         backgroundVideo = now(backgroundVideo)
         cards.logo = now(cards.logo)
@@ -118,7 +135,19 @@ extension AppModel {
             backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards, shots: shots,
             crop: crop, censors: censors, touches: touches, edits: edits,
             trimStart: preview.trimStart, trimEnd: preview.trimEnd,
-            stillDuration: preview.isStill ? preview.duration : nil)
+            // The screenshot's own length: with device tracks the scene can run longer.
+            stillDuration: preview.isStill ? preview.primaryDuration : nil,
+            extraTracks: extraTracks.isEmpty ? nil : extraTracks,
+            extraTrackRelatives: extraTracks.isEmpty ? nil : dir.map { dir in
+                Dictionary(uniqueKeysWithValues: extraTracks.map { ($0.id.uuidString, relativePath(from: dir, to: $0.url)) })
+            },
+            primaryPlacement: primaryPlacement.isIdentity ? nil : primaryPlacement,
+            primaryVisibleEnd: primaryVisibleEnd,
+            rotationMarkers: rotationMarkers.isEmpty ? nil : rotationMarkers,
+            captions: captions.isEmpty ? nil : captions,
+            offLanes: offLanes.isEmpty ? nil : offLanes.sorted { $0.rawValue < $1.rawValue },
+            lockedLanes: lockedLanes.isEmpty ? nil : lockedLanes.sorted { $0.rawValue < $1.rawValue },
+            lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString })
         file.bookmarks = FileAccess.bookmarks(for: file.files)
         return file
     }
@@ -152,7 +181,10 @@ extension AppModel {
             var footage: Footage?
             while footage == nil {
                 do {
-                    footage = try self.footage(of: file, savedIn: url.deletingLastPathComponent())
+                    let found = try self.footage(of: file, savedIn: url.deletingLastPathComponent())
+                    // The other devices' recordings are needed as much: found the same way.
+                    try findExtraTracks(of: &file, savedIn: url.deletingLastPathComponent())
+                    footage = found
                 } catch ProjectError.missingVideo(let path) {
                     guard let found = locate(path, for: url) else { return }
                     file.follow([path: found])
@@ -204,6 +236,23 @@ extension AppModel {
             guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
             return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
         })
+    }
+
+    /// Points each extra device track at its recording: where the project says, or failing that
+    /// where it is relative to the project's folder. Throws for the first that is in neither.
+    func findExtraTracks(of file: inout ProjectFile, savedIn dir: URL?) throws {
+        for i in (file.extraTracks ?? []).indices {
+            let track = file.extraTracks![i]
+            guard !FileManager.default.fileExists(atPath: track.url.path) else { continue }
+            if let rel = file.extraTrackRelatives?[track.id.uuidString], let dir {
+                let moved = URL(fileURLWithPath: rel, relativeTo: dir).standardizedFileURL
+                if FileManager.default.fileExists(atPath: moved.path) {
+                    file.extraTracks![i].url = moved
+                    continue
+                }
+            }
+            throw ProjectError.missingVideo(track.url.path)
+        }
     }
 
     private func relativePath(from dir: URL, to file: URL) -> String {

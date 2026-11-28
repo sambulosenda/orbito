@@ -7,6 +7,7 @@ enum TimelineItem {
     case shot(CameraShot)
     case censor(Censor)
     case audio(AudioClip)
+    case caption(CaptionCue)
 }
 
 /// Selecting several timeline items, copying, pasting and duplicating them, and the short
@@ -30,6 +31,7 @@ extension AppModel {
 
     /// Selects `group`, the last one as the main selection (the one the inspector shows).
     func setSelection(_ group: [Selection]) {
+        let group = group.filter { !isLocked(selection: $0) } // nothing locked (see `selection`)
         extendingSelection = true
         selection = group.last
         alsoSelected = Array(group.dropLast())
@@ -38,8 +40,13 @@ extension AppModel {
 
     /// Every title, move, blur and audio clip on the timeline.
     func selectAllTimelineItems() {
-        setSelection(titles.map { .title($0.id) } + shots.map { .shot($0.id) } + censors.map { .censor($0.id) }
-            + audio.clips.map { .audio($0.id) })
+        // Nothing in a locked row: it isn't to be changed.
+        let unlockedShots = shots.filter { !isLocked($0.isDevice ? .device : .camera) }
+        setSelection((isLocked(.titles) ? [] : titles.map { .title($0.id) })
+            + unlockedShots.map { .shot($0.id) }
+            + (isLocked(.blur) ? [] : censors.map { .censor($0.id) })
+            + (isLocked(.captions) ? [] : captions.cues.map { .caption($0.id) })
+            + audio.clips.filter { !isLocked(TrackLane($0.lane)) }.map { .audio($0.id) })
     }
 
     /// True when ⌘C, ⌘X, ⌘D and ⌫ act on timeline items.
@@ -52,7 +59,8 @@ extension AppModel {
             case .shot(let id): return shots.first { $0.id == id }.map(TimelineItem.shot)
             case .censor(let id): return censors.first { $0.id == id }.map(TimelineItem.censor)
             case .audio(let id): return audio.clips.first { $0.id == id }.map(TimelineItem.audio)
-            case .tap, .music: return nil
+            case .caption(let id): return captions.cues.first { $0.id == id }.map(TimelineItem.caption)
+            case .tap, .music, .deviceTrack, .rotation: return nil
             }
         }
     }
@@ -63,6 +71,7 @@ extension AppModel {
         case .title(let t): return (t.start, t.start + t.duration)
         case .shot(let s): return (s.start, s.start + s.duration)
         case .audio(let c): return (c.start, c.start + length(of: c))
+        case .caption(let c): return (c.start - preview.trimStart, c.end - preview.trimStart)
         case .censor(let c):
             let a = (editedTime(ofSource: c.start) ?? c.start) - preview.trimStart
             let b = (editedTime(ofSource: c.end) ?? c.end) - preview.trimStart
@@ -101,6 +110,19 @@ extension AppModel {
 
     /// Adds fresh copies of `items`, the earliest starting at `at` (output seconds); selects them.
     private func place(_ items: [TimelineItem], at: Double) {
+        // Nothing lands in a locked row: those are left out, and the first is named.
+        func lane(_ item: TimelineItem) -> TrackLane {
+            switch item {
+            case .title: return .titles
+            case .shot(let s): return s.isDevice ? .device : .camera
+            case .censor: return .blur
+            case .audio(let c): return TrackLane(c.lane)
+            case .caption: return .captions
+            }
+        }
+        if let locked = items.map(lane).first(where: { isLocked($0) }) { refuseLocked(locked) }
+        let items = items.filter { !isLocked(lane($0)) }
+        guard !items.isEmpty else { return }
         let first = items.map { span($0).0 }.min() ?? 0
         let room = outputLength
         checkpoint()
@@ -119,6 +141,15 @@ extension AppModel {
             case .audio(var c):
                 c.id = UUID(); c.start = start
                 audio.clips.append(c); added.append(.audio(c.id))
+            case .caption(var c):
+                let shift = (preview.trimStart + start) - c.start
+                c.id = UUID()
+                c.start += shift
+                c.end += shift
+                c.words = c.words.map { CaptionWord(text: $0.text, start: $0.start + shift, end: $0.end + shift) }
+                captions.cues.append(c)
+                captions.cues.sort { $0.start < $1.start }
+                added.append(.caption(c.id))
             case .censor(var c):
                 c.id = UUID()
                 if c.wholeVideo {
@@ -164,10 +195,17 @@ extension AppModel {
             case .audio(let id): audio.clips.removeAll { $0.id == id }
             case .tap(let t): if let i = tapIndex(atEdited: t) { tapIndices.append(i) }
             case .music: audio.music = nil
+            case .deviceTrack(let id): extraTracks.removeAll { $0.id == id }
+            case .rotation(let id): rotationMarkers.removeAll { $0.id == id }
+            case .caption(let id): captions.cues.removeAll { $0.id == id }
             }
         }
         if !tapIndices.isEmpty {
             removeTaps(at: tapIndices, step: false)
+        }
+        if group.contains(where: { if case .deviceTrack = $0 { true } else { false } }) {
+            resetPrimaryIfAlone()
+            updateSummary()
         }
         setSelection([])
     }

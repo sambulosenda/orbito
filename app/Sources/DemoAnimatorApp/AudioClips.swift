@@ -39,6 +39,7 @@ extension AppModel {
 
     /// Adds files from an open panel as clips on `lane`, at the playhead (music at the start).
     func addAudio(lane: AudioLane) {
+        guard !refuseLocked(TrackLane(lane)) else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = Self.audioTypes
         panel.allowsMultipleSelection = lane == .effects
@@ -85,7 +86,7 @@ extension AppModel {
 
     /// Adds files as clips on `lane`, at the playhead (music at the start). One undo step.
     func addAudio(_ urls: [URL], lane: AudioLane) {
-        guard !urls.isEmpty else { return }
+        guard !urls.isEmpty, !refuseLocked(TrackLane(lane)) else { return }
         checkpoint()
         let at = lane == .music ? 0 : max(0, preview.time - preview.trimStart)
         for url in urls {
@@ -103,7 +104,6 @@ extension AppModel {
             selectedAudio = clip.id
         }
         switchMode(to: .edit)
-        inspectorTab = .audio
     }
 
     /// Changes a clip in place (one undo step per call; the timeline calls it on release).

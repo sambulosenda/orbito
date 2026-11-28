@@ -22,7 +22,7 @@ struct VideoTrack: View {
         ZStack(alignment: .topLeading) {
             Group {
                 if preview.isStill {
-                    StillStrip(image: preview.filmstrip.first ?? preview.poster, seconds: preview.duration,
+                    StillStrip(image: preview.filmstrip.first ?? preview.poster, seconds: preview.primaryDuration,
                                width: scale.width, height: height)
                 } else {
                     Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
@@ -35,23 +35,41 @@ struct VideoTrack: View {
                     .allowsHitTesting(false)
             }
 
-            // Outside the trim: dimmed.
-            Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, x0), height: height)
-            Rectangle().fill(.black.opacity(0.55)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
+            // Outside the trim: dimmed (on top of the shade over every lane, TrimShade).
+            Rectangle().fill(.black.opacity(0.35)).frame(width: max(0, x0), height: height)
+            Rectangle().fill(.black.opacity(0.35)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
 
             let segs = model.clipSegments
             if segs.isEmpty && !preview.isStill {
-                // Unsplit recording: clicking still commits the skimmed frame and right-click offers clip tools.
+                // Unsplit recording: clicking selects clip 0 (for Crop, Auto-Blur, Sound & Taps)
+                // and commits the skimmed frame; right-click offers clip tools.
                 Rectangle()
                     .fill(Color.clear)
                     .frame(width: scale.width, height: height)
                     .contentShape(Rectangle())
+                    .overlay {
+                        if model.selectedClip == 0 {
+                            RoundedRectangle(cornerRadius: r, style: .continuous)
+                                .strokeBorder(Color.accentColor, lineWidth: 2)
+                                .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+                        }
+                    }
                     .onTapGesture {
                         model.commitSkim()
-                        model.selectedClip = nil
+                        guard !model.refuseLocked(.video) else { return }
+                        model.selectedClip = model.selectedClip == 0 ? nil : 0
                     }
+                    .overlay(alignment: .topLeading) {
+                        ClipChip(name: model.input?.deletingPathExtension().lastPathComponent, seconds: preview.primaryDuration, speed: nil)
+                    }
+                    .accessibilityElement()
+                    .accessibilityLabel("Video clip")
+                    .accessibilityHint("Shows crop, privacy, sound and tap settings in the inspector")
+                    .accessibilityAddTraits(model.selectedClip == 0 ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { model.selectedClip = model.selectedClip == 0 ? nil : 0 }
                     .contextMenu {
                         Button("Split at Playhead (⌘B)") { model.splitAtPlayhead() }
+                        Button("Add Rotation Marker at Playhead") { model.addRotationMarker() }
                         Menu("Speed") {
                             ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in
                                 Button(String(format: "%g×", s)) { model.setClipSpeed(s) }
@@ -65,16 +83,19 @@ struct VideoTrack: View {
                     }
             }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
-                ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), height: height)
+                ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), seconds: seg.duration,
+                         split: segs.count > 1, height: height)
                     .frame(width: max(2, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
                     .offset(x: scale.x(seg.start))
                     .opacity(moveDrag?.index == i ? 0.45 : 1)
-                    .gesture(segs.count > 1 ? moveGesture(i, segs: segs) : nil)
+                    .gesture(segs.count > 1 && !model.isLocked(.video) ? moveGesture(i, segs: segs) : nil)
             }
             // Clip edges at the cuts (plus the trailing edge of a final freeze frame).
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
-                if i > 0 { clipEdge(i, leading: true, at: seg.start) }
-                if i < segs.count - 1 || seg.label == "Freeze" { clipEdge(i, leading: false, at: seg.start + seg.duration) }
+                if !model.isLocked(.video) {
+                    if i > 0 { clipEdge(i, leading: true, at: seg.start) }
+                    if i < segs.count - 1 || seg.label == "Freeze" { clipEdge(i, leading: false, at: seg.start + seg.duration) }
+                }
             }
             if let d = edgeDrag, segs.indices.contains(d.index) {
                 let seg = segs[d.index]
@@ -112,8 +133,11 @@ struct VideoTrack: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
-            trimHandle(start: true, reach: reach).offset(x: x0)
-            trimHandle(start: false, reach: reach).offset(x: x1 - handleWidth)
+            // Locked: the trim stays where it is (I and O still set it at the playhead).
+            if !model.isLocked(.video) {
+                trimHandle(start: true, reach: reach).offset(x: x0)
+                trimHandle(start: false, reach: reach).offset(x: x1 - handleWidth)
+            }
 
             if let start = trimming {
                 Text("\(start ? "Start" : "End") \(formatTime(start ? preview.trimStart : preview.trimEnd)) · Length \(formatTime(preview.trimEnd - preview.trimStart))")
@@ -133,7 +157,7 @@ struct VideoTrack: View {
                 SkimLine(preview: preview, scale: scale, height: height)
             }
         }
-        .frame(width: scale.width, height: height + TimelineMetrics.tapOverhang, alignment: .topLeading)
+        .frame(width: scale.width, height: height + TimelineMetrics.tapStrip(model), alignment: .topLeading)
         .coordinateSpace(.named("videoTrack"))
         // Skim: the preview follows the pointer; the playhead stays until you click.
         .onContinuousHover(coordinateSpace: .local) { phase in
@@ -195,15 +219,16 @@ struct VideoTrack: View {
         UnevenRoundedRectangle(
             topLeadingRadius: start ? TimelineMetrics.radius : 0, bottomLeadingRadius: start ? TimelineMetrics.radius : 0,
             bottomTrailingRadius: start ? 0 : TimelineMetrics.radius, topTrailingRadius: start ? 0 : TimelineMetrics.radius)
-            .fill(reach ? Color.yellow : Color.white.opacity(0.0))
+            // At rest, a dark tab with a white grip, so it reads as a handle over light frames as
+            // well as dark ones (a bare white grip vanished over a white screen); yellow while trimming.
+            .fill(reach ? Color.yellow : Color.black.opacity(0.55))
             .overlay {
                 if reach {
                     Image(systemName: start ? "chevron.compact.left" : "chevron.compact.right")
                         .font(.system(size: 11, weight: .heavy))
                         .foregroundStyle(.black.opacity(0.7))
                 } else {
-                    Capsule().fill(.white.opacity(0.85)).frame(width: 3, height: height * 0.45)
-                        .shadow(color: .black.opacity(0.5), radius: 1)
+                    Capsule().fill(.white.opacity(0.9)).frame(width: 2.5, height: height * 0.4)
                 }
             }
             .frame(width: handleWidth, height: height)
@@ -292,6 +317,20 @@ struct StillStrip: View {
         .padding(.leading, 3)
         .frame(width: width, height: height, alignment: .leading)
         .background(Color.primary.opacity(0.07))
+        .contentShape(Rectangle())
+        .overlay {
+            if model.selectedClip == 0 {
+                RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.accentColor.opacity(0.12)))
+            }
+        }
+        .onTapGesture {
+            model.selectedClip = model.selectedClip == 0 ? nil : 0
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Screenshot")
+        .accessibilityAction { model.selectedClip = model.selectedClip == 0 ? nil : 0 }
     }
 }
 
@@ -357,6 +396,9 @@ struct TapMarks: View {
                 .accessibilityHint("Jumps to it and opens the tap settings")
                 .accessibilityAction { jump(to: track) }
         }
+        // Switched off (Hide Taps): dimmed, as they're left out of the video. Locked: not clickable.
+        .opacity(model.isOff(.taps) ? 0.4 : 1)
+        .allowsHitTesting(!model.isLocked(.taps))
     }
 
     private func jump(to track: TouchTrack) {
@@ -364,7 +406,6 @@ struct TapMarks: View {
         preview.pause()
         preview.seek(to: max(0, track.begin - 0.3))
         model.select(.tap(track.begin))
-        model.inspectorTab = .taps
     }
 }
 
@@ -375,6 +416,9 @@ struct ClipCell: View {
     let label: String?
     /// The recording's name, when this clip is where a recording starts (and there are several).
     let recording: String?
+    /// How long the clip plays (edited seconds), and whether the video is in several clips.
+    let seconds: Double
+    let split: Bool
     let height: CGFloat
 
     var body: some View {
@@ -397,6 +441,7 @@ struct ClipCell: View {
             .overlay(alignment: .topLeading) { badges }
             .onTapGesture {
                 model.commitSkim() // the clicked frame becomes the playhead
+                guard !model.refuseLocked(.video) else { return }
                 model.selectedClip = model.selectedClip == index ? nil : index
             }
             .overlay(alignment: .leading) {
@@ -462,34 +507,71 @@ struct ClipCell: View {
                 }
             }
             .accessibilityElement()
+            .accessibilityAction { model.selectedClip = index }
             .accessibilityLabel("Clip \(index + 1)\(recording.map { ", " + $0 } ?? "")\(label.map { ", " + $0 } ?? "")")
             .accessibilityAddTraits(model.selectedClip == index ? [.isButton, .isSelected] : .isButton)
     }
 
-    @ViewBuilder private var badges: some View {
-        if let label {
-            Text(label)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background { Capsule().fill(Color.black.opacity(0.75)) }
-                .padding(5)
-                .allowsHitTesting(false)
+    /// One chip: what the clip is, how long it plays and its speed, instead of badges over its frames.
+    private var badges: some View {
+        ClipChip(name: recording ?? (split ? "Clip \(index + 1)" : model.input?.deletingPathExtension().lastPathComponent),
+                 seconds: seconds, speed: label)
+    }
+}
+
+/// A clip's name, length and speed (or Freeze) in one pill at its top-left corner. In a short
+/// clip it gives up the name, then the length, rather than spilling over the next clip.
+struct ClipChip: View {
+    let name: String?
+    let seconds: Double
+    let speed: String?
+    /// The icon before the name, and its colour (a device track's link shows in the accent).
+    var symbol = "film"
+    var symbolTint: Color = .white
+    /// Small icons after the rest (a device track's rotations, or that it's hidden).
+    var marks: [String] = []
+    /// Room on the left: the trim handle and a transition's badge on a clip, a poster on a device track.
+    var leading: CGFloat = 12
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            pill(name: name, length: true)
+            pill(name: nil, length: true)
+            pill(name: nil, length: false)
+            Color.clear.frame(width: 0, height: 0)
         }
-        if let recording {
-            Text(recording)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background { Capsule().fill(.black.opacity(0.65)) }
-                .padding(5)
-                .frame(maxHeight: .infinity, alignment: .bottomLeading)
-                .allowsHitTesting(false)
+        .padding(.leading, leading)
+        .padding(.trailing, 4)
+        .padding(.top, 4)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder private func pill(name: String?, length: Bool) -> some View {
+        if name == nil && !length && speed == nil {
+            Color.clear.frame(width: 0, height: 0)
+        } else {
+            HStack(spacing: 5) {
+                if let name {
+                    Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(symbolTint)
+                    Text(name).lineLimit(1)
+                }
+                if length { Text(Self.length(seconds)).monospacedDigit().foregroundStyle(.white.opacity(0.7)) }
+                if let speed { Text(speed).fontWeight(.semibold).foregroundStyle(.yellow) }
+                ForEach(marks, id: \.self) { m in
+                    Image(systemName: m).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                }
+            }
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(.black.opacity(0.72)))
+            .fixedSize()
         }
+    }
+
+    static func length(_ s: Double) -> String {
+        s < 60 ? String(format: "%.1fs", s) : formatTime(s)
     }
 }
 
@@ -519,6 +601,8 @@ struct AudioTrack: View {
                     ForEach(model.audio.clips.filter { $0.lane == lane }) { clip in
                         AudioClipBar(clip: clip, preview: preview, scale: scale)
                     }
+                    .opacity(model.isOff(TrackLane(lane)) ? 0.4 : 1)
+                    .allowsHitTesting(!model.isLocked(TrackLane(lane)))
                 }
                 .frame(width: scale.width, height: h, alignment: .topLeading)
             }
@@ -588,11 +672,14 @@ private struct AudioClipBar: View {
                     .frame(width: min(width, scale.x(clip.fadeOut)))
                     .offset(x: width - min(width, scale.x(clip.fadeOut)))
             }
-            Text(clip.name + (clip.loop ? " ↻" : ""))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .padding(.leading, 7)
+            // As on the other bars: too short for a word, the waveform alone (the name's in the tooltip).
+            if width >= 72 {
+                Text(clip.name + (clip.loop ? " ↻" : ""))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .padding(.leading, 7)
+            }
         }
         .frame(width: width, height: h)
         .clipShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
@@ -606,7 +693,6 @@ private struct AudioClipBar: View {
             } else {
                 model.select(.audio(clip.id))
             }
-            model.inspectorTab = .audio
         }
         .gesture(DragGesture(minimumDistance: 4)
             .onChanged { v in dragMove = snappedMove(v.translation.width) }

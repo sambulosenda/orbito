@@ -60,8 +60,16 @@ final class AppModel {
     }
     var showSafeZones = false
     /// The clip picked in the timeline; edits act on it (else on the clip under the playhead).
-    var selectedClip: Int?
-    var inspectorTab: InspectorTab = .text
+    /// Picking one replaces the selection and shows the clip in the inspector.
+    var selectedClip: Int? {
+        didSet {
+            guard selectedClip != nil else { return }
+            if selection != nil { selection = nil }
+            inspectorTab = .item
+            if mode == .edit { showInspector = true }
+        }
+    }
+    var inspectorTab: InspectorTab = .canvas
     /// Style (looks, motion, format), Edit (timeline and overlays). Share opens the export sheet.
     var mode: AppMode = .style
     /// The preset shown on the canvas while the pointer rests on its card; nothing is changed.
@@ -78,11 +86,12 @@ final class AppModel {
     private(set) var templateImages: [String: CGImage] = [:]
     @ObservationIgnored private var lookPoster: CGImage?
     /// A long task in progress (shown in the toolbar with Cancel).
-    private(set) var activity: (title: String, progress: Double?)?
+    var activity: (title: String, progress: Double?)?
     /// The tap scan and the privacy scan can run at once; Cancel stops both. The privacy scan,
     /// which is asked for, is the one shown while both run.
     @ObservationIgnored private var tapTask: Task<Void, Never>?
     @ObservationIgnored private var privacyTask: Task<Void, Never>?
+    @ObservationIgnored var captionTask: Task<Void, Never>?
     /// What the tap scan would show, for when the privacy scan ends before it.
     @ObservationIgnored private var tapActivity: (title: String, progress: Double?)?
     @ObservationIgnored private var privacyScan = 0
@@ -128,13 +137,16 @@ final class AppModel {
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
     private(set) var videoSummary = ""
-    var audio = AudioSettings() { didSet { preview.setAudio(audio); audio.clips.forEach { loadAudioInfo($0.url) } } }
+    var audio = AudioSettings() { didSet { preview.setAudio(liveAudio); audio.clips.forEach { loadAudioInfo($0.url) } } }
     /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
     var audioLengths: [URL: Double] = [:]
     var audioPeaks: [URL: [Float]] = [:]
     var titles: [Title] = [] { didSet { pushTitles(); backTitlesOverZooms() } }
+    var captions = CaptionTrack() { didSet { preview.setCaptions(captions) } }
+    var transcribingCaptions = false
+    var captionStatus = ""
     var cards = CardSettings() { didSet { pushTitles() } }
-    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(shots); backTitlesOverZooms() } }
+    var shots: [CameraShot] = [] { didSet { preview.setCameraShots(liveShots); backTitlesOverZooms() } }
     /// The titles that share their time with a camera zoom (see `backTitlesOverZooms`).
     @ObservationIgnored private var titlesOverZooms: Set<UUID> = []
     /// The keyframe being edited in the selected custom move (nil: its first).
@@ -144,6 +156,27 @@ final class AppModel {
     /// While on, dragging on the preview draws an area to blur.
     var drawingCensor = false
     var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    /// Additional 3D device tracks composited in the same scene.
+    var extraTracks: [DeviceTrack] = [] {
+        didSet {
+            preview.setExtraTracks(extraTracks)
+            updateSummary() // the title's length is the scene's, which the device tracks can change
+        }
+    }
+    /// World-space offset & scale for the primary device in multi-device scenes.
+    var primaryPlacement = PrimaryPlacement() { didSet { preview.setPrimaryPlacement(primaryPlacement) } }
+    /// Optional end time after which the primary device hides (used by sequential device layouts).
+    var primaryVisibleEnd: Double? = nil { didSet { preview.setPrimaryVisibleEnd(primaryVisibleEnd) } }
+    /// Mid-clip rotation markers on the primary device (edited timeline seconds).
+    var rotationMarkers: [DeviceRotation] = [] { didSet { preview.setPrimaryRotations(liveRotations) } }
+    /// Timeline rows switched off: left out of the preview and the export (see TrackLanes.swift).
+    var offLanes: Set<TrackLane> = [] { didSet { if offLanes != oldValue { pushLanes() } } }
+    /// Timeline rows, and extra device tracks, locked against edits on the timeline. How the
+    /// timeline behaves, not part of the video: saved with the project, but no undo step.
+    var lockedLanes: Set<TrackLane> = []
+    var lockedDeviceTracks: Set<UUID> = []
+    /// Last applied multi-device layout, for highlighting in the inspector.
+    var activeLayout: MultiDeviceLayout? = nil
     /// Blurred areas, in recording time.
     var censors: [Censor] = [] { didSet { pushCensors() } }
     private(set) var scanningPrivacy = false
@@ -195,9 +228,17 @@ final class AppModel {
     /// The one thing selected on the canvas or timeline (see Selection.swift).
     var selection: Selection? {
         didSet {
+            // Nothing in a locked row can be selected, from the timeline, the canvas or anywhere
+            // else, so nothing can change it until it's unlocked.
+            if let s = selection, isLocked(selection: s) {
+                selection = nil
+                if let lane = lane(of: s) { refuseLocked(lane) } else { notify("That device is locked. Unlock it beside its name on the timeline to change it.") }
+            }
             if !extendingSelection { alsoSelected = [] }
-            if let tab = selectionTab {
-                inspectorTab = tab
+            // One thing at a time, shown in the inspector's third tab.
+            if selection != nil {
+                if selectedClip != nil { selectedClip = nil }
+                inspectorTab = .item
                 if mode == .edit { showInspector = true }
             }
         }
@@ -276,8 +317,8 @@ final class AppModel {
             }
             Task { await preview.setBackground(choice) }
             preview.setMotion(template.motion)
-            preview.setTitles(template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart), cards: cards)
-            preview.setCameraShots(template.shots(from: shots))
+            preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart), cards: cards)
+            preview.setCameraShots(template.shots(from: liveShots))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil
@@ -286,7 +327,7 @@ final class AppModel {
             Task { await preview.setBackground(choice) }
             preview.setMotion(motion)
             pushTitles()
-            preview.setCameraShots(shots)
+            preview.setCameraShots(liveShots)
             restorePlayback()
         }
     }
@@ -576,13 +617,21 @@ final class AppModel {
                 return
             }
             sourceDuration = clips.count > 1 ? Footage(clips).duration
-                : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.duration)
+                : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.primaryDuration)
             restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
                              backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
                              shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
-                             edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd)))
+                             edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd),
+                             extraTracks: file.extraTracks ?? [],
+                             primaryPlacement: file.primaryPlacement ?? PrimaryPlacement(),
+                             primaryVisibleEnd: file.primaryVisibleEnd,
+                             rotationMarkers: file.rotationMarkers ?? [],
+                             captions: file.captions ?? CaptionTrack(),
+                             offLanes: Set(file.offLanes ?? [])))
+            lockedLanes = Set(file.lockedLanes ?? [])
+            lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
             preview.setTouches(editedTouches)
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
@@ -735,12 +784,15 @@ final class AppModel {
     func cancelActivity() {
         tapTask?.cancel()
         privacyTask?.cancel()
+        captionTask?.cancel()
         tapTask = nil
         privacyTask = nil
+        captionTask = nil
         tapActivity = nil
         activity = nil
         detectingTaps = false
         scanningPrivacy = false
+        transcribingCaptions = false
         // A stopped scan is no longer the latest (see `detectTaps`), and a tap scan takes the
         // first pass it would have led to with it.
         tapScan += 1
@@ -770,6 +822,7 @@ final class AppModel {
             case .reader(let m): return "Couldn't read this file (\(m)). Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot."
             case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
             case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
+            case .deviceTrack(let m): return m
             }
         }
         return "Something went wrong: \(ns.localizedDescription)"
@@ -798,6 +851,12 @@ final class AppModel {
         var edits: EditList?
         var trim = Trim()
         var stillDuration: Double?
+        var extraTracks: [DeviceTrack] = []
+        var primaryPlacement = PrimaryPlacement()
+        var primaryVisibleEnd: Double? = nil
+        var rotationMarkers: [DeviceRotation] = []
+        var captions = CaptionTrack()
+        var offLanes: Set<TrackLane> = []
     }
 
     /// The in and out points, in seconds of the edited video. They are kept by the preview,
@@ -827,7 +886,9 @@ final class AppModel {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
-                 stillDuration: preview.isStill ? preview.stillDuration : nil)
+                 stillDuration: preview.isStill ? preview.stillDuration : nil,
+                 extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
+                 rotationMarkers: rotationMarkers, captions: captions, offLanes: offLanes)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -924,6 +985,20 @@ final class AppModel {
             return "Clip Trim"
         }
         if a.stillDuration != b.stillDuration { return "Screenshot Length" }
+        if a.extraTracks != b.extraTracks || a.primaryPlacement != b.primaryPlacement || a.primaryVisibleEnd != b.primaryVisibleEnd {
+            if a.extraTracks.count < b.extraTracks.count { return "Add Device Track" }
+            if a.extraTracks.count > b.extraTracks.count { return "Delete Device Track" }
+            return "Device Track Change"
+        }
+        if a.rotationMarkers != b.rotationMarkers {
+            return a.rotationMarkers.count < b.rotationMarkers.count ? "Add Rotation" : a.rotationMarkers.count > b.rotationMarkers.count ? "Delete Rotation" : "Rotation Change"
+        }
+        if a.offLanes != b.offLanes {
+            return a.offLanes.count < b.offLanes.count ? "Turn Off Track" : "Turn On Track"
+        }
+        if a.captions != b.captions {
+            return a.captions.cues.count < b.captions.cues.count ? "Add Captions" : a.captions.cues.count > b.captions.cues.count ? "Delete Captions" : "Caption Change"
+        }
         if a.clips != b.clips { return "Clips Change" }
         if a.trim != b.trim { return "Trim" }
         if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
@@ -986,6 +1061,12 @@ final class AppModel {
         crop = s.crop
         censors = s.censors
         touches = s.touches
+        extraTracks = s.extraTracks
+        primaryPlacement = s.primaryPlacement
+        primaryVisibleEnd = s.primaryVisibleEnd
+        rotationMarkers = s.rotationMarkers
+        captions = s.captions
+        offLanes = s.offLanes
         let clipsChanged = !s.clips.isEmpty && s.clips != footage?.clips
         let stillChanged = s.stillDuration != nil && abs((s.stillDuration ?? 0) - preview.stillDuration) > 0.01
         if let d = s.stillDuration { preview.stillDuration = d }
@@ -1051,10 +1132,20 @@ final class AppModel {
         // What was made for the last recording doesn't follow to this one: its titles, camera
         // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
         titles = []
+        captions = CaptionTrack()
+        captionStatus = ""
         shots = []
         audio = AudioSettings()
         cards = CardSettings()
         crop = CropSettings()
+        extraTracks = []
+        primaryPlacement = PrimaryPlacement()
+        primaryVisibleEnd = nil
+        rotationMarkers = []
+        activeLayout = nil
+        offLanes = []
+        lockedLanes = []
+        lockedDeviceTracks = []
         clearSelections()
         tapStatus = ""
         privacyStatus = ""
@@ -1072,8 +1163,8 @@ final class AppModel {
             }
             guard input == url else { return }
             noteRecent(url)
-            sourceDuration = preview.duration
-            footage = .single(url, duration: preview.duration)
+            sourceDuration = preview.primaryDuration
+            footage = .single(url, duration: preview.primaryDuration)
             // A new recording starts on the phone it was made on (before history, so it's the
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
@@ -1131,6 +1222,12 @@ final class AppModel {
                 reload(edits: e)
                 // Find taps in the new clips too (unless they were placed by hand or imported).
                 if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch let problem as ClipCheck.Problem {
+                if case .differentShape = problem {
+                    offerDifferentShapeAsDeviceTrack(urls, problem: problem)
+                } else {
+                    showClipProblem(problem, count: urls.count)
+                }
             } catch {
                 showClipProblem(error, count: urls.count)
             }
@@ -1236,6 +1333,12 @@ final class AppModel {
                 let newClips = Array(clips[..<at]) + added + Array(clips[at...])
                 rearrange(newClips, sources: sources, checkpointFirst: false)
                 if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch let problem as ClipCheck.Problem {
+                if case .differentShape = problem {
+                    offerDifferentShapeAsDeviceTrack(urls, problem: problem)
+                } else {
+                    showClipProblem(problem, count: urls.count)
+                }
             } catch {
                 showClipProblem(error, count: urls.count)
             }
@@ -1432,6 +1535,40 @@ final class AppModel {
         for i in audio.clips.indices where audio.clips[i].lane != .music || audio.clips[i].start > 0.01 {
             audio.clips[i].start = max(0, map(audio.clips[i].start))
         }
+        // Captions, rotation markers and device tracks are timed from the start of the video
+        // (not the trim). A time from the recording's end on (a Sequence device, Device 1's
+        // handoff) moves with the end, by however much the recording got longer or shorter.
+        let grew = new.duration - old.duration
+        func mapAbsolute(_ t: Double) -> Double {
+            t >= old.duration - 1e-3 ? t + grew : max(0, map(t - t0) + t0)
+        }
+        var cues = captions.cues
+        for i in cues.indices {
+            let a = mapAbsolute(cues[i].start), b = mapAbsolute(cues[i].end)
+            if b - a > 0.15 {
+                cues[i].words = cues[i].words.map { w in
+                    CaptionWord(text: w.text, start: min(max(a, mapAbsolute(w.start)), b), end: min(max(a, mapAbsolute(w.end)), b))
+                }
+                cues[i].start = a
+                cues[i].end = b
+            } else {
+                // Its speech was cut: it keeps its length where the cut is, as a title does.
+                cues[i].retime(start: a, end: a + cues[i].duration)
+            }
+        }
+        if cues != captions.cues { captions.cues = cues }
+        var markers = rotationMarkers
+        for i in markers.indices { markers[i].at = mapAbsolute(markers[i].at) }
+        if markers != rotationMarkers { rotationMarkers = markers }
+        var tracks = extraTracks
+        for i in tracks.indices {
+            // A device's own rotations go with it.
+            let shift = mapAbsolute(tracks[i].start) - tracks[i].start
+            tracks[i].start += shift
+            for k in tracks[i].rotationMarkers.indices { tracks[i].rotationMarkers[k].at += shift }
+        }
+        if tracks != extraTracks { extraTracks = tracks }
+        if let end = primaryVisibleEnd { primaryVisibleEnd = mapAbsolute(end) }
     }
 
     /// Shows `new` (nil when it's the untouched recording) without recording an undo step.
@@ -1602,8 +1739,9 @@ final class AppModel {
     }
 
     /// How long a screenshot project plays. Titles and moves keep their times.
+    /// (The screenshot's own length, `primaryDuration`: device tracks can make the scene longer.)
     func setStillLength(_ seconds: Double) {
-        guard preview.isStill, let f = footage, f.clips.count == 1, abs(seconds - preview.duration) > 0.01 else { return }
+        guard preview.isStill, let f = footage, f.clips.count == 1, abs(seconds - preview.primaryDuration) > 0.01 else { return }
         checkpoint()
         let url = f.clips[0].url
         preview.stillDuration = seconds
@@ -1611,8 +1749,8 @@ final class AppModel {
         footage = .single(url, duration: seconds)
         Task {
             await preview.load(.single(url, duration: seconds), edits: nil)
-            sourceDuration = preview.duration
-            footage = .single(url, duration: preview.duration)
+            sourceDuration = preview.primaryDuration
+            footage = .single(url, duration: preview.primaryDuration)
         }
     }
 
@@ -1871,10 +2009,10 @@ final class AppModel {
         checkpoint()
         shots[i] = shots[i].asKeyframes()
         selectedShot = id
-        inspectorTab = .camera
     }
 
     func addShot(_ kind: CameraMoveKind) {
+        guard !refuseLocked(.camera) else { return }
         checkpoint()
         if kind == .zoomToArea {
             redrawShot = nil
@@ -1890,6 +2028,7 @@ final class AppModel {
 
     /// Adds a device move (the device's own keyframed pose) at the playhead.
     func addDeviceMove() {
+        guard !refuseLocked(.device) else { return }
         checkpoint()
         let start = max(0, preview.time - preview.trimStart)
         let s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
@@ -1934,6 +2073,7 @@ final class AppModel {
     private func pushCensors() { preview.setCensors(censorRegions(censors, edits: edits)) }
 
     func drawCensor() {
+        guard !refuseLocked(.blur) else { return }
         drawingCensor = true
         drawingZoom = false
         addingTaps = false
@@ -2039,7 +2179,7 @@ final class AppModel {
         templateImages = stills
     }
 
-    private func pushTitles() { preview.setTitles(titles, cards: cards) }
+    private func pushTitles() { preview.setTitles(liveTitles, cards: cards) }
 
     /// A title with no background can't be read once the camera zooms in: the device fills the
     /// frame and the words sit on its screen (white on white, for most apps). So a title that
@@ -2069,6 +2209,7 @@ final class AppModel {
 
     /// Adds a title at the playhead and selects it.
     func addTitle() {
+        guard !refuseLocked(.titles) else { return }
         checkpoint()
         var t = Title()
         // Headlines go above the device: make room the first time.
@@ -2110,9 +2251,12 @@ final class AppModel {
         let s = preview.videoSize
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
+        let devices = extraTracks.isEmpty ? preview.deviceName : "\(extraTracks.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
-        videoSummary = length + size + " · " + preview.deviceName
+        // Set only when it changes: a device drag rebuilds it on every step.
+        let summary = length + size + " · " + devices
+        if videoSummary != summary { videoSummary = summary }
     }
 
     func usePaletteAsGradient() {
@@ -2168,9 +2312,10 @@ final class AppModel {
         options.tenBit = tenBit
         options.touches = editedTouches
         options.edits = edits
-        options.audio = audio
-        options.titles = titles
-        options.cameraShots = shots
+        options.audio = liveAudio
+        options.titles = liveTitles
+        options.captions = captions
+        options.cameraShots = liveShots
         options.crop = crop
         options.censors = censorRegions(censors, edits: edits)
         options.cards = cards
@@ -2178,13 +2323,17 @@ final class AppModel {
         options.motion = motion
         options.background = background
         options.style = style
+        options.primaryPlacement = primaryPlacement
+        options.primaryVisibleEnd = primaryVisibleEnd
+        options.rotationMarkers = liveRotations
+        options.extraTracks = extraTracks
         options.start = preview.trimStart
         options.end = preview.trimEnd
         options.kind = outputKind
         options.gifFPS = gifFPS
         options.gifWidth = gifWidth
         if stillAtPlayhead { options.stillTime = max(0, preview.time - preview.trimStart) }
-        if preview.isStill { options.stillDuration = preview.duration }
+        if preview.isStill { options.stillDuration = preview.primaryDuration }
         // Also covers an App Store aspect restored from a project or saved settings.
         if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }
         options.watermark = Licence.shared.marksExports

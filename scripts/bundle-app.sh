@@ -15,11 +15,17 @@ else
     SWIFT_BUILD=(swift build -c release)
 fi
 (cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product DemoAnimatorApp)
+if [ "${ORBITO_APP_STORE:-0}" != 1 ]; then
+    (cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product orbito-mcp)
+fi
 BIN="$(cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN/DemoAnimatorApp" "$APP/Contents/MacOS/Orbito"
+if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -f "$BIN/orbito-mcp" ]; then
+    cp "$BIN/orbito-mcp" "$APP/Contents/MacOS/orbito-mcp"
+fi
 # Sparkle, the updater of the copy downloaded directly (ORBITO_APP_STORE=1 builds without it:
 # see app/Package.swift). The framework goes in Contents/Frameworks, copied with its symlinks.
 # Its XPC services are only for sandboxed apps, which this copy isn't: they are left out, which
@@ -107,6 +113,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
     <key>ITSAppUsesNonExemptEncryption</key><false/>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Orbito transcribes spoken audio on your Mac to generate captions. Nothing is uploaded.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 $UPDATE_KEYS
     <key>CFBundleDocumentTypes</key>
@@ -137,6 +144,9 @@ PLIST
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     F="$APP/Contents/Frameworks/Sparkle.framework"
     codesign --force --sign - "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F" >/dev/null
+fi
+if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
+    codesign --force --sign - "$APP/Contents/MacOS/orbito-mcp" >/dev/null
 fi
 if [ "${SANDBOX:-0}" = 1 ]; then
     codesign --force --sign - --entitlements "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$APP" >/dev/null

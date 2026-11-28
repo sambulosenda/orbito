@@ -346,6 +346,155 @@ struct GpuMesh {
     count: u32,
 }
 
+/// A mid-clip rotation of a device (e.g. portrait to landscape) at output time `at`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RotationMarker {
+    /// Output seconds (from trim start) when the turn begins.
+    pub at: f64,
+    /// Target clockwise roll angle in degrees (typically 0, 90, -90, 180).
+    pub angle_deg: f32,
+    /// Length of the smooth transition in seconds.
+    pub duration: f64,
+    /// When true, also counter-rotates the screen texture's quarter turns once past the turn's
+    /// midpoint (for recordings whose content stays upright while the frame turns).
+    pub rotate_content: bool,
+}
+
+/// Evaluates rotation markers at time `t`, returning `(roll_radians, extra_quarter_turns)`.
+pub fn rotation_at(markers: &[RotationMarker], t: f64) -> (f32, u32) {
+    if markers.is_empty() {
+        return (0.0, 0);
+    }
+    let mut sorted: Vec<RotationMarker> = markers.to_vec();
+    sorted.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let mut prev_deg = 0.0f32;
+    let mut turns: u32 = 0;
+    let turns_for = |deg: f32| -> u32 { (-(deg / 90.0).round() as i32).rem_euclid(4) as u32 };
+    for m in sorted {
+        if t <= m.at {
+            return (prev_deg.to_radians(), turns);
+        }
+        let dur = m.duration.max(0.05);
+        if t < m.at + dur {
+            let u = ((t - m.at) / dur).clamp(0.0, 1.0);
+            // Smooth damped spring response normalized so f(0) = 0 and f(1) = 1.
+            let raw = motion::spring(u * 1.15, 7.2, 0.86);
+            let norm = motion::spring(1.15, 7.2, 0.86).max(1e-5);
+            let k = (raw / norm) as f32;
+            let deg = prev_deg + (m.angle_deg - prev_deg) * k;
+            let active_turns = if u >= 0.5 {
+                if m.rotate_content { turns_for(m.angle_deg) } else { 0 }
+            } else {
+                turns
+            };
+            return (deg.to_radians(), active_turns);
+        }
+        prev_deg = m.angle_deg;
+        turns = if m.rotate_content { turns_for(m.angle_deg) } else { 0 };
+    }
+    (prev_deg.to_radians(), turns)
+}
+
+/// World-space offset and scale for the primary device in a multi-device scene.
+/// At default `(0, 0, 0, 1)`, single-device framing behaves identically to before.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrimaryPlacement {
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub pos_z: f32,
+    pub scale: f32,
+}
+
+impl Default for PrimaryPlacement {
+    fn default() -> Self {
+        Self { pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0 }
+    }
+}
+
+impl PrimaryPlacement {
+    fn is_identity(&self) -> bool {
+        self.pos_x.abs() < 1e-5 && self.pos_y.abs() < 1e-5 && self.pos_z.abs() < 1e-5 && (self.scale - 1.0).abs() < 1e-5
+    }
+}
+
+/// Configuration for an additional 3D device composited in the same scene.
+#[derive(Clone, Debug)]
+pub struct ExtraDeviceConfig {
+    pub screen_aspect: f32,
+    pub input_quarter_turns: u32,
+    pub crop: [f32; 4],
+    /// Active output time span `[start, end)` (seconds from trim start).
+    pub start: f64,
+    pub end: f64,
+    /// Placement in device heights (x right, y down, z toward camera).
+    pub pos_x: f32,
+    pub pos_y: f32,
+    pub pos_z: f32,
+    pub scale: f32,
+    pub yaw_deg: f32,
+    pub pitch_deg: f32,
+    pub roll_deg: f32,
+    pub device_model: Option<std::sync::Arc<model::DeviceModel>>,
+    pub device_color: mesh::DeviceColor,
+    pub device_size: mesh::DeviceSize,
+    pub device_logo: bool,
+    pub flat: bool,
+    pub clay: bool,
+    pub clay_color: [f32; 3],
+    pub corner_radius: f32,
+    /// When true, moves rigidly with the primary device's motion, transitions, and device moves.
+    pub linked: bool,
+    pub preset: Preset,
+    pub motion_speed: f32,
+    pub motion_bounce: f32,
+    pub enter: Option<TransitionKind>,
+    pub leave: Option<TransitionKind>,
+    pub rotation_markers: Vec<RotationMarker>,
+    pub censors: Vec<Censor>,
+    pub touches: Vec<TouchTrack>,
+    pub touch_offset: f64,
+    pub indicator_radius: f32,
+    pub ripple_size: f32,
+    pub ripple_color: [f32; 3],
+    pub ripple_auto_color: bool,
+    pub hide_indicators: bool,
+    pub device_moves: Vec<CameraMove>,
+}
+
+impl ExtraDeviceConfig {
+    fn corner_r(&self) -> f32 {
+        0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
+    }
+
+    fn is_active(&self, t: f64) -> bool {
+        let end = self.end.max(self.start + 0.01);
+        t >= self.start - 1e-4 && t <= end + 1e-4
+    }
+
+    fn transitions(&self) -> Vec<DeviceTransition> {
+        let mut out = Vec::new();
+        if let Some(kind) = self.enter {
+            // An entrance is the arriving half of a transition centred at `start`.
+            out.push(DeviceTransition { at: self.start, kind, duration: 1.2 });
+        }
+        if let Some(kind) = self.leave {
+            out.push(DeviceTransition { at: self.end, kind, duration: 1.2 });
+        }
+        out
+    }
+}
+
+struct GpuExtraDevice {
+    cfg: ExtraDeviceConfig,
+    dims: mesh::PhoneDims,
+    crop: [f32; 4],
+    screen_aspect: f32,
+    body: GpuMesh,
+    screen: GpuMesh,
+    globals: wgpu::Buffer,
+    globals_bg: wgpu::BindGroup,
+}
+
 pub struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -398,12 +547,21 @@ pub struct Engine {
     censors: Vec<Censor>,
     globals_layout: wgpu::BindGroupLayout,
     env_sampler: wgpu::Sampler,
+    env_view: wgpu::TextureView,
     /// The studio in the bound environment texture (when no HDR file is set).
     env_studio: envmap::Studio,
     env_custom: Option<std::sync::Arc<envmap::EnvMap>>,
     shader: wgpu::ShaderModule,
     /// Sub-frame and accumulation targets, made on the first blurred frame.
     motion_blur: std::sync::OnceLock<MotionBlur>,
+    /// Mid-clip rotation markers on the primary device.
+    rotation_markers: Vec<RotationMarker>,
+    /// World-space offset and scale of the primary device in multi-device scenes.
+    primary_placement: PrimaryPlacement,
+    /// Optional end time after which the primary device is hidden (for sequential device handoffs).
+    primary_visible_end: Option<f64>,
+    /// Additional 3D devices composited in the same scene.
+    extra_devices: Vec<GpuExtraDevice>,
 }
 
 struct MotionBlur {
@@ -1024,10 +1182,15 @@ impl Engine {
             censors: Vec::new(),
             globals_layout,
             env_sampler,
+            env_view,
             env_studio: cfg_studio,
             env_custom: None,
             shader,
             motion_blur: std::sync::OnceLock::new(),
+            rotation_markers: Vec::new(),
+            primary_placement: PrimaryPlacement::default(),
+            primary_visible_end: None,
+            extra_devices: Vec::new(),
         }
     }
 
@@ -1080,6 +1243,10 @@ impl Engine {
     fn bind_env(&mut self, env: &envmap::EnvMap) {
         let view = env_texture(&self.device, &self.queue, env);
         self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler);
+        for dev in &mut self.extra_devices {
+            dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler);
+        }
+        self.env_view = view;
     }
 
     /// Swaps the device: a loaded model, or None for the procedural phone. The video is cropped
@@ -1186,6 +1353,100 @@ impl Engine {
     /// Replaces the camera moves on the timeline (output seconds).
     pub fn set_camera_moves(&mut self, moves: Vec<CameraMove>) {
         self.camera_moves = moves;
+    }
+
+    /// Replaces mid-clip rotation markers on the primary device.
+    pub fn set_rotation_markers(&mut self, markers: Vec<RotationMarker>) {
+        self.rotation_markers = markers;
+    }
+
+    /// Sets world-space offset and scale for the primary device in multi-device scenes.
+    pub fn set_primary_placement(&mut self, placement: PrimaryPlacement) {
+        self.primary_placement = placement;
+    }
+
+    /// Hides the primary device after `end` seconds (None: always visible).
+    pub fn set_primary_visible_end(&mut self, end: Option<f64>) {
+        self.primary_visible_end = end;
+    }
+
+    /// Replaces the additional 3D devices composited into the scene.
+    pub fn set_extra_devices(&mut self, configs: Vec<ExtraDeviceConfig>) {
+        self.extra_devices = configs
+            .into_iter()
+            .enumerate()
+            .map(|(idx, cfg)| {
+                let (crop, screen_aspect) = fit_crop(cfg.crop, cfg.screen_aspect.max(0.1), cfg.device_model.as_deref());
+                let (dims, body, screen) = match &cfg.device_model {
+                    Some(m) => (
+                        m.dims,
+                        upload_mesh(&self.device, &m.body, "extra body"),
+                        upload_mesh(&self.device, &m.screen, "extra screen"),
+                    ),
+                    None => {
+                        let d = mesh::PhoneDims::for_device(screen_aspect, cfg.corner_r(), cfg.flat, cfg.device_size);
+                        let b = upload_mesh(&self.device, &mesh::phone_body(&d, cfg.device_color, cfg.device_logo), "extra body");
+                        let s = upload_mesh(&self.device, &mesh::phone_screen(&d), "extra screen");
+                        (d, b, s)
+                    }
+                };
+                let globals = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(&format!("extra globals {idx}")),
+                    size: std::mem::size_of::<Globals>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let globals_bg = globals_group(&self.device, &self.globals_layout, &globals, &self.env_view, &self.env_sampler);
+                GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg }
+            })
+            .collect();
+    }
+
+    /// Hit-tests output point `(x, y)` (0..1) onto extra device `index`'s screen at time `t`.
+    pub fn extra_screen_point(&self, index: usize, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
+        let dev = self.extra_devices.get(index)?;
+        if !dev.cfg.is_active(t) {
+            return None;
+        }
+        let (primary, group, view_proj, cam, target) = self.scene_state_at(t);
+        let g = self.extra_globals_at(dev, t, &primary, group, view_proj, cam, target);
+        let inv = Mat4::from_cols_array_2d(&g.view_proj).inverse();
+        let ndc = glam::Vec2::new(x * 2.0 - 1.0, 1.0 - y * 2.0);
+        let near = inv.project_point3(Vec3::new(ndc.x, ndc.y, 0.0));
+        let far = inv.project_point3(Vec3::new(ndc.x, ndc.y, 1.0));
+        let to_local = Mat4::from_cols_array_2d(&g.model).inverse();
+        let (a, b) = (to_local.transform_point3(near), to_local.transform_point3(far));
+        let z = dev.dims.screen_z;
+        if (b.z - a.z).abs() < 1e-6 {
+            return None;
+        }
+        let s = (z - a.z) / (b.z - a.z);
+        let p = a + (b - a) * s;
+        let sh = dev.dims.screen_half();
+        let u = (p.x + sh.x) / (2.0 * sh.x);
+        let v = 1.0 - (p.y + sh.y) / (2.0 * sh.y);
+        let [cx, cy, cw, ch] = dev.crop;
+        ((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v)).then_some([cx + u * cw, cy + v * ch])
+    }
+
+    /// Projects a screen point `(x, y)` (0..1) on extra device `index` to output coords (0..1) at time `t`.
+    pub fn extra_frame_point(&self, index: usize, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
+        let dev = self.extra_devices.get(index)?;
+        if !dev.cfg.is_active(t) {
+            return None;
+        }
+        let (primary, group, view_proj, cam, target) = self.scene_state_at(t);
+        let g = self.extra_globals_at(dev, t, &primary, group, view_proj, cam, target);
+        let [cx, cy, cw, ch] = dev.crop;
+        let (u, v) = ((x - cx) / cw.max(1e-3), (y - cy) / ch.max(1e-3));
+        let sh = dev.dims.screen_half();
+        let local = Vec3::new(u * 2.0 * sh.x - sh.x, (1.0 - v) * 2.0 * sh.y - sh.y, dev.dims.screen_z);
+        let world = Mat4::from_cols_array_2d(&g.model).transform_point3(local);
+        let clip = Mat4::from_cols_array_2d(&g.view_proj) * world.extend(1.0);
+        if clip.w <= 1e-6 {
+            return None;
+        }
+        Some([(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0])
     }
 
     /// Replaces the overlay layers (titles, cards). Pictures are uploaded once here.
@@ -1318,6 +1579,16 @@ impl Engine {
 
 
     fn globals_at(&self, t: f64) -> Globals {
+        self.scene_state_at(t).0
+    }
+
+    fn primary_visible(&self, t: f64) -> bool {
+        self.primary_visible_end.map_or(true, |end| t <= end + 1e-4)
+    }
+
+    /// Computes primary device globals, the shared group transform (for linked secondary devices),
+    /// and the shared camera `(view_proj, cam_pos, target)` at output time `t`.
+    fn scene_state_at(&self, t: f64) -> (Globals, Mat4, Mat4, Vec3, Vec3) {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
         // width on narrow outputs.
@@ -1351,7 +1622,14 @@ impl Engine {
         } else {
             pose.z
         };
-        let model = Mat4::from_translation(Vec3::new(
+        let (rot_z, rot_turns) = rotation_at(&self.rotation_markers, t);
+        let style_rot = Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
+            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians());
+        let pose_rot = Mat4::from_rotation_y(pose.yaw)
+            * Mat4::from_rotation_x(pose.pitch)
+            * Mat4::from_rotation_z(pose.roll);
+        let group_outer = Mat4::from_translation(Vec3::new(
             pose.x + tp.x * frame_w + dm_x,
             pose.y + tp.y * frame_h + dm_y,
             pose_z + tp.z * rest_dist + dm_z,
@@ -1361,13 +1639,18 @@ impl Engine {
             * Mat4::from_rotation_y(dm.yaw)
             * Mat4::from_rotation_x(-dm.pitch)
             * Mat4::from_rotation_z(-dm.roll)
-            * Mat4::from_scale(Vec3::splat(dm_scale))
-            * Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
-            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
-            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians())
-            * Mat4::from_rotation_y(pose.yaw)
-            * Mat4::from_rotation_x(pose.pitch)
-            * Mat4::from_rotation_z(pose.roll);
+            * Mat4::from_scale(Vec3::splat(dm_scale));
+        let group_mat = group_outer * pose_rot;
+        let pp = self.primary_placement;
+        let model = if pp.is_identity() {
+            // Single-device path: exact original transform order + optional mid-clip rotation.
+            group_outer * style_rot * pose_rot * Mat4::from_rotation_z(-rot_z)
+        } else {
+            // Multi-device path: primary sits at its world offset inside the shared group transform.
+            let local_offset = Mat4::from_translation(Vec3::new(pp.pos_x * dh, -pp.pos_y * dh, pp.pos_z * dh))
+                * Mat4::from_scale(Vec3::splat(pp.scale.clamp(0.2, 3.0)));
+            group_mat * local_offset * style_rot * Mat4::from_rotation_z(-rot_z)
+        };
         let video_t = t + self.touch_offset;
         // Auto-zoom: glide the camera towards the tapped point and closer, then back.
         let mut target = Vec3::new(0.0, -lift, 0.0);
@@ -1419,6 +1702,7 @@ impl Engine {
         let proj = Mat4::from_translation(Vec3::new(sx, sy, 0.0)) * Mat4::perspective_rh(fov_y, aspect, 0.1, far);
         let up = if cm.roll.abs() > 1e-6 { Mat4::from_axis_angle((target - cam).normalize(), -cm.roll).transform_vector3(Vec3::Y) } else { Vec3::Y };
         let view = Mat4::look_at_rh(cam, target, up);
+        let view_proj = proj * view;
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
         let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators);
@@ -1454,8 +1738,8 @@ impl Engine {
         let floor_y = -(self.dims.half_h + FLOOR_GAP);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
-        Globals {
-            view_proj: (proj * view).to_cols_array_2d(),
+        let g = Globals {
+            view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
             cam_pos: [cam.x, cam.y, cam.z, 1.0],
             light_dir: [light.x, light.y, light.z, 0.0],
@@ -1466,7 +1750,7 @@ impl Engine {
                 [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + self.scroll_offset(t)]
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, SHADOW_PLANE_Z],
-            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, (self.cfg.input_quarter_turns % 4) as f32, t as f32, aspect],
+            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32, t as f32, aspect],
             resolution: [
                 self.cfg.width as f32,
                 self.cfg.height as f32,
@@ -1492,7 +1776,7 @@ impl Engine {
                 a,
                 if self.env_custom.is_some() { 0.0 } else { 1.0 },
             ],
-            inv_view_proj: (proj * view).inverse().to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             inv_model: model.inverse().to_cols_array_2d(),
             // Camera keyframes can pull focus and add blur during a move.
             dof: [
@@ -1518,7 +1802,131 @@ impl Engine {
                 let c = lin4(st.clay_color);
                 [c[0], c[1], c[2], if st.clay { 1.0 } else { 0.0 }]
             },
+        };
+        (g, group_mat, view_proj, cam, target)
+    }
+
+    /// Computes per-device `Globals` for an extra device sharing the scene's camera & lighting.
+    #[allow(clippy::too_many_arguments)]
+    fn extra_globals_at(
+        &self,
+        dev: &GpuExtraDevice,
+        t: f64,
+        primary: &Globals,
+        group_mat: Mat4,
+        _view_proj: Mat4,
+        _cam: Vec3,
+        _target: Vec3,
+    ) -> Globals {
+        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        let dh = 2.0 * self.dims.half_h;
+        let (rest_dist, _) = self.rest_framing();
+        let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
+        let (frame_h, frame_w) = (2.0 * rest_dist * tan_half, 2.0 * rest_dist * tan_half * aspect);
+        let cfg = &dev.cfg;
+        let (rot_z, rot_turns) = rotation_at(&cfg.rotation_markers, t);
+        let local_offset = Mat4::from_translation(Vec3::new(cfg.pos_x * dh, -cfg.pos_y * dh, cfg.pos_z * dh))
+            * Mat4::from_scale(Vec3::splat(cfg.scale.clamp(0.2, 3.0)));
+        let local_rot = Mat4::from_rotation_y(cfg.yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-cfg.pitch_deg.to_radians())
+            * Mat4::from_rotation_z(-cfg.roll_deg.to_radians())
+            * Mat4::from_rotation_z(-rot_z);
+
+        let (model, tp_shadow) = if cfg.linked {
+            // Rigidly linked to the primary device's motion, transitions, and device moves.
+            let m = group_mat * local_offset * local_rot;
+            let tp_s = transition::pose_at(&self.transitions, t).shadow;
+            (m, tp_s)
+        } else {
+            let local_t = (t - cfg.start).max(0.0);
+            let pose = cfg.preset.pose_tuned(local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+            let tp = transition::pose_at(&cfg.transitions(), t);
+            let dm = camera::offset_at(&cfg.device_moves, t);
+            let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
+            let dm_scale = (1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0);
+            let pose_z = if pose.z > 0.0 {
+                let ref_dist = self.dims.half_h / 0.78 / tan_half;
+                pose.z * (rest_dist / ref_dist).min(1.0)
+            } else {
+                pose.z
+            };
+            let own = Mat4::from_translation(Vec3::new(
+                pose.x + tp.x * frame_w + dm_x,
+                pose.y + tp.y * frame_h + dm_y,
+                pose_z + tp.z * rest_dist + dm_z,
+            ))
+                * Mat4::from_rotation_y(tp.yaw)
+                * Mat4::from_rotation_x(-tp.pitch)
+                * Mat4::from_rotation_y(dm.yaw)
+                * Mat4::from_rotation_x(-dm.pitch)
+                * Mat4::from_rotation_z(-dm.roll)
+                * Mat4::from_scale(Vec3::splat(dm_scale))
+                * local_offset
+                * local_rot
+                * Mat4::from_rotation_y(pose.yaw)
+                * Mat4::from_rotation_x(pose.pitch)
+                * Mat4::from_rotation_z(pose.roll);
+            (own, tp.shadow)
+        };
+
+        let video_t = (t - cfg.start).max(0.0) + cfg.touch_offset;
+        let r0 = if cfg.ripple_size > 0.0 { 0.012 + 0.045 * cfg.ripple_size.min(1.0) } else { 0.0 };
+        let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
+        let visible = touch::ripple_uniforms(&cfg.touches, video_t, r0, cfg.hide_indicators);
+        for (i, pair) in visible.iter().enumerate() {
+            touches[2 * i] = pair[0];
+            touches[2 * i + 1] = pair[1];
         }
+        let mut censor = [[0.0f32; 4]; MAX_CENSORS];
+        let mut censor_count = 0;
+        for c in cfg.censors.iter().filter(|c| video_t >= c.start && video_t < c.end) {
+            if censor_count < MAX_CENSORS {
+                censor[censor_count] = c.rect;
+                censor_count += 1;
+            } else {
+                let [x, y, w, h] = censor[MAX_CENSORS - 1];
+                let [cx, cy, cw, ch] = c.rect;
+                let (x0, y0) = (x.min(cx), y.min(cy));
+                censor[MAX_CENSORS - 1] = [x0, y0, (x + w).max(cx + cw) - x0, (y + h).max(cy + ch) - y0];
+            }
+        }
+        let ripple_rgb = if cfg.ripple_auto_color { self.cfg.bg_top } else { cfg.ripple_color };
+        let device_z = model.w_axis.z;
+        let depth_shadow = ((device_z - SHADOW_PLANE_Z) / 0.65).clamp(0.0, 1.0);
+        let floor_y = -(self.dims.half_h + FLOOR_GAP);
+        let [cx, cy, cw, ch] = dev.crop;
+        let mut g = *primary;
+        g.model = model.to_cols_array_2d();
+        g.inv_model = model.inverse().to_cols_array_2d();
+        g.screen_uv = [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5];
+        g.phone = [dev.dims.half_w, dev.dims.half_h, dev.dims.corner_r, SHADOW_PLANE_Z];
+        g.shadow = [
+            self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp_shadow * depth_shadow,
+            ((cfg.input_quarter_turns + rot_turns) % 4) as f32,
+            t as f32,
+            aspect,
+        ];
+        g.bg_params[2] = dev.screen_aspect;
+        g.mirror = (Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0))
+            * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
+            * model)
+            .to_cols_array_2d();
+        g.refl = [
+            self.cfg.style.reflection.clamp(0.0, 1.0),
+            floor_y,
+            if cfg.flat && cfg.device_model.is_none() { 1.0 } else { 0.0 },
+            0.0,
+        ];
+        g.touches = touches;
+        g.censor = censor;
+        g.censor_params = [censor_count as f32, 0.025, 0.0, 0.0];
+        g.touch_params = [r0, cfg.indicator_radius, visible.len() as f32, 0.0];
+        g.ripple_color = lin4(ripple_rgb);
+        g.clay = {
+            let c = lin4(cfg.clay_color);
+            [c[0], c[1], c[2], if cfg.clay { 1.0 } else { 0.0 }]
+        };
+        g
     }
 
     /// Encodes and submits one frame. `output` must be `cfg.width x cfg.height` in
@@ -1553,13 +1961,39 @@ impl Engine {
         background: Option<&wgpu::TextureView>,
         output: &wgpu::TextureView,
     ) -> wgpu::SubmissionIndex {
+        self.render_multi(t, frame_duration, max_samples, input, &[], background, output)
+    }
+
+    /// Renders the primary device plus any configured extra devices into one 3D scene with shared
+    /// depth testing, studio lighting, shadows, reflections, motion blur and post-processing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_multi(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input: &wgpu::TextureView,
+        extras: &[Option<&wgpu::TextureView>],
+        background: Option<&wgpu::TextureView>,
+        output: &wgpu::TextureView,
+    ) -> wgpu::SubmissionIndex {
+        let write_all_globals = |ti: f64| {
+            let (primary, group, vp, cam, target) = self.scene_state_at(ti);
+            self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
+            for dev in &self.extra_devices {
+                if dev.cfg.is_active(ti) {
+                    let eg = self.extra_globals_at(dev, ti, &primary, group, vp, cam, target);
+                    self.queue.write_buffer(&dev.globals, 0, bytemuck::bytes_of(&eg));
+                }
+            }
+        };
         let shutter = frame_duration.max(0.0) * self.cfg.style.motion_blur.clamp(0.0, 1.0) as f64;
         let n = self.blur_samples(t, shutter, max_samples.max(1));
         if n <= 1 {
-            self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
+            write_all_globals(t);
             let visible = self.update_overlays(t);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-            self.encode_scene(&mut enc, input, background, &self.linear, &visible);
+            self.encode_scene(&mut enc, t, input, extras, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
             self.encode_post(&mut enc, t, &self.linear, front, output);
             return self.queue.submit([enc.finish()]);
@@ -1568,17 +2002,17 @@ impl Engine {
         let w = 1.0 / n as f64;
         for i in 0..n {
             let ti = (t + ((i as f64 + 0.5) / n as f64 - 0.5) * shutter).max(0.0);
-            self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(ti)));
+            write_all_globals(ti);
             let visible = self.update_overlays(ti);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sub-frame") });
-            self.encode_scene(&mut enc, input, background, &self.linear, &visible);
+            self.encode_scene(&mut enc, ti, input, extras, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
             self.fullscreen(&mut enc, &mb.accum_pipe, [&self.linear, &self.black_view, &self.black_view], &mb.accum, Some((i == 0, w)));
             self.fullscreen(&mut enc, &mb.accum_pipe, [front, &self.black_view, &self.black_view], &mb.front_accum, Some((i == 0, w)));
             self.queue.submit([enc.finish()]);
         }
         // Lens blur and screen-space effects use the pose at the frame's own time.
-        self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&self.globals_at(t)));
+        write_all_globals(t);
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("post") });
         self.encode_post(&mut enc, t, &mb.accum, &mb.front_accum, output);
         self.queue.submit([enc.finish()])
@@ -1785,20 +2219,23 @@ impl Engine {
 
     /// Records the background and scene (not Front titles) for the current uniforms into the
     /// linear `target`, resolving MSAA.
+    #[allow(clippy::too_many_arguments)]
     fn encode_scene(
         &self,
         enc: &mut wgpu::CommandEncoder,
+        t: f64,
         input: &wgpu::TextureView,
+        extras: &[Option<&wgpu::TextureView>],
         background: Option<&wgpu::TextureView>,
         target: &wgpu::TextureView,
         visible: &[bool],
     ) {
-        let video_group = |bg: &wgpu::TextureView, small: &wgpu::TextureView| {
+        let video_group = |src: &wgpu::TextureView, bg: &wgpu::TextureView, small: &wgpu::TextureView| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("video"),
                 layout: &self.video_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(input) },
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src) },
                     wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(bg) },
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(small) },
@@ -1808,7 +2245,7 @@ impl Engine {
         // The video averaged into a tiny texture: the blurred-video background and screen light.
         if self.cfg.background == Background::BlurredVideo || self.cfg.style.screen_light > 0.0 {
             // Not the small texture itself: it's this pass's target.
-            let downsample_group = video_group(&self.bg_view, &self.black_view);
+            let downsample_group = video_group(input, &self.bg_view, &self.black_view);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("downsample"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1827,7 +2264,22 @@ impl Engine {
             pass.set_bind_group(1, &downsample_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        let video_bg = video_group(background.unwrap_or(&self.bg_view), &self.blur.0);
+        let bg_tex = background.unwrap_or(&self.bg_view);
+        let video_bg = video_group(input, bg_tex, &self.blur.0);
+        // Bind groups for active extra devices that have a live frame texture.
+        let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
+            .extra_devices
+            .iter()
+            .enumerate()
+            .map(|(i, dev)| {
+                if !dev.cfg.is_active(t) {
+                    return None;
+                }
+                let tex = extras.get(i).and_then(|v| *v)?;
+                Some(video_group(tex, bg_tex, &self.blur.0))
+            })
+            .collect();
+        let draw_primary = self.primary_visible(t);
         {
             let (view, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(target)),
@@ -1871,32 +2323,79 @@ impl Engine {
                 }
             };
             draw_overlays(&mut pass, Depth::Back);
-            pass.set_bind_group(1, &video_bg, &[]);
 
+            // Shadows for all active devices.
             pass.set_pipeline(&self.shadow_pipe);
-            pass.draw(0..6, 0..1);
+            if draw_primary {
+                pass.set_bind_group(0, &self.globals_bg, &[]);
+                pass.draw(0..6, 0..1);
+            }
+            for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                if vbg.is_some() {
+                    pass.set_bind_group(0, &dev.globals_bg, &[]);
+                    pass.draw(0..6, 0..1);
+                }
+            }
 
+            // Floor reflections for all active devices.
             if self.cfg.style.reflection > 0.0 {
-                pass.set_pipeline(&self.reflect_body_pipe);
+                if draw_primary {
+                    pass.set_bind_group(0, &self.globals_bg, &[]);
+                    pass.set_bind_group(1, &video_bg, &[]);
+                    pass.set_pipeline(&self.reflect_body_pipe);
+                    pass.set_vertex_buffer(0, self.body.vertices.slice(..));
+                    pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..self.body.count, 0, 0..1);
+                    pass.set_pipeline(&self.reflect_screen_pipe);
+                    pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
+                    pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..self.screen.count, 0, 0..1);
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if let Some(evbg) = vbg {
+                        pass.set_bind_group(0, &dev.globals_bg, &[]);
+                        pass.set_bind_group(1, evbg, &[]);
+                        pass.set_pipeline(&self.reflect_body_pipe);
+                        pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
+                        pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..dev.body.count, 0, 0..1);
+                        pass.set_pipeline(&self.reflect_screen_pipe);
+                        pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
+                        pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                    }
+                }
+            }
+
+            // Opaque 3D bodies & screens (depth-tested across all devices!).
+            if draw_primary {
+                pass.set_bind_group(0, &self.globals_bg, &[]);
+                pass.set_bind_group(1, &video_bg, &[]);
+                pass.set_pipeline(&self.phone_pipe);
                 pass.set_vertex_buffer(0, self.body.vertices.slice(..));
                 pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.body.count, 0, 0..1);
-                pass.set_pipeline(&self.reflect_screen_pipe);
+                pass.set_pipeline(&self.screen_pipe);
                 pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
                 pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.screen.count, 0, 0..1);
             }
+            for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                if let Some(evbg) = vbg {
+                    pass.set_bind_group(0, &dev.globals_bg, &[]);
+                    pass.set_bind_group(1, evbg, &[]);
+                    pass.set_pipeline(&self.phone_pipe);
+                    pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
+                    pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..dev.body.count, 0, 0..1);
+                    pass.set_pipeline(&self.screen_pipe);
+                    pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
+                    pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                }
+            }
 
-            pass.set_pipeline(&self.phone_pipe);
-            pass.set_vertex_buffer(0, self.body.vertices.slice(..));
-            pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.body.count, 0, 0..1);
-
-            pass.set_pipeline(&self.screen_pipe);
-            pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
-            pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.screen.count, 0, 0..1);
-
+            pass.set_bind_group(0, &self.globals_bg, &[]);
             draw_overlays(&mut pass, Depth::Scene);
         }
     }
@@ -2197,5 +2696,99 @@ mod bake_tests {
                 assert!(worst < 0.04, "{} (style yaw {}): off by {worst}", preset.name(), st.device_yaw_deg);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod multi_device_tests {
+    use super::*;
+
+    #[test]
+    fn rotation_markers_smoothly_interpolate_and_hold() {
+        let markers = vec![
+            RotationMarker { at: 2.0, angle_deg: 90.0, duration: 1.0, rotate_content: true },
+            RotationMarker { at: 5.0, angle_deg: 0.0, duration: 0.5, rotate_content: false },
+        ];
+        assert_eq!(rotation_at(&markers, 1.0), (0.0, 0));
+        let (mid_rad, mid_turns) = rotation_at(&markers, 2.5);
+        assert!(mid_rad.to_degrees() > 20.0 && mid_rad.to_degrees() < 95.0);
+        assert_eq!(mid_turns, 3); // -90 deg mod 360 = 270 deg = 3 quarter turns
+        let (held_rad, held_turns) = rotation_at(&markers, 4.0);
+        assert!((held_rad.to_degrees() - 90.0).abs() < 1e-4);
+        assert_eq!(held_turns, 3);
+        let (back_rad, back_turns) = rotation_at(&markers, 6.0);
+        assert!(back_rad.abs() < 1e-4);
+        assert_eq!(back_turns, 0);
+    }
+
+    #[test]
+    fn multi_device_renders_both_devices_and_projects_points() {
+        let mut cfg = EngineConfig::new(320, 180, 0.5);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_primary_placement(PrimaryPlacement { pos_x: -0.6, pos_y: 0.0, pos_z: 0.0, scale: 0.9 });
+        engine.set_extra_devices(vec![ExtraDeviceConfig {
+            screen_aspect: 0.75, // tablet alongside phone
+            input_quarter_turns: 0,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            start: 0.0,
+            end: 5.0,
+            pos_x: 0.65,
+            pos_y: 0.0,
+            pos_z: -0.1,
+            scale: 0.9,
+            yaw_deg: -15.0,
+            pitch_deg: 0.0,
+            roll_deg: 0.0,
+            device_model: None,
+            device_color: mesh::DeviceColor::Black,
+            device_size: mesh::DeviceSize::Pro,
+            device_logo: false,
+            flat: false,
+            clay: false,
+            clay_color: [0.9, 0.9, 0.9],
+            corner_radius: 0.42,
+            linked: true,
+            preset: Preset::Static,
+            motion_speed: 1.0,
+            motion_bounce: 0.5,
+            enter: None,
+            leave: None,
+            rotation_markers: Vec::new(),
+            censors: Vec::new(),
+            touches: Vec::new(),
+            touch_offset: 0.0,
+            indicator_radius: 0.03,
+            ripple_size: 0.0,
+            ripple_color: [1.0, 1.0, 1.0],
+            ripple_auto_color: true,
+            hide_indicators: false,
+            device_moves: Vec::new(),
+        }]);
+        let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
+        let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
+        assert!(p0[0] < 0.45 && p1[0] > 0.55, "expected side-by-side centers, got {p0:?} and {p1:?}");
+        // Hit-testing back on the extra device's center lands near (0.5, 0.5).
+        let hit = engine.extra_screen_point(0, 1.0, p1[0], p1[1]).expect("hit extra");
+        assert!((hit[0] - 0.5).abs() < 0.05 && (hit[1] - 0.5).abs() < 0.05, "hit {hit:?}");
+        // Rendering with two solid textures completes without GPU errors.
+        let red = engine.texture_from_rgba(16, 32, &[220, 40, 40, 255].repeat(16 * 32));
+        let blue = engine.texture_from_rgba(24, 32, &[40, 100, 240, 255].repeat(24 * 32));
+        let out = engine.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("multi out"),
+            size: wgpu::Extent3d { width: 320, height: 180, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let rv = red.create_view(&Default::default());
+        let bv = blue.create_view(&Default::default());
+        let ov = out.create_view(&Default::default());
+        let idx = engine.render_multi(1.0, 0.0, 1, &rv, &[Some(&bv)], None, &ov);
+        engine.wait(idx);
     }
 }

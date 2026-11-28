@@ -44,6 +44,8 @@ extension AppModel {
             drawingCensor = false
             addingTaps = false
             if let s = selection, !s.isTitle { selection = nil }
+            // Style has no timeline to show a picked clip in.
+            selectedClip = nil
         }
         // Share shows the video as it will be exported: a selected title's outline is not part of it.
         if mode == .share { selection = nil; editingTitle = nil }
