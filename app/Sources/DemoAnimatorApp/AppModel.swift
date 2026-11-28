@@ -1138,7 +1138,16 @@ final class AppModel {
         if a.clips != b.clips { return "Clips Change" }
         if a.trim != b.trim { return "Trim" }
         if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
-        if a.shots != b.shots { return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change" }
+        if a.shots != b.shots {
+            // A keyframe more in the camera's custom moves (Scene › Camera › Add Keyframe, or the keyframe editor).
+            let keys = { (s: [CameraShot]) in s.filter { !$0.isDevice && $0.kind == .keyframes }.map(\.keys.count).reduce(0, +) }
+            if a.shots.count <= b.shots.count, keys(b.shots) > keys(a.shots) { return "Add Camera Keyframe" }
+            // The same moves with other keyframe values: a keyframe changed (Add Keyframe on one).
+            let moves = { (s: [CameraShot]) in s.map { [$0.id.uuidString, "\($0.kind)"] } }
+            if moves(a.shots) == moves(b.shots), keys(a.shots) == keys(b.shots), keys(a.shots) > 0,
+               zip(a.shots, b.shots).allSatisfy({ $0.keys != $1.keys || $0 == $1 }) { return "Camera Keyframe Change" }
+            return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change"
+        }
         if a.censors != b.censors { return "Blur" }
         if a.crop != b.crop { return "Crop" }
         if a.touches != b.touches { return "Taps" }

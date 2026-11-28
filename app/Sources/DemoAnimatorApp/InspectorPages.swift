@@ -916,46 +916,61 @@ struct ShadowTintRow: View {
     }
 }
 
-/// The scene's own camera, on top of the motion and the timeline's camera moves: orbit around
-/// the device, look aside, come closer or go further, and change the lens.
+/// The scene's own camera, on top of the motion: orbit around the device, look aside, come
+/// closer or go further, and change the lens. The controls show the camera as it is at the
+/// playhead, keyframes included; Add Keyframe keeps it there (see SceneCameraKeys.swift).
 struct SceneCameraSection: View {
     @Environment(AppModel.self) private var model
 
-    /// The lens as a focal length (the engine's usual view is about a 45 mm lens).
-    private var focal: Binding<Float> {
-        Binding(get: { model.style.cameraLens * 45 }, set: { model.style.cameraLens = $0 / 45 })
+    /// A value as shown (keyframes plus adjustment) and set (the adjustment that gives it).
+    private func shown(_ keyed: Float, _ offset: WritableKeyPath<Style, Float>) -> Binding<Float> {
+        Binding(get: { keyed + model.style[keyPath: offset] },
+                set: { model.style[keyPath: offset] = $0 - keyed })
     }
 
     var body: some View {
         @Bindable var model = model
+        let keyed = model.keyedCameraAtPlayhead
+        let yaw = shown(keyed.yaw, \.cameraYawDeg)
+        let pitch = shown(keyed.pitch, \.cameraPitchDeg)
+        // Distance: the keyframes' (1/zoom) times the adjustment. Focal: the keyframes' times it.
+        let distance = Binding<Float>(get: { model.style.cameraDistance / max(0.05, keyed.zoom) },
+                                      set: { model.style.cameraDistance = $0 * max(0.05, keyed.zoom) })
+        let focal = Binding<Float>(get: { keyed.lens * model.style.cameraLens },
+                                   set: { model.style.cameraLens = $0 / max(1, keyed.lens) })
+        let move = model.sceneCameraMove
         InspectorSection("Camera", id: "scene.camera") {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    AxisField(letter: "X", name: "Camera tilt", value: $model.style.cameraPitchDeg, range: -60...60, format: .degrees, resetTo: 0)
-                    AxisField(letter: "Y", name: "Camera orbit", value: $model.style.cameraYawDeg, range: -80...80, format: .degrees, resetTo: 0)
+                    AxisField(letter: "X", name: "Camera tilt", value: pitch, range: -60...60, format: .degrees, resetTo: keyed.pitch)
+                    AxisField(letter: "Y", name: "Camera orbit", value: yaw, range: -80...80, format: .degrees, resetTo: keyed.yaw)
                 }
-                RotationBall(title: "Camera angle", yaw: $model.style.cameraYawDeg, pitch: $model.style.cameraPitchDeg,
-                             yawRange: -80...80, pitchRange: -60...60)
+                RotationBall(title: "Camera angle", yaw: yaw, pitch: pitch, yawRange: -80...80, pitchRange: -60...60)
                     .frame(maxWidth: .infinity)
-                ResetButton(help: "Reset camera angle") {
+                ResetButton(help: move == nil ? "Reset camera angle" : "Back to the keyframes' angle") {
                     model.style.cameraYawDeg = 0
                     model.style.cameraPitchDeg = 0
                 }
             }
             .help("Drag the ball to move the camera around the device")
             InspectorPair {
-                ValueSlider("Pan X", value: $model.style.cameraPanX, in: -1...1, format: .percent, default: 0)
-                ValueSlider("Pan Y", value: $model.style.cameraPanY, in: -1...1, format: .percent, default: 0)
+                ValueSlider("Pan X", value: shown(keyed.panX, \.cameraPanX), in: -1...1, format: .percent, default: keyed.panX)
+                ValueSlider("Pan Y", value: shown(keyed.panY, \.cameraPanY), in: -1...1, format: .percent, default: keyed.panY)
             }
             InspectorPair {
-                ValueSlider("Distance", value: $model.style.cameraDistance, in: 0.3...3, format: .multiplier, default: 1)
-                ValueSlider("Focal", value: focal, in: 20...135, format: .millimetres, default: 45)
+                ValueSlider("Distance", value: distance, in: 0.3...3, format: .multiplier, default: 1 / max(0.05, keyed.zoom))
+                ValueSlider("Focal", value: focal, in: 20...150, format: .millimetres, default: keyed.lens)
                     .help("Longer flattens the perspective; shorter widens it")
             }
             HStack(spacing: 8) {
-                Text("Animate it with Insert › Camera Move.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+                Button {
+                    model.addCameraKeyframe()
+                } label: {
+                    Label("Add Keyframe", systemImage: "diamond")
+                }
+                .buttonStyle(InspectorPillButtonStyle())
+                .disabled(model.preview.isPlaying)
+                .help("Keeps the camera as it is at the playhead. Add another at a different moment and the camera moves between them.")
                 Button("Reset") {
                     model.style.cameraYawDeg = 0
                     model.style.cameraPitchDeg = 0
@@ -967,7 +982,24 @@ struct SceneCameraSection: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.red)
                 .font(.system(size: 13, weight: .medium))
-                .help("The camera back where the motion puts it")
+                .help(move == nil ? "The camera back where the motion puts it" : "The camera back to what its keyframes say here")
+            }
+            if let move {
+                HStack(spacing: 6) {
+                    Image(systemName: "diamond.fill").font(.system(size: 8)).foregroundStyle(Color.accentColor)
+                    Text(move.addedKeyCount == 1 ? "1 keyframe" : "\(move.addedKeyCount) keyframes")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Edit Keyframes") {
+                        model.switchMode(to: .edit)
+                        model.select(.shot(move.id))
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Opens the camera move on the timeline, with its keyframes")
+                }
+                .accessibilityElement(children: .combine)
             }
         }
     }

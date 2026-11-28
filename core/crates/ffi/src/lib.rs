@@ -714,12 +714,20 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
     }
 }
 
-/// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting)].
-/// Used to turn a preset move into editable keyframes with the same shape.
+/// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting),
+/// pan x, pan y (device heights), focal length mm (50 = resting)]. Used to turn a preset move into
+/// editable keyframes with the same shape, and to show the keyframed camera at the playhead.
 #[uniffi::export]
 pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
     let o = engine::camera::offset_at(&[to_engine_move(&mv)], t);
-    vec![o.yaw.to_degrees(), o.pitch.to_degrees(), 1.0 / o.dist_scale.max(0.05)]
+    vec![
+        o.yaw.to_degrees(),
+        o.pitch.to_degrees(),
+        1.0 / o.dist_scale.max(0.05),
+        o.pan[0],
+        o.pan[1],
+        o.lens * 50.0,
+    ]
 }
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
