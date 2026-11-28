@@ -2598,6 +2598,34 @@ final class AppModel {
         }
     }
 
+    /// Before exporting an App Store preview of a length App Store Connect turns away (15 to 30 s
+    /// only): offers to leave it out of the batch. `batch` is the batch's IDs, or nil for a single
+    /// export. Returns the IDs to leave out; nil means don't export. (Not in the screenshot harness.)
+    private func confirmPreviewLength(batch: [String]?) -> Set<String>? {
+        let length = preview.outputLength
+        guard !OutputAspect.appStorePreviewLengths.contains(length),
+              ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return [] }
+        var previews: [String] = []
+        if let batch {
+            previews = ExportPresetSpec.all.filter { batch.contains($0.id) && $0.kind == .mp4 && $0.aspect.isAppStore }.map(\.id)
+            guard !previews.isEmpty else { return [] }
+        } else {
+            guard aspect.isAppStore, outputKind == .mp4 else { return [] }
+        }
+        let others = (batch?.count ?? 0) > previews.count
+        let alert = NSAlert()
+        alert.messageText = "App Store previews must be 15 to 30 seconds long"
+        alert.informativeText = "This video is \(formatTime(length)), so App Store Connect won't accept the App Store Preview."
+        if others { alert.addButton(withTitle: "Leave It Out") }
+        alert.addButton(withTitle: "Export Anyway")
+        alert.addButton(withTitle: "Cancel")
+        switch (others, alert.runModal()) {
+        case (true, .alertFirstButtonReturn): return Set(previews)
+        case (true, .alertSecondButtonReturn), (false, .alertFirstButtonReturn): return []
+        default: return nil
+        }
+    }
+
     /// Before exporting over files that are already there: asks first. False means don't export.
     /// (Not for a name just chosen in the save panel, which asked itself; nor in the screenshot harness.)
     private func confirmReplacing(_ urls: [URL]) -> Bool {
@@ -2646,7 +2674,9 @@ final class AppModel {
         guard let footage, confirmStandInTitles() else { return }
         // In the order of `batchJobs`.
         let batchIDs = ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map(\.id)
-        let picked = batchIDs.indices.filter { only?.contains(batchIDs[$0]) ?? true }
+        let wanted = batchIDs.indices.filter { only?.contains(batchIDs[$0]) ?? true }
+        guard let leftOut = confirmPreviewLength(batch: exportMode == .batch ? wanted.map { batchIDs[$0] } : nil) else { return }
+        let picked = wanted.filter { !leftOut.contains(batchIDs[$0]) }
         let allBatch = exportMode == .batch ? batchJobs : []
         let jobs: [(url: URL, options: ExportOptions, name: String)] = exportMode == .batch
             ? picked.map { allBatch[$0] }
