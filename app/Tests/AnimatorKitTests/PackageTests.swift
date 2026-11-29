@@ -36,6 +36,38 @@ final class PackageTests: XCTestCase {
         XCTAssertTrue(ProjectPackage.packagedURLs(["/a.mov": "../secret.txt"], in: project).isEmpty)
     }
 
+    func testALinkInMediaToAFileElsewhereIsNotFollowed() throws {
+        let folder = try scratchFolder(self)
+        let private_ = folder.appendingPathComponent("Private.mov")
+        try Data("someone else's".utf8).write(to: private_)
+        let project = folder.appendingPathComponent("Sent.orbito")
+        try ProjectPackage.write(json: Data("{}".utf8), copies: [], to: project)
+        let media = project.appendingPathComponent("Media")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: media.appendingPathComponent("Take.mov"), withDestinationURL: private_)
+        XCTAssertTrue(ProjectPackage.packagedURLs(["/x/Take.mov": "Media/Take.mov"], in: project).isEmpty)
+        XCTAssertFalse(ProjectPackage.isEmbeddable(media.appendingPathComponent("Take.mov")))
+    }
+
+    func testOnlyRecordingsSoundsAndPicturesAreCopiedIn() throws {
+        let folder = try scratchFolder(self)
+        let movie = folder.appendingPathComponent("Take.mov"), picture = folder.appendingPathComponent("Logo.png")
+        let sound = folder.appendingPathComponent("Song.m4a"), key = folder.appendingPathComponent("id_rsa")
+        let notes = folder.appendingPathComponent("Notes.txt")
+        for url in [movie, picture, sound, key, notes] { try Data("x".utf8).write(to: url) }
+        XCTAssertTrue(ProjectPackage.isEmbeddable(movie))
+        XCTAssertTrue(ProjectPackage.isEmbeddable(picture))
+        XCTAssertTrue(ProjectPackage.isEmbeddable(sound))
+        XCTAssertFalse(ProjectPackage.isEmbeddable(key))
+        XCTAssertFalse(ProjectPackage.isEmbeddable(notes))
+        XCTAssertFalse(ProjectPackage.isEmbeddable(folder))
+
+        let project = folder.appendingPathComponent("Demo.orbito")
+        try ProjectPackage.write(json: Data("{}".utf8), copies: [.init(from: movie, name: "Take.mov"), .init(from: key, name: "id_rsa")], to: project)
+        let copied = try FileManager.default.contentsOfDirectory(atPath: project.appendingPathComponent("Media").path)
+        XCTAssertEqual(copied, ["Take.mov"])
+    }
+
     func testAProjectFromBeforePackagesIsItsOwnJSON() throws {
         let folder = try scratchFolder(self)
         let old = folder.appendingPathComponent("Old.orbito")

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import UniformTypeIdentifiers
 
 /// An `.orbito` project is a package: a folder Finder shows as one file, holding the project's
 /// JSON and a copy of every recording, picture and sound it uses, so it can be moved, copied or
@@ -32,14 +33,30 @@ public enum ProjectPackage {
     /// path it names them by (only those that are there).
     public static func packagedURLs(_ packaged: [String: String]?, in project: URL) -> [String: URL] {
         var found: [String: URL] = [:]
+        let root = project.resolvingSymlinksInPath().standardizedFileURL.path + "/"
         for (path, relative) in packaged ?? [:] {
             let url = project.appendingPathComponent(relative).standardizedFileURL
-            // Nothing outside the package, whatever the file says.
-            guard url.path.hasPrefix(project.standardizedFileURL.path + "/"),
-                  FileManager.default.fileExists(atPath: url.path) else { continue }
+            // Nothing outside the package, whatever the file says: not by "..", and not by a
+            // link in Media to a file elsewhere on this Mac (which saving would copy in, and a
+            // package sent back would carry off).
+            guard url.resolvingSymlinksInPath().path.hasPrefix(root), isPlainFile(url) else { continue }
             found[path] = url
         }
         return found
+    }
+
+    /// A file itself, not a link to one or a folder.
+    static func isPlainFile(_ url: URL) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    /// Whether a package may take a copy of `url`: a recording, sound or picture, and a file
+    /// itself rather than a link. A project's JSON can name any path on the Mac it's opened on,
+    /// and what a package copies in leaves with it when it's sent on.
+    public static func isEmbeddable(_ url: URL) -> Bool {
+        guard isPlainFile(url), let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType else { return false }
+        return type.conforms(to: .audiovisualContent) || type.conforms(to: .image)
     }
 
     /// Whether `url` is a file inside some project's package (its Media folder).
@@ -67,7 +84,7 @@ public enum ProjectPackage {
         guard !copies.isEmpty else { return }
         let media = url.appendingPathComponent(mediaFolder, isDirectory: true)
         try fm.createDirectory(at: media, withIntermediateDirectories: true)
-        for copy in copies {
+        for copy in copies where isEmbeddable(copy.from) {
             let to = media.appendingPathComponent(copy.name)
             try? fm.removeItem(at: to)
             // COPYFILE_CLONE clones where it can and copies where it can't (another disk).

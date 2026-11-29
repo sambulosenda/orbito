@@ -72,6 +72,19 @@ struct ProjectFile: Codable {
         return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url)
     }
 
+    /// The files the project shows, which a package copies in. A background picture or video
+    /// that isn't the background, and a logo with no card on, stay names only: nothing the
+    /// project doesn't show leaves with it.
+    var filesInUse: [URL] {
+        var shown: [URL?] = [environmentImage, audio.music]
+        if backgroundMode == .image { shown.append(backgroundImage) }
+        if backgroundMode == .video { shown.append(backgroundVideo) }
+        if cards.intro || cards.outro { shown.append(cards.logo) }
+        let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
+        let extra = extraTracks?.map(\.url) ?? []
+        return [URL(fileURLWithPath: video)] + recordings + extra + shown.compactMap { $0 } + audio.clips.map(\.url)
+    }
+
     /// Follows files that have moved since the project was saved (`moved`: old path to where
     /// the file is now, from its bookmark).
     mutating func follow(_ moved: [String: URL]) {
@@ -225,7 +238,7 @@ extension AppModel {
         var packaged: [String: String] = [:]
         var names = Set<String>()
         var seen = Set<String>()
-        for url in file.files {
+        for url in file.filesInUse {
             let path = url.standardizedFileURL.path
             guard seen.insert(path).inserted else { continue }
             guard embedOthers || ProjectPackage.isInsidePackage(url) else { continue }
@@ -236,6 +249,7 @@ extension AppModel {
                 guard FileManager.default.fileExists(atPath: kept.path) else { continue }
                 source = kept
             }
+            guard ProjectPackage.isEmbeddable(source) else { continue }
             let name = ProjectPackage.uniqueName(url.lastPathComponent, used: &names)
             copies.append(ProjectPackage.Copy(from: source, name: name))
             packaged[url.path] = ProjectPackage.mediaFolder + "/" + name
