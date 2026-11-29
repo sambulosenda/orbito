@@ -139,7 +139,8 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         let stream = SCStream(filter: filter, configuration: config, delegate: recording)
         try stream.addStreamOutput(recording, type: .screen, sampleHandlerQueue: recording.queue)
         recording.stream = stream
-        recordLog.info("window \(window.id) \(window.name, privacy: .public): \(width)×\(height) at scale \(scale)")
+        // The app is named; the window's title (a document, an email subject) stays out of the log.
+        recordLog.info("window \(window.id) of \(window.appName, privacy: .public) \(window.title, privacy: .private): \(width)×\(height) at scale \(scale)")
         do {
             try await stream.startCapture()
             try await recording.firstFrame()
