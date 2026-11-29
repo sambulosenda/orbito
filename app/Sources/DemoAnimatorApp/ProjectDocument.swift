@@ -97,7 +97,7 @@ final class ProjectDocument: NSDocument {
             keepOutside = Set(file.keepOutside ?? [])
             // From another Mac: nothing from outside its package is copied in, by any save, until
             // its owner has seen which files the loaded project uses and said so (projectLoaded).
-            if !AppModel.harness, let source = readURL ?? fileURL, ProjectPackage.isQuarantined(source) {
+            if !AppModel.harness, let source = readURL ?? fileURL, inheritsReceived || ProjectPackage.isQuarantined(source) {
                 receivedFrom = source
             }
             if !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
@@ -118,6 +118,8 @@ final class ProjectDocument: NSDocument {
     /// owner has answered about the files on this Mac it uses. Meanwhile no save copies in
     /// anything from outside its own package.
     private var receivedFrom: URL?
+    /// A duplicate of such a project made before that answer: it asks as the original would.
+    var inheritsReceived = false
 
     /// The files on this Mac, outside the package `package`, that the project as loaded uses
     /// (where it found them: by path, relative path, bookmark or Locate…), links resolved, so
@@ -146,10 +148,11 @@ final class ProjectDocument: NSDocument {
         alert.addButton(withTitle: "Copy Into Project")
         documentLog.info("asking about \(files.count) files from this Mac")
         alert.beginSheetModal(for: window) { response in
+            // Kept out from the moment they were found (projectLoaded), so every package written
+            // meanwhile, a duplicate's too, names them as not to be copied; only a yes lets them in.
             if response == .alertSecondButtonReturn {
                 documentLog.info("copying \(files.count) files from this Mac into the project")
-            } else {
-                self.keepOutside.formUnion(files.map(\.path))
+                self.keepOutside.subtract(files.map(\.path))
             }
             // The answer goes into the project with its next save (keepOutside). A project closed
             // without a change is left as it came, and asks again when next opened.
@@ -190,6 +193,8 @@ final class ProjectDocument: NSDocument {
         let name = displayName
         let copy = try super.duplicate()
         if let name { copy.displayName = "\(name) copy" }
+        // A copy of a project from another Mac whose question isn't answered yet asks it too.
+        if receivedFrom != nil { (copy as? ProjectDocument)?.inheritsReceived = true }
         return copy
     }
 
@@ -234,7 +239,12 @@ final class ProjectDocument: NSDocument {
         refreshWindow()
         if let received = receivedFrom {
             let files = filesOutside(received)
-            if files.isEmpty { receivedFrom = nil } else { askAboutCopying(files) }
+            if files.isEmpty {
+                receivedFrom = nil
+            } else {
+                keepOutside.formUnion(files.map(\.path))
+                askAboutCopying(files)
+            }
         }
     }
 
