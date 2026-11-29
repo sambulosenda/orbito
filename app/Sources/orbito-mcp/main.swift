@@ -145,6 +145,22 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "review_project",
+        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, an App Store preview outside 15-30 s, titles too brief or small to read, titles overlapping, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Returns each issue with its time (video seconds from the in point) and a plain description. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "export_shapes": [
+                    "type": "array",
+                    "items": ["type": "string"],
+                    "description": "Other shapes the video will be exported in too (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): their title and caption placement is checked as well."
+                ]
+            ],
+            "required": ["project_path"]
+        ]
+    ],
+    [
         "name": "render_demo",
         "description": "Render a finished 3D app demo video (.mp4, .mov ProRes 4444, .gif, or .png poster) on the Apple Silicon GPU. Supports multi-device compositing, layouts, mid-clip rotations, titles, intro/outro cards, music, privacy blur, tap ripples, and on-device captions.",
         "inputSchema": [
@@ -197,6 +213,80 @@ let toolDefinitions: [[String: Any]] = [
 ]
 
 // MARK: - Helpers
+
+/// What review_project reads of a saved project (the app's ProjectFile; the rest is ignored).
+struct ReviewedProject: Decodable {
+    struct Clip: Decodable {
+        var path: String
+        var duration: Double
+        var sourceIn: Double?
+    }
+
+    var video: String
+    var clips: [Clip]?
+    var motion: MotionPreset?
+    var aspect: OutputAspect
+    var titles: [Title]
+    var cards: CardSettings
+    var shots: [CameraShot]
+    var touches: TouchSet
+    var edits: EditList?
+    var trimStart: Double
+    var trimEnd: Double
+    var captions: CaptionTrack?
+    var audio: AudioSettings
+    var offLanes: [String]?
+}
+
+/// The review Polish Whole Video runs, on a saved project: where the recording holds still is
+/// found here, on the device.
+func reviewIssues(_ p: ReviewedProject, otherShapes: [OutputAspect]) async throws -> [ReviewIssue] {
+    let footage: Footage
+    if let clips = p.clips, !clips.isEmpty {
+        footage = Footage(clips.map { FootageClip(url: URL(fileURLWithPath: $0.path), duration: $0.duration, sourceIn: $0.sourceIn ?? 0) })
+    } else {
+        footage = .single(URL(fileURLWithPath: p.video))
+    }
+    for clip in footage.clips where !FileManager.default.fileExists(atPath: clip.url.path) {
+        throw NSError(domain: "orbito-mcp", code: 1, userInfo: [NSLocalizedDescriptionKey: "recording not found: \(clip.url.path)"])
+    }
+    let isStill = try await MediaInput.load(footage.clips[0].url).isStill
+    let off = Set(p.offLanes ?? [])
+    let t0 = p.trimStart, content = max(0.1, p.trimEnd - p.trimStart)
+    var input = ReviewInput(aspect: p.aspect, timing: p.cards.timing(content: content))
+    input.otherAspects = otherShapes
+    input.titles = off.contains("titles") ? [] : p.titles
+    input.captions = off.contains("captions") ? CaptionTrack() : (p.captions ?? CaptionTrack())
+    input.trimStart = t0
+    input.shots = p.shots.filter { !off.contains($0.isDevice ? "device" : "camera") }
+    input.taps = (p.edits?.remap(p.touches) ?? p.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
+    if !isStill {
+        let pauses = try await IdleDetection.find(footage, breaks: p.touches.tracks.map(\.begin))
+        let spans: [(Double, Double)]
+        if let e = p.edits {
+            spans = pauses.flatMap { e.editedSpans(sourceStart: $0.start, sourceEnd: $0.end) }
+                + zip(e.segments, e.starts).filter { $0.0.freeze }.map { ($0.1, $0.1 + $0.0.duration) }
+        } else {
+            spans = pauses.map { ($0.start, $0.end) }
+        }
+        input.stills = spans.compactMap { span in
+            let a = max(0, span.0 - t0), b = min(content, span.1 - t0)
+            return b > a ? a...b : nil
+        }
+    }
+    var sounds: [ClosedRange<Double>] = []
+    for clip in p.audio.clips where clip.lane != .music && !off.contains(clip.lane == .voice ? "voice" : "effects") {
+        var length = clip.duration
+        if length == nil, !clip.loop, let file = try? await AVURLAsset(url: clip.url).load(.duration).seconds {
+            length = (file - clip.sourceIn) / clip.rate
+        }
+        sounds.append(clip.start...(clip.start + max(0.05, min(length ?? content, content - clip.start))))
+    }
+    input.sounds = sounds
+    input.entrance = (p.motion ?? .tiltSlide) != .static || input.timing.lead > 0
+    input.exit = p.edits?.exit != nil
+    return Review.check(input)
+}
 
 func applyNamedLook(_ name: String, style: inout Style, background: inout BackgroundChoice) {
     switch name.lowercased() {
@@ -346,6 +436,30 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 fallback.waitUntilExit()
             }
             return toolResult(["opened": path])
+
+        case "review_project":
+            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
+            let projectURL = URL(fileURLWithPath: path)
+            guard FileManager.default.fileExists(atPath: projectURL.path) else { return toolResult("project not found: \(path)", isError: true) }
+            let p = try JSONDecoder().decode(ReviewedProject.self, from: Data(contentsOf: projectURL))
+            let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
+            return toolResult([
+                "projectPath": projectURL.path,
+                "aspect": p.aspect.rawValue,
+                "length": p.cards.timing(content: max(0.1, p.trimEnd - p.trimStart)).total,
+                "issueCount": issues.count,
+                "issues": issues.map { i -> [String: Any] in
+                    var d: [String: Any] = ["kind": i.kind.rawValue, "start": i.start, "end": i.end, "aspect": i.aspect.rawValue, "message": i.message]
+                    switch i.target {
+                    case .title(let id): d["titleId"] = id.uuidString
+                    case .shot(let id): d["cameraMoveId"] = id.uuidString
+                    case .captions: d["captions"] = true
+                    case nil: break
+                    }
+                    return d
+                },
+                "note": "Times are seconds of the video from its in point (intro card not counted). Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, and title and caption size, timing and placement; it never rewords anything.",
+            ])
 
         case "create_project":
             guard let inputPath = args["input_path"] as? String,

@@ -147,6 +147,7 @@ final class CaptionsAndMCPTests: XCTestCase {
                     "output_project_path": projectOut.path,
                     "preset": "float",
                     "look": "mirror",
+                    "title": "Hello from the MCP server",
                     "captions_srt": "1\n00:00:00,000 --> 00:00:01,000\nHello MCP"
                 ]
             ]],
@@ -161,6 +162,10 @@ final class CaptionsAndMCPTests: XCTestCase {
                     "caption_style": "boldPop",
                     "still_time": 0.5
                 ]
+            ]],
+            ["jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": [
+                "name": "review_project",
+                "arguments": ["project_path": projectOut.path, "export_shapes": ["9:16"]]
             ]],
         ]
 
@@ -184,17 +189,17 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0)
 
         let lines = String(decoding: outData, as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines.count, 6, "expected 6 JSON-RPC responses (1 per request with id), got: \(lines)")
+        XCTAssertEqual(lines.count, 7, "expected 7 JSON-RPC responses (1 per request with id), got: \(lines)")
 
         // Verify initialize response.
         let initResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
         XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "orbito")
 
-        // Verify tools/list returns all 8 tools.
+        // Verify tools/list returns all 9 tools.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 8)
+        XCTAssertEqual(tools.count, 9)
 
         // Verify create_project wrote valid v3 .orbito JSON.
         XCTAssertTrue(FileManager.default.fileExists(atPath: projectOut.path))
@@ -205,5 +210,12 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: pngOut.path))
         let pngBytes = (try? FileManager.default.attributesOfItem(atPath: pngOut.path)[.size] as? Int) ?? 0
         XCTAssertGreaterThan(pngBytes, 5_000)
+
+        // Verify review_project finds the title a 1-second video can't show long enough to read.
+        let reviewResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[6].utf8)) as? [String: Any])
+        let reviewText = try XCTUnwrap(((reviewResp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String)
+        let review = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reviewText.utf8)) as? [String: Any], reviewText)
+        let issues = try XCTUnwrap(review["issues"] as? [[String: Any]], reviewText)
+        XCTAssertTrue(issues.contains { $0["kind"] as? String == "titleBrief" }, reviewText)
     }
 }
