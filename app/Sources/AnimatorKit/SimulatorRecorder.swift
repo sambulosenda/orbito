@@ -103,8 +103,18 @@ public final class SimulatorRecording: @unchecked Sendable {
 
     /// Abandons the recording and its file.
     public func cancel() {
-        if process.isRunning { process.terminate() }
-        try? FileManager.default.removeItem(at: url)
+        let process = process, url = url
+        guard process.isRunning else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        // Interrupted as stopping is, then deleted: terminated, simctl leaves its temporary
+        // "….mov.sb-…" file behind.
+        process.interrupt()
+        Task.detached {
+            process.waitUntilExit()
+            try? FileManager.default.removeItem(at: url)
+        }
     }
 
     /// What a process has written so far, read from another thread.

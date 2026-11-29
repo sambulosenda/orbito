@@ -432,7 +432,7 @@ struct RecordScreenButton: View {
                     }
                 }
                 .keyboardShortcut(".", modifiers: .command)
-                .help("Stop recording \(recording.deviceName) and open the video (⌘.)")
+                .help("Stop recording \(recording.deviceName) and open the video (⌘., or ⌘⇧2 from any app)")
             } else if model.startingRecording {
                 Button("Starting…") {}.disabled(true)
             } else if sources.count > 1 || !MacWindowRecorder.allowed {

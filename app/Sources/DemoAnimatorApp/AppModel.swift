@@ -219,7 +219,10 @@ final class AppModel {
     /// from stopping it until whichever window opens it takes them.
     static var recordedTouches: [URL: TouchSet] = [:]
     /// The Simulator or iPhone being recorded.
-    private(set) var screenRecording: (any ScreenRecording)?
+    private(set) var screenRecording: (any ScreenRecording)? {
+        // The menu bar timer and ⌘⇧2 stop it from any app.
+        didSet { RecordingControls.shared.update(self) }
+    }
     @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
     private(set) var recordingStarted: Date?
     private(set) var startingRecording = false
@@ -2276,6 +2279,14 @@ final class AppModel {
                 recordingStatus = "\(error)"
             }
         }
+    }
+
+    /// Abandons the recording and deletes its file (the menu bar timer's Cancel Recording).
+    func cancelRecording() {
+        guard let recording = screenRecording else { return }
+        screenRecording = nil
+        recordingStarted = nil
+        recording.cancel()
     }
 
     /// A Simulator or an iPhone is being recorded, or is about to be.
