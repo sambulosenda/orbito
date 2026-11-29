@@ -132,6 +132,7 @@ $UPDATE_KEYS
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Owner</string>
             <key>NSDocumentClass</key><string>OrbitoProjectDocument</string>
+            <key>LSTypeIsPackage</key><true/>
             <key>LSItemContentTypes</key><array><string>com.sambulosenda.orbito.project</string></array>
         </dict>
         <dict>
@@ -147,7 +148,8 @@ $UPDATE_KEYS
         <dict>
             <key>UTTypeIdentifier</key><string>com.sambulosenda.orbito.project</string>
             <key>UTTypeDescription</key><string>Orbito Project</string>
-            <key>UTTypeConformsTo</key><array><string>public.json</string></array>
+            <!-- A folder shown as one file (Project.json and Media/); 1.0's were plain JSON files. -->
+            <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.composite-content</string></array>
             <key>UTTypeTagSpecification</key>
             <dict><key>public.filename-extension</key><array><string>orbito</string><string>demoanimator</string></array></dict>
         </dict>

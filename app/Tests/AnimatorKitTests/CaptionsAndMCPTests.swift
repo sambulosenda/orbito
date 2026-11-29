@@ -201,9 +201,9 @@ final class CaptionsAndMCPTests: XCTestCase {
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.count, 9)
 
-        // Verify create_project wrote valid v3 .orbito JSON.
-        XCTAssertTrue(FileManager.default.fileExists(atPath: projectOut.path))
-        let projJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: projectOut)) as? [String: Any])
+        // Verify create_project wrote a package holding valid v3 project JSON.
+        XCTAssertTrue(ProjectPackage.isPackage(projectOut), "create_project writes a package")
+        let projJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: projectOut.appendingPathComponent("Project.json"))) as? [String: Any])
         XCTAssertEqual(projJSON["version"] as? Int, 3)
 
         // Verify render_demo produced a real PNG on the GPU.

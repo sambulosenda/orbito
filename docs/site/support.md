@@ -11,7 +11,9 @@ Orbito turns a screen recording of your app into a demo video on a 3D phone. New
 ## Common questions
 **Where do exports go?** Beside the recording, unless you choose another folder under "Save to". Recordings made from inside Orbito go to the Orbito folder in Movies.
 
-**A project says it can't find its recording.** Choose Locate… and point to the recording. The project remembers the new place.
+**Can I move a project, or send it to someone?** Yes. A project keeps a copy of its recordings, pictures and sounds inside it, so it opens wherever it goes. On the same disk the copy takes no extra space.
+
+**A project says it can't find its recording.** That happens only to projects last saved by Orbito 1.0. Choose Locate… and point to the recording; the project then keeps a copy of it.
 
 **How do I record my app?** With a Simulator running, click Record in Orbito, use your app, then click Stop and Open. Or, in the Simulator, choose File > Record Screen. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.
 

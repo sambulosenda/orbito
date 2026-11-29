@@ -5,13 +5,16 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension UTType {
-    static let demoProject = UTType(exportedAs: "com.sambulosenda.orbito.project", conformingTo: .json)
+    /// A package (a folder shown as one file) holding Project.json and the media (see
+    /// ProjectPackage). 1.0's projects, plain JSON files, have the same extension.
+    static let demoProject = UTType(exportedAs: "com.sambulosenda.orbito.project", conformingTo: .package)
 }
 
-/// A saved project: everything you edit, plus where the recording is. JSON, so it's readable.
+/// A saved project: everything you edit, plus where the recording is. JSON, so it's readable:
+/// Project.json in an `.orbito` package (version 4), or the whole `.orbito` file before that.
 struct ProjectFile: Codable {
     /// The newest form of the file this build writes and fully understands.
-    static let currentVersion = 3
+    static let currentVersion = 4
     var version = ProjectFile.currentVersion
     /// The first clip: absolute path, and the path relative to the project file (used if the
     /// absolute one moved). Version 1 projects have only this.
@@ -57,12 +60,15 @@ struct ProjectFile: Codable {
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
     /// app (see FileAccess). Nil when saved by the copy that isn't sandboxed.
     var bookmarks: [String: Data]? = nil
+    /// The copies in the package (version 4): each file the project uses, by the path it's
+    /// named by above, to where its copy is in the package ("Media/Recording.mov").
+    var packaged: [String: String]? = nil
 
     /// Every file the project reads besides itself.
     var files: [URL] {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
-        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage].compactMap { $0 }
+        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music].compactMap { $0 }
         return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url)
     }
 
@@ -80,6 +86,7 @@ struct ProjectFile: Codable {
         backgroundVideo = now(backgroundVideo)
         cards.logo = now(cards.logo)
         environmentImage = now(environmentImage)
+        audio.music = now(audio.music)
         for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
     }
 }
@@ -140,6 +147,22 @@ extension ProjectFile {
         return try JSONDecoder().decode(ProjectFile.self, from: data)
     }
 
+    /// Reads a project: a package, whose files are then found at their copies in it, or a
+    /// project file from before packages.
+    static func read(from url: URL) throws -> ProjectFile {
+        let data = try Data(contentsOf: ProjectPackage.jsonURL(for: url))
+        var file: ProjectFile
+        do {
+            file = try decode(data)
+        } catch let error as ProjectError {
+            throw error
+        } catch {
+            throw ProjectError.unreadable
+        }
+        if ProjectPackage.isPackage(url) { file.follow(ProjectPackage.packagedURLs(file.packaged, in: url)) }
+        return file
+    }
+
     func encoded() throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -181,11 +204,52 @@ extension AppModel {
         return file
     }
 
-    /// Writes the project to `url` outside its document (the screenshot harness).
+    /// What a package holds: the JSON, and the files to copy into its Media folder.
+    struct PackageContents: Sendable {
+        var json: Data
+        var copies: [ProjectPackage.Copy]
+        /// Each file named in the JSON to its copy in the package, for `lastPackaged`.
+        var packaged: [String: String]
+    }
+
+    /// The project as a package. `dir` is the folder the package goes in (recordings are also
+    /// noted relative to it, as before packages). Files already inside a package are always
+    /// copied in, since the package they're in may be the one being replaced; the rest only when
+    /// `embedOthers` (not for an autosaved draft, which would copy a recording on another disk
+    /// every few seconds). A file that has gone since it was added is copied from where an
+    /// earlier save put it (`lastPackaged`, in the package at `current`).
+    func packageContents(savedIn dir: URL?, embedOthers: Bool, current: URL? = nil,
+                         lastPackaged: [String: String] = [:]) throws -> PackageContents {
+        guard var file = projectFile(savedIn: dir) else { throw ProjectError.empty }
+        var copies: [ProjectPackage.Copy] = []
+        var packaged: [String: String] = [:]
+        var names = Set<String>()
+        var seen = Set<String>()
+        for url in file.files {
+            let path = url.standardizedFileURL.path
+            guard seen.insert(path).inserted else { continue }
+            guard embedOthers || ProjectPackage.isInsidePackage(url) else { continue }
+            var source = url
+            if !FileManager.default.fileExists(atPath: source.path) {
+                guard let current, let relative = lastPackaged[url.path] ?? lastPackaged[path] else { continue }
+                let kept = current.appendingPathComponent(relative)
+                guard FileManager.default.fileExists(atPath: kept.path) else { continue }
+                source = kept
+            }
+            let name = ProjectPackage.uniqueName(url.lastPathComponent, used: &names)
+            copies.append(ProjectPackage.Copy(from: source, name: name))
+            packaged[url.path] = ProjectPackage.mediaFolder + "/" + name
+        }
+        file.packaged = packaged.isEmpty ? nil : packaged
+        return PackageContents(json: try file.encoded(), copies: copies, packaged: packaged)
+    }
+
+    /// Writes the project as a package at `url` outside its document (the screenshot harness).
     func write(to url: URL) {
-        guard let file = projectFile(savedIn: url.deletingLastPathComponent()) else { return }
         do {
-            try file.encoded().write(to: url, options: .atomic)
+            let contents = try packageContents(savedIn: url.deletingLastPathComponent(), embedOthers: true)
+            try? FileManager.default.removeItem(at: url)
+            try ProjectPackage.write(json: contents.json, copies: contents.copies, to: url)
             didSave(to: url)
         } catch {
             NSAlert(error: error).runModal()
@@ -196,7 +260,7 @@ extension AppModel {
     /// file itself and calls `present`).
     func openProject(_ url: URL) {
         do {
-            let file = try ProjectFile.decode(Data(contentsOf: url))
+            let file = try ProjectFile.read(from: url)
             _ = present(file, from: url, savedIn: url.deletingLastPathComponent(), named: url.deletingPathExtension().lastPathComponent)
         } catch {
             let alert = NSAlert()

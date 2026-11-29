@@ -198,14 +198,7 @@ final class ProjectDocument: NSDocument {
 
     nonisolated override func read(from url: URL, ofType typeName: String) throws {
         documentLog.info("read \(url.path, privacy: .public)")
-        let data = try Data(contentsOf: url)
-        do {
-            readFile = try ProjectFile.decode(data)
-        } catch let error as ProjectError {
-            throw error
-        } catch {
-            throw ProjectError.unreadable
-        }
+        readFile = try ProjectFile.read(from: url)
         readURL = url
         // Revert (and Versions' Restore) read into a project already on screen.
         if onMain({ self.presented }) {
@@ -213,23 +206,32 @@ final class ProjectDocument: NSDocument {
         }
     }
 
+    /// Writes the project as a package at `url` (AppKit's temporary place for it while saving,
+    /// swapped in for the old one once it's whole).
     nonisolated override func write(to url: URL, ofType typeName: String) throws {
-        let data = try onMain { try self.contents() }
-        documentLog.info("write \(data.count) bytes to \(url.path, privacy: .public)")
-        try data.write(to: url)
+        let contents = try onMain { try self.packageContents() }
+        documentLog.info("write \(contents.json.count) bytes and \(contents.copies.count) files to \(url.path, privacy: .public)")
+        try ProjectPackage.write(json: contents.json, copies: contents.copies, to: url)
     }
 
-    /// The project as JSON. Its recordings are also noted relative to the folder the file is
-    /// saved in (not the temporary one AppKit writes it to first), except in an autosaved draft.
-    private func contents() throws -> Data {
+    /// Each file the project uses, to where the last save put its copy in the package.
+    private var lastPackaged: [String: String] = [:]
+
+    /// The package's contents. Recordings are also noted relative to the folder the package is
+    /// saved in (not the temporary one AppKit writes it to first). An autosaved draft copies in
+    /// only what's already in a package, and names the rest where they are.
+    private func packageContents() throws -> AppModel.PackageContents {
         let dir: URL?
         if let saving {
             dir = saving.operation == .autosaveElsewhereOperation ? nil : saving.url.deletingLastPathComponent()
         } else {
             dir = fileURL?.deletingLastPathComponent()
         }
-        guard let file = model.projectFile(savedIn: dir) else { throw ProjectError.empty }
-        return try file.encoded()
+        let draft = saving?.operation == .autosaveElsewhereOperation
+        let current = [fileURL, autosavedContentsFileURL].compactMap { $0 }.first(where: ProjectPackage.isPackage)
+        let contents = try model.packageContents(savedIn: dir, embedOthers: !draft, current: current, lastPackaged: lastPackaged)
+        lastPackaged.merge(contents.packaged) { $1 }
+        return contents
     }
 
     override func save(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType,

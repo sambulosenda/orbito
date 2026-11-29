@@ -864,7 +864,13 @@ enum ShotScript {
             await wait(0.8)
             model.open(url)
             await wait(3.0)
-            let after = model.snapshot
+            // Reopened, the recordings are the package's copies of them: the same otherwise.
+            let fromPackage = model.footage?.clips.allSatisfy { ProjectPackage.isInsidePackage($0.url) } ?? false
+            var after = model.snapshot
+            if after.clips.count == before.clips.count {
+                for i in after.clips.indices { after.clips[i].url = before.clips[i].url }
+            }
+            print("recordings from the package: \(fromPackage), Media: \((try? FileManager.default.contentsOfDirectory(atPath: url.appendingPathComponent("Media").path).sorted()) ?? [])")
             print("reopened equal: \(before == after), trim \(String(format: "%.2f-%.2f", model.preview.trimStart, model.preview.trimEnd)), clips \(model.clipSegments.count), title '\(model.titles.first?.text ?? "-")', edited=\(model.isEdited), undo '\(model.undoTitle)'")
             if before != after {
                 print("diff: motion \(before.motion == after.motion) style \(before.style == after.style) bg \(before.backgroundMode == after.backgroundMode) c1 \(before.color1 == after.color1) titles \(before.titles == after.titles) shots \(before.shots == after.shots) censors \(before.censors == after.censors) audio \(before.audio == after.audio) edits \(before.edits == after.edits) touches \(before.touches == after.touches) cards \(before.cards == after.cards)")

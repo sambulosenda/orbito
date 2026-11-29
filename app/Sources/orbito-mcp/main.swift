@@ -110,7 +110,7 @@ let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "properties": [
                 "input_path": ["type": "string", "description": "Absolute path to the primary screen recording or screenshot."],
-                "output_project_path": ["type": "string", "description": "Absolute path to save the .orbito project file."],
+                "output_project_path": ["type": "string", "description": "Absolute path to save the .orbito project: a package (a folder Finder shows as one file) holding Project.json. Orbito copies the recordings into it when the project is first saved there."],
                 "extra_devices": [
                     "type": "array",
                     "items": ["type": "string"],
@@ -236,6 +236,19 @@ struct ReviewedProject: Decodable {
     var captions: CaptionTrack?
     var audio: AudioSettings
     var offLanes: [String]?
+    /// The copies in the package (version 4): file named above to "Media/…" in the package.
+    var packaged: [String: String]?
+
+    /// Reads the project at `url`: Project.json in a package, with its recordings found at their
+    /// copies there, or a project file from before packages.
+    static func read(_ url: URL) throws -> ReviewedProject {
+        var p = try JSONDecoder().decode(ReviewedProject.self, from: Data(contentsOf: ProjectPackage.jsonURL(for: url)))
+        guard ProjectPackage.isPackage(url) else { return p }
+        let copies = ProjectPackage.packagedURLs(p.packaged, in: url)
+        p.video = copies[p.video]?.path ?? p.video
+        for i in (p.clips ?? []).indices { p.clips![i].path = copies[p.clips![i].path]?.path ?? p.clips![i].path }
+        return p
+    }
 }
 
 /// The review Polish Whole Video runs, on a saved project: where the recording holds still is
@@ -441,7 +454,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
             let projectURL = URL(fileURLWithPath: path)
             guard FileManager.default.fileExists(atPath: projectURL.path) else { return toolResult("project not found: \(path)", isError: true) }
-            let p = try JSONDecoder().decode(ReviewedProject.self, from: Data(contentsOf: projectURL))
+            let p = try ReviewedProject.read(projectURL)
             let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
             return toolResult([
                 "projectPath": projectURL.path,
@@ -577,9 +590,14 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             )
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            // A package holding Project.json; the recording stays where it is until the project
+            // is first saved in Orbito, which copies it in.
             let outURL = URL(fileURLWithPath: outPath)
             try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try enc.encode(project).write(to: outURL, options: .atomic)
+            if FileManager.default.fileExists(atPath: outURL.path), !ProjectPackage.isPackage(outURL) {
+                try FileManager.default.removeItem(at: outURL)
+            }
+            try ProjectPackage.write(json: enc.encode(project), copies: [], to: outURL)
             return toolResult([
                 "projectPath": outURL.path,
                 "devices": 1 + extraTracks.count,
