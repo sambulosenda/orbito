@@ -87,10 +87,30 @@ public enum ProjectPackage {
         for copy in copies where isEmbeddable(copy.from) {
             let to = media.appendingPathComponent(copy.name)
             try? fm.removeItem(at: to)
-            // COPYFILE_CLONE clones where it can and copies where it can't (another disk).
-            if copyfile(copy.from.path, to.path, nil, copyfile_flags_t(COPYFILE_CLONE)) != 0 {
-                try fm.copyItem(at: copy.from, to: to)
-            }
+            try copyPlainFile(from: copy.from, to: to)
+        }
+    }
+
+    /// Copies the file at `from` (a clone on the same disk), working from the file it opened, so
+    /// that it can't be swapped for a link between being checked and being copied.
+    static func copyPlainFile(from: URL, to: URL) throws {
+        func failure(_ what: String) -> NSError {
+            NSError(domain: NSPOSIXErrorDomain, code: Int(errno),
+                    userInfo: [NSLocalizedDescriptionKey: "Couldn't \(what) “\(from.lastPathComponent)” into the project."])
+        }
+        let source = open(from.path, O_RDONLY | O_NOFOLLOW)
+        guard source >= 0 else { throw failure("read") }
+        defer { close(source) }
+        var info = stat()
+        guard fstat(source, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw failure("read") }
+        // A clone takes no space until one of the two changes; it fails across disks.
+        if fclonefileat(source, AT_FDCWD, to.path, 0) == 0 { return }
+        let target = open(to.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o644)
+        guard target >= 0 else { throw failure("copy") }
+        defer { close(target) }
+        guard fcopyfile(source, target, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else {
+            try? FileManager.default.removeItem(at: to)
+            throw failure("copy")
         }
     }
 
