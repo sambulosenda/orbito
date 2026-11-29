@@ -52,6 +52,7 @@ extension Style {
         lightAngleDeg = o.lightAngleDeg
         reflection = o.reflection
         flat = o.flat
+        screenCorner = o.screenCorner
         rippleSize = o.rippleSize
         rippleColor = o.rippleColor
         rippleAutoColor = o.rippleAutoColor

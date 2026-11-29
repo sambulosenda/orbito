@@ -21,6 +21,10 @@ pub struct Style {
     pub reflection: f32,
     /// Thin matte 2D-style bezel instead of the 3D phone.
     pub flat: bool,
+    /// The screen alone, with no device around it (a window, a page), its corners rounded by
+    /// `screen_corner` (a share of its shorter side). Overrides the device and any model.
+    pub screen_only: bool,
+    pub screen_corner: f32,
     /// Motion clock multiplier (1 = as designed).
     pub motion_speed: f32,
     /// Spring bounciness 0..1 (0.5 = as designed).
@@ -191,6 +195,8 @@ pub struct DeviceLayerConfig {
     pub device_size: DeviceSize,
     pub device_logo: bool,
     pub flat: bool,
+    pub screen_only: bool,
+    pub screen_corner: f32,
     pub clay: bool,
     pub clay_color: Rgb,
     pub corner_radius: f32,
@@ -561,6 +567,8 @@ impl From<Style> for engine::Style {
             light_angle_deg: s.light_angle_deg,
             reflection: s.reflection,
             flat: s.flat,
+            screen_only: s.screen_only,
+            screen_corner: s.screen_corner,
             motion_speed: s.motion_speed,
             motion_bounce: s.motion_bounce,
             ripple_size: s.ripple_size,
@@ -862,6 +870,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 light_angle_deg: d.light_angle_deg,
                 reflection: d.reflection,
                 flat: d.flat,
+                screen_only: d.screen_only,
+                screen_corner: d.screen_corner,
                 motion_speed: d.motion_speed,
                 motion_bounce: d.motion_bounce,
                 ripple_size: d.ripple_size,
@@ -934,7 +944,7 @@ impl FrameRenderer {
     pub fn new(settings: RenderSettings) -> Result<Arc<Self>, RenderError> {
         let mut cfg = EngineConfig::new(settings.width, settings.height, settings.screen_aspect);
         cfg.msaa = settings.msaa;
-        cfg.device_model = device_model(&settings.style.device_model);
+        cfg.device_model = if settings.style.screen_only { None } else { device_model(&settings.style.device_model) };
         cfg.preset = map_preset(settings.preset);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
@@ -963,7 +973,7 @@ impl FrameRenderer {
 
     /// Changes the look for subsequent frames without recreating the renderer.
     pub fn set_style(&self, style: Style) {
-        let model = device_model(&style.device_model);
+        let model = if style.screen_only { None } else { device_model(&style.device_model) };
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         engine.set_device_model(model);
         engine.set_style(style.into());
@@ -1117,11 +1127,13 @@ impl FrameRenderer {
                     yaw_deg: d.yaw_deg,
                     pitch_deg: d.pitch_deg,
                     roll_deg: d.roll_deg,
-                    device_model: device_model(&d.device_model),
+                    device_model: if d.screen_only { None } else { device_model(&d.device_model) },
                     device_color: map_device_color(d.device_color),
                     device_size: map_device_size(d.device_size),
                     device_logo: d.device_logo,
                     flat: d.flat,
+                    screen_only: d.screen_only,
+                    screen_corner: d.screen_corner,
                     clay: d.clay,
                     clay_color: [d.clay_color.r, d.clay_color.g, d.clay_color.b],
                     corner_radius: d.corner_radius,

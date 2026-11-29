@@ -86,6 +86,10 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var deviceSize: DeviceSize = .pro
     public var deviceLogo: Bool = false
     public var flat: Bool = false
+    /// The screen alone, with no device around it (nil: off, as for a track saved before it
+    /// existed), and how round its corners are (nil: the usual).
+    public var screenOnly: Bool? = nil
+    public var screenCorner: Float? = nil
     public var clay: Bool = false
     public var clayColor: Rgb = Rgb(r: 0.93, g: 0.93, b: 0.92)
     /// When true, this device is linked to the primary device group and shares its motion preset,
@@ -136,6 +140,8 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             deviceSize: deviceSize,
             deviceLogo: deviceLogo,
             flat: flat,
+            screenOnly: screenOnly ?? false,
+            screenCorner: screenCorner ?? defaultStyle.screenCorner,
             clay: clay,
             clayColor: clayColor,
             // The device's own corners: the same on every device, not a setting.

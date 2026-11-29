@@ -79,6 +79,12 @@ pub struct Style {
     pub reflection: f32,
     /// Flat device: a thin, matte 2D-style bezel instead of the 3D metal-and-glass phone.
     pub flat: bool,
+    /// The screen alone, with no device around it: a window or a page floating in the scene
+    /// (Mac apps, websites). Overrides `flat`, the phone's size and colour, and a loaded model.
+    pub screen_only: bool,
+    /// How round the screen's corners are when it is shown alone, as a share of its shorter side
+    /// (0 square .. 0.5).
+    pub screen_corner: f32,
     /// Motion clock multiplier (1 = as designed).
     pub motion_speed: f32,
     /// Spring bounciness 0..1 (0.5 = as designed).
@@ -214,6 +220,8 @@ impl Default for Style {
             light_angle_deg: -35.0,
             reflection: 0.0,
             flat: false,
+            screen_only: false,
+            screen_corner: 0.02,
             motion_speed: 1.0,
             motion_bounce: 0.5,
             ripple_size: 0.4,
@@ -272,6 +280,20 @@ impl Default for Style {
 impl Style {
     fn corner_r(&self) -> f32 {
         0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
+    }
+
+    /// The procedural device's shape for a screen of `screen_aspect`.
+    fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
+        if self.screen_only {
+            mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
+        } else {
+            mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
+        }
+    }
+
+    /// Matte shading for the body: the flat look, and the screen shown alone.
+    fn matte(&self) -> bool {
+        self.flat || self.screen_only
     }
 }
 
@@ -470,6 +492,9 @@ pub struct ExtraDeviceConfig {
     pub device_size: mesh::DeviceSize,
     pub device_logo: bool,
     pub flat: bool,
+    /// The screen alone, with corners `screen_corner` (see [`Style::screen_only`]).
+    pub screen_only: bool,
+    pub screen_corner: f32,
     pub clay: bool,
     pub clay_color: [f32; 3],
     pub corner_radius: f32,
@@ -495,6 +520,14 @@ pub struct ExtraDeviceConfig {
 impl ExtraDeviceConfig {
     fn corner_r(&self) -> f32 {
         0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
+    }
+
+    fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
+        if self.screen_only {
+            mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
+        } else {
+            mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
+        }
     }
 
     fn is_active(&self, t: f64) -> bool {
@@ -746,7 +779,7 @@ impl Engine {
         (cfg.crop, cfg.screen_aspect) = fit_crop(base_crop, base_aspect, cfg.device_model.as_deref());
         let dims = match &cfg.device_model {
             Some(m) => m.dims,
-            None => mesh::PhoneDims::for_device(cfg.screen_aspect, cfg.style.corner_r(), cfg.style.flat, cfg.style.device_size),
+            None => cfg.style.dims(cfg.screen_aspect),
         };
         // Float outputs (10-bit export) render linear into a float target, then an encode pass
         // writes sRGB-encoded values; 8-bit sRGB outputs let the hardware encode.
@@ -1242,11 +1275,13 @@ impl Engine {
     pub fn set_style(&mut self, style: Style) {
         let changed = style.corner_r() != self.cfg.style.corner_r()
             || style.flat != self.cfg.style.flat
+            || style.screen_only != self.cfg.style.screen_only
+            || style.screen_corner != self.cfg.style.screen_corner
             || style.device_color != self.cfg.style.device_color
             || style.device_size != self.cfg.style.device_size
             || style.device_logo != self.cfg.style.device_logo;
         if changed && self.cfg.device_model.is_none() {
-            self.dims = mesh::PhoneDims::for_device(self.cfg.screen_aspect, style.corner_r(), style.flat, style.device_size);
+            self.dims = style.dims(self.cfg.screen_aspect);
             self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
             self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
         }
@@ -1300,7 +1335,7 @@ impl Engine {
             }
             None => {
                 let style = self.cfg.style;
-                self.dims = mesh::PhoneDims::for_device(self.cfg.screen_aspect, style.corner_r(), style.flat, style.device_size);
+                self.dims = style.dims(self.cfg.screen_aspect);
                 self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
@@ -1435,7 +1470,7 @@ impl Engine {
                         upload_mesh(&self.device, &m.screen, "extra screen"),
                     ),
                     None => {
-                        let d = mesh::PhoneDims::for_device(screen_aspect, cfg.corner_r(), cfg.flat, cfg.device_size);
+                        let d = cfg.dims(screen_aspect);
                         let b = upload_mesh(&self.device, &mesh::phone_body(&d, cfg.device_color, cfg.device_logo), "extra body");
                         let s = upload_mesh(&self.device, &mesh::phone_screen(&d), "extra screen");
                         (d, b, s)
@@ -1821,7 +1856,7 @@ impl Engine {
                 * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
                 * model)
                 .to_cols_array_2d(),
-            refl: [reflection, floor_y, if self.cfg.style.flat && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, 0.0],
+            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, 0.0],
             touches,
             censor,
             censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
@@ -1983,7 +2018,7 @@ impl Engine {
         g.refl = [
             self.cfg.style.reflection.clamp(0.0, 1.0),
             floor_y,
-            if cfg.flat && cfg.device_model.is_none() { 1.0 } else { 0.0 },
+            if (cfg.flat || cfg.screen_only) && cfg.device_model.is_none() { 1.0 } else { 0.0 },
             0.0,
         ];
         g.touches = touches;
@@ -2815,6 +2850,8 @@ mod multi_device_tests {
             device_size: mesh::DeviceSize::Pro,
             device_logo: false,
             flat: false,
+            screen_only: false,
+            screen_corner: 0.02,
             clay: false,
             clay_color: [0.9, 0.9, 0.9],
             corner_radius: 0.42,

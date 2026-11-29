@@ -678,7 +678,24 @@ extension DeviceColor {
     static let all: [DeviceColor] = [.silver, .black, .blue, .orange]
 }
 
-/// The device's model, style (realistic or flat) and finish: Matte's "Device Bezel".
+/// How a device is drawn: the realistic phone (or a model file), the flat mockup, or the
+/// screen alone, with no device around it (a Mac app, a website).
+enum DeviceLookKind: Hashable {
+    case realistic, flat, screen
+
+    static func of(flat: Bool, screenOnly: Bool) -> DeviceLookKind { screenOnly ? .screen : flat ? .flat : .realistic }
+
+    /// The Style row's choices: with a model file, the model or the screen alone.
+    static func items(hasModel: Bool) -> [SegmentItem<DeviceLookKind>] {
+        hasModel ? [SegmentItem(.realistic, "Model"), SegmentItem(.screen, "Screen")]
+            : [SegmentItem(.realistic, "Realistic"), SegmentItem(.flat, "Flat"), SegmentItem(.screen, "Screen")]
+    }
+
+    static let help = "Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup. "
+        + "Screen: the recording alone, with rounded corners and a shadow, for Mac apps and websites."
+}
+
+/// The device's model, style (realistic, flat or the screen alone) and finish: Matte's "Device Bezel".
 struct DeviceLookSection: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
@@ -686,11 +703,21 @@ struct DeviceLookSection: View {
     var body: some View {
         @Bindable var model = model
         InspectorSection("Device", id: "Device") {
-            DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
-            if model.style.deviceModel.isEmpty {
-                InspectorSegmented("Style", selection: $model.style.flat,
-                                   items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
-                    .help("Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup.")
+            let screenOnly = model.style.screenOnly
+            if !screenOnly {
+                DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
+            }
+            InspectorSegmented("Style", selection: Binding(
+                get: { DeviceLookKind.of(flat: model.style.flat, screenOnly: model.style.screenOnly) },
+                set: { kind in
+                    model.style.screenOnly = kind == .screen
+                    if kind != .screen { model.style.flat = kind == .flat }
+                }), items: DeviceLookKind.items(hasModel: !model.style.deviceModel.isEmpty))
+                .help(DeviceLookKind.help)
+            if screenOnly {
+                ValueSlider("Corners", value: $model.style.screenCorner, in: 0...0.12, format: .percent,
+                            default: defaultStyle.screenCorner)
+                    .help("How round the screen's corners are: square for a web page, rounder for a Mac window")
             }
             InspectorSegmented("Orientation", selection: Binding(
                 get: { model.style.deviceRollDeg },
@@ -701,6 +728,7 @@ struct DeviceLookSection: View {
                     SegmentItem(Float(-90), "Turned Left", symbol: "iphone", turn: -90),
                 ])
                 .help("Turns the device and what's on it. To turn it during the video, add a Rotation Marker (Insert menu).")
+            if !screenOnly {
             DeviceFinishSwatches(finish: finish, clayColor: Binding(
                 get: { model.color(model.style.clayColor) },
                 set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
@@ -715,7 +743,8 @@ struct DeviceLookSection: View {
                     }
                     model.previewStyle(look, name: "Finish")
                 })
-            if model.style.deviceModel.isEmpty {
+            }
+            if model.style.deviceModel.isEmpty && !screenOnly {
                 if !model.style.flat && !model.style.clay && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")

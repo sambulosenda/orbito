@@ -132,6 +132,29 @@ impl PhoneDims {
         }
     }
 
+    /// The screen alone, with no device around it (a window or a page): no bezel and no
+    /// hardware, its corners rounded by `corner` (a share of its shorter side, 0..0.5). It sits
+    /// on a paper-thin card, which gives it an edge when it turns and casts the shadow.
+    pub fn bare(screen_aspect: f32, corner: f32) -> Self {
+        let half_h = 1.0;
+        let half_w = screen_aspect.max(0.05) * half_h;
+        let corner_r = (corner.clamp(0.0, 0.5) * 2.0 * half_w.min(half_h)).max(0.002);
+        let half_depth = 0.004;
+        PhoneDims {
+            half_w,
+            half_h,
+            corner_r,
+            half_depth,
+            edge_r: 0.0015_f32.min(corner_r),
+            screen_inset: 0.0,
+            screen: Vec2::new(half_w, half_h),
+            screen_z: half_depth + 0.0008,
+            flat: true,
+            hardware_scale: 1.0,
+            model: DeviceSize::Pro,
+        }
+    }
+
     pub fn screen_half(&self) -> Vec2 {
         self.screen
     }
@@ -252,4 +275,22 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
         false,
     );
     mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_screen_is_the_whole_device() {
+        let d = PhoneDims::bare(1.6, 0.02);
+        assert_eq!(d.screen_inset, 0.0);
+        assert!((d.half_w - 1.6).abs() < 1e-6 && (d.screen.x - d.half_w).abs() < 1e-6);
+        // 0.02 of the shorter side, which is 2 units tall.
+        assert!((d.screen_corner_r() - 0.04).abs() < 1e-6);
+        assert!(d.flat, "no hardware is built on it");
+        assert!(!phone_body(&d, DeviceColor::Silver, true).indices.is_empty());
+        // Square corners still make a valid outline.
+        assert!(PhoneDims::bare(1.0, 0.0).corner_r > 0.0);
+    }
 }

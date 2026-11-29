@@ -57,6 +57,7 @@ extension AppModel {
                     if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
                        let px = try? await loaded.pixelSize() {
                         track.deviceSize = .matching(pixels: px)
+                        if DeviceSize.isComputerScreen(pixels: px) { track.screenOnly = true }
                     }
                     // Alternate frame finish so paired phones immediately read as distinct hardware.
                     let colors: [DeviceColor] = [.black, .silver, .blue, .orange]
@@ -387,7 +388,9 @@ struct DeviceTrackInspector: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
-            if deviceName == "Tablet" {
+            if track.screenOnly == true {
+                // The screen alone: no model to choose.
+            } else if deviceName == "Tablet" {
                 LabeledContent("Model", value: "iPad Pro")
             } else {
                 InspectorPicker("Model", selection: $track.deviceSize) {
@@ -396,8 +399,21 @@ struct DeviceTrackInspector: View {
                     Text("Android Phone").tag(DeviceSize.android)
                 }
             }
-            InspectorSegmented("Style", selection: $track.flat,
-                               items: [SegmentItem(false, "Realistic"), SegmentItem(true, "Flat")])
+            let screenOnly = track.screenOnly ?? false
+            InspectorSegmented("Style", selection: Binding(
+                get: { DeviceLookKind.of(flat: track.flat, screenOnly: screenOnly) },
+                set: { kind in
+                    track.screenOnly = kind == .screen ? true : nil
+                    if kind != .screen { track.flat = kind == .flat }
+                }), items: DeviceLookKind.items(hasModel: !track.deviceModel.isEmpty))
+                .help(DeviceLookKind.help)
+            if screenOnly {
+                ValueSlider("Corners", value: Binding(get: { track.screenCorner ?? defaultStyle.screenCorner },
+                                                      set: { track.screenCorner = $0 }),
+                            in: 0...0.12, format: .percent, default: defaultStyle.screenCorner)
+                    .help("How round the screen's corners are: square for a web page, rounder for a Mac window")
+            }
+            if !screenOnly {
             DeviceFinishSwatches(finish: Binding(
                 get: { track.clay ? .clay : track.flat ? .plain : .frame(track.deviceColor) },
                 set: { f in
@@ -421,6 +437,7 @@ struct DeviceTrackInspector: View {
                 })
             if !track.flat && !track.clay && (track.deviceSize != .android || deviceName == "Tablet") {
                 Toggle("Logo", isOn: $track.deviceLogo)
+            }
             }
         }
 

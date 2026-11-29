@@ -123,7 +123,7 @@ extension DeviceSize: NamedEnumCodable {
 
 extension Style: Codable {
     enum K: String, CodingKey {
-        case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, motionSpeed,
+        case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, deviceLogo,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
@@ -145,6 +145,7 @@ extension Style: Codable {
         s.lightAngleDeg = try f(.lightAngleDeg) ?? s.lightAngleDeg
         s.reflection = try f(.reflection) ?? s.reflection
         s.flat = try b(.flat) ?? s.flat
+        s.screenOnly = try b(.screenOnly) ?? s.screenOnly
         s.motionSpeed = try f(.motionSpeed) ?? s.motionSpeed
         s.motionBounce = try f(.motionBounce) ?? s.motionBounce
         s.rippleSize = try f(.rippleSize) ?? s.rippleSize
@@ -198,6 +199,7 @@ extension Style: Codable {
         s.cameraPanY = try bounded(.cameraPanY, -1...1, s.cameraPanY)
         s.cameraDistance = try bounded(.cameraDistance, 0.3...3, s.cameraDistance)
         s.cameraLens = try bounded(.cameraLens, 0.4...3, s.cameraLens)
+        s.screenCorner = try bounded(.screenCorner, 0...0.5, s.screenCorner)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
     }
@@ -210,6 +212,9 @@ extension Style: Codable {
         try c.encode(lightAngleDeg, forKey: .lightAngleDeg)
         try c.encode(reflection, forKey: .reflection)
         try c.encode(flat, forKey: .flat)
+        // Written only when used, as the device's choices are, so a file stays as it was without them.
+        if screenOnly { try c.encode(screenOnly, forKey: .screenOnly) }
+        if screenCorner != defaultStyle.screenCorner { try c.encode(screenCorner, forKey: .screenCorner) }
         try c.encode(motionSpeed, forKey: .motionSpeed)
         try c.encode(motionBounce, forKey: .motionBounce)
         try c.encode(rippleSize, forKey: .rippleSize)

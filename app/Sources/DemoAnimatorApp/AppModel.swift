@@ -1129,9 +1129,9 @@ final class AppModel {
         let turn = a.deviceYawDeg != b.deviceYawDeg || a.devicePitchDeg != b.devicePitchDeg || a.deviceRollDeg != b.deviceRollDeg
         let groups: [(Bool, String)] = [
             (a.deviceModel != b.deviceModel || a.deviceSize != b.deviceSize, "Device Model"),
-            (a.flat != b.flat, "Device Style"),
+            (a.flat != b.flat || a.screenOnly != b.screenOnly, "Device Style"),
             (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
-            (a.cornerRadius != b.cornerRadius, "Corner Radius"),
+            (a.cornerRadius != b.cornerRadius || a.screenCorner != b.screenCorner, "Corner Radius"),
             (size || place || turn, [size, place, turn].filter { $0 }.count > 1 ? "Placement"
                 : size ? "Device Size" : place ? "Device Position" : "Device Rotation"),
             (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg
@@ -1389,6 +1389,9 @@ final class AppModel {
             // A new recording starts on the phone it was made on (before history, so it's the
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
+            // A Mac app or a website shows as the screen alone; a phone or tablet, on its device.
+            style.screenOnly = DeviceSize.isComputerScreen(pixels: preview.videoSize)
+            documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device")")
             resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()
@@ -2483,7 +2486,7 @@ final class AppModel {
     var studioImageKey: String {
         let s = style
         let poster = preview.poster.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "none"
-        return "\(s.deviceModel)|\(s.deviceSize)|\(s.deviceColor)|\(s.flat)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
+        return "\(s.deviceModel)|\(s.deviceSize)|\(s.deviceColor)|\(s.flat)|\(s.screenOnly)|\(s.screenCorner)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
     }
 
     /// Renders the device under each studio light: turned, so its frame and glass catch the
@@ -2633,7 +2636,7 @@ final class AppModel {
         let s = preview.videoSize
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
-        let devices = extraTracks.isEmpty ? preview.deviceName : "\(extraTracks.count + 1) Devices"
+        let devices = extraTracks.isEmpty ? (style.screenOnly ? "Screen" : preview.deviceName) : "\(extraTracks.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
         // Set only when it changes: a device drag rebuilds it on every step.

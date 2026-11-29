@@ -315,7 +315,10 @@ do {
         print(String(format: "captions: transcribed %d cues in %.1f s", options.captions.cues.count, Date().timeIntervalSince(start)))
     }
     if !deviceSizeGiven {
-        options.style.deviceSize = .matching(pixels: try await MediaInput.load(input).pixelSize())
+        let px = try await MediaInput.load(input).pixelSize()
+        options.style.deviceSize = .matching(pixels: px)
+        // A Mac app or a website shows as the screen alone, as the app does.
+        options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
     }
     let stats = try await Exporter().export(input: input, output: output, options: options)
     print(stats)

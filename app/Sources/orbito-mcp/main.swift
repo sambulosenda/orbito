@@ -488,6 +488,8 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             var style = defaultStyle
             style.deviceLogo = false
             style.deviceSize = .matching(pixels: px)
+            // A Mac app or a website shows as the screen alone, as the app does.
+            style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
             var bgChoice: BackgroundChoice = .auto
             if let look = args["look"] as? String { applyNamedLook(look, style: &style, background: &bgChoice) }
             let preset = (args["preset"] as? String).flatMap { name in motionPresets.first { $0.name == name }?.preset } ?? .tiltSlide
@@ -628,7 +630,9 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             }
             options.style.deviceLogo = false
             let media = try await MediaInput.load(inputURL)
-            options.style.deviceSize = .matching(pixels: try await media.pixelSize())
+            let px = try await media.pixelSize()
+            options.style.deviceSize = .matching(pixels: px)
+            options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
             if let look = args["look"] as? String {
                 applyNamedLook(look, style: &options.style, background: &options.background)
             }

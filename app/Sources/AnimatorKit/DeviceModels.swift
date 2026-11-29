@@ -80,6 +80,18 @@ extension DeviceSize {
     ///   phones record at 2778 or more, the others at 2622 or less), the Pro otherwise.
     /// - A tall recording at a width Android phones use and no iPhone does: the Android phone.
     /// - Anything else (a scaled-down recording, a tablet): by its long side, as for an iPhone.
+    /// Whether a recording is of a computer's screen or a window on one (a Mac app, a website)
+    /// rather than a phone or a tablet: on its side, wider than a tablet (about 4:3) and narrower
+    /// than a phone on its side (about 2:1), at a size no iPhone records at. It is shown as the
+    /// screen alone (`Style.screenOnly`).
+    public static func isComputerScreen(pixels: CGSize) -> Bool {
+        guard pixels.width > pixels.height, pixels.height > 0 else { return false }
+        let short = Int(pixels.height.rounded()), long = Int(pixels.width.rounded())
+        guard !iPhoneScreens.contains([short, long]) else { return false }
+        let aspect = pixels.width / pixels.height
+        return aspect >= 1.45 && aspect <= 1.95
+    }
+
     public static func matching(pixels: CGSize) -> DeviceSize {
         let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
         let tall = short > 0 && Double(long) / Double(short) >= 1.9
