@@ -59,6 +59,12 @@ public enum ProjectPackage {
         return type.conforms(to: .audiovisualContent) || type.conforms(to: .image)
     }
 
+    /// Whether `url` came from another Mac or the internet (AirDrop, Mail, Messages, a browser
+    /// mark what they bring in), as Gatekeeper tells.
+    public static func isQuarantined(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil
+    }
+
     /// Whether `url` is a file inside some project's package (its Media folder).
     public static func isInsidePackage(_ url: URL) -> Bool {
         let parts = url.standardizedFileURL.pathComponents

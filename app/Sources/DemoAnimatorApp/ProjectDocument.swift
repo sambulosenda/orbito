@@ -94,12 +94,56 @@ final class ProjectDocument: NSDocument {
             // autosaved beside a file that couldn't be written): edited until it's saved.
             let unsaved = fileURL == nil || readURL != fileURL
             documentLog.info("present \(self.displayName ?? "", privacy: .public) unsaved=\(unsaved)")
+            keepOutside = Set(file.keepOutside ?? [])
+            let asking = filesToAskAbout(file)
+            // Not copied in unless its owner says so (and not by an autosave before they've answered).
+            keepOutside.formUnion(asking.map(\.path))
             if !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
                 openFailed()
+            } else if !asking.isEmpty {
+                askAboutCopying(asking)
             }
         } else if let media {
             self.media = nil
             model.loadMedia(media)
+        }
+    }
+
+    // MARK: Files from this Mac named by a project from another
+
+    /// Files a save never copies into the package (see `ProjectFile.keepOutside`).
+    private var keepOutside: Set<String> = []
+
+    /// A project that came from another Mac or the internet and names files on this one, outside
+    /// its package: a save would copy them in, and they'd leave with the project if it's sent on.
+    /// (A project made on this Mac, or a package whose media is inside it, names none of these.)
+    private func filesToAskAbout(_ file: ProjectFile) -> [URL] {
+        guard !AppModel.harness, let source = readURL ?? fileURL, ProjectPackage.isQuarantined(source) else { return [] }
+        var seen = Set<String>()
+        return file.filesInUse.map(\.standardizedFileURL).filter {
+            seen.insert($0.path).inserted && !keepOutside.contains($0.path)
+                && !ProjectPackage.isInsidePackage($0) && ProjectPackage.isEmbeddable($0)
+        }
+    }
+
+    private func askAboutCopying(_ files: [URL]) {
+        guard let window = windowControllers.first?.window else { return }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let listed = files.prefix(6).map { url -> String in
+            let folder = url.deletingLastPathComponent().path
+            return "• \(url.lastPathComponent) (in \(folder.hasPrefix(home) ? "~" + folder.dropFirst(home.count) : folder))"
+        }
+        let more = files.count > 6 ? "\n• and \(files.count - 6) more" : ""
+        let alert = NSAlert()
+        alert.messageText = "Copy files from this Mac into “\(displayName ?? "this project")”?"
+        alert.informativeText = "This project came from another Mac or the internet, and uses files that are on this Mac:\n\n\(listed.joined(separator: "\n"))\(more)\n\nA project keeps copies of the files it uses, and they go with it when it's sent on. If you don't copy them, the project still uses them here, from where they are."
+        alert.addButton(withTitle: "Don't Copy")
+        alert.addButton(withTitle: "Copy Into Project")
+        documentLog.info("asking about \(files.count) files from this Mac")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertSecondButtonReturn else { return }
+            self.keepOutside.subtract(files.map(\.path))
+            documentLog.info("copying \(files.count) files from this Mac into the project")
         }
     }
 
@@ -229,7 +273,8 @@ final class ProjectDocument: NSDocument {
         }
         let draft = saving?.operation == .autosaveElsewhereOperation
         let current = [fileURL, autosavedContentsFileURL].compactMap { $0 }.first(where: ProjectPackage.isPackage)
-        let contents = try model.packageContents(savedIn: dir, embedOthers: !draft, current: current, lastPackaged: lastPackaged)
+        let contents = try model.packageContents(savedIn: dir, embedOthers: !draft, current: current,
+                                                 lastPackaged: lastPackaged, keepOutside: keepOutside)
         lastPackaged.merge(contents.packaged) { $1 }
         return contents
     }

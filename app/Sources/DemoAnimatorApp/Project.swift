@@ -63,6 +63,9 @@ struct ProjectFile: Codable {
     /// The copies in the package (version 4): each file the project uses, by the path it's
     /// named by above, to where its copy is in the package ("Media/Recording.mov").
     var packaged: [String: String]? = nil
+    /// Files named above that a package never copies in: ones on this Mac that a project from
+    /// another Mac named, which its owner chose not to copy (see ProjectDocument).
+    var keepOutside: [String]? = nil
 
     /// Every file the project reads besides itself.
     var files: [URL] {
@@ -232,8 +235,9 @@ extension AppModel {
     /// every few seconds). A file that has gone since it was added is copied from where an
     /// earlier save put it (`lastPackaged`, in the package at `current`).
     func packageContents(savedIn dir: URL?, embedOthers: Bool, current: URL? = nil,
-                         lastPackaged: [String: String] = [:]) throws -> PackageContents {
+                         lastPackaged: [String: String] = [:], keepOutside: Set<String> = []) throws -> PackageContents {
         guard var file = projectFile(savedIn: dir) else { throw ProjectError.empty }
+        file.keepOutside = keepOutside.isEmpty ? nil : keepOutside.sorted()
         var copies: [ProjectPackage.Copy] = []
         var packaged: [String: String] = [:]
         var names = Set<String>()
@@ -241,6 +245,7 @@ extension AppModel {
         for url in file.filesInUse {
             let path = url.standardizedFileURL.path
             guard seen.insert(path).inserted else { continue }
+            guard !keepOutside.contains(path) else { continue }
             guard embedOthers || ProjectPackage.isInsidePackage(url) else { continue }
             var source = url
             if !FileManager.default.fileExists(atPath: source.path) {
