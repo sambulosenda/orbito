@@ -213,6 +213,11 @@ final class AppModel {
     private(set) var simulators: [SimulatorDevice] = []
     /// iPhones and iPads connected by cable, which can be recorded too.
     private(set) var iPhones: [IPhoneDevice] = []
+    /// Windows open on this Mac (once recording the screen is allowed): a Mac app's, a website's.
+    private(set) var macWindows: [MacWindow] = []
+    /// The taps a recording made as it went (a Mac window's clicks), by the movie they belong to,
+    /// from stopping it until whichever window opens it takes them.
+    static var recordedTouches: [URL: TouchSet] = [:]
     /// The Simulator or iPhone being recorded.
     private(set) var screenRecording: (any ScreenRecording)?
     @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
@@ -1390,8 +1395,8 @@ final class AppModel {
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
             // A Mac app or a website shows as the screen alone; a phone or tablet, on its device.
-            style.screenOnly = DeviceSize.isComputerScreen(pixels: preview.videoSize)
-            documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device")")
+            style.screenOnly = DeviceSize.isComputerScreen(pixels: preview.videoSize) || Self.recordedTouches[url] != nil
+            documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }
             updateSummary()
@@ -2024,8 +2029,16 @@ final class AppModel {
                 }
             }
             do {
-                let found = try await TouchDetection.detect(footage) { p in
-                    Task { @MainActor in if self.detectingTaps, scan == self.tapScan { self.showTapActivity(("Looking for taps", p)) } }
+                // A Mac window's recording knows its clicks: those are the taps. Anything else is
+                // looked through for touch indicators recorded into it.
+                let recorded = footage.clips.count == 1 ? Self.recordedTouches.removeValue(forKey: footage.clips[0].url) : nil
+                let found: TouchSet
+                if let recorded {
+                    found = recorded
+                } else {
+                    found = try await TouchDetection.detect(footage) { p in
+                        Task { @MainActor in if self.detectingTaps, scan == self.tapScan { self.showTapActivity(("Looking for taps", p)) } }
+                    }
                 }
                 try Task.checkCancellation()
                 guard self.sameFootage(footage), scan == tapScan else { return }
@@ -2048,8 +2061,11 @@ final class AppModel {
                 } else {
                     let firstScan = history.count == 1
                     touches = found
-                    style.hideIndicators = !found.isEmpty
-                    tapStatus = found.isEmpty ? "" : "Found \(found.tracks.count) tap\(found.tracks.count == 1 ? "" : "s") in the recording. Ripples added."
+                    // Recorded clicks drew nothing into the video to paint over.
+                    style.hideIndicators = !found.isEmpty && recorded == nil
+                    let n = found.tracks.count
+                    tapStatus = found.isEmpty ? "" : recorded != nil ? "\(n) click\(n == 1 ? "" : "s") recorded. Ripples added."
+                        : "Found \(n) tap\(n == 1 ? "" : "s") in the recording. Ripples added."
                     // Detection on open is part of loading, not a step to undo.
                     if firstScan { resetHistory() } else if amendStep { amendLastStep() }
                     // (Not `firstScan`: the backdrop picked from the video can settle into an undo
@@ -2158,9 +2174,10 @@ final class AppModel {
 
     // MARK: Recording a Simulator or an iPhone
 
-    /// What can be recorded: the running Simulators, then the iPhones and iPads on a cable.
+    /// What can be recorded: the running Simulators, the iPhones and iPads on a cable, then the
+    /// windows open on this Mac.
     var recordingSources: [RecordingSource] {
-        simulators.map(RecordingSource.simulator) + iPhones.map(RecordingSource.device)
+        simulators.map(RecordingSource.simulator) + iPhones.map(RecordingSource.device) + macWindows.map(RecordingSource.window)
     }
 
     /// Looks again for running Simulators and connected iPhones (when the window appears or
@@ -2169,6 +2186,8 @@ final class AppModel {
     func refreshRecordingSources() {
         Task { simulators = await SimulatorRecording.booted() }
         guard !FileAccess.sandboxed else { return }
+        // Only once allowed: listing windows before that would ask for permission unprompted.
+        if MacWindowRecorder.allowed { Task { macWindows = await MacWindowRecorder.windows() } }
         if deviceObservers.isEmpty {
             IPhoneRecorder.allowScreenCaptureDevices()
             for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
@@ -2184,6 +2203,26 @@ final class AppModel {
         switch source {
         case .simulator(let device): recordSimulator(device)
         case .device(let device): recordIPhone(device)
+        case .window(let window):
+            startRecording(named: window.appName) { try await MacWindowRecording.start(window, to: $0) }
+        }
+    }
+
+    /// Mac › Record a Window… before recording the screen is allowed: asks, and if the answer
+    /// has to be given in System Settings (or Orbito reopened first), says how.
+    func askToRecordWindows() {
+        if MacWindowRecorder.requestAccess() {
+            refreshRecordingSources()
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "Allow Orbito to record a window"
+        alert.informativeText = "Turn on Orbito under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Orbito. Your windows will then be listed under Record."
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn,
+           let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(settings)
         }
     }
 
@@ -2230,6 +2269,8 @@ final class AppModel {
         Task {
             do {
                 let url = try await recording.stop()
+                // Read once stopped, so the last click is in.
+                if let touches = recording.recordedTouches { Self.recordedTouches[url] = touches }
                 open(url)
             } catch {
                 recordingStatus = "\(error)"
@@ -3044,11 +3085,13 @@ private extension OutputCodec {
 enum RecordingSource: Identifiable {
     case simulator(SimulatorDevice)
     case device(IPhoneDevice)
+    case window(MacWindow)
 
     var id: String {
         switch self {
         case .simulator(let d): return "sim-" + d.id
         case .device(let d): return "dev-" + d.id
+        case .window(let w): return "win-\(w.id)"
         }
     }
 
@@ -3056,14 +3099,16 @@ enum RecordingSource: Identifiable {
         switch self {
         case .simulator(let d): return d.name
         case .device(let d): return d.name
+        case .window(let w): return w.name
         }
     }
 
-    /// "Simulator", "iPhone" or "iPad", for labels.
+    /// "Simulator", "iPhone", "iPad" or "Window", for labels.
     var kind: String {
         switch self {
         case .simulator: return "Simulator"
         case .device(let d): return d.kind
+        case .window: return "Window"
         }
     }
 }

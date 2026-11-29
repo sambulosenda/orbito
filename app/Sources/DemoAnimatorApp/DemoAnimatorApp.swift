@@ -93,7 +93,7 @@ struct ProjectCommands: Commands {
                 if model.screenRecording != nil {
                     Button("Stop Recording and Open") { model.stopRecording() }
                         .keyboardShortcut("r", modifiers: [.command, .shift])
-                } else if model.recordingSources.count > 1 {
+                } else if model.recordingSources.count > 1 || !MacWindowRecorder.allowed {
                     Menu("Record") {
                         RecordingSourceItems(sources: model.recordingSources)
                             .environment(model)

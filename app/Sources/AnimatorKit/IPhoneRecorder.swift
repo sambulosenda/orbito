@@ -10,6 +10,13 @@ public protocol ScreenRecording: AnyObject, Sendable {
     func stop() async throws -> URL
     /// Abandons the recording and its file.
     func cancel()
+    /// The taps made while recording, when the recording knows them (a Mac window's clicks):
+    /// they stand in for looking for touch indicators in the video.
+    var recordedTouches: TouchSet? { get }
+}
+
+public extension ScreenRecording {
+    var recordedTouches: TouchSet? { nil }
 }
 
 extension SimulatorRecording: ScreenRecording {

@@ -435,17 +435,21 @@ struct RecordScreenButton: View {
                 .help("Stop recording \(recording.deviceName) and open the video (⌘.)")
             } else if model.startingRecording {
                 Button("Starting…") {}.disabled(true)
-            } else if sources.count > 1 {
+            } else if sources.count > 1 || !MacWindowRecorder.allowed {
                 Menu {
                     RecordingSourceItems(sources: sources)
                 } label: {
                     HStack(spacing: 6) {
-                        Circle().fill(.green).frame(width: 7, height: 7)
+                        if sources.isEmpty {
+                            Image(systemName: "record.circle")
+                        } else {
+                            Circle().fill(.green).frame(width: 7, height: 7)
+                        }
                         Text("Record")
                     }
                 }
                 .fixedSize()
-                .help("Record the screen of a running Simulator, or of an iPhone or iPad on a cable")
+                .help("Record a running Simulator, an iPhone or iPad on a cable, or a window on this Mac")
             } else {
                 Button {
                     if let source = sources.first { model.record(source) }
@@ -471,7 +475,8 @@ struct RecordScreenButton: View {
     }
 }
 
-/// The Simulators, then the iPhones and iPads on a cable, as menu items that start recording.
+/// The Simulators, the iPhones and iPads on a cable, then this Mac's windows, as menu items that
+/// start recording.
 struct RecordingSourceItems: View {
     @Environment(AppModel.self) private var model
     let sources: [RecordingSource]
@@ -479,6 +484,7 @@ struct RecordingSourceItems: View {
     var body: some View {
         let simulators = sources.filter { if case .simulator = $0 { true } else { false } }
         let devices = sources.filter { if case .device = $0 { true } else { false } }
+        let windows = sources.filter { if case .window = $0 { true } else { false } }
         if !simulators.isEmpty {
             Section("Simulators") {
                 ForEach(simulators) { source in Button(source.name) { model.record(source) } }
@@ -487,6 +493,17 @@ struct RecordingSourceItems: View {
         if !devices.isEmpty {
             Section("Connected by Cable") {
                 ForEach(devices) { source in Button(source.name) { model.record(source) } }
+            }
+        }
+        Section("This Mac") {
+            if !MacWindowRecorder.allowed {
+                Button("Mac Window…") { model.askToRecordWindows() }
+            } else if windows.isEmpty {
+                Button("No Windows Open") {}.disabled(true)
+            } else {
+                Menu("Mac Window") {
+                    ForEach(windows) { source in Button(source.name) { model.record(source) } }
+                }
             }
         }
     }
