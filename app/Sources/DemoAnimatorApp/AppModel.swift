@@ -38,11 +38,16 @@ final class AppModel {
     private(set) var footage: Footage?
     /// The first clip (names the project and its exports).
     var input: URL? { footage?.first }
-    /// The saved project file, once saved or opened.
-    private(set) var projectURL: URL?
+    /// The saved project file, once saved or opened (the document's file; it follows a rename or
+    /// a move).
+    var projectURL: URL?
     private var savedSnapshot: Snapshot?
-    /// The live model, for the app delegate (Finder opens, quitting).
-    nonisolated(unsafe) static weak var shared: AppModel?
+    /// The document this is the project of, which saves it and owns its window.
+    @ObservationIgnored weak var document: ProjectDocument?
+    /// The project's window, so keys pressed in another project's window are left to that one.
+    @ObservationIgnored weak var window: NSWindow?
+    /// The screenshot harness is running (DEMO_ANIMATOR_SHOTS): one window, nothing asked.
+    nonisolated static let harness = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] != nil
     var motion: MotionPreset = .tiltSlide {
         didSet {
             preview.setMotion(motion)
@@ -76,10 +81,16 @@ final class AppModel {
     var livePreviewName: String?
     /// Where playback was when a hover preview started, to put it back afterwards.
     @ObservationIgnored var hoverResume: (time: Double, playing: Bool)?
-    /// Looks and motions you saved, for every project.
-    var presets = PresetLibrary.load()
+    /// Looks and motions you saved, for every project (shared by every window).
+    var presets: PresetLibrary {
+        get { AppWide.shared.presets }
+        set { AppWide.shared.presets = newValue }
+    }
     /// The last name prompt's checkbox answer.
-    @ObservationIgnored var lastNameCheckbox = false
+    var lastNameCheckbox: Bool {
+        get { AppWide.shared.lastNameCheckbox }
+        set { AppWide.shared.lastNameCheckbox = newValue }
+    }
     /// Thumbnails for the Looks strip, rendered from the current recording.
     private(set) var lookImages: [String: CGImage] = [:]
     /// Stills for the template cards, by template name: its look and where it rests the device.
@@ -272,8 +283,11 @@ final class AppModel {
     var alsoSelected: [Selection] = []
     /// Set while changing `selection` without dropping the rest of a group.
     var extendingSelection = false
-    /// Timeline items copied with ⌘C or ⌘X, for ⌘V.
-    var timelineClipboard: [TimelineItem] = []
+    /// Timeline items copied with ⌘C or ⌘X, for ⌘V (shared by every window).
+    var timelineClipboard: [TimelineItem] {
+        get { AppWide.shared.timelineClipboard }
+        set { AppWide.shared.timelineClipboard = newValue }
+    }
     /// A short message over the timeline when something can't be done (cleared after a moment).
     var timelineNotice: String?
     var noticeTask: Task<Void, Never>?
@@ -289,7 +303,7 @@ final class AppModel {
     /// ⌘K command bar is open.
     var showCommands = false
     /// Recordings and projects opened lately, newest first (File > Open Recent and the empty window).
-    private(set) var recentFiles: [URL] = []
+    var recentFiles: [URL] { AppWide.shared.recentFiles }
     // MARK: Live preview (hovering a preset card)
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
@@ -534,11 +548,7 @@ final class AppModel {
 
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
-        Self.shared = self
         preview.describeError = Self.friendly
-        recentFiles = (UserDefaults.standard.stringArray(forKey: "recentFiles") ?? []).map { URL(fileURLWithPath: $0) }
-        // In the sandbox the recent files can only be seen, and opened, through their bookmarks.
-        FileAccess.regain(UserDefaults.standard.dictionary(forKey: Self.recentBookmarksKey) as? [String: Data])
         preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -570,7 +580,6 @@ final class AppModel {
     /// The window holds unsaved work brought back after the app last ended without quitting:
     /// edited until it is saved, whatever Undo has to say.
     var hasRecoveredChanges = false
-    @ObservationIgnored var recoveryTask: Task<Void, Never>?
     /// Unsaved work from last time is on disk and its owner hasn't been asked about it yet:
     /// until they are, nothing replaces or removes it.
     @ObservationIgnored var recoveryUnanswered = false
@@ -596,46 +605,25 @@ final class AppModel {
 
     func noteRecent(_ url: URL) {
         // The screenshot harness opens test clips: they don't belong in the user's Recents.
-        guard !isBundled(url), ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return }
-        NSDocumentController.shared.noteNewRecentDocumentURL(url)
-        recentFiles = ([url] + recentFiles.filter { $0.standardizedFileURL != url.standardizedFileURL }).prefix(10).map { $0 }
-        // Kept here too: the system's list doesn't come back after a relaunch for this app.
-        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
-        saveRecentBookmarks(adding: url)
+        guard !isBundled(url), !Self.harness else { return }
+        AppWide.shared.noteRecent(url)
     }
 
-    private static let recentBookmarksKey = "recentBookmarks"
-
-    /// The way back to each recent file in a later run of the sandboxed copy (see FileAccess).
-    private func saveRecentBookmarks(adding url: URL? = nil) {
-        guard FileAccess.sandboxed else { return }
-        var table = UserDefaults.standard.dictionary(forKey: Self.recentBookmarksKey) as? [String: Data] ?? [:]
-        if let url, let bookmark = FileAccess.bookmark(for: url) { table[url.path] = bookmark }
-        let kept = Set(recentFiles.map(\.path))
-        UserDefaults.standard.set(table.filter { kept.contains($0.key) }, forKey: Self.recentBookmarksKey)
-    }
-
-    func clearRecents() {
-        NSDocumentController.shared.clearRecentDocuments(nil)
-        recentFiles = []
-        UserDefaults.standard.removeObject(forKey: "recentFiles")
-        UserDefaults.standard.removeObject(forKey: Self.recentBookmarksKey)
-    }
+    func clearRecents() { AppWide.shared.clearRecents() }
 
     /// Takes a file that can't be opened any more out of the recents.
-    private func forgetRecent(_ url: URL) {
-        recentFiles.removeAll { $0.standardizedFileURL == url.standardizedFileURL }
-        UserDefaults.standard.set(recentFiles.map(\.path), forKey: "recentFiles")
-        saveRecentBookmarks()
-    }
+    private func forgetRecent(_ url: URL) { AppWide.shared.forgetRecent(url) }
 
-    /// Says why a file didn't open. (The screenshot harness carries on without asking.)
+    /// Says why a file didn't open, then lets the document close a window that has nothing to
+    /// show. (The screenshot harness carries on without asking.)
     private func couldntOpen(_ url: URL, because reason: String) {
-        guard ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return }
+        documentLog.error("couldn't open \(url.path, privacy: .public): \(reason, privacy: .public)")
+        guard !Self.harness else { return }
         let alert = NSAlert()
         alert.messageText = "Couldn't open “\(url.lastPathComponent)”"
         alert.informativeText = reason
         alert.runModal()
+        document?.openFailed()
     }
 
     /// Nothing stays selected, and no drawing or typing mode stays on, from the project before.
@@ -650,33 +638,42 @@ final class AppModel {
         redrawShot = nil
     }
 
-    /// With unsaved edits: asks to save them. False means stay (cancelled, or the save didn't happen).
-    func confirmDiscardingEdits() -> Bool {
-        guard isEdited, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
-        let alert = NSAlert()
-        alert.messageText = "Save changes to “\(fileName)”?"
-        alert.informativeText = "Your edits will be lost if you don't save them."
-        alert.addButton(withTitle: "Save…")
-        alert.addButton(withTitle: "Cancel")
-        alert.addButton(withTitle: "Don't Save")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            save()
-            return !isEdited
-        case .alertThirdButtonReturn:
-            return true
-        default:
-            return false
-        }
-    }
-
+    /// The project was saved to `url` (by its document, or the harness): what's on screen is
+    /// what's in the file.
     func didSave(to url: URL) {
         projectURL = url
         hasRecoveredChanges = false
-        clearRecovery()
         savedSnapshot = snapshot
         noteRecent(url)
         updateSummary()
+    }
+
+    /// A step was made, undone or redone: the document autosaves it and the window's Edited
+    /// mark follows. (Not while a project loads: those steps are its starting point.)
+    private func documentChanged() {
+        guard !loadingProject else { return }
+        document?.modelChanged()
+    }
+
+    /// A saved project is being put on screen (see `loadProject`).
+    @ObservationIgnored private var loadingProject = false
+
+    /// The window is closing: nothing of this project keeps running or listening after it.
+    func tearDown() {
+        documentLog.info("tear down \(self.fileName, privacy: .public)")
+        cancelActivity()
+        captionTask?.cancel()
+        directedSummaryTask?.cancel()
+        shapeFitTask?.cancel()
+        preview.pause()
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if let reduceMotionWatch { NSWorkspace.shared.notificationCenter.removeObserver(reduceMotionWatch) }
+        reduceMotionWatch = nil
+        deviceObservers.forEach(NotificationCenter.default.removeObserver)
+        deviceObservers = []
+        if let recoveryObserver { NotificationCenter.default.removeObserver(recoveryObserver) }
+        recoveryObserver = nil
     }
 
     /// `url` is the project's file (nil for unsaved work brought back that never had one).
@@ -685,9 +682,9 @@ final class AppModel {
     func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false, unsaved: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
+        loadingProject = true
         // What was unsaved in the window is given up from here (its owner was asked).
         hasRecoveredChanges = false
-        if !recovered { clearRecovery() }
         dismissDirectedSummary()
         firstPassStep = nil
         autoSteps = []
@@ -716,11 +713,11 @@ final class AppModel {
             // name) leaves the empty window with the reason, as opening it by itself does.
             guard await preview.load(Footage(clips), edits: file.edits) else {
                 guard sameFootage(Footage(clips)) else { return }
+                loadingProject = false
                 footage = nil
                 projectURL = nil
                 savedSnapshot = nil
                 resetHistory()
-                clearRecovery() // or it would be offered, and fail, at every launch
                 // (Sandboxed, a recording this copy of the app was never handed can be seen to
                 // be there and still not be read.)
                 couldntOpen(url ?? clips[0].url, because: FileAccess.sandboxed
@@ -756,6 +753,8 @@ final class AppModel {
             hasRecoveredChanges = recovered || unsaved
             updateSummary()
             refreshThumbnails()
+            loadingProject = false
+            document?.projectLoaded()
             if preview.reduceMotion { preview.showSettled() } else { preview.play() }
         }
     }
@@ -816,11 +815,19 @@ final class AppModel {
 
     // MARK: Files
 
+    /// File > Open: a recording or screenshot fills this window when it's empty and opens in a
+    /// window of its own otherwise; a project always opens in its own.
     func chooseVideo() {
+        guard let url = Self.chooseFile() else { return }
+        open(url)
+    }
+
+    /// The Open panel: recordings, screenshots and projects.
+    static func chooseFile() -> URL? {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie, .mpeg4Movie, .quickTimeMovie, .png, .jpeg, .heic, .image, .demoProject]
         panel.message = "Choose a screen recording, a screenshot or a project"
-        if panel.runModal() == .OK, let url = panel.url { open(url) }
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     func chooseBackgroundVideo() {
@@ -865,6 +872,8 @@ final class AppModel {
             showCommands = false
             return true
         }
+        // Another project's window has the keys (every window's model sees every key press).
+        if let window, NSApp.keyWindow !== window { return false }
         guard input != nil, !showExport, NSApp.keyWindow?.attachedSheet == nil,
               e.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         // Typing, or a control focused with Full Keyboard Access, keeps its keys. A list (the
@@ -1079,7 +1088,7 @@ final class AppModel {
         last.trim = trim
         guard last == snapshot else { return }
         history[historyIndex] = last
-        scheduleRecoverySave()
+        documentChanged()
     }
 
     func checkpoint() {
@@ -1090,7 +1099,7 @@ final class AppModel {
         history.append(now)
         if history.count > 200 { history.removeFirst(history.count - 200) }
         historyIndex = history.count - 1
-        scheduleRecoverySave()
+        documentChanged()
     }
 
     /// Starts a change made in several parts (some of them settling into history while the
@@ -1225,7 +1234,7 @@ final class AppModel {
         guard historyIndex > 0 else { return }
         historyIndex -= 1
         restore(history[historyIndex])
-        scheduleRecoverySave()
+        documentChanged()
     }
 
     func redo() {
@@ -1233,7 +1242,7 @@ final class AppModel {
         guard canRedo else { return }
         historyIndex += 1
         restore(history[historyIndex])
-        scheduleRecoverySave()
+        documentChanged()
     }
 
     func restore(_ s: Snapshot) {
@@ -1290,13 +1299,22 @@ final class AppModel {
     /// A saved project, by its name (`.demoanimator` is what they were called before).
     nonisolated static func isProject(_ url: URL) -> Bool { ["orbito", "demoanimator"].contains(url.pathExtension.lowercased()) }
 
+    /// Opens a recording, a screenshot or a project. A recording or screenshot fills this window
+    /// when it's empty; anything else opens in a window of its own (or brings forward the one
+    /// it's already open in), so nothing here is replaced. The screenshot harness has one window
+    /// and loads everything into it.
     func open(_ url: URL) {
-        // Opening replaces what's in the window: offer to save it first.
-        guard confirmDiscardingEdits() else { return }
-        if Self.isProject(url) {
-            openProject(url)
-            return
+        if Self.harness {
+            if Self.isProject(url) { openProject(url) } else { loadMedia(url) }
+        } else if input == nil, !Self.isProject(url) {
+            loadMedia(url)
+        } else {
+            ProjectDocumentController.current.openFile(url)
         }
+    }
+
+    /// Makes a recording or screenshot this window's project, starting it afresh.
+    func loadMedia(_ url: URL) {
         // A file that has gone (an old entry in Open Recent, a recording since moved) opens
         // nothing: what's in the window stays as it is.
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -1304,10 +1322,10 @@ final class AppModel {
             couldntOpen(url, because: "The file isn't there any more. It may have been moved, renamed or deleted.")
             return
         }
+        documentLog.info("load media \(url.lastPathComponent, privacy: .public)")
         // Scans of the recording being replaced stop here.
         cancelActivity()
         hasRecoveredChanges = false
-        clearRecovery()
         projectURL = nil
         savedSnapshot = nil
         mode = .style // a new recording starts by picking its look
@@ -1368,7 +1386,22 @@ final class AppModel {
             if !preview.isStill { detectTaps() }
             updateSummary()
             refreshThumbnails()
+            document?.projectLoaded()
         }
+    }
+
+    /// A new window starts with the look, motion and format of `other` (the window that was in
+    /// front), as a second recording opened in one window always did.
+    func takeLook(from other: AppModel) {
+        motion = other.motion
+        aspect = other.aspect
+        backgroundMode = other.backgroundMode
+        color1 = other.color1
+        color2 = other.color2
+        backgroundImage = other.backgroundImage
+        backgroundVideo = other.backgroundVideo
+        style = other.style
+        environmentImage = other.environmentImage
     }
 
     // MARK: Taps
@@ -2179,7 +2212,7 @@ final class AppModel {
         }
     }
 
-    /// Stops the recording and opens it (after offering to save what's open).
+    /// Stops the recording and opens it: in this window if it's empty, otherwise in a new one.
     func stopRecording() {
         guard let recording = screenRecording else { return }
         screenRecording = nil

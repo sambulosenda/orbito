@@ -50,7 +50,8 @@ struct ContentView: View {
             }
         }
 
-        .navigationTitle(model.fileName)
+        // The title is the document's (its name, file icon and Edited mark): a navigationTitle
+        // here would overwrite it whenever it changed.
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -155,25 +156,11 @@ struct ContentView: View {
         .sheet(isPresented: $model.showExport) {
             ExportSheet().environment(model)
         }
-        .background(WindowHooks())
         .task {
-            // Once per launch: this task starts again whenever the window's content is rebuilt
-            // (opening a file from Finder does that), and would open the same recording again.
+            // Once per window: this task starts again whenever the window's content is rebuilt.
+            // (What a launch opens is the app delegate's; the harness has one window.)
             guard !model.startedUp else { return }
             model.startedUp = true
-            if ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
-                // Unsaved work from a run that ended without quitting comes first; otherwise a
-                // recording or project given on the command line.
-                // Once the window has finished coming up, not from inside this task: an alert put
-                // up while it is (unsaved work to bring back, a file that can't be opened) is
-                // taken down again within moments, unanswered.
-                DispatchQueue.main.async {
-                    if model.offerRecovery() {
-                    } else if let path = Self.launchPath(CommandLine.arguments.dropFirst()) {
-                        model.open(URL(fileURLWithPath: path))
-                    }
-                }
-            }
             await ShotScript.runIfRequested(model)
         }
     }
@@ -198,43 +185,6 @@ struct ContentView: View {
             }
         }
         return nil
-    }
-}
-
-/// Sends the window's close button through quitting. The app has one window and quits when it
-/// closes; asked this way, unsaved changes and a running export come up while the window is
-/// still there, and Cancel leaves it open. (Closed first, the questions appeared over nothing,
-/// and Cancel only asked them again.)
-/// What the window itself has to know: closing asks first, and unsaved changes show as the dot
-/// in its close button. A view of its own, so a change to the project updates this and not
-/// the whole window's content.
-struct WindowHooks: View {
-    @Environment(AppModel.self) private var model
-    var body: some View { CloseAsksFirst(edited: model.isEdited) }
-}
-
-struct CloseAsksFirst: NSViewRepresentable {
-    /// The project's window, so File > Close can tell it from Settings and the panels.
-    @MainActor static weak var projectWindow: NSWindow?
-    var edited = false
-
-    final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let window { CloseAsksFirst.projectWindow = window }
-            guard let button = window?.standardWindowButton(.closeButton) else { return }
-            button.target = self
-            button.action = #selector(closeByQuitting)
-        }
-
-        @objc private func closeByQuitting() { NSApp.terminate(nil) }
-    }
-
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) {
-        // Before the view is in its window there is nothing to mark; it is updated again after.
-        let edited = edited
-        DispatchQueue.main.async { view.window?.isDocumentEdited = edited }
     }
 }
 

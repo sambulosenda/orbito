@@ -4,6 +4,11 @@
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$REPO_ROOT/build/Orbito.app"
+# A test copy can go elsewhere under its own bundle id, so it keeps its own settings, recents and
+# autosaved documents, and a copy you have open from build/ is left running:
+#   ORBITO_APP_PATH=/tmp/qa/Orbito.app ORBITO_BUNDLE_ID=com.sambulosenda.orbito.qa scripts/bundle-app.sh
+APP="${ORBITO_APP_PATH:-$APP}"
+BUNDLE_ID="${ORBITO_BUNDLE_ID:-com.sambulosenda.orbito}"
 
 "$REPO_ROOT/scripts/build-ffi.sh"
 # The App Store's build (without Sparkle) has a build folder of its own, and doesn't reuse the
@@ -98,7 +103,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.sambulosenda.orbito</string>
+    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
     <key>CFBundleName</key><string>Orbito</string>
     <key>CFBundleDisplayName</key><string>Orbito</string>
     <key>CFBundleExecutable</key><string>Orbito</string>
@@ -126,7 +131,15 @@ $UPDATE_KEYS
             <key>CFBundleTypeName</key><string>Orbito Project</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Owner</string>
+            <key>NSDocumentClass</key><string>OrbitoProjectDocument</string>
             <key>LSItemContentTypes</key><array><string>com.sambulosenda.orbito.project</string></array>
+        </dict>
+        <dict>
+            <!-- Opens as a new project (Finder's Open With, the Dock); see ProjectDocumentController. -->
+            <key>CFBundleTypeName</key><string>Screen Recording or Screenshot</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.movie</string><string>public.image</string></array>
         </dict>
     </array>
     <key>UTExportedTypeDeclarations</key>

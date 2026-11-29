@@ -92,12 +92,31 @@ struct ClipRef: Codable {
     var sourceIn: Double?
 }
 
-enum ProjectError: Error, CustomStringConvertible {
+enum ProjectError: Error, CustomStringConvertible, LocalizedError {
     case missingVideo(String)
     case newer
+    /// Not a project file Orbito can read (damaged, or not JSON of a project at all).
+    case unreadable
+    /// Nothing open to save.
+    case empty
+
+    // What AppKit's alerts show (opening or saving a document).
+    var errorDescription: String? {
+        switch self {
+        case .empty: return "There's nothing in this window to save yet."
+        default: return "This project can't be opened."
+        }
+    }
+    var recoverySuggestion: String? {
+        if case .empty = self { return "Open a recording or screenshot first." }
+        return description
+    }
+
     var description: String {
         switch self {
         case .newer: return "It was saved by a newer version of Orbito. Opening it here could lose what this version doesn't know about, so it's left alone. Update Orbito to open it."
+        case .unreadable: return "The project file couldn't be read. It may be damaged, or not an Orbito project."
+        case .empty: return "There's nothing to save yet."
 
         case .missingVideo(let path):
             // Sandboxed, a recording that is there but was never handed to this copy of the
@@ -109,20 +128,26 @@ enum ProjectError: Error, CustomStringConvertible {
     }
 }
 
+extension ProjectFile {
+    /// A project file's contents, checked first for a version newer than this build knows.
+    static func decode(_ data: Data) throws -> ProjectFile {
+        // Asked of the file before anything else is read from it: a later version may
+        // have changed what the rest means.
+        struct Stamp: Decodable { var version: Int? }
+        if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version > ProjectFile.currentVersion {
+            throw ProjectError.newer
+        }
+        return try JSONDecoder().decode(ProjectFile.self, from: data)
+    }
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(self)
+    }
+}
+
 extension AppModel {
-    func save() {
-        if let url = projectURL { write(to: url) } else { saveAs() }
-    }
-
-    func saveAs() {
-        guard input != nil else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.demoProject]
-        panel.nameFieldStringValue = fileName + ".orbito"
-        panel.directoryURL = projectURL?.deletingLastPathComponent() ?? workingFolder
-        if panel.runModal() == .OK, let url = panel.url { write(to: url) }
-    }
-
     /// The project as it stands. `dir` is the folder its file goes in: the recordings are
     /// also noted relative to it, so the project and its recordings can move together (nil
     /// for a copy that isn't the user's to move, which notes only where they are).
@@ -156,48 +181,23 @@ extension AppModel {
         return file
     }
 
+    /// Writes the project to `url` outside its document (the screenshot harness).
     func write(to url: URL) {
         guard let file = projectFile(savedIn: url.deletingLastPathComponent()) else { return }
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(file).write(to: url, options: .atomic)
+            try file.encoded().write(to: url, options: .atomic)
             didSave(to: url)
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
+    /// Loads the project at `url` into this window (the screenshot harness; a document reads its
+    /// file itself and calls `present`).
     func openProject(_ url: URL) {
         do {
-            let data = try Data(contentsOf: url)
-            // Asked of the file before anything else is read from it: a later version may
-            // have changed what the rest means.
-            struct Stamp: Decodable { var version: Int? }
-            if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version > ProjectFile.currentVersion {
-                throw ProjectError.newer
-            }
-            var file = try JSONDecoder().decode(ProjectFile.self, from: data)
-            file.follow(FileAccess.regain(file.bookmarks))
-            // A recording that isn't where the project says (moved, renamed, or, in the
-            // sandboxed copy, never handed over) can be pointed out, one at a time.
-            var located = false
-            var footage: Footage?
-            while footage == nil {
-                do {
-                    let found = try self.footage(of: file, savedIn: url.deletingLastPathComponent())
-                    // The other devices' recordings are needed as much: found the same way.
-                    try findExtraTracks(of: &file, savedIn: url.deletingLastPathComponent())
-                    footage = found
-                } catch ProjectError.missingVideo(let path) {
-                    guard let found = locate(path, for: url) else { return }
-                    file.follow([path: found])
-                    located = true
-                }
-            }
-            mode = .edit // a saved project is mid-edit
-            // Found by hand, the new place is a change to save, or it is asked for again next time.
-            loadProject(file, footage: footage!, from: url, unsaved: located)
+            let file = try ProjectFile.decode(Data(contentsOf: url))
+            _ = present(file, from: url, savedIn: url.deletingLastPathComponent(), named: url.deletingPathExtension().lastPathComponent)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"
@@ -206,14 +206,45 @@ extension AppModel {
         }
     }
 
+    /// Shows a project read from its file. `url` is the project's file (nil for a draft never
+    /// saved, brought back from autosave), `dir` the folder its relative paths start from, and
+    /// `unsaved` that what's in `file` isn't in a file of its own yet. False when a recording it
+    /// uses couldn't be found and nobody pointed it out.
+    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false) -> Bool {
+        var file = file
+        file.follow(FileAccess.regain(file.bookmarks))
+        // A recording that isn't where the project says (moved, renamed, or, in the
+        // sandboxed copy, never handed over) can be pointed out, one at a time.
+        var located = false
+        var footage: Footage?
+        while footage == nil {
+            do {
+                let found = try self.footage(of: file, savedIn: dir)
+                // The other devices' recordings are needed as much: found the same way.
+                try findExtraTracks(of: &file, savedIn: dir)
+                footage = found
+            } catch ProjectError.missingVideo(let path) {
+                guard let found = locate(path, for: name) else { return false }
+                file.follow([path: found])
+                located = true
+            } catch {
+                return false
+            }
+        }
+        mode = .edit // a saved project is mid-edit
+        // Found by hand, the new place is a change to save, or it is asked for again next time.
+        loadProject(file, footage: footage!, from: url, unsaved: located || unsaved)
+        return true
+    }
+
     /// Asks where a project's recording is now. Nil when the answer is to give up.
-    private func locate(_ path: String, for project: URL) -> URL? {
+    private func locate(_ path: String, for project: String) -> URL? {
         let name = URL(fileURLWithPath: path).lastPathComponent
         let alert = NSAlert()
         alert.messageText = "Where is “\(name)”?"
         alert.informativeText = FileAccess.sandboxed
-            ? "“\(project.deletingPathExtension().lastPathComponent)” uses this recording, and Orbito can't get to it at \(path). Show where it is to open the project."
-            : "“\(project.deletingPathExtension().lastPathComponent)” uses this recording, and it isn't at \(path) any more. Show where it is now to open the project."
+            ? "“\(project)” uses this recording, and Orbito can't get to it at \(path). Show where it is to open the project."
+            : "“\(project)” uses this recording, and it isn't at \(path) any more. Show where it is now to open the project."
         alert.addButton(withTitle: "Locate…")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }

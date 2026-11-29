@@ -38,7 +38,7 @@ SHARE
 MADE FOR THE MAC
 • Rendered on the GPU: what you see while editing is what you export
 • Your recordings never leave your Mac. There is no account and nothing is uploaded
-• Projects save everything, and unsaved work is kept if something goes wrong
+• Projects save as you work, keep versions you can go back to, and come back if something goes wrong
 • Undo for every edit
 
 ## Keywords (100, comma separated, no spaces)

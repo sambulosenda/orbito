@@ -823,6 +823,17 @@ final class ColorPanelLink: NSObject {
     @objc private func changed(_ panel: NSColorPanel) {
         onChange?(Color(nsColor: panel.color))
     }
+
+    /// Lets go of the well (its project's window is no longer in front), closing the panel.
+    func detach() {
+        guard onChange != nil else { return }
+        onChange = nil
+        owner = nil
+        if NSColorPanel.sharedColorPanelExists {
+            NSColorPanel.shared.setTarget(nil)
+            NSColorPanel.shared.orderOut(nil)
+        }
+    }
 }
 
 /// A colour you can change: a round chip ringed with a spectrum (beside swatches) or a small

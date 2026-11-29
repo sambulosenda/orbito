@@ -190,7 +190,8 @@ struct SelectionKeys: ViewModifier {
 
     private func handle(_ e: NSEvent) -> NSEvent? {
         guard model.mode == .edit, model.selection != nil || model.selectedClip != nil,
-              let w = e.window, w.isMainWindow, w.isKeyWindow, w.attachedSheet == nil,
+              // Only in this project's window: every open window has one of these.
+              let w = e.window, w === (model.window ?? w), w.isMainWindow, w.isKeyWindow, w.attachedSheet == nil,
               !(w.firstResponder is NSText),
               e.modifierFlags.intersection([.command, .option, .control]).isEmpty,
               !model.drawingZoom, !model.drawingCensor, !model.addingTaps else { return e }
