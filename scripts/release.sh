@@ -37,8 +37,9 @@ fi
 "$REPO_ROOT/scripts/bundle-app.sh"
 
 # The hardened runtime and a timestamp from Apple are both conditions of notarisation. The app is
-# one executable with the Rust core linked in, plus Sparkle; it asks for nothing the hardened
-# runtime withholds (no entitlements).
+# one executable with the Rust core linked in, plus Sparkle. Of what the hardened runtime
+# withholds it asks only for the camera and microphone (app/Resources/Orbito.entitlements): an
+# iPhone recorded over a cable is a camera to macOS, and its sound a microphone.
 # Inside out, never --deep (Sparkle's guide): its helpers, its framework, then the app.
 F="$APP/Contents/Frameworks/Sparkle.framework"
 if [ -d "$F" ]; then
@@ -51,7 +52,7 @@ fi
 if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/orbito-mcp"
 fi
-codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+codesign --force --options runtime --timestamp --entitlements "$REPO_ROOT/app/Resources/Orbito.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 echo "==> signed $APP ($VERSION) as $IDENTITY"

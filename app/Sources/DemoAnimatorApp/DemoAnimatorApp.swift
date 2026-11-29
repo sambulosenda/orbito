@@ -52,28 +52,6 @@ struct DemoAnimatorApp: App {
                 if let updater = Updater.controller?.updater { CheckForUpdatesButton(updater: updater) }
                 #endif
             }
-            #if !APP_STORE
-            CommandGroup(after: .newItem) {
-                if !FileAccess.sandboxed {
-                    if model.simulatorRecording != nil {
-                        Button("Stop Recording and Open") { model.stopRecording() }
-                            .keyboardShortcut("r", modifiers: [.command, .shift])
-                    } else if model.simulators.count > 1 {
-                        Menu("Record Simulator") {
-                            ForEach(model.simulators) { device in
-                                Button(device.name) { model.recordSimulator(device) }
-                            }
-                        }
-                    } else {
-                        Button("Record Simulator") {
-                            if let device = model.simulators.first { model.recordSimulator(device) }
-                        }
-                        .keyboardShortcut("r", modifiers: [.command, .shift])
-                        .disabled(model.simulators.isEmpty || model.startingRecording)
-                    }
-                }
-            }
-            #endif
             CommandGroup(replacing: .saveItem) {
                 Button("Save") { model.save() }
                     .keyboardShortcut("s")
@@ -154,7 +132,27 @@ struct DemoAnimatorApp: App {
                         .disabled(model.recentFiles.isEmpty)
                 }
             }
+            // Only one group may follow New: a second one replaces the first.
             CommandGroup(after: .newItem) {
+                #if !APP_STORE
+                if !FileAccess.sandboxed {
+                    if model.screenRecording != nil {
+                        Button("Stop Recording and Open") { model.stopRecording() }
+                            .keyboardShortcut("r", modifiers: [.command, .shift])
+                    } else if model.recordingSources.count > 1 {
+                        Menu("Record") {
+                            RecordingSourceItems(sources: model.recordingSources)
+                        }
+                    } else {
+                        Button(model.recordingSources.first.map { "Record \($0.kind)" } ?? "Record") {
+                            if let source = model.recordingSources.first { model.record(source) }
+                        }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                        .disabled(model.recordingSources.isEmpty || model.startingRecording)
+                    }
+                }
+                Divider()
+                #endif
                 Button("Import Media…") { model.importMedia() }
                     .keyboardShortcut("i")
                     .disabled(model.input == nil)
@@ -332,9 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.addButton(withTitle: "Quit")
                 guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
             }
-            if model.isRecordingSimulator, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
+            if model.isRecordingScreen, ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil {
                 let alert = NSAlert()
-                alert.messageText = "A Simulator is still being recorded"
+                alert.messageText = "\(model.screenRecording?.deviceName ?? "A screen") is still being recorded"
                 alert.informativeText = "Quitting stops the recording. What's been recorded so far is kept in the Orbito folder in Movies."
                 alert.addButton(withTitle: "Keep Recording")
                 alert.addButton(withTitle: "Stop and Quit")
@@ -343,7 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The export and the recording are only stopped once quitting is certain: Cancel
             // here keeps them running.
             guard model.confirmDiscardingEdits() else { return .terminateCancel }
-            guard model.isExporting || model.isRecordingSimulator else { return .terminateNow }
+            guard model.isExporting || model.isRecordingScreen else { return .terminateNow }
             // Quit once the export has stopped and removed its unfinished file, and the
             // recording has been finished into a file that plays.
             Task { @MainActor in

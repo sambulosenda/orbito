@@ -57,7 +57,7 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                 ModeSwitcher()
                 // A recording started with a project open is stopped from here.
-                if model.simulatorRecording != nil, model.input != nil { RecordSimulatorButton() }
+                if model.screenRecording != nil, model.input != nil { RecordScreenButton() }
                 if let a = model.activity {
                     HStack(spacing: 8) {
                         if let p = a.progress {

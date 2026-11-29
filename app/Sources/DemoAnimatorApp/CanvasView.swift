@@ -233,7 +233,7 @@ struct EmptyCanvas: View {
 
                 // Recording a Simulator runs Xcode's own tool, which can't see the Simulators from
                 // inside the sandbox: the App Store's copy doesn't offer it.
-                if !FileAccess.sandboxed { RecordSimulatorButton() }
+                if !FileAccess.sandboxed { RecordScreenButton() }
 
                 if let sample = AppModel.sampleURL {
                     Button {
@@ -384,7 +384,7 @@ struct EmptyCanvas: View {
                     Text("iOS Simulator").font(.callout.weight(.semibold))
                     Text(FileAccess.sandboxed
                          ? "Run your app in Simulator and choose File › Record Screen, then drag the saved clip here."
-                         : "Boot a Simulator from Xcode, then click Record Simulator right here — Orbito opens the clip automatically.")
+                         : "Boot a Simulator from Xcode, then click Record right here — Orbito opens the clip automatically.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -397,7 +397,9 @@ struct EmptyCanvas: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("iPhone or iPad").font(.callout.weight(.semibold))
-                    Text("Start Screen Recording from Control Centre, then AirDrop the video or screenshot to this Mac.")
+                    Text(FileAccess.sandboxed
+                         ? "Start Screen Recording from Control Centre, then AirDrop the video or screenshot to this Mac."
+                         : "Connect it with a cable and unlock it (tap Trust the first time), then click Record right here. Or start Screen Recording from Control Centre and AirDrop the video to this Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -409,14 +411,15 @@ struct EmptyCanvas: View {
     }
 }
 
-/// Records a running Simulator: a button for the one that's running, a menu when there are
-/// several, and a way to stop while it records. With none running it says what to do.
-struct RecordSimulatorButton: View {
+/// Records a running Simulator or an iPhone on a cable: a button for the one there is, a menu
+/// when there are several, and a way to stop while it records. With none it says what to do.
+struct RecordScreenButton: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        let sources = model.recordingSources
         Group {
-            if let recording = model.simulatorRecording {
+            if let recording = model.screenRecording {
                 Button {
                     model.stopRecording()
                 } label: {
@@ -429,43 +432,62 @@ struct RecordSimulatorButton: View {
                     }
                 }
                 .keyboardShortcut(".", modifiers: .command)
-                .help("Stop recording \(recording.device.name) and open the video (⌘.)")
+                .help("Stop recording \(recording.deviceName) and open the video (⌘.)")
             } else if model.startingRecording {
                 Button("Starting…") {}.disabled(true)
-            } else if model.simulators.count > 1 {
+            } else if sources.count > 1 {
                 Menu {
-                    ForEach(model.simulators) { device in
-                        Button(device.name) { model.recordSimulator(device) }
-                    }
+                    RecordingSourceItems(sources: sources)
                 } label: {
                     HStack(spacing: 6) {
                         Circle().fill(.green).frame(width: 7, height: 7)
-                        Text("Record Simulator")
+                        Text("Record")
                     }
                 }
                 .fixedSize()
-                .help("Record the screen of a running Simulator")
+                .help("Record the screen of a running Simulator, or of an iPhone or iPad on a cable")
             } else {
                 Button {
-                    if let device = model.simulators.first { model.recordSimulator(device) }
+                    if let source = sources.first { model.record(source) }
                 } label: {
                     HStack(spacing: 6) {
-                        if !model.simulators.isEmpty {
+                        if !sources.isEmpty {
                             Circle().fill(.green).frame(width: 7, height: 7)
                         } else {
                             Image(systemName: "record.circle")
                         }
-                        Text("Record Simulator")
+                        Text(sources.first.map { "Record \($0.kind)" } ?? "Record")
                     }
                 }
-                .disabled(model.simulators.isEmpty)
-                .help(model.simulators.first.map { "Record the screen of \($0.name)" }
-                      ?? "No Simulator is running. Open one from Xcode (or the Simulator app) and launch your app.")
+                .disabled(sources.isEmpty)
+                .help(sources.first.map { "Record the screen of \($0.name)" }
+                      ?? "Nothing to record yet. Open a Simulator from Xcode, or connect your iPhone or iPad with a cable and unlock it.")
             }
         }
-        .onAppear { model.refreshSimulators() }
+        .onAppear { model.refreshRecordingSources() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if model.simulatorRecording == nil { model.refreshSimulators() }
+            if model.screenRecording == nil { model.refreshRecordingSources() }
+        }
+    }
+}
+
+/// The Simulators, then the iPhones and iPads on a cable, as menu items that start recording.
+struct RecordingSourceItems: View {
+    @Environment(AppModel.self) private var model
+    let sources: [RecordingSource]
+
+    var body: some View {
+        let simulators = sources.filter { if case .simulator = $0 { true } else { false } }
+        let devices = sources.filter { if case .device = $0 { true } else { false } }
+        if !simulators.isEmpty {
+            Section("Simulators") {
+                ForEach(simulators) { source in Button(source.name) { model.record(source) } }
+            }
+        }
+        if !devices.isEmpty {
+            Section("Connected by Cable") {
+                ForEach(devices) { source in Button(source.name) { model.record(source) } }
+            }
         }
     }
 }

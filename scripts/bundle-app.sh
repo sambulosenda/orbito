@@ -116,6 +116,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
     <key>ITSAppUsesNonExemptEncryption</key><false/>
     <key>NSSpeechRecognitionUsageDescription</key><string>Orbito transcribes spoken audio on your Mac to generate captions. Nothing is uploaded.</string>
+    <key>NSCameraUsageDescription</key><string>Orbito records the screen of an iPhone or iPad connected by cable, when you click Record. Nothing is uploaded.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Orbito records the sound of an iPhone or iPad connected by cable, with its screen. Nothing is uploaded.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 $UPDATE_KEYS
     <key>CFBundleDocumentTypes</key>

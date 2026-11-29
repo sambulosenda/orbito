@@ -198,7 +198,11 @@ final class AppModel {
     /// The Simulators running now, the recording in progress (and when it began), and what went
     /// wrong with the last attempt, if anything.
     private(set) var simulators: [SimulatorDevice] = []
-    private(set) var simulatorRecording: SimulatorRecording?
+    /// iPhones and iPads connected by cable, which can be recorded too.
+    private(set) var iPhones: [IPhoneDevice] = []
+    /// The Simulator or iPhone being recorded.
+    private(set) var screenRecording: (any ScreenRecording)?
+    @ObservationIgnored private var deviceObservers: [NSObjectProtocol] = []
     private(set) var recordingStarted: Date?
     private(set) var startingRecording = false
     private(set) var recordingStatus = ""
@@ -2042,17 +2046,50 @@ final class AppModel {
         directedState = nil
     }
 
-    // MARK: Recording a Simulator
+    // MARK: Recording a Simulator or an iPhone
 
-    /// Looks again for running Simulators (when the window appears or comes back to the front).
-    func refreshSimulators() {
+    /// What can be recorded: the running Simulators, then the iPhones and iPads on a cable.
+    var recordingSources: [RecordingSource] {
+        simulators.map(RecordingSource.simulator) + iPhones.map(RecordingSource.device)
+    }
+
+    /// Looks again for running Simulators and connected iPhones (when the window appears or
+    /// comes back to the front). The first time, it lets connected iPhones show up at all, and
+    /// from then on follows them being plugged in and out.
+    func refreshRecordingSources() {
         Task { simulators = await SimulatorRecording.booted() }
+        guard !FileAccess.sandboxed else { return }
+        if deviceObservers.isEmpty {
+            IPhoneRecorder.allowScreenCaptureDevices()
+            for name in [AVCaptureDevice.wasConnectedNotification, AVCaptureDevice.wasDisconnectedNotification] {
+                deviceObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.iPhones = IPhoneRecorder.connected() }
+                })
+            }
+        }
+        iPhones = IPhoneRecorder.connected()
+    }
+
+    func record(_ source: RecordingSource) {
+        switch source {
+        case .simulator(let device): recordSimulator(device)
+        case .device(let device): recordIPhone(device)
+        }
     }
 
 
     /// Starts recording `device`'s screen into Movies/Orbito. Stopping opens the recording.
     func recordSimulator(_ device: SimulatorDevice) {
-        guard simulatorRecording == nil, !startingRecording else { return }
+        startRecording(named: device.name) { try await SimulatorRecording.start(device, to: $0) }
+    }
+
+    /// Starts recording a connected iPhone's or iPad's screen and sound into Movies/Orbito.
+    func recordIPhone(_ device: IPhoneDevice) {
+        startRecording(named: device.name) { try await IPhoneRecording.start(device, to: $0) }
+    }
+
+    private func startRecording(named name: String, _ start: @escaping (URL) async throws -> any ScreenRecording) {
+        guard screenRecording == nil, !startingRecording else { return }
         startingRecording = true
         recordingStatus = ""
         // "iPhone 17 Pro 2026-11-10 at 15.34.52.mov", as the system names screen recordings.
@@ -2062,23 +2099,23 @@ final class AppModel {
         let stamp = format.string(from: Date())
         let folder = (FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask).first ?? FileManager.default.homeDirectoryForCurrentUser)
             .appendingPathComponent("Orbito", isDirectory: true)
-        let url = folder.appendingPathComponent("\(device.name) \(stamp).mov")
+        let url = folder.appendingPathComponent("\(name) \(stamp).mov")
         Task {
             defer { startingRecording = false }
             do {
-                simulatorRecording = try await SimulatorRecording.start(device, to: url)
+                screenRecording = try await start(url)
                 recordingStarted = Date()
             } catch {
                 recordingStatus = "\(error)"
-                refreshSimulators()
+                refreshRecordingSources()
             }
         }
     }
 
     /// Stops the recording and opens it (after offering to save what's open).
     func stopRecording() {
-        guard let recording = simulatorRecording else { return }
-        simulatorRecording = nil
+        guard let recording = screenRecording else { return }
+        screenRecording = nil
         recordingStarted = nil
         Task {
             do {
@@ -2090,16 +2127,16 @@ final class AppModel {
         }
     }
 
-    /// A Simulator is being recorded, or is about to be.
-    var isRecordingSimulator: Bool { simulatorRecording != nil || startingRecording }
+    /// A Simulator or an iPhone is being recorded, or is about to be.
+    var isRecordingScreen: Bool { screenRecording != nil || startingRecording }
 
     /// Ends the recording and keeps its file without opening it (for quitting). Left alone, the
     /// tool doing the recording would outlive the app and go on writing to the file.
     func finishRecordingAndWait(atMost seconds: Double) async {
         await finished(within: seconds) {
             while self.startingRecording { try? await Task.sleep(for: .milliseconds(50)) }
-            guard let recording = self.simulatorRecording else { return }
-            self.simulatorRecording = nil
+            guard let recording = self.screenRecording else { return }
+            self.screenRecording = nil
             self.recordingStarted = nil
             _ = try? await recording.stop()
         }
@@ -2851,6 +2888,34 @@ private extension OutputCodec {
         case .hevc: 0.08
         case .h264: 0.14
         case .prores4444: 3.7
+        }
+    }
+}
+
+/// Something whose screen can be recorded.
+enum RecordingSource: Identifiable {
+    case simulator(SimulatorDevice)
+    case device(IPhoneDevice)
+
+    var id: String {
+        switch self {
+        case .simulator(let d): return "sim-" + d.id
+        case .device(let d): return "dev-" + d.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .simulator(let d): return d.name
+        case .device(let d): return d.name
+        }
+    }
+
+    /// "Simulator", "iPhone" or "iPad", for labels.
+    var kind: String {
+        switch self {
+        case .simulator: return "Simulator"
+        case .device(let d): return d.kind
         }
     }
 }

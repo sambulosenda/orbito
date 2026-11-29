@@ -1027,15 +1027,15 @@ enum ShotScript {
         // DEMO_ANIMATOR_RECORD=<seconds>: records the first running Simulator for that long, stops,
         // and checks the recording opens. Needs a Simulator that is running.
         if let seconds = env["DEMO_ANIMATOR_RECORD"].flatMap(Double.init) {
-            model.refreshSimulators()
+            model.refreshRecordingSources()
             await wait(2.0)
             print("simulators: \(model.simulators.map(\.name))")
             guard let device = model.simulators.first else { print("record: no Simulator is running"); fflush(stdout); NSApp.terminate(nil); return }
             model.recordSimulator(device)
-            for _ in 0..<100 where model.simulatorRecording == nil && model.recordingStatus.isEmpty { await wait(0.1) }
-            print("record: started \(model.simulatorRecording != nil), status '\(model.recordingStatus)'")
+            for _ in 0..<100 where model.screenRecording == nil && model.recordingStatus.isEmpty { await wait(0.1) }
+            print("record: started \(model.screenRecording != nil), status '\(model.recordingStatus)'")
             await wait(seconds)
-            let file = model.simulatorRecording?.url
+            let file = model.screenRecording?.url
             model.stopRecording()
             for _ in 0..<150 where model.preview.duration == 0 && model.recordingStatus.isEmpty { await wait(0.1) }
             let size = file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
