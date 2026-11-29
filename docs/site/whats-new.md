@@ -1,5 +1,18 @@
 # What's new in Orbito
 
+## 1.1
+
+- **A window for each project**: open several at once, side by side or as tabs. File › New starts another, and opening a recording while a project is open gives it a window of its own, in the same look.
+- **Saved as you go**: projects save themselves, File › Revert To › Browse All Versions brings back an earlier state, and Duplicate, Rename and Move To work as in Pages. After a crash or a restart, your windows come back as you left them, unsaved work included.
+- **Projects carry their recordings**: a project keeps its own copy of the recordings, music and pictures it uses, so you can move it, back it up or send it to another Mac and it still opens. A 1.0 project becomes one the next time it's saved. A project from someone else asks before copying in files from your Mac.
+- **Mac apps and websites**: a recording or screenshot of a Mac screen or a web page shows as the window alone, with rounded corners and a shadow, instead of on a device (Style › Screen, chosen for you).
+- **Pictures on the video**: a logo, a sticker or a screenshot, in front of the device or behind it, timed and animated like a title (Insert › Picture…).
+- **Polish Whole Video**: one step that cuts where nothing happens, directs the camera, makes every title readable, and lists what's left to check.
+- **Record an iPhone or iPad on a cable**, as well as a Simulator.
+- **App Store previews** of the wrong length ask before they're exported, and the "Made with Orbito" mark sits in the corner of one.
+- **Agent tools** can review a saved project and say what to fix.
+- Typing in the command bar no longer trims the video.
+
 ## 1.0, 28 November 2026
 
 The first release. Orbito turns a screen recording of your app into a demo video on a 3D phone, on your Mac.
