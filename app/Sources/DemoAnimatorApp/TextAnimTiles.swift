@@ -172,6 +172,8 @@ private struct TileGlyph: View {
 struct TextAnimField: View {
     let label: String
     @Binding var selection: TextAnim
+    /// Only animations that move the whole thing (for a picture, which has no letters).
+    var wholeOnly = false
     /// The animation under the pointer in the list (nil when it leaves), for the canvas.
     let onHover: (TextAnim?) -> Void
     @State private var open = false
@@ -205,10 +207,10 @@ struct TextAnimField: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .help("Choose how the text \(label == "In" ? "arrives" : "leaves")")
+        .help("Choose how the \(wholeOnly ? "picture" : "text") \(label == "In" ? "arrives" : "leaves")")
         .accessibilityLabel("\(label == "In" ? "Arrives" : "Leaves"): \(selection.title)")
         .popover(isPresented: $open, arrowEdge: .leading) {
-            TextAnimGrid(selection: $selection, onHover: onHover) { open = false }
+            TextAnimGrid(selection: $selection, wholeOnly: wholeOnly, onHover: onHover) { open = false }
         }
     }
 }
@@ -216,6 +218,7 @@ struct TextAnimField: View {
 /// Every text animation as a tile, in the menu's groups.
 struct TextAnimGrid: View {
     @Binding var selection: TextAnim
+    var wholeOnly = false
     let onHover: (TextAnim?) -> Void
     let close: () -> Void
 
@@ -223,7 +226,9 @@ struct TextAnimGrid: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 group("", [("None", TextAnim.none)])
-                ForEach(TextAnim.groups, id: \.0) { g in group(g.0, g.1) }
+                ForEach(TextAnim.groups.filter { !wholeOnly || $0.1.allSatisfy { !$0.1.isStaggered } }, id: \.0) { g in
+                    group(g.0, g.1)
+                }
             }
             .padding(14)
         }

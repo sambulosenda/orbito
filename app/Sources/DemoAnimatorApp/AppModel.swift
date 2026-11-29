@@ -1194,7 +1194,14 @@ final class AppModel {
         }
         if a.clips != b.clips { return "Clips Change" }
         if a.trim != b.trim { return "Trim" }
-        if a.titles != b.titles { return a.titles.count < b.titles.count ? "Add Title" : a.titles.count > b.titles.count ? "Delete Title" : "Title Change" }
+        if a.titles != b.titles {
+            // Named for what was added, removed or changed: a picture or words.
+            let changed = a.titles.count < b.titles.count ? b.titles.last
+                : a.titles.count > b.titles.count ? a.titles.first { t in !b.titles.contains { $0.id == t.id } }
+                : zip(a.titles, b.titles).first { $0 != $1 }?.1
+            let kind = changed?.isPicture == true ? "Picture" : "Title"
+            return a.titles.count < b.titles.count ? "Add \(kind)" : a.titles.count > b.titles.count ? "Delete \(kind)" : "\(kind) Change"
+        }
         if a.shots != b.shots {
             // A keyframe more in the camera's custom moves (Scene › Camera › Add Keyframe, or the keyframe editor).
             let keys = { (s: [CameraShot]) in s.filter { !$0.isDevice && $0.kind == .keyframes }.map(\.keys.count).reduce(0, +) }
@@ -2515,7 +2522,7 @@ final class AppModel {
     /// the first moment that happens to `t`, in output seconds, else nil. The Text inspector
     /// offers a background then; nothing is changed by itself.
     func titleOverZoomedScreen(_ t: Title) -> Double? {
-        guard t.depth == .front, t.background == .none else { return nil }
+        guard !t.isPicture, t.depth == .front, t.background == .none else { return nil }
         let zooms = shots.filter { shot in
             guard !shot.isDevice else { return false }
             switch shot.kind {
@@ -2550,7 +2557,7 @@ final class AppModel {
         checkpoint()
         var t = Title()
         // Headlines go above the device: make room the first time.
-        if titles.isEmpty && style.deviceScale > 0.64 { style.deviceScale = 0.64 }
+        if !titles.contains(where: { !$0.isPicture }) && style.deviceScale > 0.64 { style.deviceScale = 0.64 }
         t.y = aspect == .landscape ? 0.09 : 0.1
         t.start = max(0, preview.time - preview.trimStart)
         t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
@@ -2560,6 +2567,44 @@ final class AppModel {
         // A title takes a moment to arrive. Paused at its very start there would be nothing to
         // see, so the playhead steps to where the title has landed.
         if !preview.isPlaying { preview.seek(to: preview.trimStart + t.start + min(0.6, t.duration / 2)) }
+    }
+
+    /// Asks for a picture and adds it at the playhead, over the middle of the frame, selected:
+    /// a logo, a sticker or a screenshot, placed, timed and animated as a title is.
+    func addPicture() {
+        guard !refuseLocked(.titles), let url = Self.choosePicture(message: "Choose a picture to show on the video") else { return }
+        checkpoint()
+        var t = Title.picture(url)
+        t.start = max(0, preview.time - preview.trimStart)
+        t.duration = min(3, max(1, preview.trimEnd - preview.trimStart - t.start))
+        titles.append(t)
+        selectedTitle = t.id
+        showSelectionInInspector()
+        if !preview.isPlaying { preview.seek(to: preview.trimStart + t.start + min(0.6, t.duration / 2)) }
+    }
+
+    /// Shows another picture in picture layer `id`, keeping its place, height, timing and look.
+    func replacePicture(_ id: UUID) {
+        guard titles.contains(where: { $0.id == id && $0.isPicture }),
+              let url = Self.choosePicture(message: "Choose the picture to show instead") else { return }
+        checkpoint()
+        guard let i = titles.firstIndex(where: { $0.id == id }) else { return }
+        titles[i].image = url
+    }
+
+    static func choosePicture(message: String) -> URL? {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = TitleRenderer.pictureTypes
+        panel.message = message
+        guard panel.runModal() == .OK, let url = panel.url else { return nil }
+        guard TitleRenderer.pictureAspect(url) != nil else {
+            let alert = NSAlert()
+            alert.messageText = "Couldn't read “\(url.lastPathComponent)”"
+            alert.informativeText = "Choose a PNG, JPEG, HEIC, TIFF, GIF or WebP picture."
+            alert.runModal()
+            return nil
+        }
+        return url
     }
 
     /// ⌘B while typing a title on the canvas: bold on or off, as the toolbar's B does.

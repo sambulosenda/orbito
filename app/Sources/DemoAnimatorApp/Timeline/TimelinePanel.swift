@@ -491,6 +491,7 @@ struct OverlayItems: View {
     let model: AppModel
     var body: some View {
         Button("Title") { model.switchMode(to: .edit); model.addTitle() }
+        Button("Picture…") { model.switchMode(to: .edit); model.addPicture() }
         Button("Caption") { model.addCaptionCue() }
         Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
         Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }

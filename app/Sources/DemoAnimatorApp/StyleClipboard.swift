@@ -110,7 +110,8 @@ extension AppModel {
                     : "What's copied is a look, not a title's style. To paste the look, click away from the title first.")
                 return
             }
-            let targets = toAllTitles ? Set(titles.map(\.id)) : Set([selectedTitle].compactMap { $0 })
+            // All titles means all words: a text style has nothing to give a picture.
+            let targets = toAllTitles ? Set(titles.filter { !$0.isPicture }.map(\.id)) : Set([selectedTitle].compactMap { $0 })
             guard !targets.isEmpty else { NSSound.beep(); return }
             checkpoint()
             for i in titles.indices where targets.contains(titles[i].id) { style.apply(to: &titles[i]) }

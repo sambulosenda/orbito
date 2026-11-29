@@ -23,6 +23,7 @@ extension AppModel {
         let editing = hasVideo
         add("Polish Whole Video", "Edit", "sparkles", enabled: editing && canPolish) { self.switchMode(to: .edit); self.polishWholeVideo() }
         add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
+        add("Add Picture at Playhead…", "Edit", "photo", enabled: editing) { self.switchMode(to: .edit); self.addPicture() }
         add("Auto-Generate Captions (On-Device)", "Captions", "waveform.badge.mic", enabled: editing && !transcribingCaptions) { self.generateCaptions() }
         add("Add Caption at Playhead", "Captions", "captions.bubble", enabled: editing) { self.addCaptionCue() }
         add("Import Captions (SRT / VTT)…", "Captions", "doc.text", enabled: editing) { self.importCaptionsSRT() }

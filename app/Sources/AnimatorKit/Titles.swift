@@ -71,14 +71,33 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var shadowY: Float = 0
     /// A clockwise turn about the title's centre, degrees.
     public var rotation: Float = 0
+    /// A picture (a logo, a sticker, a screenshot) shown in place of the text. Its `size` is then
+    /// the picture's height as a fraction of the frame's shorter side; the text settings are kept
+    /// but not drawn.
+    public var image: URL? = nil
 
     public init() {}
+
+    /// A picture layer rather than words.
+    public var isPicture: Bool { image != nil }
+
+    /// A new picture layer showing `url`, its longer side 40% of the frame's shorter side.
+    public static func picture(_ url: URL) -> Title {
+        var t = Title()
+        t.image = url
+        t.text = ""
+        t.y = 0.5
+        let aspect = TitleRenderer.pictureAspect(url) ?? 1
+        t.size = Float(0.4 / max(1, aspect))
+        t.animIn = .fade
+        return t
+    }
 
     private enum CodingKeys: String, CodingKey {
         case id, text, font, weight, size, color, background, backgroundColor, stroke, strokeColor, shadow,
              x, y, depth, start, duration, animIn, animOut, align,
              italic, tracking, lineHeight, gradient, color2, strokeWidth, shadowColor, shadowStrength, shadowBlur,
-             shadowX, shadowY, rotation
+             shadowX, shadowY, rotation, image
     }
 
     /// Reads titles saved before a setting existed with its default.
@@ -116,18 +135,23 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         shadowX = try c.decodeIfPresent(Float.self, forKey: .shadowX) ?? base.shadowX
         shadowY = try c.decodeIfPresent(Float.self, forKey: .shadowY) ?? base.shadowY
         rotation = try c.decodeIfPresent(Float.self, forKey: .rotation) ?? base.rotation
+        image = try c.decodeIfPresent(URL.self, forKey: .image)
         clampNumbers()
     }
 
     /// Keeps the numbers that size the title's picture to what the inspector can set (and puts
     /// back the default for one that isn't a number). A project file or a pasted style can come
     /// from anywhere; a bad value mustn't make the picture huge or crash the app.
+    /// A picture's height, as a fraction of the frame's shorter side: from a small badge to
+    /// one that fills a wide frame edge to edge.
+    public static let pictureSizes: ClosedRange<Float> = 0.02...2
+
     public mutating func clampNumbers() {
         let base = Title()
         func bound(_ v: Float, _ range: ClosedRange<Float>, _ fallback: Float) -> Float {
             v.isFinite ? min(range.upperBound, max(range.lowerBound, v)) : fallback
         }
-        size = bound(size, 0.005...1, base.size)
+        size = bound(size, isPicture ? Self.pictureSizes : 0.005...1, base.size)
         tracking = bound(tracking, -0.1...0.5, base.tracking)
         lineHeight = bound(lineHeight, 0.6...1.8, base.lineHeight)
         strokeWidth = bound(strokeWidth, 0.02...0.3, base.strokeWidth)
@@ -389,7 +413,12 @@ public enum TitleRenderer {
     /// Titles alone, `lead` seconds into the output (where the video starts).
     public static func titleLayers(_ titles: [Title], frame: CGSize, lead: Double) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
-        for t in titles where !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        for t in titles {
+            if t.isPicture {
+                out += pictureLayers(t, frame: frame, start: lead + t.start, end: lead + t.start + t.duration)
+                continue
+            }
+            guard !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
             out += textLayers(t, frame: frame, x: t.x, y: t.y, start: lead + t.start, end: lead + t.start + t.duration,
                               animIn: t.animIn, animOut: t.animOut, durIn: 0.6, durOut: 0.45, depth: t.depth)
         }
@@ -653,6 +682,13 @@ public enum TitleRenderer {
     /// Same layout as the rendered title, whose centre is (`t.x`, `t.y`).
     public static func box(_ t: Title, frame: CGSize, maxWidth: CGFloat? = nil) -> CGSize {
         guard frame.width > 0, frame.height > 0 else { return .zero }
+        if t.isPicture {
+            let short = min(frame.width, frame.height)
+            let h = CGFloat(t.size) * short
+            // A picture that can't be read still has a box, so it can be found and replaced.
+            let w = h * CGFloat(t.image.flatMap(pictureAspect) ?? 1)
+            return CGSize(width: w / frame.width, height: h / frame.height)
+        }
         let m = metrics(t, shortSide: min(frame.width, frame.height), maxWidth: maxWidth ?? frame.width * 0.9)
         return CGSize(width: (m.textW + 2 * m.padX) / frame.width, height: (m.textH + 2 * m.padY) / frame.height)
     }
@@ -804,7 +840,7 @@ public enum TitleRenderer {
     }
 
     /// Whether any corner of the picture is see-through (a shape cut out of a square).
-    private static func hasClearCorners(_ img: CGImage) -> Bool {
+    static func hasClearCorners(_ img: CGImage) -> Bool {
         switch img.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return false
         default: break

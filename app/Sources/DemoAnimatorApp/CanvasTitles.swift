@@ -46,7 +46,7 @@ struct CanvasTitles: View {
         return model.titles.filter { title in
             guard title.depth != .scene else { return false }
             if title.id == model.editingTitle { return true }
-            guard !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            guard title.isPicture || !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
             return title.id == drag?.id || (t >= title.start && t < title.start + title.duration)
         }
     }
@@ -68,19 +68,21 @@ struct CanvasTitles: View {
             }
             .hoverCursor(.openHand)
             .position(x: CGFloat(title.x) * size.width, y: CGFloat(title.y) * size.height)
-            // Double-click opens the title in the sidebar with its text field focused; single click selects it.
+            // Double-click opens the title in the sidebar with its text field focused (a picture,
+            // with its settings); single click selects it.
             .gesture(TapGesture(count: 2).onEnded {
                 if model.mode != .edit { model.switchMode(to: .edit) }
                 select(title)
-                model.editingTitle = title.id
+                if title.isPicture { model.showSelectionInInspector() } else { model.editingTitle = title.id }
             }
                 .exclusively(before: TapGesture().onEnded { select(title) }))
             .gesture(DragGesture(minimumDistance: 2)
                 .onChanged { v in model.canvasDragging = true; move(title, by: v.translation, box: box, in: size) }
                 .onEnded { _ in drag = nil; model.canvasDragging = false })
-            .help("Drag to move. Double-click to edit text in the sidebar.")
+            .help(title.isPicture ? "Drag to move. Double-click to change it in the sidebar."
+                  : "Drag to move. Double-click to edit text in the sidebar.")
             .accessibilityElement()
-            .accessibilityLabel("Title: \(title.text)")
+            .accessibilityLabel(title.image.map { "Picture: \($0.deletingPathExtension().lastPathComponent)" } ?? "Title: \(title.text)")
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { select(title) }
             .accessibilityAction(named: "Move Up") { nudge(title, dx: 0, dy: -0.02) }
@@ -124,8 +126,9 @@ struct CanvasTitles: View {
         d.snapX = sx
         d.snapY = sy
         drag = d
-        // Keep the whole title inside the frame.
-        let hw = Float(box.width / 2), hh = Float(box.height / 2)
+        // Keep the whole title inside the frame. A picture can hang off the edge (a corner badge,
+        // a backdrop larger than the frame), as long as its centre stays in.
+        let hw = title.isPicture ? 0 : Float(box.width / 2), hh = title.isPicture ? 0 : Float(box.height / 2)
         model.titles[i].x = min(max(x, hw), 1 - hw)
         model.titles[i].y = min(max(y, hh), 1 - hh)
     }

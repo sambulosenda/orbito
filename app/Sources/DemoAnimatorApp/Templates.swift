@@ -80,7 +80,9 @@ struct Template: Identifiable {
     /// where the project has none. `length` is the video's, in seconds.
     func titles(from existing: [Title], aspect: OutputAspect, length: Double) -> [Title] {
         guard headline else { return existing }
-        var out = existing
+        // The headline is words: pictures stay as they are, drawn under them.
+        let pictures = existing.filter(\.isPicture)
+        var out = existing.filter { !$0.isPicture }
         let at = headlinePosition(for: aspect)
         let wideFrame = aspect == .landscape
         // On screen for the whole video, clear of the entrance and the exit.
@@ -111,7 +113,7 @@ struct Template: Identifiable {
             if added, second.duration > 0.5 { (second.start, second.duration) = (second.start + 0.25, second.duration - 0.25) }
             if out.count > 1 { out[1] = second } else { out.append(second) }
         }
-        return out
+        return pictures + out
     }
 
     /// The camera and device moves the template leaves: with a headline, only the device's.

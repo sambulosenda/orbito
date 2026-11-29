@@ -72,7 +72,7 @@ struct ProjectFile: Codable {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
         let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music].compactMap { $0 }
-        return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url)
+        return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url) + titles.compactMap(\.image)
     }
 
     /// The files the project shows, which a package copies in. A background picture or video
@@ -86,6 +86,7 @@ struct ProjectFile: Codable {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
         return [URL(fileURLWithPath: video)] + recordings + extra + shown.compactMap { $0 } + audio.clips.map(\.url)
+            + titles.compactMap(\.image)
     }
 
     /// Follows files that have moved since the project was saved (`moved`: old path to where
@@ -104,6 +105,7 @@ struct ProjectFile: Codable {
         environmentImage = now(environmentImage)
         audio.music = now(audio.music)
         for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
+        for i in titles.indices { titles[i].image = now(titles[i].image) }
     }
 }
 

@@ -63,6 +63,8 @@ struct TimelineEvent: Identifiable {
     /// A blur bar that stands for a run of blurs following one thing as it moves: all of them.
     var members: [UUID] = []
     var row = 0
+    /// The bar's own symbol, where it isn't its kind's (a picture among the titles).
+    var symbol: String? = nil
 }
 
 /// Titles, camera moves and blurs on as few rows as they need: a new row only where bars overlap.
@@ -78,9 +80,10 @@ struct EventTrack: View {
         var out: [TimelineEvent] = []
         for title in model.titles {
             let text = title.text.split(separator: "\n").first.map(String.init) ?? ""
+            let label = title.image.map { $0.deletingPathExtension().lastPathComponent } ?? (text.isEmpty ? "Title" : text)
             out.append(TimelineEvent(id: "t" + title.id.uuidString, kind: .title, modelID: title.id,
                                      start: t0 + title.start, end: t0 + title.start + title.duration,
-                                     label: text.isEmpty ? "Title" : text))
+                                     label: label, symbol: title.isPicture ? "photo" : nil))
         }
         for cue in model.captions.cues {
             let text = cue.text.split(separator: "\n").first.map(String.init) ?? ""
@@ -535,7 +538,7 @@ struct EventPill: View {
         let width = max(14, b - a)
         let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
         HStack(spacing: 5) {
-            Image(systemName: event.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: event.symbol ?? event.kind.symbol).font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
             // The lane and the icon already say Blur: the bar names what is blurred. A bar too
             // short for a word shows the icon alone instead of a clipped one (at 48 pt it showed
             // one letter and an ellipsis); the whole text is in its tooltip.

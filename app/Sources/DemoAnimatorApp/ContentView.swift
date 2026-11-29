@@ -221,6 +221,7 @@ struct ImportMenu: View {
             Button("Import Media…  (⌘I)") { model.importMedia() }
             Divider()
             Button("Add Device Track…") { model.chooseDeviceTrack() }
+            Button("Picture on the Video…") { model.switchMode(to: .edit); model.addPicture() }
             Button("Add Clip at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
             Button("Insert Clip at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
             Divider()

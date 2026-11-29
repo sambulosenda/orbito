@@ -70,8 +70,9 @@ extension AppModel {
     var inspectedItem: InspectedItem? {
         switch selection {
         case .title(let id):
-            guard titles.contains(where: { $0.id == id }) else { return nil }
-            return InspectedItem(key: "title.\(id)", symbol: "textformat", name: "Title")
+            guard let title = titles.first(where: { $0.id == id }) else { return nil }
+            return title.isPicture ? InspectedItem(key: "title.\(id)", symbol: "photo", name: "Picture")
+                : InspectedItem(key: "title.\(id)", symbol: "textformat", name: "Title")
         case .shot(let id):
             guard let shot = shots.first(where: { $0.id == id }) else { return nil }
             return shot.isDevice
@@ -660,7 +661,13 @@ struct ItemPage: View {
         let length = max(0.5, preview.trimEnd - preview.trimStart)
         switch model.selection {
         case .title(let id):
-            if let title = model.binding(title: id) { TitleInspector(title: title, length: length) }
+            if let title = model.binding(title: id) {
+                if title.wrappedValue.isPicture {
+                    PictureInspector(title: title, length: length)
+                } else {
+                    TitleInspector(title: title, length: length)
+                }
+            }
         case .shot(let id):
             if let shot = model.binding(shot: id) { ShotInspector(shot: shot, length: length) }
         case .censor(let id):
