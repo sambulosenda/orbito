@@ -49,6 +49,28 @@ final class PackageTests: XCTestCase {
         XCTAssertFalse(ProjectPackage.isEmbeddable(media.appendingPathComponent("Take.mov")))
     }
 
+    func testOnlyItsOwnPackageIsInside() throws {
+        let folder = try scratchFolder(self)
+        let movies = folder.appendingPathComponent("Movies", isDirectory: true)
+        try FileManager.default.createDirectory(at: movies, withIntermediateDirectories: true)
+        let private_ = movies.appendingPathComponent("Private.mov")
+        try Data("x".utf8).write(to: private_)
+        let mine = folder.appendingPathComponent("Mine.orbito")
+        try ProjectPackage.write(json: Data("{}".utf8), copies: [.init(from: private_, name: "Take.mov")], to: mine)
+        XCTAssertTrue(ProjectPackage.isInside(mine.appendingPathComponent("Media/Take.mov"), package: mine))
+
+        // Another of your packages isn't this one's.
+        let received = folder.appendingPathComponent("Received.orbito")
+        try ProjectPackage.write(json: Data("{}".utf8), copies: [], to: received)
+        XCTAssertFalse(ProjectPackage.isInside(mine.appendingPathComponent("Media/Take.mov"), package: received))
+
+        // A Media folder that links to a folder elsewhere isn't inside, though its path says so.
+        try FileManager.default.createSymbolicLink(at: received.appendingPathComponent("Media"), withDestinationURL: movies)
+        let throughLink = received.appendingPathComponent("Media/Private.mov")
+        XCTAssertTrue(ProjectPackage.isInsidePackage(throughLink))
+        XCTAssertFalse(ProjectPackage.isInside(throughLink, package: received))
+    }
+
     func testOnlyRecordingsSoundsAndPicturesAreCopiedIn() throws {
         let folder = try scratchFolder(self)
         let movie = folder.appendingPathComponent("Take.mov"), picture = folder.appendingPathComponent("Logo.png")

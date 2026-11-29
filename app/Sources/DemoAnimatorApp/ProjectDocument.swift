@@ -95,13 +95,13 @@ final class ProjectDocument: NSDocument {
             let unsaved = fileURL == nil || readURL != fileURL
             documentLog.info("present \(self.displayName ?? "", privacy: .public) unsaved=\(unsaved)")
             keepOutside = Set(file.keepOutside ?? [])
-            let asking = filesToAskAbout(file)
-            // Not copied in unless its owner says so (and not by an autosave before they've answered).
-            keepOutside.formUnion(asking.map(\.path))
+            // From another Mac: nothing from outside its package is copied in, by any save, until
+            // its owner has seen which files the loaded project uses and said so (projectLoaded).
+            if !AppModel.harness, let source = readURL ?? fileURL, ProjectPackage.isQuarantined(source) {
+                receivedFrom = source
+            }
             if !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
                 openFailed()
-            } else if !asking.isEmpty {
-                askAboutCopying(asking)
             }
         } else if let media {
             self.media = nil
@@ -114,15 +114,20 @@ final class ProjectDocument: NSDocument {
     /// Files a save never copies into the package (see `ProjectFile.keepOutside`).
     private var keepOutside: Set<String> = []
 
-    /// A project that came from another Mac or the internet and names files on this one, outside
-    /// its package: a save would copy them in, and they'd leave with the project if it's sent on.
-    /// (A project made on this Mac, or a package whose media is inside it, names none of these.)
-    private func filesToAskAbout(_ file: ProjectFile) -> [URL] {
-        guard !AppModel.harness, let source = readURL ?? fileURL, ProjectPackage.isQuarantined(source) else { return [] }
+    /// Where a project that came from another Mac or the internet was opened from, until its
+    /// owner has answered about the files on this Mac it uses. Meanwhile no save copies in
+    /// anything from outside its own package.
+    private var receivedFrom: URL?
+
+    /// The files on this Mac, outside the package `package`, that the project as loaded uses
+    /// (where it found them: by path, relative path, bookmark or Locate…), links resolved, so
+    /// neither another package nor a Media folder that links elsewhere counts as inside. A save
+    /// would copy these in, and they'd leave with the project if it's sent on.
+    private func filesOutside(_ package: URL) -> [URL] {
         var seen = Set<String>()
-        return file.filesInUse.map(\.standardizedFileURL).filter {
+        return (model.projectFile(savedIn: nil)?.filesInUse ?? []).map(\.standardizedFileURL).filter {
             seen.insert($0.path).inserted && !keepOutside.contains($0.path)
-                && !ProjectPackage.isInsidePackage($0) && ProjectPackage.isEmbeddable($0)
+                && !ProjectPackage.isInside($0, package: package) && ProjectPackage.isEmbeddable($0)
         }
     }
 
@@ -141,9 +146,14 @@ final class ProjectDocument: NSDocument {
         alert.addButton(withTitle: "Copy Into Project")
         documentLog.info("asking about \(files.count) files from this Mac")
         alert.beginSheetModal(for: window) { response in
-            guard response == .alertSecondButtonReturn else { return }
-            self.keepOutside.subtract(files.map(\.path))
-            documentLog.info("copying \(files.count) files from this Mac into the project")
+            if response == .alertSecondButtonReturn {
+                documentLog.info("copying \(files.count) files from this Mac into the project")
+            } else {
+                self.keepOutside.formUnion(files.map(\.path))
+            }
+            // The answer goes into the project with its next save (keepOutside). A project closed
+            // without a change is left as it came, and asks again when next opened.
+            self.receivedFrom = nil
         }
     }
 
@@ -222,6 +232,10 @@ final class ProjectDocument: NSDocument {
     func projectLoaded() {
         updateChangeCount(model.isEdited ? .changeDone : .changeCleared)
         refreshWindow()
+        if let received = receivedFrom {
+            let files = filesOutside(received)
+            if files.isEmpty { receivedFrom = nil } else { askAboutCopying(files) }
+        }
     }
 
     private func refreshWindow() {
@@ -273,7 +287,7 @@ final class ProjectDocument: NSDocument {
         }
         let draft = saving?.operation == .autosaveElsewhereOperation
         let current = [fileURL, autosavedContentsFileURL].compactMap { $0 }.first(where: ProjectPackage.isPackage)
-        let contents = try model.packageContents(savedIn: dir, embedOthers: !draft, current: current,
+        let contents = try model.packageContents(savedIn: dir, embedOthers: !draft && receivedFrom == nil, current: current,
                                                  lastPackaged: lastPackaged, keepOutside: keepOutside)
         lastPackaged.merge(contents.packaged) { $1 }
         return contents

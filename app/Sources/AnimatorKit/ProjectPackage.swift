@@ -65,7 +65,16 @@ public enum ProjectPackage {
         (try? url.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties != nil
     }
 
-    /// Whether `url` is a file inside some project's package (its Media folder).
+    /// Whether `url` is inside the package at `package`, judged where both really are (links
+    /// resolved): a Media folder that is a link to a folder elsewhere isn't inside.
+    public static func isInside(_ url: URL, package: URL) -> Bool {
+        let root = package.resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        return url.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(root)
+    }
+
+    /// Whether `url` names a file inside some project's package (its Media folder), going by the
+    /// path alone. For display and checks in tests; to decide what a project may copy in, ask
+    /// `isInside(_:package:)` of the project's own package.
     public static func isInsidePackage(_ url: URL) -> Bool {
         let parts = url.standardizedFileURL.pathComponents
         return zip(parts, parts.dropFirst()).contains { $0.lowercased().hasSuffix(".orbito") && $1 == mediaFolder }

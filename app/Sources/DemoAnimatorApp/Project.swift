@@ -229,11 +229,11 @@ extension AppModel {
     }
 
     /// The project as a package. `dir` is the folder the package goes in (recordings are also
-    /// noted relative to it, as before packages). Files already inside a package are always
-    /// copied in, since the package they're in may be the one being replaced; the rest only when
-    /// `embedOthers` (not for an autosaved draft, which would copy a recording on another disk
-    /// every few seconds). A file that has gone since it was added is copied from where an
-    /// earlier save put it (`lastPackaged`, in the package at `current`).
+    /// noted relative to it, as before packages). Files inside the project's own package
+    /// (`current`) are always copied in, since that's the package being replaced; the rest only
+    /// when `embedOthers` (not for an autosaved draft, which would copy a recording on another
+    /// disk every few seconds). A file that has gone since it was added is copied from where an
+    /// earlier save put it (`lastPackaged`, in `current`).
     func packageContents(savedIn dir: URL?, embedOthers: Bool, current: URL? = nil,
                          lastPackaged: [String: String] = [:], keepOutside: Set<String> = []) throws -> PackageContents {
         guard var file = projectFile(savedIn: dir) else { throw ProjectError.empty }
@@ -246,7 +246,7 @@ extension AppModel {
             let path = url.standardizedFileURL.path
             guard seen.insert(path).inserted else { continue }
             guard !keepOutside.contains(path) else { continue }
-            guard embedOthers || ProjectPackage.isInsidePackage(url) else { continue }
+            guard embedOthers || current.map({ ProjectPackage.isInside(url, package: $0) }) == true else { continue }
             var source = url
             if !FileManager.default.fileExists(atPath: source.path) {
                 guard let current, let relative = lastPackaged[url.path] ?? lastPackaged[path] else { continue }
