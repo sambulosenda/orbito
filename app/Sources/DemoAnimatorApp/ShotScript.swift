@@ -906,6 +906,95 @@ enum ShotScript {
                 NSApp.terminate(nil)
                 return
             }
+            // DEMO_ANIMATOR_SHAPE_FIT=1: a title low in a 16:9 frame, then the shape changed to 9:16
+            // by hand: the title should move clear of the apps' buttons as a step of its own, and
+            // the summary's Undo should take back the move and keep the shape.
+            if env["DEMO_ANIMATOR_SHAPE_FIT"] != nil {
+                model.aspect = .landscape
+                await wait(1.5)
+                var low = Title()
+                low.text = "Share it with the team"
+                low.y = 0.84
+                low.start = 1
+                low.duration = 3
+                model.titles.append(low)
+                await wait(1.0)
+                let y0 = model.titles.last?.y ?? 0
+                model.aspect = .portrait
+                await wait(2.0)
+                print("shape fit: y \(y0) -> \(model.titles.last?.y ?? 0); summary \(model.directedSummary ?? "none"); undo '\(model.undoTitle)'")
+                model.undoFirstPass()
+                await wait(1.0)
+                print("after its undo: aspect \(model.aspect.rawValue), y \(model.titles.last?.y ?? 0), undo '\(model.undoTitle)'")
+                fflush(stdout)
+                NSApp.terminate(nil)
+                return
+            }
+            // DEMO_ANIMATOR_POLISH_VIDEO=1: then Polish Whole Video, after giving it something to fix: a
+            // title on screen too briefly to read, and a small one low down, under the apps'
+            // buttons in 9:16 (DEMO_ANIMATOR_ASPECT=portrait). DEMO_ANIMATOR_POLISH_UNDO=1: then
+            // its Undo, instead of exporting.
+            if env["DEMO_ANIMATOR_POLISH_VIDEO"] != nil {
+                if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
+                var brief = Title()
+                brief.text = "Plan the week in one place"
+                brief.start = 1
+                brief.duration = 0.8
+                var low = Title()
+                low.text = "Share it"
+                low.start = 3
+                low.duration = 2.5
+                low.y = 0.9
+                low.size = 0.03
+                model.titles += [brief, low]
+                // DEMO_ANIMATOR_NO_MOVES=1: without the first pass's zooms, so polishing directs the camera.
+                if env["DEMO_ANIMATOR_NO_MOVES"] != nil { model.shots.removeAll { !$0.isDevice } }
+                await wait(1.0)
+                func describe() -> String {
+                    let f = { (t: Double) in String(format: "%.1f", t) }
+                    return "length \(f(model.outputLength))s, clips \(model.clipSegments.map { $0.label ?? f($0.duration) }), "
+                        + "moves \(model.shots.map { "\($0.kind)@\(f($0.start))+\(f($0.duration))" }), "
+                        + "titles \(model.titles.map { "\($0.text.prefix(12))@\(f($0.start))+\(f($0.duration)) y\(String(format: "%.2f", $0.y)) s\(String(format: "%.3f", $0.size))" }), "
+                        + "trim \(f(model.preview.trimStart))-\(f(model.preview.trimEnd))"
+                }
+                let before = model.snapshot
+                print("before polish: \(describe())")
+                print("issues before: \(model.reviewIssues().map(\.message))")
+                // DEMO_ANIMATOR_SHOW_EXPORT=1: the Export sheet with those issues, held open for a capture.
+                if env["DEMO_ANIMATOR_SHOW_EXPORT"] != nil {
+                    model.preview.pause()
+                    model.showExport = true
+                    await wait(3.0)
+                    print("sheet open")
+                    fflush(stdout)
+                    await wait(12.0)
+                    NSApp.terminate(nil)
+                    return
+                }
+                let ri = model.reviewInput()
+                print("review input: content \(String(format: "%.2f", ri.content)), taps \(ri.taps.map { String(format: "%.2f", $0) }), stills \((ri.stills ?? []).map { String(format: "%.2f-%.2f", $0.lowerBound, $0.upperBound) }), pauses \((model.pauses ?? []).map { String(format: "%.2f-%.2f", $0.start, $0.end) }), source \(String(format: "%.2f", model.sourceDuration))")
+                model.polishWholeVideo()
+                await wait(0.3)
+                while model.polishing { await wait(0.1) }
+                await wait(1.0)
+                print("polish: \(model.directedSummary ?? "no summary"); undo '\(model.undoTitle)'")
+                print("after polish: \(describe())")
+                if let directed = model.shots.first(where: { $0.kind == .keyframes }) {
+                    print("director zoom: \(directed.keys.map(\.zoom).max() ?? 0)")
+                }
+                print("left: \((model.polishIssues ?? []).map { "[\($0.aspect.rawValue)] \($0.message)" })")
+                fflush(stdout)
+                model.preview.pause()
+                await shot("polish-summary")
+                if env["DEMO_ANIMATOR_POLISH_UNDO"] != nil {
+                    model.undoFirstPass()
+                    await wait(1.5)
+                    print("after undo: back to before \(model.snapshot == before); \(describe())")
+                    fflush(stdout)
+                    NSApp.terminate(nil)
+                    return
+                }
+            }
             // DEMO_ANIMATOR_ACCEPT=1: with every suggested zoom accepted.
             print("moments: \(model.activities.map { String(format: "%.1f %@", $0.start, "\($0.kind)") }), suggested zooms at \(model.zoomSuggestions.map { String(format: "%.1f", $0) })")
             if env["DEMO_ANIMATOR_ACCEPT"] != nil {

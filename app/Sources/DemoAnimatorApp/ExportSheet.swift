@@ -129,6 +129,9 @@ struct ExportSheet: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
 
+            ExportReviewNotice { dismiss() }
+                .padding(.horizontal, 20)
+
             if model.isExporting {
                 Label("An export is running. You can start the next one when it finishes.", systemImage: "hourglass")
                     .font(.callout)
@@ -229,5 +232,41 @@ struct BatchForm: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// What the review finds, before the render starts: each a click away (the sheet closes and the
+/// playhead goes there), or Polish Whole Video for whatever it can fix.
+struct ExportReviewNotice: View {
+    @Environment(AppModel.self) private var model
+    let close: () -> Void
+    @State private var issues: [ReviewIssue] = []
+
+    var body: some View {
+        // (A stack, not a Group: an empty Group is no view at all, and its task would never run.)
+        VStack(spacing: 0) {
+            if !issues.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                    Text(issues.count == 1 ? "1 thing to check first" : "\(issues.count) things to check first")
+                        .font(.callout)
+                    Spacer()
+                    ReviewIssuesButton(issues: issues, label: "Show…", onShow: close)
+                    Button("Polish Whole Video") {
+                        close()
+                        model.switchMode(to: .edit)
+                        model.polishWholeVideo()
+                    }
+                    .disabled(!model.canPolish)
+                    .help("Fix what can be fixed on its own, as one step you can undo")
+                }
+                .padding(.top, 12)
+            }
+        }
+        // Again when the shape or the formats change, which change what's checked.
+        .task(id: "\(model.aspect.rawValue) \(model.exportMode == .batch) \(model.batchPresets.sorted())") {
+            issues = await model.fullReview()
+        }
     }
 }

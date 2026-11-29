@@ -188,6 +188,8 @@ struct DemoAnimatorApp: App {
                     Divider()
                     AnimationItems(model: model)
                     Divider()
+                    Button("Polish Whole Video") { model.switchMode(to: .edit); model.polishWholeVideo() }
+                        .disabled(!model.canPolish)
                     Button("Direct the Whole Video") { model.switchMode(to: .edit); model.directCamera() }
                     Button("Auto-Generate Captions") { model.generateCaptions() }
                         .disabled(model.transcribingCaptions)

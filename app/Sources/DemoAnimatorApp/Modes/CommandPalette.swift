@@ -21,6 +21,7 @@ extension AppModel {
             c.append(PaletteCommand(title: title, group: group, symbol: symbol, shortcut: shortcut, enabled: enabled, run: run))
         }
         let editing = hasVideo
+        add("Polish Whole Video", "Edit", "sparkles", enabled: editing && canPolish) { self.switchMode(to: .edit); self.polishWholeVideo() }
         add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
         add("Auto-Generate Captions (On-Device)", "Captions", "waveform.badge.mic", enabled: editing && !transcribingCaptions) { self.generateCaptions() }
         add("Add Caption at Playhead", "Captions", "captions.bubble", enabled: editing) { self.addCaptionCue() }

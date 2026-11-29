@@ -108,6 +108,8 @@ final class AppModel {
             }
             // App Store Connect only accepts H.264 at 30 fps previews.
             if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
+            // Titles and captions follow a shape chosen by hand into the part of it that shows.
+            if !restoring, aspect != oldValue { shapeChanged() }
         }
     }
     var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
@@ -224,11 +226,25 @@ final class AppModel {
     @ObservationIgnored var startedUp = false
     /// What the first pass did to a newly opened recording (shown in the toolbar with Undo, for a while).
     private(set) var directedSummary: String?
+    /// Whether the summary's Undo has anything to take back.
+    private(set) var summaryUndoable = true
+    /// What the summary's Undo takes back (nil: the first pass's plain recording).
+    private(set) var summaryUndoHelp: String?
     @ObservationIgnored private var directedSummaryTask: Task<Void, Never>?
     /// The project as the first pass left it, so its Undo only acts while that is still what's open.
     @ObservationIgnored private var directedState: Snapshot?
     /// The first pass as an undo step (before and after), so the Edit menu can name it.
     @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
+    /// Steps made on the app's own initiative (Polish Whole Video, fitting text to a new shape),
+    /// so the Edit menu can name each as a whole.
+    @ObservationIgnored var autoSteps: [(from: Snapshot, to: Snapshot, name: String)] = []
+    /// Fits titles and captions to a shape just chosen, once the change has settled.
+    @ObservationIgnored var shapeFitTask: Task<Void, Never>?
+    /// While Polish Whole Video runs.
+    var polishing = false
+    /// What Polish Whole Video couldn't fix, shown beside its summary (nil: the summary is the
+    /// first pass's, or there's none).
+    var polishIssues: [ReviewIssue]?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
@@ -674,6 +690,7 @@ final class AppModel {
         if !recovered { clearRecovery() }
         dismissDirectedSummary()
         firstPassStep = nil
+        autoSteps = []
         directsAfterScan = false
         activities = []
         pauses = nil
@@ -1076,6 +1093,26 @@ final class AppModel {
         scheduleRecoverySave()
     }
 
+    /// Starts a change made in several parts (some of them settling into history while the
+    /// preview is rebuilt) that is to be one undo step. Returns where it starts, for `endOneStep`.
+    func beginOneStep() -> Int {
+        checkpoint()
+        return historyIndex
+    }
+
+    /// Folds everything since `beginOneStep` into one step. Returns it (before and after), or
+    /// nil if nothing changed.
+    @discardableResult
+    func endOneStep(from start: Int) -> (from: Snapshot, to: Snapshot)? {
+        guard history.indices.contains(start) else { return nil }
+        if history.count > start + 1 {
+            history.removeSubrange((start + 1)...)
+            historyIndex = start
+        }
+        checkpoint()
+        return historyIndex == start + 1 ? (history[start], history[historyIndex]) : nil
+    }
+
     /// What a style change was about, for the Undo item: the inspector's section names.
     private static func styleStepName(_ a: Style, _ b: Style) -> String {
         let size = a.deviceScale != b.deviceScale
@@ -1118,6 +1155,7 @@ final class AppModel {
         // The first pass cuts, adds zooms and sets an ending in one step: named as a whole, not
         // after its largest part.
         if let pass = firstPassStep, a == pass.from, b == pass.to { return "Automatic Edit" }
+        if let step = autoSteps.last(where: { $0.from == a && $0.to == b }) { return step.name }
         if a.edits != b.edits {
             let sa = a.edits?.segments ?? [], sb = b.edits?.segments ?? []
             let freezes = { (x: [EditSegment]) in x.filter(\.freeze).count }
@@ -1277,6 +1315,7 @@ final class AppModel {
         directsAfterScan = directsOnOpen ?? (UserDefaults.standard.object(forKey: Self.firstPassSetting) as? Bool ?? true)
         dismissDirectedSummary()
         firstPassStep = nil
+        autoSteps = []
         footage = .single(url)
         exportURL = nil
         if !isExporting { exportState = .idle }
@@ -1341,10 +1380,10 @@ final class AppModel {
 
     // MARK: Edits
 
-    private var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
+    var workingEdits: EditList { edits ?? EditList(duration: sourceDuration) }
 
     /// Still the same clips (lengths may fill in after loading), so a finished scan applies.
-    private func sameFootage(_ f: Footage) -> Bool { footage?.clips.map(\.url) == f.clips.map(\.url) }
+    func sameFootage(_ f: Footage) -> Bool { footage?.clips.map(\.url) == f.clips.map(\.url) }
 
     // MARK: Clips
 
@@ -1598,6 +1637,14 @@ final class AppModel {
         }
     }
 
+    /// Finds the pauses if they aren't known yet, and waits for them.
+    func ensurePauses() async {
+        guard let footage, !preview.isStill, pauses == nil else { return }
+        let found = (try? await IdleDetection.find(footage, breaks: touches.tracks.map(\.begin))) ?? []
+        guard sameFootage(footage), pauses == nil else { return }
+        pauses = found
+    }
+
     /// The recording time trimming would remove, keeping `keep` seconds of each pause
     /// (skipping pauses that have already been cut from the current edits).
     func pauseCuts(keep: Double) -> [Pause] {
@@ -1655,7 +1702,7 @@ final class AppModel {
     /// sped up or frozen: each start and end follows its recording moment to where it now plays.
     /// Something whose footage was deleted moves to where the cut is. (Blurs are kept in
     /// recording time already.)
-    private func ripple(from old: EditList, to new: EditList) {
+    func ripple(from old: EditList, to new: EditList) {
         guard old != new else { return }
         let t0 = preview.trimStart
         let oldStarts = old.starts, newStarts = new.starts
@@ -1731,7 +1778,7 @@ final class AppModel {
     /// Shows `new` (nil when it's the untouched recording) without recording an undo step.
     /// Returns the task that rebuilds the preview, for a caller that has to wait for it.
     @discardableResult
-    private func reload(edits new: EditList) -> Task<Void, Never>? {
+    func reload(edits new: EditList) -> Task<Void, Never>? {
         let identity = new.isIdentity(sourceDuration: sourceDuration)
         edits = identity ? nil : new
         if let i = selectedClip, (edits?.segments.count ?? 1) <= i { selectedClip = nil }
@@ -2044,6 +2091,26 @@ final class AppModel {
         directedSummaryTask?.cancel()
         directedSummary = nil
         directedState = nil
+        polishIssues = nil
+        summaryUndoable = true
+        summaryUndoHelp = nil
+    }
+
+    /// Shows what an automatic edit did in the toolbar, with its Undo (`undoable`: it changed
+    /// something), for `seconds` (nil: until it's dismissed or something else replaces it).
+    func showDirectedSummary(_ text: String, for seconds: Double?, undoable: Bool = true, undoHelp: String? = nil) {
+        directedSummary = text
+        directedState = undoable ? snapshot : nil
+        summaryUndoable = undoable
+        summaryUndoHelp = undoHelp
+        directedSummaryTask?.cancel()
+        guard let seconds else { return }
+        directedSummaryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.directedSummary = nil
+            self?.polishIssues = nil
+        }
     }
 
     // MARK: Recording a Simulator or an iPhone

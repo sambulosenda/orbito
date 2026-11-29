@@ -1,0 +1,326 @@
+import AnimatorKit
+import AppKit
+
+/// Polish Whole Video: a review of the whole edit that fixes what spoils a demo video
+/// (stretches where nothing happens, an ending that cuts off, zooms that flash by, titles too
+/// brief, too small or too faint to read, words the frame's edge or a social app's buttons
+/// cover) and lists what it couldn't fix. A video with no camera moves gets the director's.
+/// One undo step. The checks and the fixes themselves are in AnimatorKit's Review.swift; the
+/// same review shows in the Export sheet, and titles and captions follow a new shape on their own.
+extension AppModel {
+    var canPolish: Bool { input != nil && !polishing && !detectingTaps }
+
+    func polishWholeVideo() {
+        guard input != nil, !polishing else { return }
+        guard !detectingTaps else {
+            notify("Still looking for taps. Polish the video once that's done.")
+            return
+        }
+        polishing = true
+        Task {
+            await polish()
+            polishing = false
+        }
+    }
+
+    private static let polishTitle = "Polishing the video"
+
+    private func polish() async {
+        guard let footage else { return }
+        activity = (Self.polishTitle, nil)
+        defer { if activity?.title == Self.polishTitle { activity = nil } }
+        // Where the screen holds still, once per recording (the first pass has usually found it).
+        await ensurePauses()
+        guard sameFootage(footage) else { return }
+
+        let step = beginOneStep()
+        var did: [String] = []
+
+        // Dead air goes first: everything after it is placed on the shorter video.
+        if canEdit, !isLocked(.video) {
+            let input = reviewInput()
+            // An App Store preview can't be shorter than 15 s.
+            let budget = aspect.isAppStore ? max(0, input.timing.total - Review.previewLengths.lowerBound) : .infinity
+            let cuts = Review.deadAirCuts(input, budget: budget)
+            let before = workingEdits, t0 = preview.trimStart
+            var after = before
+            after.removeSource(cuts.flatMap { before.sourceRanges(editedFrom: t0 + $0.lowerBound, to: t0 + $0.upperBound) })
+            if after != before {
+                let removed = before.duration - after.duration
+                // An out point stays on the footage it was on (all the cuts are before it).
+                let end = preview.trimEnd < preview.duration - 0.01 ? preview.trimEnd - removed : nil
+                ripple(from: before, to: after)
+                await reload(edits: after)?.value
+                guard sameFootage(footage) else { return }
+                if let end { _ = preview.setTrim(end: end) }
+                did.append("cut \(Self.seconds(removed)) where nothing happens")
+            }
+        }
+
+        // An ending that cuts off: the last frame holds until the last thing lands. Only at the
+        // recording's own end; an out point set by hand stays where it is.
+        if canEdit, !isLocked(.video), let end = Review.ending(reviewInput()), end.shortfall > 0.05,
+           preview.trimEnd >= preview.duration - 0.01 {
+            let before = workingEdits
+            var after = before
+            after.freeze(at: max(0, before.duration - 1.0 / 30), seconds: end.shortfall)
+            ripple(from: before, to: after)
+            await reload(edits: after)?.value
+            guard sameFootage(footage) else { return }
+            did.append("held the last frame \(Self.seconds(end.shortfall)) longer")
+        }
+
+        // The camera: the moves there are (the first pass's zooms, say) are kept, and only made
+        // long enough to follow; a video without any gets the director's move.
+        let content = max(0.1, preview.trimEnd - preview.trimStart)
+        if !isLocked(.camera) {
+            if !shots.contains(where: { !$0.isDevice }) {
+                if applyDirector() { did.append("directed the camera") }
+            } else {
+                let fix = Review.fixZooms(shots, content: content)
+                if fix.lengthened > 0 {
+                    shots = fix.shots
+                    did.append("lengthened \(Self.count(fix.lengthened, "zoom"))")
+                }
+            }
+        }
+
+        if !isLocked(.titles), !offLanes.contains(.titles) {
+            let fix = Review.fixTitles(titles, aspect: aspect, content: content)
+            if fix.changed > 0 {
+                titles = fix.titles
+                if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "title")) time to be read") }
+                if fix.enlarged > 0 { did.append("made \(Self.count(fix.enlarged, "title")) larger") }
+                if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "title")) clear of the edges") }
+                if fix.retimed > 0 { did.append("kept \(Self.count(fix.retimed, "title")) from overlapping") }
+            }
+        }
+
+        // White words over a white app, say: on a pill of their own (placed again, as the pill
+        // makes them a little larger).
+        if !isLocked(.titles), !offLanes.contains(.titles) {
+            let low = await lowContrastTitles()
+            if !low.isEmpty {
+                for i in titles.indices where low.contains(titles[i].id) {
+                    titles[i] = Review.fitToShape(titles: [Review.backed(titles[i])], captions: CaptionTrack(), aspect: aspect).titles[0]
+                }
+                did.append("gave \(Self.count(low.count, "title")) a backing so \(low.count == 1 ? "it reads" : "they read") over the screen")
+            }
+        }
+
+        if !isLocked(.captions), !offLanes.contains(.captions) {
+            let fix = Review.fixCaptions(captions, aspect: aspect)
+            if fix.enlarged || fix.moved {
+                let up = fix.track.style.position.y < captions.style.position.y
+                captions = fix.track
+                if fix.moved { did.append(up ? "moved the captions up" : "moved the captions down") }
+                if fix.enlarged { did.append("made the captions larger") }
+            }
+        }
+
+        let made = endOneStep(from: step)
+        if let made { autoSteps.append((made.from, made.to, "Polish Whole Video")) }
+        let left = await fullReview()
+        let text = made != nil ? Self.sentence(did) : "Nothing needed fixing"
+        showDirectedSummary(text, for: left.isEmpty ? 12 : nil, undoable: made != nil,
+                            undoHelp: "Put the video back as it was before it was polished")
+        polishIssues = left
+    }
+
+    // MARK: A new shape
+
+    /// The shape was just changed (by hand, a template or the Export sheet; not by Undo or a
+    /// project opening): once that has settled into its own step, titles and captions follow.
+    func shapeChanged() {
+        shapeFitTask?.cancel()
+        shapeFitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            self?.fitTextToShape()
+        }
+    }
+
+    /// Moves titles and captions into the part of the frame that shows in the current shape, as
+    /// a step of its own with a summary and an Undo.
+    func fitTextToShape() {
+        guard input != nil else { return }
+        let titlesFree = !isLocked(.titles) && !offLanes.contains(.titles)
+        let captionsFree = !isLocked(.captions) && !offLanes.contains(.captions)
+        let fit = Review.fitToShape(titles: titlesFree ? titles : [], captions: captionsFree ? captions : CaptionTrack(),
+                                    aspect: aspect)
+        guard fit.changed else { return }
+        let step = beginOneStep()
+        if titlesFree { titles = fit.titles }
+        if captionsFree, fit.movedCaptions { captions = fit.captions }
+        let shape = aspect.isAppStore ? "the App Store shape" : aspect.rawValue
+        if let made = endOneStep(from: step) { autoSteps.append((made.from, made.to, "Fit Text to \(shape)")) }
+        let what = [fit.movedTitles > 0 ? Self.count(fit.movedTitles, "title") : nil, fit.movedCaptions ? "the captions" : nil]
+            .compactMap { $0 }.joined(separator: " and ")
+        polishIssues = nil
+        showDirectedSummary("Moved \(what) clear of the edges for \(shape)", for: 12,
+                            undoHelp: "Put the titles and captions back where they were")
+    }
+
+    // MARK: What the review looks at
+
+    /// The project as the review sees it: video seconds from the trim's start, as titles use.
+    func reviewInput() -> ReviewInput {
+        let t0 = preview.trimStart, t1 = preview.trimEnd
+        let content = max(0.1, t1 - t0)
+        var i = ReviewInput(aspect: aspect, timing: preview.cardTiming)
+        // The other shapes are checked only when the video is exported in several.
+        if exportMode == .batch {
+            i.otherAspects = ExportPresetSpec.all.filter { batchPresets.contains($0.id) && $0.kind != .png }.map(\.aspect)
+        }
+        i.titles = offLanes.contains(.titles) ? [] : titles
+        i.captions = offLanes.contains(.captions) ? CaptionTrack() : captions
+        i.trimStart = t0
+        i.shots = shots.filter { $0.isDevice ? !offLanes.contains(.device) : !offLanes.contains(.camera) }
+        i.taps = editedTouches.tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
+        i.moments = activities.compactMap { a in
+            guard let s = editedTime(ofSource: a.start), let e = editedTime(ofSource: a.end) else { return nil }
+            return (s - t0)...(max(s, e) - t0)
+        }
+        if !preview.isStill, let pauses {
+            let e = workingEdits
+            // A held frame is as still as a pause.
+            let held = zip(e.segments, e.starts).filter { $0.0.freeze }.map { ($0.1, $0.1 + $0.0.duration) }
+            i.stills = (pauses.flatMap { e.editedSpans(sourceStart: $0.start, sourceEnd: $0.end) } + held).compactMap { span in
+                let a = max(0, span.0 - t0), b = min(content, span.1 - t0)
+                return b > a ? a...b : nil
+            }
+        }
+        i.sounds = audio.clips.filter { clip in
+            switch clip.lane {
+            case .music: return false
+            case .voice: return !offLanes.contains(.voice)
+            case .effects: return !offLanes.contains(.effects)
+            }
+        }.map { $0.start...($0.start + length(of: $0)) }
+        i.entrance = motion != .static || preview.cardTiming.lead > 0
+        i.exit = edits?.exit != nil
+        i.endIsOpen = t1 >= preview.duration - 0.01
+        return i
+    }
+
+    /// What's wrong with the video now, in the order it happens (without contrast, which takes
+    /// looking at frames: see `fullReview`).
+    func reviewIssues() -> [ReviewIssue] { Review.check(reviewInput()) }
+
+    /// Everything, contrast included.
+    func fullReview() async -> [ReviewIssue] {
+        let low = await lowContrastTitles()
+        let issues = reviewIssues() + titles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: aspect) }
+        return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
+    }
+
+    // MARK: Contrast
+
+    /// Titles over the device's screen whose letters are close in colour to what the screen shows
+    /// there (white words over a white app, say). Each is looked at just after it arrives, in its
+    /// middle and just before it leaves; points across its letters are followed onto the screen
+    /// (through the camera's moves) and read from the recording at that moment.
+    func lowContrastTitles() async -> [UUID] {
+        let t0 = preview.trimStart, content = max(0.1, preview.trimEnd - t0)
+        // Titles behind the device are hidden by it, and ones in the scene move with the camera.
+        let candidates = offLanes.contains(.titles) ? [] : titles.filter { t in
+            t.depth == .front && !Review.carriesItsOwnContrast(t) && t.start < content
+                && !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        guard !candidates.isEmpty else { return [] }
+        var probes: [(title: Title, t: Double)] = []
+        for title in candidates {
+            let end = min(title.start + title.duration, content)
+            for t in [title.start + 0.5, (title.start + end) / 2, end - 0.3] { probes.append((title, min(max(t, title.start), end))) }
+        }
+        let frames = await preview.videoFrames(at: probes.map { t0 + $0.t })
+        var flagged: [UUID] = []
+        let cols = 9, rows = 3
+        for (probe, frame) in zip(probes, frames) where !flagged.contains(probe.title.id) {
+            guard let frame, let pixels = LumaGrid(frame) else { continue }
+            let box = Review.bounds(probe.title, aspect: aspect)
+            // The letters: the box without its padding.
+            let letters = box.insetBy(dx: box.width * 0.08, dy: box.height * 0.18)
+            var behind: [Double] = []
+            for i in 0..<cols {
+                for j in 0..<rows {
+                    let x = letters.minX + letters.width * (CGFloat(i) + 0.5) / CGFloat(cols)
+                    let y = letters.minY + letters.height * (CGFloat(j) + 0.5) / CGFloat(rows)
+                    guard let p = preview.screenPoint(at: probe.t, x: Float(x), y: Float(y)),
+                          (0...1).contains(p.x), (0...1).contains(p.y) else { continue }
+                    behind.append(pixels.luminance(x: p.x, y: p.y))
+                }
+            }
+            if Review.hardToRead(text: Review.textLuminance(probe.title), behind: behind, samples: cols * rows) {
+                flagged.append(probe.title.id)
+            }
+        }
+        return flagged
+    }
+
+    /// Goes to where an issue is, and selects what it's about.
+    func show(_ issue: ReviewIssue) {
+        switchMode(to: .edit)
+        preview.pause()
+        let t = preview.trimStart + issue.start
+        preview.seek(to: min(max(t + 0.05, preview.trimStart), preview.trimEnd))
+        switch issue.target {
+        case .title(let id) where titles.contains(where: { $0.id == id }): select(.title(id))
+        case .shot(let id) where shots.contains(where: { $0.id == id }): select(.shot(id))
+        case .captions:
+            let now = preview.time
+            if let cue = captions.cues.min(by: { abs($0.start - now) < abs($1.start - now) }) { select(.caption(cue.id)) }
+        default: break
+        }
+    }
+
+    // MARK: Wording
+
+    static func seconds(_ s: Double) -> String { String(format: s < 9.95 ? "%.1f s" : "%.0f s", s) }
+
+    static func count(_ n: Int, _ thing: String) -> String { "\(n) \(thing)\(n == 1 ? "" : "s")" }
+
+    /// "Cut 3.2 s where nothing happens, directed the camera and made 1 title larger".
+    static func sentence(_ parts: [String]) -> String {
+        guard let last = parts.last else { return "" }
+        let text = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
+}
+
+/// A picture's luminance, for reading what's behind a title.
+struct LumaGrid {
+    let width: Int
+    let height: Int
+    private let rgba: [UInt8]
+
+    init?(_ image: CGImage) {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = data.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        width = w
+        height = h
+        rgba = data
+    }
+
+    /// At (x, y) in 0...1 of the picture (y down), averaged with the pixels around it.
+    func luminance(x: Float, y: Float) -> Double {
+        let cx = min(width - 1, max(0, Int(x * Float(width)))), cy = min(height - 1, max(0, Int(y * Float(height))))
+        var sum = 0.0, n = 0
+        for py in max(0, cy - 1)...min(height - 1, cy + 1) {
+            for px in max(0, cx - 1)...min(width - 1, cx + 1) {
+                let i = (py * width + px) * 4
+                sum += Review.luminance(Rgb(r: Float(rgba[i]) / 255, g: Float(rgba[i + 1]) / 255, b: Float(rgba[i + 2]) / 255))
+                n += 1
+            }
+        }
+        return n > 0 ? sum / Double(n) : 0
+    }
+}

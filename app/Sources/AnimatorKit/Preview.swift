@@ -551,6 +551,39 @@ public final class PreviewController {
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
+    /// The point on the device's screen (normalized video coordinates) under frame position
+    /// (x, y) (0...1) at `t` output seconds from the trim start, whatever the playhead shows;
+    /// nil where the screen isn't.
+    public func screenPoint(at t: Double, x: Float, y: Float) -> (x: Float, y: Float)? {
+        guard let p = renderer?.screenPoint(t: max(0, t + introLead), x: x, y: y), p.count == 2 else { return nil }
+        return (p[0], p[1])
+    }
+
+    /// Small pictures of what's on the device's screen at edited-timeline times `times` (the
+    /// recording as edited; a screenshot's picture for every time). nil where one couldn't be made.
+    public func videoFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
+        switch media?.kind {
+        case .still(let image)?:
+            return times.map { _ in image }
+        case .video(let asset, _)?:
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: maxSize, height: maxSize)
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
+            let end = max(0, duration - 0.05)
+            func key(_ t: CMTime) -> Int { Int((t.seconds * 1000).rounded()) }
+            let requests = times.map { CMTime(seconds: min(max(0, $0), end), preferredTimescale: 600) }
+            var byTime: [Int: CGImage] = [:]
+            for await result in gen.images(for: requests) {
+                if let img = try? result.image { byTime[key(result.requestedTime)] = img }
+            }
+            return requests.map { byTime[key($0)] }
+        case nil:
+            return times.map { _ in nil }
+        }
+    }
+
     public func framePoint(x: Float, y: Float) -> CGPoint? {
         guard let p = renderer?.framePoint(t: outputTime(at: time), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))

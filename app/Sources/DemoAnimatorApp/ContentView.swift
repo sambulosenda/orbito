@@ -79,14 +79,26 @@ struct ContentView: View {
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
                 } else if let done = model.directedSummary {
-                    // What opening the recording did on its own, with a way back.
+                    // What opening the recording (or Polish Whole Video) did on its own, with a way back.
                     HStack(spacing: 8) {
                         // (A Label in a toolbar shows only its icon.)
                         Image(systemName: "sparkles").foregroundStyle(.secondary).accessibilityHidden(true)
                         Text(done).font(.callout).foregroundStyle(.secondary)
-                        Button("Undo") { model.undoFirstPass() }
-                            .buttonStyle(.borderless)
-                            .help("Bring back the plain recording: no trims, zooms or exit")
+                            .lineLimit(1).truncationMode(.tail)
+                            .help(done)
+                        if let issues = model.polishIssues {
+                            if !issues.isEmpty { ReviewIssuesButton(issues: issues) }
+                        } else {
+                            Button("Polish") { model.switchMode(to: .edit); model.polishWholeVideo() }
+                                .buttonStyle(.borderless)
+                                .disabled(!model.canPolish)
+                                .help("Polish Whole Video: direct the camera, then cut where nothing happens and make every title readable")
+                        }
+                        if model.summaryUndoable {
+                            Button("Undo") { model.undoFirstPass() }
+                                .buttonStyle(.borderless)
+                                .help(model.summaryUndoHelp ?? "Bring back the plain recording: no trims, zooms or exit")
+                        }
                         Button {
                             model.dismissDirectedSummary()
                         } label: {
@@ -270,5 +282,85 @@ struct ImportMenu: View {
                 .labelStyle(.titleAndIcon)
         }
         .help("Import screenshots, recordings, music or sounds (⌘I, or drop files on the window)")
+    }
+}
+
+
+/// "2 to check": what Polish Whole Video couldn't fix, each a click away from where it is.
+struct ReviewIssuesButton: View {
+    @Environment(AppModel.self) private var model
+    let issues: [ReviewIssue]
+    /// The button's words (nil: "2 to check").
+    var label: String? = nil
+    /// Before going to an issue (the Export sheet closes).
+    var onShow: (() -> Void)? = nil
+    @State private var open = false
+
+    var body: some View {
+        trigger
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("To Check").font(.headline).padding([.horizontal, .top], 14).padding(.bottom, 6)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2) {
+                            ForEach(issues) { issue in
+                                Button {
+                                    open = false
+                                    onShow?()
+                                    model.show(issue)
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Image(systemName: Self.symbol(issue.kind))
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 16)
+                                        Text(issue.message)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Text(formatTime(model.preview.displayTime(model.preview.trimStart + issue.start)))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Go to it")
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 10)
+                    }
+                    .frame(maxHeight: 320)
+                }
+                .frame(width: 380)
+            }
+    }
+
+    /// In the toolbar a plain "2 to check"; in the Export sheet a button like the ones beside it.
+    @ViewBuilder private var trigger: some View {
+        if let label {
+            Button(label) { open.toggle() }
+                .help("What to check before exporting")
+        } else {
+            Button("\(issues.count) to check") { open.toggle() }
+                .buttonStyle(.borderless)
+                .help("What polishing couldn't fix on its own")
+        }
+    }
+
+    static func symbol(_ kind: ReviewIssue.Kind) -> String {
+        switch kind {
+        case .deadAir: return "hourglass"
+        case .shortEnding: return "forward.end"
+        case .briefZoom: return "plus.viewfinder"
+        case .previewLength: return "clock"
+        case .titleBrief: return "timer"
+        case .titleSmall, .captionsSmall: return "textformat.size.smaller"
+        case .titleOffFrame, .titleNearEdge, .captionsNearEdge: return "rectangle.dashed"
+        case .titleCovered, .captionsCovered: return "rectangle.bottomhalf.inset.filled"
+        case .titlesOverlap: return "square.on.square"
+        case .titleLowContrast: return "circle.lefthalf.filled"
+        }
     }
 }
