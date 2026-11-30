@@ -56,8 +56,13 @@ func toolResult(_ payload: Any, isError: Bool = false) -> [String: Any] {
 let toolDefinitions: [[String: Any]] = [
     [
         "name": "orbito_guide",
-        "description": "Read this before making or editing a video with Orbito: the way to work (look, settle the brief, cut, then camera, words and sound, polish, review, look again) and the craft floor every demo video should meet, with how Orbito counts times, positions and undo.",
-        "inputSchema": ["type": "object", "properties": [:]]
+        "description": "Read this before making or editing a video with Orbito (sections 1-3 at least): the brief, how to make it (gather, direct with a board, cut, camera, words, sound, polish, critique twice, report), the craft floor every demo video should meet, camera craft, pace and the beat, music, looking and critique, then how Orbito works and counts. Whole, or one section at a time.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "section": ["type": "string", "description": "\"contents\" for the list, a section's number, or words from its title. Omit for the whole guide."]
+            ]
+        ]
     ],
     [
         "name": "orbito_status",
@@ -846,7 +851,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
     do {
         switch name {
         case "orbito_guide":
-            return toolResult(orbitoGuide)
+            return toolResult(orbitoGuide(section: args["section"] as? String))
 
         case "orbito_status":
             do {
