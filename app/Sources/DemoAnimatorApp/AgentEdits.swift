@@ -234,7 +234,9 @@ extension AgentBridge {
                 throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
             }
             parts.append("Template")
-            changes.append { model.apply(template) }
+            // A template with cards shows them once they have a name: given here, it's theirs.
+            let name = args["card_name"] as? String
+            changes.append { model.apply(template, cardName: name) }
         }
         if let name = args["look"] as? String {
             guard let look = Look.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
@@ -269,12 +271,35 @@ extension AgentBridge {
                 model.backgroundMode = mode
             }
         }
+        // The intro and outro cards: the app's name, a line under it, its icon.
+        let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo"]
+        if cardKeys.contains(where: { args[$0] != nil }) {
+            var logo: URL?
+            if let path = args["logo"] as? String, !path.isEmpty {
+                guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No picture at \(path).") }
+                logo = URL(fileURLWithPath: path)
+            }
+            parts.append("Intro & Outro")
+            changes.append {
+                if let name = args["card_name"] as? String {
+                    model.cards.name = name
+                    // A name given is a card wanted, unless the call says which.
+                    if !name.isEmpty, args["intro"] == nil, args["outro"] == nil { model.cards.intro = true; model.cards.outro = true }
+                }
+                if let on = args["intro"] as? Bool { model.cards.intro = on }
+                if let on = args["outro"] as? Bool { model.cards.outro = on }
+                if let line = args["tagline"] as? String { model.cards.tagline = line }
+                if let name = args["outro_name"] as? String { model.cards.outroName = name }
+                if let line = args["outro_tagline"] as? String { model.cards.outroTagline = line }
+                if let logo { model.cards.logo = logo }
+            }
+        }
         if let scale = Self.number(args["device_scale"]) {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
         }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2) or device_scale.")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {

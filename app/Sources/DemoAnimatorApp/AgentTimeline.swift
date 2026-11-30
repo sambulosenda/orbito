@@ -12,6 +12,7 @@ extension AgentBridge {
         case "edit_captions": return try await editCaptions(args, agent: agent)
         case "polish": return try await polish(args, agent: agent)
         case "save": return try await save(args)
+        case "export": return try await export(args)
         default: return nil
         }
     }
@@ -137,9 +138,20 @@ extension AgentBridge {
     private func editAudio(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["audio": model.audio.clips.map(Self.audioClip)]) { $1 } }
+        if op == "list" {
+            return describe(model).merging(["audio": model.audio.clips.map(Self.audioClip),
+                                            "recording_volume": Double(model.audio.recordingVolume)]) { $1 }
+        }
         var touched: UUID?
         switch op {
+        case "recording":
+            // The recording's own sound (taps, the app's sounds, a voice recorded with it).
+            guard let v = Self.number(args["volume"]) else { throw Refusal("BAD_REQUEST", "volume is needed: 0 mutes the recording, 1 is as recorded, up to 2.") }
+            try unlocked(model, .video)
+            _ = try await model.agentStep(v == 0 ? "Mute Recording" : "Recording Volume", agent: agent, group: group(args)) {
+                model.audio.recordingVolume = Float(min(max(v, 0), 2))
+            }
+            return describe(model).merging(["recording_volume": Double(model.audio.recordingVolume)]) { $1 }
         case "add":
             guard let path = args["path"] as? String, FileManager.default.fileExists(atPath: path) else {
                 throw Refusal("NOT_FOUND", "path is an audio (or video) file on this Mac.")
@@ -174,7 +186,7 @@ extension AgentBridge {
             for lane in Set(model.audio.clips.filter { ids.contains($0.id) }.map(\.lane)) { try unlocked(model, TrackLane(lane)) }
             _ = try await model.agentStep("Delete Audio", agent: agent, group: group(args)) { model.audio.clips.removeAll { ids.contains($0.id) } }
         default:
-            throw Refusal("BAD_REQUEST", "op is add, set, delete or list")
+            throw Refusal("BAD_REQUEST", "op is add, set, delete, recording or list")
         }
         var r = describe(model)
         if let touched, let c = model.audio.clips.first(where: { $0.id == touched }) {
@@ -270,6 +282,54 @@ extension AgentBridge {
         return describe(model).merging([
             "did": model.directedSummary ?? "Nothing needed changing.",
             "left_to_check": left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
+        ]) { $1 }
+    }
+
+    /// The video written to a file, as Share would write it (the licence's mark included).
+    private func export(_ args: [String: Any]) async throws -> [String: Any] {
+        let model = try window(args)
+        guard let path = args["path"] as? String, path.hasPrefix("/") else {
+            throw Refusal("BAD_REQUEST", "path is needed: an absolute path ending in .mp4, .mov, .gif or .png.")
+        }
+        let url = URL(fileURLWithPath: path)
+        let ext = url.pathExtension.lowercased()
+        guard ["mp4", "m4v", "mov", "gif", "png"].contains(ext) else { throw Refusal("BAD_REQUEST", "The file ends in .mp4, .mov (ProRes 4444, keeps transparency), .gif or .png (one frame).") }
+        if FileManager.default.fileExists(atPath: url.path), args["replace"] as? Bool != true {
+            throw Refusal("EXISTS", "Something is already at \(url.path): pass replace true to write over it, or choose another path.")
+        }
+        var shape: OutputAspect?
+        if let a = args["aspect"] as? String {
+            guard let s = OutputAspect(rawValue: a) else { throw Refusal("BAD_REQUEST", "aspect is one of \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))") }
+            shape = s
+        }
+        let quality = (args["quality"] as? String).flatMap(OutputPreset.init(rawValue:))
+        let fps = Self.number(args["fps"]).map { Int($0) }
+        let still = Self.number(args["time"])
+        let lead = model.preview.cardTiming.lead
+        let gifWidth = Self.number(args["gif_width"]).map { Int($0) }
+        let stats: ExportStats
+        do {
+            stats = try await model.agentExport(to: url) { o in
+                if let shape { o.aspect = shape }
+                if let quality { o.preset = quality }
+                if let fps, [24, 25, 30, 50, 60].contains(fps) { o.fps = fps }
+                if ext == "mov" { o.codec = .prores4444 } else if o.codec == .prores4444 { o.codec = .hevc }
+                if o.aspect.isAppStore { o.codec = .h264; o.fps = 30; o.tenBit = false }
+                if ext == "png" { o.stillTime = still.map { $0 + lead } }
+                if let gifWidth { o.gifWidth = min(max(gifWidth, 240), 1920) }
+            }
+        } catch let refusal as AppModel.AgentExportRefusal {
+            switch refusal {
+            case .busy: throw Refusal("BUSY", "An export is already running in this window.")
+            case .noVideo: throw Refusal("NO_VIDEO", "This window has no recording open.")
+            case .standIns(let texts): throw Refusal("STAND_IN_TITLES", "These titles still have their stand-in words: \(texts.map { "“\($0)”" }.joined(separator: ", ")). Change or delete them (edit_title) first.")
+            case .previewLength(let s): throw Refusal("PREVIEW_LENGTH", String(format: "An App Store preview is 15-30 s long; this one is %.1f s. Cut it (edit_timeline) first.", s))
+            }
+        }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+        return describe(model).merging([
+            "exported": url.path, "bytes": bytes, "frames": stats.frames, "seconds": stats.outputSeconds,
+            "took": stats.wallSeconds, "watermarked": Licence.shared.marksExports,
         ]) { $1 }
     }
 

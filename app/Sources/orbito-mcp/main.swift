@@ -171,7 +171,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "set_style",
-        "description": "The look of a project open in Orbito, in one undo step: a template (the look, motion, placement and ending together: Showcase, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "description": "The look of a project open in Orbito, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -185,7 +185,14 @@ let toolDefinitions: [[String: Any]] = [
                 "background": ["type": "string", "enum": ["auto", "gradient", "solid", "blur", "transparent"]],
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
-                "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."]
+                "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
+                "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
+                "outro": ["type": "boolean", "description": "An outro card after it."],
+                "card_name": ["type": "string", "description": "The app's name on the intro (and the outro, unless outro_name). Giving it turns both cards on, unless intro or outro say otherwise; with template Launch, pass it in the same call."],
+                "tagline": ["type": "string", "description": "The line under the name."],
+                "outro_name": ["type": "string"],
+                "outro_tagline": ["type": "string", "description": "The outro's call to action, e.g. \"Download on the App Store\"."],
+                "logo": ["type": "string", "description": "Absolute path to the app's icon or logo for the cards."]
             ],
             "required": ["project"]
         ]
@@ -215,14 +222,14 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_audio",
-        "description": "Music, voice-over and sounds on a project open in Orbito, each call one undo step named for you. add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Orbito adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
+        "description": "Music, voice-over and sounds on a project open in Orbito, each call one undo step named for you. recording sets the volume of the recording's own sound (0 mutes it). add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Orbito adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["add", "set", "delete", "list"]],
+"op": ["type": "string", "enum": ["add", "set", "delete", "recording", "list"], "description": "recording sets the recording's own sound (taps, the app's sounds) with volume."],
                 "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
                 "path": ["type": "string", "description": "add: an audio file (or a video, for its sound)."],
                 "lane": ["type": "string", "enum": ["music", "voice", "effects"], "description": "add: default music."],
@@ -264,6 +271,24 @@ let toolDefinitions: [[String: Any]] = [
 
             ],
             "required": ["project"]
+        ]
+    ],
+    [
+        "name": "export_project",
+        "description": "Write a project open in Orbito to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. Unlicensed copies of Orbito mark the video (watermarked: true).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
+                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format."],
+                "replace": ["type": "boolean", "description": "Write over a file already there (default false)."],
+                "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): titles and the device are refitted as in the app. Check it first with review_project export_shapes."],
+                "quality": ["type": "string", "enum": ["1080p", "4k"], "description": "Default: the project's export setting."],
+                "fps": ["type": "integer", "description": "24, 25, 30, 50 or 60 (App Store previews are always 30)."],
+                "time": ["type": "number", "description": ".png: the moment, in seconds of the video from its in point (default its final pose)."],
+                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."]
+            ],
+            "required": ["project", "path"]
         ]
     ],
     [
@@ -879,9 +904,9 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
 
-        case "edit_title", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project":
+        case "edit_title", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
-            let op = name == "polish_project" ? "polish" : name == "save_project" ? "save" : name
+            let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
             return toolResult(try AgentLink.call(op, args: args, agent: agentName))
 
         case "inspect_media":

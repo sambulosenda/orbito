@@ -3022,6 +3022,55 @@ final class AppModel {
     }
 
     /// `only`: in a batch, export just these destinations (Try Again after some failed).
+    enum AgentExportRefusal: Error {
+        case busy
+        case standIns([String])
+        case previewLength(Double)
+        case noVideo
+    }
+
+    /// One file exported as an agent asks: the project's own settings (the licence's mark
+    /// included), changed by `adjust`, shown in the window's toolbar as any export is, and waited
+    /// for. What Export asks the user about (stand-in titles, an App Store preview's length) is
+    /// refused instead, for the agent to fix.
+    func agentExport(to url: URL, adjust: (inout ExportOptions) -> Void) async throws -> ExportStats {
+        guard let footage else { throw AgentExportRefusal.noVideo }
+        if case .running = exportState { throw AgentExportRefusal.busy }
+        let standIns = standInTitles.map(\.text)
+        guard standIns.isEmpty else { throw AgentExportRefusal.standIns(standIns) }
+        var options = baseOptions()
+        options.stillTime = nil
+        options.kind = OutputKind(url: url)
+        adjust(&options)
+        if options.aspect.isAppStore {
+            let length = preview.cardTiming.total
+            guard OutputAspect.appStorePreviewLengths.contains(length) else { throw AgentExportRefusal.previewLength(length) }
+        }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let exporter = Exporter()
+        self.exporter = exporter
+        exportedFiles = []
+        exportState = .running(progress: 0, remaining: nil)
+        showExportResult = false
+        let started = Date()
+        defer { self.exporter = nil }
+        do {
+            let stats = try await exporter.export(footage: footage, output: url, options: options) { p in
+                Task { @MainActor in
+                    guard case .running = self.exportState else { return }
+                    let elapsed = Date().timeIntervalSince(started)
+                    self.exportState = .running(progress: p, remaining: p > 0.05 ? elapsed / p * (1 - p) : nil)
+                }
+            }
+            exportedFiles = [url]
+            exportState = .done(url, seconds: Date().timeIntervalSince(started))
+            return stats
+        } catch {
+            exportState = error is ExportError && "\(error)" == "cancelled" ? .idle : .failed(Self.friendly(error))
+            throw error
+        }
+    }
+
     func startExport(only: Set<String>? = nil) {
         guard let footage, confirmStandInTitles() else { return }
         // In the order of `batchJobs`.

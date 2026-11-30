@@ -62,7 +62,8 @@ let guideSections: [(title: String, body: String)] = [
        ending, cuts through a gesture, titles and the device in each other's way, zooms that
        crop the device by a sliver, too many typefaces. Then `review_project` for what's left.
     7. **Critique, fix, look again,** at least twice (section 7).
-    8. **Report** (section 14), and offer another pass.
+    8. **Deliver:** `export_project` when the user wants the file.
+    9. **Report** (section 14), and offer another pass.
 
     Group each stage's calls with `undo_group` ("Rough cut", "Titles"), so the user can take a
     stage back in one Undo.
@@ -152,7 +153,8 @@ let guideSections: [(title: String, body: String)] = [
       in and out, and ducks under a voice-over, as Orbito adds it. Its beat is found in the
       background for snap_to_beat.
     - **Volume.** Music under a voice sits low (0.3-0.5); music alone around 0.8. A voice-over at
-      1. The recording's own sound plays too; switch it off in Orbito when it's just noise.
+      1. The recording's own sound plays too: `edit_audio` op recording sets its volume (0 mutes
+      it, when it's just noise or fights the music).
     - **Shape it to the cut.** The video's big moment lands on a strong beat (a bar line, or where
       the music lifts), and the music ends with the video: fade it out over the last 1-2 s, or
       end the video on the music's own ending.
@@ -189,7 +191,9 @@ let guideSections: [(title: String, body: String)] = [
     - **The timeline:** the clips (cut from the recording), then titles, captions, camera moves,
       music, voice and sound effects, each on its own row. The in and out points trim the whole.
     - **Cards:** an intro card before the video and an outro card after it, with the app's name,
-      a line under it and its icon. The Launch template turns both on.
+      a line under it and its icon (`set_style` intro, outro, card_name, tagline, outro_tagline,
+      logo). The Launch template turns both on. An outro with a call to action ("Download on the
+      App Store") is the usual ending for a launch; the video gets longer by the cards.
     - **The first pass:** opening a recording shortens long pauses, zooms on the taps, and sends
       the device off at the end. It's one undo step, and a starting point.
     - **Rows the user locked** on the timeline refuse changes (LOCKED): ask before going round
@@ -274,8 +278,11 @@ let guideSections: [(title: String, body: String)] = [
       only.
     - **Saving:** Orbito saves the project as it goes; `save_project` with a path saves it as a
       new .orbito package (a copy of its recordings and media goes with it).
-    - **The finished file:** the user exports it from Share, where Orbito also checks it once more
-      before writing. Offer to do the last review there with them.
+    - **The finished file:** `export_project` writes it as Share does: .mp4, .mov (ProRes 4444,
+      for a transparent background), .gif or .png (one frame), in the project's shape or another,
+      at 1080p or 4K. It refuses while a template's stand-in words remain, and an App Store
+      preview outside 15-30 s. Run review_project (for every shape it goes out in) and look at
+      it before exporting, not after. A copy of Orbito without a licence marks the video.
     """),
     ("Working in the user's open project", """
     - **Name the project:** "live" while only one window has a recording, else its own
