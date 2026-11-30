@@ -834,6 +834,41 @@ public final class FrameStills: @unchecked Sendable {
         }
     }
 
+    /// The point of the device's screen (0...1) under frame position (x, y) (0...1) of a frame of
+    /// `aspect`'s shape, at `t` seconds of the video from its in point; nil where the screen isn't.
+    public func screenPoint(at t: Double, x: Float, y: Float, aspect: OutputAspect) throws -> CGPoint? {
+        lock.lock(); defer { lock.unlock() }
+        // The camera is worked out for the renderer's own shape: a small one in this shape.
+        let full = aspect.size(.hd1080)
+        let renderer = try renderer(width: max(2, full.width / 8 / 2 * 2), height: max(2, full.height / 8 / 2 * 2))
+        guard let p = renderer.screenPoint(t: max(0, t + job.timing.lead), x: x, y: y), p.count == 2 else { return nil }
+        return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
+    }
+
+    /// Small pictures of what the recording shows at `times` (seconds of the recording as edited,
+    /// so a video time plus the in point): a screenshot's picture for every time. nil where one
+    /// couldn't be made.
+    public func recordingFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
+        switch job.media.kind {
+        case .still(let image):
+            return times.map { _ in image }
+        case .video(let asset, _):
+            let gen = AVAssetImageGenerator(asset: asset)
+            gen.appliesPreferredTrackTransform = true
+            gen.maximumSize = CGSize(width: maxSize, height: maxSize)
+            gen.requestedTimeToleranceBefore = CMTime(seconds: 0.05, preferredTimescale: 600)
+            gen.requestedTimeToleranceAfter = CMTime(seconds: 0.05, preferredTimescale: 600)
+            let end = max(0, job.media.duration - 0.05)
+            func key(_ t: CMTime) -> Int { Int((t.seconds * 1000).rounded()) }
+            let requests = times.map { CMTime(seconds: min(max(0, $0), end), preferredTimescale: 600) }
+            var byTime: [Int: CGImage] = [:]
+            for await result in gen.images(for: requests) {
+                if let img = try? result.image { byTime[key(result.requestedTime)] = img }
+            }
+            return requests.map { byTime[key($0)] }
+        }
+    }
+
     /// The frames at `times` (seconds of the output) laid out `columns` across, each `cellWidth`
     /// wide in the shape `aspect`, with the time it shows under each (as `label` words it).
     public func contactSheet(at times: [Double], aspect: OutputAspect, columns: Int, cellWidth: Int,

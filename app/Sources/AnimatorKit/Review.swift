@@ -1039,6 +1039,48 @@ extension Review {
         return b
     }
 
+    /// When each title is looked at for contrast: just after it arrives, in its middle and just
+    /// before it leaves (`t`, video seconds). Only titles in front of the device whose letters
+    /// stand on what's behind them: ones behind it are hidden by it, and a pill or an outline
+    /// reads over anything.
+    public static func contrastProbes(_ titles: [Title], content: Double) -> [(title: Title, t: Double)] {
+        var probes: [(title: Title, t: Double)] = []
+        for title in titles where title.depth == .front && !carriesItsOwnContrast(title) && title.start < content
+            && !title.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let end = min(title.start + title.duration, content)
+            for t in [title.start + 0.5, (title.start + end) / 2, end - 0.3] { probes.append((title, min(max(t, title.start), end))) }
+        }
+        return probes
+    }
+
+    /// The titles hard to read over the app's screen behind them (white words over a white app,
+    /// say): points across each title's letters, at each of its `probes`, followed onto the
+    /// device's screen (`screenPoint`: the point of the screen, 0...1, under a frame position at
+    /// a video time; nil off it) and read from what the recording shows then (`frames`, one per
+    /// probe). The app and the agent server both check this way.
+    public static func lowContrastTitles(_ probes: [(title: Title, t: Double)], frames: [CGImage?], aspect: OutputAspect,
+                                         screenPoint: (Double, Float, Float) -> CGPoint?) -> [UUID] {
+        var flagged: [UUID] = []
+        let cols = 9, rows = 3
+        for (probe, frame) in zip(probes, frames) where !flagged.contains(probe.title.id) {
+            guard let frame, let pixels = LumaGrid(frame) else { continue }
+            let box = bounds(probe.title, aspect: aspect)
+            // The letters: the box without its padding.
+            let letters = box.insetBy(dx: box.width * 0.08, dy: box.height * 0.18)
+            var behind: [Double] = []
+            for i in 0..<cols {
+                for j in 0..<rows {
+                    let x = letters.minX + letters.width * (CGFloat(i) + 0.5) / CGFloat(cols)
+                    let y = letters.minY + letters.height * (CGFloat(j) + 0.5) / CGFloat(rows)
+                    guard let p = screenPoint(probe.t, Float(x), Float(y)), (0...1).contains(p.x), (0...1).contains(p.y) else { continue }
+                    behind.append(pixels.luminance(x: Float(p.x), y: Float(p.y)))
+                }
+            }
+            if hardToRead(text: textLuminance(probe.title), behind: behind, samples: cols * rows) { flagged.append(probe.title.id) }
+        }
+        return flagged
+    }
+
     public static func lowContrastIssue(_ t: Title, aspect: OutputAspect) -> ReviewIssue {
         ReviewIssue(kind: .titleLowContrast, start: t.start, end: t.start + t.duration, target: .title(t.id), aspect: aspect,
                     message: "\(quoted(t)) is hard to read over the app's screen behind it.")
@@ -1078,5 +1120,42 @@ extension EditList {
             out.append(Pause(start: s.sourceStart + (a - at) * s.speed, end: s.sourceStart + (b - at) * s.speed))
         }
         return out
+    }
+}
+
+/// A picture's luminance, for reading what's behind a title.
+struct LumaGrid {
+    let width: Int
+    let height: Int
+    private let rgba: [UInt8]
+
+    init?(_ image: CGImage) {
+        let w = image.width, h = image.height
+        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn = data.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+        width = w
+        height = h
+        rgba = data
+    }
+
+    /// At (x, y) in 0...1 of the picture (y down), averaged with the pixels around it.
+    func luminance(x: Float, y: Float) -> Double {
+        let cx = min(width - 1, max(0, Int(x * Float(width)))), cy = min(height - 1, max(0, Int(y * Float(height))))
+        var sum = 0.0, n = 0
+        for py in max(0, cy - 1)...min(height - 1, cy + 1) {
+            for px in max(0, cx - 1)...min(width - 1, cx + 1) {
+                let i = (py * width + px) * 4
+                sum += Review.luminance(Rgb(r: Float(rgba[i]) / 255, g: Float(rgba[i + 1]) / 255, b: Float(rgba[i + 2]) / 255))
+                n += 1
+            }
+        }
+        return n > 0 ? sum / Double(n) : 0
     }
 }

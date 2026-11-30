@@ -146,7 +146,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "review_project",
-        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, cuts in the middle of a tap or swipe, an App Store preview outside 15-30 s, the device touching the frame's edge or turned away from its title, too many typefaces, titles too brief or small to read, titles overlapping or over the device, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Where the device sits is worked out by the same renderer an export uses, in every shape checked. Returns each issue with its time (video seconds from the in point) and a plain description; look at one with render_frame at its time. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
+        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, cuts in the middle of a tap or swipe, an App Store preview outside 15-30 s, the device touching the frame's edge or turned away from its title, too many typefaces, titles too brief or small to read, titles overlapping, over the device or hard to read over the app's screen, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Where the device sits is worked out by the same renderer an export uses, in every shape checked. Returns each issue with its time (video seconds from the in point) and a plain description; look at one with render_frame at its time. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -361,7 +361,17 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     input.endIsOpen = f.trimEnd >= scene.length - 0.01
     let times = Review.deviceTimes(content: content, entrance: input.entrance, exit: input.exit)
     for shape in Set([f.aspect] + otherShapes) { input.device[shape] = try scene.deviceSamples(at: times, aspect: shape) }
-    return Review.check(input)
+    // Titles hard to read over the app's screen: read from the recording, as the app does.
+    let probes = Review.contrastProbes(f.liveTitles, content: content)
+    var low: [UUID] = []
+    if !probes.isEmpty {
+        let frames = await scene.recordingFrames(at: probes.map { t0 + $0.t })
+        low = Review.lowContrastTitles(probes, frames: frames, aspect: f.aspect) { t, x, y in
+            try? scene.screenPoint(at: t, x: x, y: y, aspect: f.aspect)
+        }
+    }
+    let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) }
+    return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
 }
 
 // MARK: - Pictures
@@ -601,7 +611,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                     }
                     return d
                 },
-                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, and title and caption size, timing and placement; it never rewords anything.",
+                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything.",
             ]))
 
         case "render_frame":

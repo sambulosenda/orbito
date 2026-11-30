@@ -331,41 +331,13 @@ extension AppModel {
     /// middle and just before it leaves; points across its letters are followed onto the screen
     /// (through the camera's moves) and read from the recording at that moment.
     func lowContrastTitles() async -> [UUID] {
-        let t0 = preview.trimStart, content = max(0.1, preview.trimEnd - t0)
-        // Titles behind the device are hidden by it, and ones in the scene move with the camera.
-        let candidates = offLanes.contains(.titles) ? [] : titles.filter { t in
-            t.depth == .front && !Review.carriesItsOwnContrast(t) && t.start < content
-                && !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
-        guard !candidates.isEmpty else { return [] }
-        var probes: [(title: Title, t: Double)] = []
-        for title in candidates {
-            let end = min(title.start + title.duration, content)
-            for t in [title.start + 0.5, (title.start + end) / 2, end - 0.3] { probes.append((title, min(max(t, title.start), end))) }
-        }
+        let t0 = preview.trimStart
+        let probes = Review.contrastProbes(offLanes.contains(.titles) ? [] : titles, content: max(0.1, preview.trimEnd - t0))
+        guard !probes.isEmpty else { return [] }
         let frames = await preview.videoFrames(at: probes.map { t0 + $0.t })
-        var flagged: [UUID] = []
-        let cols = 9, rows = 3
-        for (probe, frame) in zip(probes, frames) where !flagged.contains(probe.title.id) {
-            guard let frame, let pixels = LumaGrid(frame) else { continue }
-            let box = Review.bounds(probe.title, aspect: aspect)
-            // The letters: the box without its padding.
-            let letters = box.insetBy(dx: box.width * 0.08, dy: box.height * 0.18)
-            var behind: [Double] = []
-            for i in 0..<cols {
-                for j in 0..<rows {
-                    let x = letters.minX + letters.width * (CGFloat(i) + 0.5) / CGFloat(cols)
-                    let y = letters.minY + letters.height * (CGFloat(j) + 0.5) / CGFloat(rows)
-                    guard let p = preview.screenPoint(at: probe.t, x: Float(x), y: Float(y)),
-                          (0...1).contains(p.x), (0...1).contains(p.y) else { continue }
-                    behind.append(pixels.luminance(x: p.x, y: p.y))
-                }
-            }
-            if Review.hardToRead(text: Review.textLuminance(probe.title), behind: behind, samples: cols * rows) {
-                flagged.append(probe.title.id)
-            }
+        return Review.lowContrastTitles(probes, frames: frames, aspect: aspect) { t, x, y in
+            preview.screenPoint(at: t, x: x, y: y).map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
         }
-        return flagged
     }
 
     /// Goes to where an issue is, and selects what it's about.
@@ -395,42 +367,5 @@ extension AppModel {
         guard let last = parts.last else { return "" }
         let text = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
         return text.prefix(1).uppercased() + text.dropFirst()
-    }
-}
-
-/// A picture's luminance, for reading what's behind a title.
-struct LumaGrid {
-    let width: Int
-    let height: Int
-    private let rgba: [UInt8]
-
-    init?(_ image: CGImage) {
-        let w = image.width, h = image.height
-        guard w > 0, h > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        var data = [UInt8](repeating: 0, count: w * h * 4)
-        let drawn = data.withUnsafeMutableBytes { buf -> Bool in
-            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard drawn else { return nil }
-        width = w
-        height = h
-        rgba = data
-    }
-
-    /// At (x, y) in 0...1 of the picture (y down), averaged with the pixels around it.
-    func luminance(x: Float, y: Float) -> Double {
-        let cx = min(width - 1, max(0, Int(x * Float(width)))), cy = min(height - 1, max(0, Int(y * Float(height))))
-        var sum = 0.0, n = 0
-        for py in max(0, cy - 1)...min(height - 1, cy + 1) {
-            for px in max(0, cx - 1)...min(width - 1, cx + 1) {
-                let i = (py * width + px) * 4
-                sum += Review.luminance(Rgb(r: Float(rgba[i]) / 255, g: Float(rgba[i + 1]) / 255, b: Float(rgba[i + 2]) / 255))
-                n += 1
-            }
-        }
-        return n > 0 ? sum / Double(n) : 0
     }
 }
