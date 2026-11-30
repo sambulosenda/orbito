@@ -3,8 +3,8 @@ import Foundation
 
 /// A check of a whole edit for what spoils a demo video and is hard to see one frame at a time:
 /// stretches where nothing happens, an ending that cuts off, zooms that flash by, titles too brief
-/// or too small to read, and words that the frame's edge or a social app's buttons cover. Polish
-/// Whole Video fixes what it can with the plain fixes here and lists the rest.
+/// or too small to read, and words that the frame's edge, a social app's buttons or the device
+/// cover. Polish Whole Video fixes what it can with the plain fixes here and lists the rest.
 ///
 /// Times are video seconds (0 = the start of the trimmed video), as titles and camera moves use.
 /// The thresholds follow common practice for videos watched on phones: something new at least
@@ -38,8 +38,6 @@ public enum Review {
     public static let previewLengths = OutputAspect.appStorePreviewLengths
     /// Slack in position checks, so a title placed right on a line isn't reported.
     static let tolerance: CGFloat = 0.004
-    /// How far a device's body reaches past its screen, as a share of the screen's width.
-    static let bezel: CGFloat = 0.035
 
     /// How long a line of text takes to read.
     public static func readingTime(_ text: String) -> Double {
@@ -75,9 +73,12 @@ public struct ReviewInput: Sendable {
     public var exit = false
     /// The end of the video is its out point, so footage can be added there (a held last frame).
     public var endIsOpen = true
-    /// Where the device sits in the frame (of `aspect`) while the camera holds still. Empty: not
-    /// known, and titles aren't checked against the device.
-    public var device: [DeviceSample] = []
+    /// Where the device sits through the video, in each shape it's known for. A shape without
+    /// it: titles there aren't checked against the device.
+    public var device: [OutputAspect: [DeviceSample]] = [:]
+    /// The video is exported in its own shape (`aspect`), so where things sit in it matters.
+    /// Off when it goes out only in `otherAspects` (Share mode's destinations).
+    public var canvasExported = true
 
     public init(aspect: OutputAspect, timing: CardTiming) {
         self.aspect = aspect
@@ -87,15 +88,30 @@ public struct ReviewInput: Sendable {
     public var content: Double { timing.content }
 }
 
-/// The device's screen in the frame at a moment: the box around its corners (0...1, y down).
+/// Where the device is in the frame at a moment: its screen's corners and its body's (the
+/// outline round the screen), going round, as 0...1 of the frame (y down).
 public struct DeviceSample: Equatable, Sendable {
     /// Video seconds, as titles use.
     public var time: Double
-    public var screen: CGRect
+    public let screen: [CGPoint]
+    public let body: [CGPoint]
+    /// The box round `body`, to rule out quickly what's nowhere near it.
+    let bodyBox: CGRect
 
-    public init(time: Double, screen: CGRect) {
+    public init(time: Double, screen: [CGPoint], body: [CGPoint]) {
         self.time = time
         self.screen = screen
+        self.body = body
+        let xs = body.map(\.x), ys = body.map(\.y)
+        bodyBox = CGRect(x: xs.min() ?? 0, y: ys.min() ?? 0, width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0))
+    }
+
+    /// A device held straight on, its screen and body these boxes.
+    public init(time: Double, screen: CGRect, body: CGRect) {
+        func corners(_ r: CGRect) -> [CGPoint] {
+            [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
+        }
+        self.init(time: time, screen: corners(screen), body: corners(body))
     }
 }
 
@@ -151,16 +167,23 @@ extension Review {
             out.append(ReviewIssue(kind: .briefZoom, start: s.start, end: s.start + s.duration, target: .shot(s.id), aspect: a,
                                    message: "This \(s.kind == .zoomToArea ? "zoom" : "camera move") lasts \(seconds(s.duration)), too short to follow."))
         }
-        if a.isAppStore, !previewLengths.contains(input.timing.total) {
+        if input.canvasExported, a.isAppStore, !previewLengths.contains(input.timing.total) {
             out.append(ReviewIssue(kind: .previewLength, start: 0, end: input.content, aspect: a,
                                    message: "App Store previews must be 15 to 30 seconds long; this one is \(seconds(input.timing.total))."))
         }
         out += titleTiming(input.titles, content: input.content, aspect: a)
-        out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device)
-        out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
+        // Captions too small are too small in every shape: said for the first shape checked.
+        var sizeChecked = false
+        if input.canvasExported {
+            out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device[a] ?? [])
+            out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
+            sizeChecked = true
+        }
         for other in Set(input.otherAspects).subtracting([a]).sorted(by: { $0.rawValue < $1.rawValue }) {
-            out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a)
-            out += captionIssues(input.captions, aspect: other, trimStart: input.trimStart, canvas: a).filter { $0.kind != .captionsSmall }
+            out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a, device: input.device[other] ?? [])
+            out += captionIssues(input.captions, aspect: other, trimStart: input.trimStart, canvas: a)
+                .filter { $0.kind != .captionsSmall || !sizeChecked }
+            sizeChecked = true
         }
         return out.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
     }
@@ -362,22 +385,67 @@ extension Review {
     }
 
     /// The device's edge runs through the title (or, with the title behind the device, the device
-    /// covers some of it) for at least half the time it's on screen while the camera holds still.
-    /// Not a title wholly over the screen, which is a choice (checked for contrast instead), nor a
-    /// picture: a logo or a sticker often sits on the device's edge on purpose.
+    /// covers some of it) for at least half the time it's on screen: a moment as the device or
+    /// the camera moves past isn't counted. Not a title wholly over the screen, which is a
+    /// choice (checked for contrast instead), nor one in front on a pill or outlined, which reads
+    /// over anything, nor a picture: a logo or a sticker often sits on the device's edge on purpose.
     static func onDevice(_ t: Title, aspect: OutputAspect, content: Double, device: [DeviceSample]) -> Bool {
-        guard !device.isEmpty, placed(t), !t.isPicture else { return false }
-        let end = min(t.start + t.duration, content)
-        let shown = device.filter { $0.time >= t.start && $0.time <= end }
-        guard !shown.isEmpty else { return false }
-        let b = bounds(t, aspect: aspect), f = frame(aspect), tol = tolerance
-        let hits = shown.filter { s in
-            let dx = s.screen.width * bezel, dy = dx * f.width / f.height
-            let over = s.screen.insetBy(dx: -dx, dy: -dy).intersection(b)
-            guard !over.isNull, over.width > 0.005, over.height > 0.005 else { return false }
-            return t.depth == .back || !s.screen.insetBy(dx: -tol, dy: -tol).contains(b)
-        }.count
+        guard checksDevice(t), !device.isEmpty else { return false }
+        return onDevice(bounds(t, aspect: aspect), behind: t.depth == .back,
+                        shown: device.filter { $0.time >= t.start && $0.time <= min(t.start + t.duration, content) })
+    }
+
+    static func checksDevice(_ t: Title) -> Bool {
+        placed(t) && !t.isPicture && (t.depth == .back || !carriesItsOwnContrast(t))
+    }
+
+    /// `onDevice` for a title's box `b`, with the moments it's on screen.
+    static func onDevice(_ b: CGRect, behind: Bool, shown: [DeviceSample]) -> Bool {
+        let whole = b.width * b.height
+        guard !shown.isEmpty, whole > 0 else { return false }
+        var hits = 0
+        for s in shown where s.bodyBox.intersects(b) {
+            // More than a sliver of it on the device, and (in front) not all over the screen.
+            guard area(clipped(s.body, to: b)) > 0.05 * whole else { continue }
+            if behind || area(clipped(s.screen, to: b)) < 0.95 * whole { hits += 1 }
+        }
         return hits * 2 >= shown.count
+    }
+
+    /// The titles `onDevice`, by id.
+    public static func titlesOnDevice(_ titles: [Title], aspect: OutputAspect, content: Double, device: [DeviceSample]) -> Set<UUID> {
+        Set(titles.filter { $0.start < content && onDevice($0, aspect: aspect, content: content, device: device) }.map(\.id))
+    }
+
+    /// The part of polygon `p` (corners in order) inside `r`.
+    static func clipped(_ p: [CGPoint], to r: CGRect) -> [CGPoint] {
+        let edges: [(CGPoint) -> CGFloat] = [{ $0.x - r.minX }, { r.maxX - $0.x }, { $0.y - r.minY }, { r.maxY - $0.y }]
+        var out = p
+        for inside in edges {
+            guard var s = out.last else { break }
+            let input = out
+            out = []
+            for e in input {
+                let (ds, de) = (inside(s), inside(e))
+                let cross = { CGPoint(x: s.x + (e.x - s.x) * ds / (ds - de), y: s.y + (e.y - s.y) * ds / (ds - de)) }
+                if de >= 0 {
+                    if ds < 0 { out.append(cross()) }
+                    out.append(e)
+                } else if ds >= 0 {
+                    out.append(cross())
+                }
+                s = e
+            }
+        }
+        return out
+    }
+
+    /// A polygon's area (its corners in order, either way round).
+    static func area(_ p: [CGPoint]) -> CGFloat {
+        guard p.count > 2 else { return 0 }
+        var sum: CGFloat = 0
+        for (a, b) in zip(p, p.dropFirst() + [p[0]]) { sum += a.x * b.y - b.x * a.y }
+        return abs(sum) / 2
     }
 
     static func titleTiming(_ titles: [Title], content: Double, aspect: OutputAspect) -> [ReviewIssue] {
@@ -419,28 +487,36 @@ extension Review {
         public var lengthened = 0
         public var enlarged = 0
         public var moved = 0
+        /// Titles moved off the device.
+        public var cleared = 0
         /// Titles that now leave as the next one in their place arrives.
         public var retimed = 0
-        public var changed: Int { lengthened + enlarged + moved + retimed }
+        public var changed: Int { lengthened + enlarged + moved + cleared + retimed }
     }
 
     /// Makes titles readable without touching their words: raises small ones to the smallest
     /// size that reads, moves them in from the edges (and out of the parts of 9:16 the apps
-    /// cover), lets one leave as the next in its place arrives, and keeps each on screen long
-    /// enough to read where there's room. `device`: where the device sits, which no title is moved onto.
+    /// cover) and off the device (`device`, where it sits), lets one leave as the next in its
+    /// place arrives, and keeps each on screen long enough to read where there's room.
     public static func fixTitles(_ titles: [Title], aspect: OutputAspect, content: Double, device: [DeviceSample] = []) -> TitleFixes {
         var fix = TitleFixes(titles: titles)
         var ts = titles
-        var moved = Set<UUID>(), enlarged = Set<UUID>(), lengthened = Set<UUID>(), retimed = Set<UUID>()
+        var moved = Set<UUID>(), cleared = Set<UUID>(), enlarged = Set<UUID>(), lengthened = Set<UUID>(), retimed = Set<UUID>()
         for i in ts.indices where !ts[i].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             if ts[i].size < titleFloor - 0.0005 {
                 ts[i].size = titleFloor
                 enlarged.insert(ts[i].id)
             }
-            if placed(ts[i]), place(&ts[i], aspect: aspect, content: content, device: device) { moved.insert(ts[i].id) }
+            guard placed(ts[i]) else { continue }
+            let others = ts.enumerated().filter { $0.offset != i }.map(\.element)
+            let done = place(&ts[i], aspect: aspect, content: content, device: device, others: others)
+            if done.moved { moved.insert(ts[i].id) }
+            if done.cleared { cleared.insert(ts[i].id) }
         }
         // Two in the same place at once: the first leaves as the second arrives, if it has had
-        // its reading time by then; otherwise the second waits for it.
+        // its reading time by then; otherwise the second waits for it, or else goes to the
+        // nearest spot clear of the rest (and of the device).
+        var separated = Set<UUID>()
         let order = ts.indices.filter { !ts[$0].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && ts[$0].start < content }
             .sorted { ts[$0].start < ts[$1].start }
         for (n, i) in order.enumerated() {
@@ -458,6 +534,12 @@ extension Review {
                         ts[j].start = start
                         ts[j].duration = duration
                         retimed.insert(ts[j].id)
+                    } else if placed(ts[j]), placed(ts[i]) {
+                        let others = ts.enumerated().filter { $0.offset != j }.map(\.element)
+                        if let spot = clearSpot(ts[j], near: ts[j], aspect: aspect, content: content, device: device, others: others) {
+                            ts[j] = spot
+                            separated.insert(ts[j].id)
+                        }
                     }
                 }
             }
@@ -482,47 +564,105 @@ extension Review {
                 lengthened.insert(ts[i].id)
             }
         }
+        // Off the device again, now that each is on screen for as long as it will be: one given
+        // more time to be read can run into the time the device is under it.
+        for i in ts.indices where onDevice(ts[i], aspect: aspect, content: content, device: device) {
+            let others = ts.enumerated().filter { $0.offset != i }.map(\.element)
+            if let spot = clearSpot(ts[i], near: ts[i], aspect: aspect, content: content, device: device, others: others) {
+                ts[i] = spot
+                cleared.insert(ts[i].id)
+            }
+        }
         fix.titles = ts
-        fix.moved = moved.count
+        fix.moved = moved.subtracting(cleared).count
+        fix.cleared = cleared.count
         fix.enlarged = enlarged.count
         fix.lengthened = lengthened.count
-        fix.retimed = retimed.subtracting(lengthened).count
+        fix.retimed = retimed.subtracting(lengthened).union(separated).count
         return fix
     }
 
-    /// Moves (and if it can't fit, shrinks, down to `titleFloor`) a title into the safe area.
-    /// True if it changed. Not onto the device (see `onDevice`): a title that would land there
-    /// stays as it was, for the review to list.
-    static func place(_ t: inout Title, aspect: OutputAspect, content: Double = .infinity, device: [DeviceSample] = []) -> Bool {
+    /// Moves (and if it can't fit, shrinks, down to `titleFloor`) a title into the safe area,
+    /// then off the device (`device`, see `onDevice`) to the nearest spot clear of it and of the
+    /// `others` on screen with it (see `clearSpot`). Where there's no such spot it's never moved
+    /// onto the device: it stays as it was, for the review to list.
+    static func place(_ t: inout Title, aspect: OutputAspect, content: Double = .infinity, device: [DeviceSample] = [],
+                      others: [Title] = []) -> (moved: Bool, cleared: Bool) {
         let safe = safeArea(aspect), tol = tolerance
-        var b = bounds(t, aspect: aspect)
-        let fits = { (b: CGRect) in
-            b.minX >= safe.minX - tol && b.maxX <= safe.maxX + tol && b.minY >= safe.minY - tol && b.maxY <= safe.maxY + tol
-        }
-        guard !fits(b) else { return false }
         let before = t
-        // A margin past the line, so it reads as placed rather than pushed against it.
-        let area = safe.insetBy(dx: 0, dy: 0.008)
-        for _ in 0..<4 where (b.width > area.width || b.height > area.height) && t.size > titleFloor {
-            let scale = min(area.width / b.width, area.height / b.height) * 0.98
-            t.size = max(titleFloor, t.size * Float(scale))
-            b = bounds(t, aspect: aspect)
+        var b = bounds(t, aspect: aspect)
+        let fits = b.minX >= safe.minX - tol && b.maxX <= safe.maxX + tol && b.minY >= safe.minY - tol && b.maxY <= safe.maxY + tol
+        if !fits {
+            // A margin past the line, so it reads as placed rather than pushed against it.
+            let area = safe.insetBy(dx: 0, dy: 0.008)
+            for _ in 0..<4 where (b.width > area.width || b.height > area.height) && t.size > titleFloor {
+                let scale = min(area.width / b.width, area.height / b.height) * 0.98
+                t.size = max(titleFloor, t.size * Float(scale))
+                b = bounds(t, aspect: aspect)
+            }
+            var x = CGFloat(t.x), y = CGFloat(t.y)
+            if b.width >= area.width { x = area.midX } else {
+                x = min(max(x, area.minX + b.width / 2), area.maxX - b.width / 2)
+            }
+            if b.height >= area.height { y = area.midY } else {
+                y = min(max(y, area.minY + b.height / 2), area.maxY - b.height / 2)
+            }
+            t.x = Float(x)
+            t.y = Float(y)
         }
-        var x = CGFloat(t.x), y = CGFloat(t.y)
-        if b.width >= area.width { x = area.midX } else {
-            x = min(max(x, area.minX + b.width / 2), area.maxX - b.width / 2)
+        guard onDevice(t, aspect: aspect, content: content, device: device) else { return (!fits, false) }
+        if let spot = clearSpot(t, near: before, aspect: aspect, content: content, device: device, others: others) {
+            t = spot
+            return (!fits, true)
         }
-        if b.height >= area.height { y = area.midY } else {
-            y = min(max(y, area.minY + b.height / 2), area.maxY - b.height / 2)
-        }
-        t.x = Float(x)
-        t.y = Float(y)
-        if onDevice(t, aspect: aspect, content: content, device: device),
-           !onDevice(before, aspect: aspect, content: content, device: device) {
+        if !onDevice(before, aspect: aspect, content: content, device: device) {
             t = before
-            return false
+            return (false, false)
         }
-        return true
+        return (!fits, false)
+    }
+
+    /// The nearest spot to where `near` is for `t`: in the safe area, off the device and clear of
+    /// the `others` on screen with it, at its size or, if that's what it takes, as little smaller
+    /// as will do (never below `titleFloor`, the smallest that reads). nil where there's none.
+    static func clearSpot(_ t: Title, near: Title, aspect: OutputAspect, content: Double, device: [DeviceSample],
+                          others: [Title]) -> Title? {
+        // (Without the device known, just clear of the others.)
+        let shown = device.filter { $0.time >= t.start && $0.time <= min(t.start + t.duration, content) }
+        let area = safeArea(aspect).insetBy(dx: 0, dy: 0.008), f = frame(aspect)
+        let together = others.filter { o in
+            placed(o) && min(o.start + o.duration, t.start + t.duration) - max(o.start, t.start) > 0.25
+        }.map { bounds($0, aspect: aspect).insetBy(dx: 0.005, dy: 0.005) }
+        // Its own size first, then a tenth smaller at a time, down to the smallest that reads.
+        let smaller = stride(from: Float(0.9), to: 0, by: -0.1).map { near.size * $0 }.filter { $0 < t.size && $0 > titleFloor }
+        let sizes = [t.size] + smaller + (t.size > titleFloor ? [titleFloor] : [])
+        for size in sizes {
+            var c = t
+            c.size = size
+            let b = bounds(c, aspect: aspect)
+            guard b.width <= area.width, b.height <= area.height else { continue }
+            // Every centre that keeps it in the area, nearest first.
+            let step: CGFloat = 0.01
+            var spots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = []
+            for x in stride(from: area.minX + b.width / 2, through: area.maxX - b.width / 2, by: step) {
+                for y in stride(from: area.minY + b.height / 2, through: area.maxY - b.height / 2, by: step) {
+                    let dx = (x - CGFloat(near.x)) * f.width, dy = (y - CGFloat(near.y)) * f.height
+                    spots.append((x, y, dx * dx + dy * dy))
+                }
+            }
+            spots.sort { $0.d < $1.d }
+            for s in spots {
+                let moved = b.offsetBy(dx: s.x - CGFloat(c.x), dy: s.y - CGFloat(c.y))
+                // Off the device altogether (as one behind it would need to be), not moved onto
+                // the app it's showing.
+                guard !together.contains(where: { $0.intersects(moved) }),
+                      !onDevice(moved, behind: true, shown: shown) else { continue }
+                c.x = Float(s.x)
+                c.y = Float(s.y)
+                return c
+            }
+        }
+        return nil
     }
 }
 
@@ -607,12 +747,14 @@ extension Review {
 
     /// What a new shape needs: titles and captions moved into the part of its frame that shows
     /// (titles that can't fit shrunk, down to the smallest that reads). Nothing else changes:
-    /// not their words, timing or size otherwise. No title is moved onto the device (`device`).
+    /// not their words, timing or size otherwise. Titles on the device (`device`) move off it.
     public static func fitToShape(titles: [Title], captions: CaptionTrack, aspect: OutputAspect,
                                   device: [DeviceSample] = []) -> ShapeFit {
         var fit = ShapeFit(titles: titles, captions: captions)
         for i in fit.titles.indices where placed(fit.titles[i]) {
-            if place(&fit.titles[i], aspect: aspect, device: device) { fit.movedTitles += 1 }
+            let others = fit.titles.enumerated().filter { $0.offset != i }.map(\.element)
+            let done = place(&fit.titles[i], aspect: aspect, device: device, others: others)
+            if done.moved || done.cleared { fit.movedTitles += 1 }
         }
         let c = placeCaptions(captions, aspect: aspect)
         fit.captions = c.track

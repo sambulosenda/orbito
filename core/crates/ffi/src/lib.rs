@@ -998,6 +998,20 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).frame_point(t, x, y).map(|p| p.to_vec())
     }
 
+    /// Where the device sits at each of `times` in an output of `aspect` (width / height), which
+    /// needn't be this renderer's: 16 numbers a time, the screen's four corners then the body's
+    /// as x, y pairs (0..1 of the output, y down, round from the top left); NaN while it isn't shown.
+    pub fn device_outlines(&self, times: Vec<f64>, aspect: f32) -> Vec<f32> {
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        times
+            .iter()
+            .flat_map(|&t| match engine.device_outline(t, aspect) {
+                Some(corners) => corners.iter().flatten().copied().collect::<Vec<f32>>(),
+                None => vec![f32::NAN; 16],
+            })
+            .collect()
+    }
+
     /// Replaces the blurred-out regions.
     pub fn set_censors(&self, regions: Vec<CensorRegion>) {
         let censors = regions

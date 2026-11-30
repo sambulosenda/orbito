@@ -3,10 +3,11 @@ import AppKit
 
 /// Polish Whole Video: a review of the whole edit that fixes what spoils a demo video
 /// (stretches where nothing happens, an ending that cuts off, zooms that flash by, titles too
-/// brief, too small or too faint to read, words the frame's edge or a social app's buttons
-/// cover) and lists what it couldn't fix. A video with no camera moves gets the director's.
-/// One undo step. The checks and the fixes themselves are in AnimatorKit's Review.swift; the
-/// same review shows in the Export sheet, and titles and captions follow a new shape on their own.
+/// brief, too small or too faint to read, words the frame's edge, a social app's buttons or the
+/// device cover) and lists what it couldn't fix. A video with no camera moves gets the
+/// director's, unless its zooms would cover a title. One undo step. The checks and the fixes
+/// themselves are in AnimatorKit's Review.swift; the same review shows in Share mode and the
+/// Export sheet, and titles and captions follow a new shape on their own.
 extension AppModel {
     var canPolish: Bool { input != nil && !polishing && !detectingTaps }
 
@@ -75,7 +76,21 @@ extension AppModel {
         let content = max(0.1, preview.trimEnd - preview.trimStart)
         if !isLocked(.camera) {
             if !shots.contains(where: { !$0.isDevice }) {
-                if applyDirector() { did.append("directed the camera") }
+                // Not where its zooms would bring the device over a title that can't be moved
+                // clear of it (a headline beside the device, behind it): that layout is meant to
+                // hold still.
+                let before = (shots, selection)
+                let shown = offLanes.contains(.titles) ? [] : titles
+                let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: deviceSamples())
+                if applyDirector() {
+                    let device = deviceSamples()
+                    let placed = isLocked(.titles) ? shown : Review.fixTitles(shown, aspect: aspect, content: content, device: device).titles
+                    if Review.titlesOnDevice(placed, aspect: aspect, content: content, device: device).isSubset(of: onDevice) {
+                        did.append("directed the camera")
+                    } else {
+                        (shots, selection) = before
+                    }
+                }
             } else {
                 let fix = Review.fixZooms(shots, content: content)
                 if fix.lengthened > 0 {
@@ -92,6 +107,7 @@ extension AppModel {
                 if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "title")) time to be read") }
                 if fix.enlarged > 0 { did.append("made \(Self.count(fix.enlarged, "title")) larger") }
                 if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "title")) clear of the edges") }
+                if fix.cleared > 0 { did.append("moved \(Self.count(fix.cleared, "title")) off the device") }
                 if fix.retimed > 0 { did.append("kept \(Self.count(fix.retimed, "title")) from overlapping") }
             }
         }
@@ -175,10 +191,11 @@ extension AppModel {
         // The other shapes are checked only when the video is exported in several.
         if let exportShapes {
             i.otherAspects = exportShapes
+            i.canvasExported = exportShapes.contains(aspect)
         } else if exportMode == .batch {
             i.otherAspects = ExportPresetSpec.all.filter { batchPresets.contains($0.id) && $0.kind != .png }.map(\.aspect)
         }
-        i.device = deviceSamples()
+        for shape in Set((i.canvasExported ? [aspect] : []) + i.otherAspects) { i.device[shape] = deviceSamples(in: shape) }
         i.titles = offLanes.contains(.titles) ? [] : titles
         i.captions = offLanes.contains(.captions) ? CaptionTrack() : captions
         i.trimStart = t0
@@ -222,23 +239,15 @@ extension AppModel {
         return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
     }
 
-    /// Where the device sits in the frame while the camera holds still, every quarter second:
-    /// not in a camera move (or blending into or out of one), the device's entrance or its exit.
-    /// In Share mode, as it was on the way in (see `shareDevice`). Empty when the device isn't
-    /// shown, or the preview shows another shape than the project's.
-    func deviceSamples() -> [DeviceSample] {
-        guard !offLanes.contains(.device) else { return [] }
-        if mode == .share, let stash = shareDevice, stash.aspect == aspect { return stash.samples }
+    /// Where the device sits in a frame of `shape` (the project's own when nil), every quarter
+    /// second of the video but its entrance and its exit, the camera's moves included: what
+    /// titles are checked against, and placed clear of.
+    func deviceSamples(in shape: OutputAspect? = nil) -> [DeviceSample] {
         let content = max(0.1, preview.trimEnd - preview.trimStart)
-        let moves = offLanes.contains(.camera) ? [] : shots.filter { !$0.isDevice }
-        let moving = moves.map { s in (s.start - s.blend)...(s.hold ? content : s.start + s.duration + s.blend) }
         let from = motion != .static || preview.cardTiming.lead > 0 ? 1.0 : 0
         let to = edits?.exit != nil ? content - Review.exitLength : content
-        var out: [DeviceSample] = []
-        for t in stride(from: from, through: to, by: 0.25) where !moving.contains(where: { $0.contains(t) }) {
-            if let box = preview.screenBox(at: t, aspect: aspect) { out.append(DeviceSample(time: t, screen: box)) }
-        }
-        return out
+        guard to > from else { return [] }
+        return preview.deviceSamples(at: Array(stride(from: from, through: to, by: 0.25)), aspect: shape ?? aspect)
     }
 
     // MARK: Contrast

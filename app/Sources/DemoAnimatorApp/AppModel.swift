@@ -264,9 +264,6 @@ final class AppModel {
     /// What Polish Whole Video couldn't fix, shown beside its summary (nil: the summary is the
     /// first pass's, or there's none).
     var polishIssues: [ReviewIssue]?
-    /// Where the device sits in the project's own shape, taken on the way into Share mode, whose
-    /// preview shows the destinations' shapes instead (and where nothing that moves it can change).
-    @ObservationIgnored var shareDevice: (aspect: OutputAspect, samples: [DeviceSample])?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false

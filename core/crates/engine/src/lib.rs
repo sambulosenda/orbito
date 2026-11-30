@@ -1391,6 +1391,33 @@ impl Engine {
         Some([(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0])
     }
 
+    /// Where the device sits in an output of `aspect` (width / height) at time `t`: its screen's
+    /// four corners, then its body's (the outline around the screen), each going round from the
+    /// top left, as 0..1 of the output (x right, y down). None while it isn't shown, or when a
+    /// corner is behind the camera.
+    pub fn device_outline(&self, t: f64, aspect: f32) -> Option<[[f32; 2]; 8]> {
+        if !self.primary_visible(t) || aspect <= 0.0 {
+            return None;
+        }
+        let g = self.scene_state_for(t, aspect).0;
+        let (model, view_proj) = (Mat4::from_cols_array_2d(&g.model), Mat4::from_cols_array_2d(&g.view_proj));
+        let sh = self.dims.screen_half();
+        let (bw, bh) = (self.dims.half_w.max(sh.x), self.dims.half_h.max(sh.y));
+        let z = self.dims.screen_z;
+        let mut out = [[0.0f32; 2]; 8];
+        let corners = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
+        for (i, (hx, hy)) in [(sh.x, sh.y), (bw, bh)].into_iter().enumerate() {
+            for (j, (sx, sy)) in corners.iter().enumerate() {
+                let clip = view_proj * model.transform_point3(Vec3::new(sx * hx, sy * hy, z)).extend(1.0);
+                if clip.w <= 1e-6 {
+                    return None;
+                }
+                out[i * 4 + j] = [(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0];
+            }
+        }
+        Some(out)
+    }
+
     /// The device's half width and height as framed: swapped when the style turns it on its
     /// side (an orientation of 90 or 270 degrees), so a landscape phone fits the frame too.
     fn fit_halves(&self) -> (f32, f32) {
@@ -1678,7 +1705,12 @@ impl Engine {
     /// Computes primary device globals, the shared group transform (for linked secondary devices),
     /// and the shared camera `(view_proj, cam_pos, target)` at output time `t`.
     fn scene_state_at(&self, t: f64) -> (Globals, Mat4, Mat4, Vec3, Vec3) {
-        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        self.scene_state_for(t, self.cfg.width as f32 / self.cfg.height as f32)
+    }
+
+    /// As `scene_state_at`, framed for an output of `aspect` (width / height) in place of this
+    /// renderer's own: where things land in another shape the video is exported in.
+    fn scene_state_for(&self, t: f64, aspect: f32) -> (Globals, Mat4, Mat4, Vec3, Vec3) {
         // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
         // width on narrow outputs.
         // A reflection needs room below the device: shrink it a little and look lower.
@@ -2426,8 +2458,6 @@ impl Engine {
                     }
                 }
             };
-            draw_overlays(&mut pass, Depth::Back);
-
             // Shadows for all active devices.
             pass.set_pipeline(&self.shadow_pipe);
             if draw_primary {
@@ -2470,6 +2500,11 @@ impl Engine {
                     }
                 }
             }
+
+            // Titles behind the device: over its shadow and reflection, which would otherwise
+            // darken the words, and under the device itself.
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            draw_overlays(&mut pass, Depth::Back);
 
             // Opaque 3D bodies & screens (depth-tested across all devices!).
             if draw_primary {
@@ -2823,6 +2858,25 @@ mod multi_device_tests {
         let (back_rad, back_turns) = rotation_at(&markers, 6.0);
         assert!(back_rad.abs() < 1e-4);
         assert_eq!(back_turns, 0);
+    }
+
+    /// The outline in the renderer's own shape is where its points land; in another shape the
+    /// device is framed for that shape (a tall frame shows it larger, as a share of the width).
+    #[test]
+    fn device_outline_frames_the_device_in_any_shape() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(engine) = Engine::new(cfg) else { return };
+        let own = engine.device_outline(1.0, 320.0 / 180.0).expect("outline");
+        let top_left = engine.frame_point(1.0, 0.0, 0.0).expect("corner");
+        assert!((own[0][0] - top_left[0]).abs() < 1e-4 && (own[0][1] - top_left[1]).abs() < 1e-4, "{own:?} vs {top_left:?}");
+        // The body is round the screen.
+        assert!(own[4][0] < own[0][0] && own[4][1] < own[0][1] && own[6][0] > own[2][0] && own[6][1] > own[2][1], "{own:?}");
+        let tall = engine.device_outline(1.0, 9.0 / 16.0).expect("tall outline");
+        let width = |o: &[[f32; 2]; 8]| o[5][0] - o[4][0];
+        assert!(width(&tall) > 2.0 * width(&own), "wide {} tall {}", width(&own), width(&tall));
+        assert!(engine.device_outline(1.0, 0.0).is_none());
     }
 
     #[test]

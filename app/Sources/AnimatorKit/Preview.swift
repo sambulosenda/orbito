@@ -589,24 +589,24 @@ public final class PreviewController {
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
-    /// The part of the recording the device's screen shows (normalized video coordinates).
-    private var screenCrop: (x: Float, y: Float, w: Float, h: Float) = (0, 0, 1, 1)
-
-    /// The device's screen in a frame of `aspect` at `t` output seconds from the trim start: the
-    /// box around its corners (0...1, y down). nil when the preview shows another shape, or a
-    /// corner is behind the camera.
-    public func screenBox(at t: Double, aspect: OutputAspect) -> CGRect? {
-        let full = aspect.size(.hd1080)
-        guard abs(Double(width) / Double(height) - Double(full.width) / Double(full.height)) < 0.01 else { return nil }
-        let c = screenCrop
-        var xs: [CGFloat] = [], ys: [CGFloat] = []
-        for (x, y) in [(c.x, c.y), (c.x + c.w, c.y), (c.x, c.y + c.h), (c.x + c.w, c.y + c.h)] {
-            guard let p = framePoint(at: t, x: x, y: y) else { return nil }
-            xs.append(p.x)
-            ys.append(p.y)
+    /// Where the device sits at each of `times` (output seconds from the trim start) in a frame of
+    /// `aspect`, whichever shape the preview shows: its screen's corners and its body's. Times
+    /// it isn't shown at are left out.
+    public func deviceSamples(at times: [Double], aspect: OutputAspect) -> [DeviceSample] {
+        guard let renderer, !times.isEmpty else { return [] }
+        let size = aspect.size(.hd1080)
+        let n = renderer.deviceOutlines(times: times.map { max(0, $0 + introLead) }, aspect: Float(size.width) / Float(size.height))
+        guard n.count == times.count * 16 else { return [] }
+        var out: [DeviceSample] = []
+        for (i, t) in times.enumerated() {
+            var p: [CGPoint] = []
+            for k in 0..<8 {
+                let x = CGFloat(n[i * 16 + k * 2]), y = CGFloat(n[i * 16 + k * 2 + 1])
+                if x.isFinite && y.isFinite { p.append(CGPoint(x: x, y: y)) }
+            }
+            if p.count == 8 { out.append(DeviceSample(time: t, screen: Array(p[0..<4]), body: Array(p[4..<8]))) }
         }
-        guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { return nil }
-        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+        return out
     }
 
     /// Projects a point on extra device track `trackID`'s screen (0..1) into preview coords (0..1).
@@ -836,7 +836,6 @@ public final class PreviewController {
         settings.style = style
         settings.style.motionDelay = cards.motionDelay
         settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
-        screenCrop = (settings.cropX, settings.cropY, settings.cropW, settings.cropH)
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()

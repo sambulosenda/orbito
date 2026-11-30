@@ -975,6 +975,14 @@ enum ShotScript {
                         + "titles \(model.titles.map { "\($0.text.prefix(12))@\(f($0.start))+\(f($0.duration)) y\(String(format: "%.2f", $0.y)) s\(String(format: "%.3f", $0.size))" }), "
                         + "trim \(f(model.preview.trimStart))-\(f(model.preview.trimEnd))"
                 }
+                let box = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
+                // The device's outline (its body) at `time`, as a box.
+                func outline(at time: Double) -> String {
+                    guard let s = model.deviceSamples().first(where: { $0.time >= time }),
+                          let x0 = s.body.map(\.x).min(), let x1 = s.body.map(\.x).max(),
+                          let y0 = s.body.map(\.y).min(), let y1 = s.body.map(\.y).max() else { return "device not known" }
+                    return "device at \(String(format: "%.2f", s.time)) s \(box(CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)))"
+                }
                 let before = model.snapshot
                 print("before polish: \(describe())")
                 print("issues before: \(model.reviewIssues().map(\.message))")
@@ -982,11 +990,7 @@ enum ShotScript {
                 if let hold = env["DEMO_ANIMATOR_HOLD"].flatMap(Double.init) {
                     model.preview.pause()
                     model.preview.seek(to: model.preview.trimStart + 5)
-                    if let t = model.titles.first {
-                        let d = model.deviceSamples()
-                        let r = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
-                        print("hold: \(d.count) still moments\(d.first { $0.time >= 5 }.map { ", screen at \(String(format: "%.2f", $0.time)) s \(r($0.screen))" } ?? ""); \(model.titles.map { "\($0.text.prefix(12)) \($0.depth) \(r(Review.bounds($0, aspect: model.aspect)))" }), first \(t.text.prefix(12))")
-                    }
+                    print("hold: \(outline(at: 5)); \(model.titles.map { "\($0.text.prefix(12)) \($0.depth) \(box(Review.bounds($0, aspect: model.aspect)))" })")
                     fflush(stdout)
                     await wait(hold)
                 }
@@ -1011,14 +1015,26 @@ enum ShotScript {
                 print("after polish: \(describe())")
                 if let directed = model.shots.first(where: { $0.kind == .keyframes }) {
                     print("director zoom: \(directed.keys.map(\.zoom).max() ?? 0)")
+                    // Where each tap lands in the frame as it happens (0.5, 0.5: the middle).
+                    let t0 = model.preview.trimStart
+                    let landed = model.editedTouches.tracks.compactMap { track -> String? in
+                        guard let p = track.points.first, let f = model.preview.framePoint(at: Double(p.t) - t0, x: p.x, y: p.y) else { return nil }
+                        return String(format: "%.2f s at %.2f, %.2f", Double(p.t) - t0, f.x, f.y)
+                    }
+                    print("taps in frame: \(landed)")
                 }
                 print("left: \((model.polishIssues ?? []).map { "[\($0.aspect.rawValue)] \($0.message)" })")
                 // Where the device is, against the last title.
                 if let t = model.titles.last {
-                    let d = model.deviceSamples()
-                    let r = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
-                    let mid = d.first { $0.time >= t.start + t.duration / 2 } ?? d.last
-                    print("device: \(d.count) still moments\(mid.map { ", at \(String(format: "%.2f", $0.time)) s screen \(r($0.screen))" } ?? ""); title \(r(Review.bounds(t, aspect: model.aspect)))")
+                    print("device: \(outline(at: t.start + t.duration / 2)); title \(box(Review.bounds(t, aspect: model.aspect)))")
+                    // DEMO_ANIMATOR_HOLD_AFTER=<seconds>: polished, held halfway through that title.
+                    if let hold = env["DEMO_ANIMATOR_HOLD_AFTER"].flatMap(Double.init) {
+                        model.preview.pause()
+                        model.preview.seek(to: model.preview.trimStart + t.start + t.duration / 2)
+                        print("held after")
+                        fflush(stdout)
+                        await wait(hold)
+                    }
                 }
                 // DEMO_ANIMATOR_SHARE=<seconds>: the review as Share mode's notice sees it, held on
                 // screen that long for a capture.
@@ -1027,7 +1043,7 @@ enum ShotScript {
                     await wait(1.5)
                     let shapes = ExportPresetSpec.all.filter { model.batchPresets.contains($0.id) && $0.kind != .png }.map(\.aspect)
                     let issues = await model.fullReview(exportShapes: shapes)
-                    print("share: destinations \(shapes.map(\.rawValue)), \(model.deviceSamples().count) still moments, issues \(issues.map { "[\($0.aspect.rawValue)] \($0.message)" })")
+                    print("share: destinations \(shapes.map(\.rawValue)), issues \(issues.map { "[\($0.aspect.rawValue)] \($0.message)" })")
                     fflush(stdout)
                     await wait(Double(hold) ?? 0)
                 }
@@ -1038,6 +1054,14 @@ enum ShotScript {
                     model.undoFirstPass()
                     await wait(1.5)
                     print("after undo: back to before \(model.snapshot == before); \(describe())")
+                    // DEMO_ANIMATOR_HOLD_UNDO=<seconds>: then held in Edit mode, for a capture of
+                    // what the inspector shows for a selection Undo took away.
+                    if let hold = env["DEMO_ANIMATOR_HOLD_UNDO"].flatMap(Double.init) {
+                        model.switchMode(to: .edit)
+                        print("held undo: selection \(model.selection.map { "\($0)" } ?? "none"), inspected \(model.inspectedItem?.name ?? "nothing")")
+                        fflush(stdout)
+                        await wait(hold)
+                    }
                     fflush(stdout)
                     NSApp.terminate(nil)
                     return

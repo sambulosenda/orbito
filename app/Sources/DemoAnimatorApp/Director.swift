@@ -6,30 +6,53 @@ import AppKit
 /// settles back at the end. Without taps it goes to where the screen changes (a recording from
 /// the Simulator), and without those it tours the top, middle and bottom of the screen.
 extension AppModel {
-    /// Spots to visit: (edited time, x, y in the displayed video, 0..1), at most one per
-    /// `spacing` seconds.
-    private func directorBeats(spacing: Double) -> [(t: Double, x: Float, y: Float)] {
+    /// A spot to visit: when it starts and ends (edited time), and the points to show (x, y in
+    /// the displayed video, 0..1): a tap's, a drag's path, or all of a few close together in time.
+    private struct Beat {
+        var t: Double
+        var end: Double
+        var points: [(x: Float, y: Float)]
+
+        /// The middle of the points, and how far apart they are each way.
+        var center: (x: Float, y: Float) {
+            let xs = points.map(\.x), ys = points.map(\.y)
+            return (((xs.min() ?? 0.5) + (xs.max() ?? 0.5)) / 2, ((ys.min() ?? 0.5) + (ys.max() ?? 0.5)) / 2)
+        }
+        var spread: (x: Float, y: Float) {
+            let xs = points.map(\.x), ys = points.map(\.y)
+            return ((xs.max() ?? 0) - (xs.min() ?? 0), (ys.max() ?? 0) - (ys.min() ?? 0))
+        }
+    }
+
+    /// Spots to visit, one per `spacing` seconds at most. What happens sooner than that after a
+    /// spot joins it, to be framed with it, rather than left out of the picture.
+    private func directorBeats(spacing: Double) -> [Beat] {
         let t0 = preview.trimStart, t1 = preview.trimEnd
-        var out: [(t: Double, x: Float, y: Float)] = []
+        var out: [Beat] = []
+        func add(_ t: Double, end: Double, _ points: [(x: Float, y: Float)]) {
+            guard t >= t0 + 0.6, t <= t1 - 0.8, !points.isEmpty else { return }
+            if let last = out.last, t - last.t < spacing {
+                out[out.count - 1].end = max(last.end, end)
+                out[out.count - 1].points += points
+            } else {
+                out.append(Beat(t: t, end: end, points: points))
+            }
+        }
         for track in editedTouches.tracks.sorted(by: { $0.begin < $1.begin }) {
-            guard let p = track.points.first else { continue }
-            let t = Double(p.t)
-            guard t >= t0 + 0.6, t <= t1 - 0.8 else { continue }
-            if let last = out.last, t - last.t < spacing { continue }
-            out.append((t, p.x, p.y))
+            guard let first = track.points.first, let last = track.points.last else { continue }
+            add(Double(first.t), end: Double(last.t), track.points.map { ($0.x, $0.y) })
         }
         if out.isEmpty {
             for a in activities.sorted(by: { $0.start < $1.start }) where a.rect.count == 4 {
-                guard let t = editedTime(ofSource: a.start), t >= t0 + 0.6, t <= t1 - 0.8 else { continue }
-                if let last = out.last, t - last.t < spacing { continue }
-                out.append((t, a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2))
+                guard let t = editedTime(ofSource: a.start) else { continue }
+                add(t, end: t, [(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2)])
             }
         }
         if out.isEmpty {
             // A tour: top, middle, bottom of the screen, spread over the video.
             let len = t1 - t0
             guard len > 3 else { return [] }
-            out = [(t0 + len * 0.25, 0.5, 0.22), (t0 + len * 0.5, 0.5, 0.5), (t0 + len * 0.75, 0.5, 0.78)]
+            out = [(0.25, Float(0.22)), (0.5, 0.5), (0.75, 0.78)].map { Beat(t: t0 + len * $0.0, end: t0 + len * $0.0, points: [(0.5, $0.1)]) }
         }
         return out
     }
@@ -37,8 +60,9 @@ extension AppModel {
     /// How close the director goes: about twice as close in a wide frame, where the phone is a
     /// narrow part of the picture, but in a tall one only until the screen spans the frame's
     /// width. Any closer there and the picture is all screen, with no phone or backdrop around it,
-    /// and white titles disappear into it.
-    private func directorZoom() -> Float {
+    /// and white titles disappear into it. With it, the screen's width and height as parts of the
+    /// frame's at rest, to frame several points at once.
+    private func directorZoom() -> (close: Float, screen: (w: Float, h: Float)) {
         // The screen's width as a part of the frame's, from its height (which a turn of the
         // device barely changes, where its width shrinks).
         let mid = max(0.5, (preview.trimEnd - preview.trimStart) / 2)
@@ -50,7 +74,17 @@ extension AppModel {
             height = abs(b.y - a.y)
         }
         let width = height * frameTall * screenWide
-        return Float(min(2.1, max(1.25, 0.92 / max(width, 0.05))))
+        return (Float(min(2.1, max(1.25, 0.92 / max(width, 0.05)))), (Float(width), Float(height)))
+    }
+
+    /// The screen's height as a share of the device's at `t` (video seconds), from their outlines'
+    /// sides. nil when the device isn't in view then.
+    private func screenShareOfDevice(at t: Double) -> Float? {
+        guard let s = preview.deviceSamples(at: [t], aspect: aspect).first else { return nil }
+        let side = { (p: [CGPoint]) in hypot(p[3].x - p[0].x, p[3].y - p[0].y) + hypot(p[2].x - p[1].x, p[2].y - p[1].y) }
+        let body = side(s.body)
+        guard body > 0 else { return nil }
+        return Float(min(1, max(0.5, side(s.screen) / body)))
     }
 
     /// Replaces the camera moves (not device moves) with one directed move. One undo step.
@@ -68,12 +102,13 @@ extension AppModel {
         guard !beats.isEmpty else { return false }
         // Measured without the moves it replaces.
         shots.removeAll { !$0.isDevice }
-        let close = directorZoom()
+        let (close, onScreen) = directorZoom()
         let t0 = preview.trimStart
         let start = 0.0, end = max(1, preview.trimEnd - t0)
         let aspect = preview.videoSize.height > 0 ? Float(preview.videoSize.width / preview.videoSize.height) : 0.46
-        // The screen is about 94% of the device's height; pan is in device heights.
-        let screenH: Float = 0.94
+        // Pan is in device heights: the screen's share of the device's height, as it stands
+        // (about 94% on a phone; all of it for a window or a screen on its own).
+        let screenH = screenShareOfDevice(at: (start + end) / 2) ?? 0.94
         func key(_ t: Double) -> CameraKeyframe {
             var k = CameraKeyframe(at: (t - start) / (end - start))
             k.easing = .smooth
@@ -83,19 +118,24 @@ extension AppModel {
         for (i, b) in beats.enumerated() {
             let arrive = max(start + 0.3, b.t - t0 - 0.35)
             var k = key(arrive)
-            k.panX = (b.x - 0.5) * screenH * aspect
-            k.panY = (b.y - 0.5) * screenH
-            k.zoom = close
+            let (c, spread) = (b.center, b.spread)
+            k.panX = (c.x - 0.5) * screenH * aspect
+            k.panY = (c.y - 0.5) * screenH
+            // As close as shows all of it: what's spread across the screen at most 60% of the
+            // frame each way (a drag's whole path, or two taps close together in time).
+            let fitW = spread.x > 0.01 ? 0.6 / (spread.x * onScreen.w) : .infinity
+            let fitH = spread.y > 0.01 ? 0.6 / (spread.y * onScreen.h) : .infinity
+            k.zoom = max(1, min(close, fitW, fitH))
             // Alternate sides so each shot is a new angle, never the same framing nudged.
             k.yaw = i % 2 == 0 ? 12 : -12
             k.pitch = 5
             k.blur = 0.35
             keys.append(k)
-            // Drift a little while the tap plays, then move on.
-            var hold = key(min(end - 0.4, b.t - t0 + 0.6))
+            // Drift a little while it plays, then move on.
+            var hold = key(min(end - 0.4, b.end - t0 + 0.6))
             hold.panX = k.panX
             hold.panY = k.panY
-            hold.zoom = close * 1.05
+            hold.zoom = k.zoom * 1.05
             hold.yaw = k.yaw * 0.7
             hold.pitch = 5
             hold.blur = 0.35

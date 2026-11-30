@@ -185,9 +185,12 @@ final class ReviewTests: XCTestCase {
 
     // MARK: The device
 
-    /// The device's screen held still from 0 to 12 s, every quarter second.
+    /// The device held still from 0 to 12 s, every quarter second: this screen, in a body a
+    /// little larger.
     private func device(_ screen: CGRect, from: Double = 0, to: Double = 12) -> [DeviceSample] {
-        stride(from: from, through: to, by: 0.25).map { DeviceSample(time: $0, screen: screen) }
+        stride(from: from, through: to, by: 0.25).map {
+            DeviceSample(time: $0, screen: screen, body: screen.insetBy(dx: -0.02, dy: -0.01))
+        }
     }
 
     /// A screen whose top edge runs through the middle of title `t`.
@@ -200,12 +203,12 @@ final class ReviewTests: XCTestCase {
         let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.3)
         var i = input(.portrait)
         i.titles = [t]
-        i.device = device(screen(topThrough: t))
+        i.device = [.portrait: device(screen(topThrough: t))]
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
         // Clear of it, or wholly over the screen, it's fine.
-        i.device = device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4))
+        i.device = [.portrait: device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4))]
         XCTAssertTrue(Review.check(i).isEmpty)
-        i.device = device(CGRect(x: 0.05, y: 0.15, width: 0.9, height: 0.6))
+        i.device = [.portrait: device(CGRect(x: 0.03, y: 0.15, width: 0.94, height: 0.6))]
         XCTAssertTrue(Review.check(i).isEmpty)
     }
 
@@ -215,7 +218,7 @@ final class ReviewTests: XCTestCase {
         t.depth = .back
         var i = input(.portrait)
         i.titles = [t]
-        i.device = device(CGRect(x: 0.05, y: 0.15, width: 0.9, height: 0.6))
+        i.device = [.portrait: device(CGRect(x: 0.05, y: 0.15, width: 0.9, height: 0.6))]
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
     }
 
@@ -224,28 +227,121 @@ final class ReviewTests: XCTestCase {
         let t = title("Plan the week", at: 1, for: 4, y: 0.3)
         var i = input(.portrait)
         i.titles = [t]
-        i.device = device(screen(topThrough: t), from: 1, to: 2) + device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4), from: 2.25, to: 12)
+        i.device = [.portrait: device(screen(topThrough: t), from: 1, to: 2) + device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4), from: 2.25, to: 12)]
         XCTAssertTrue(Review.check(i).isEmpty)
     }
 
-    /// Moved out from under the apps' interface, a title would land across the device: it stays,
-    /// and the review lists it.
-    func testATitleIsNotMovedOntoTheDevice() {
+    /// Moved out from under the apps' interface, a title would land across the device: it goes to
+    /// the nearest spot clear of it instead (above it, a little smaller), and nothing's left to list.
+    func testATitleIsMovedClearOfTheDevice() {
         let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.08)
         // Where it would go without the device.
         let free = Review.fixTitles([t], aspect: .portrait, content: 12).titles[0]
         XCTAssertNotEqual(free.y, t.y)
-        let screen = screen(topThrough: free)
-        let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: device(screen))
-        XCTAssertEqual(fix.moved, 0)
+        let d = device(screen(topThrough: free))
+        let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: d)
+        XCTAssertEqual(fix.cleared, 1)
+        let b = Review.bounds(fix.titles[0], aspect: .portrait)
+        XCTAssertGreaterThanOrEqual(b.minY, Review.socialBands.top)
+        XCTAssertGreaterThanOrEqual(fix.titles[0].size, Review.titleFloor)
+        var i = input(.portrait)
+        i.titles = fix.titles
+        i.device = [.portrait: d]
+        XCTAssertTrue(Review.check(i).isEmpty, "\(Review.check(i).map(\.message))")
+        // With room above the device as it is, it moves as it would without one.
+        let low = CGRect(x: 0.2, y: Review.bounds(free, aspect: .portrait).maxY + 0.05, width: 0.6, height: 0.5)
+        XCTAssertEqual(Review.fixTitles([t], aspect: .portrait, content: 12, device: device(low)).titles[0], free)
+    }
+
+    /// With nowhere clear of the device, a title isn't moved onto it: it stays, and is listed.
+    func testATitleIsNeverMovedOntoTheDevice() {
+        let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.06)
+        let d = device(CGRect(x: 0, y: 0.13, width: 1, height: 0.87))
+        let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: d)
+        XCTAssertEqual(fix.moved + fix.cleared, 0)
         XCTAssertEqual(fix.titles[0], t)
         var i = input(.portrait)
         i.titles = fix.titles
-        i.device = device(screen)
+        i.device = [.portrait: d]
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleCovered])
-        // With room above the device, it moves as before.
-        let low = CGRect(x: 0.2, y: Review.bounds(free, aspect: .portrait).maxY + 0.05, width: 0.6, height: 0.5)
-        XCTAssertEqual(Review.fixTitles([t], aspect: .portrait, content: 12, device: device(low)).titles[0], free)
+    }
+
+    /// On a pill (or outlined), a title in front reads across the device's edge: it isn't listed.
+    func testATitleOnAPillMayCrossTheDevice() {
+        var t = title("Plan the week", at: 1, for: 4, y: 0.3)
+        t.background = .pill
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = [.portrait: device(screen(topThrough: t))]
+        XCTAssertTrue(Review.check(i).isEmpty, "\(Review.check(i).map(\.message))")
+        t.background = .none
+        i.titles = [t]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+    }
+
+    /// Two in the same place that can't take turns (the first still being read when the second
+    /// must go): the second goes to the nearest spot clear of the first.
+    func testATitleThatCantWaitMovesClearOfTheOther() {
+        let a = title("Plan the week in one place", at: 1, for: 10)
+        let b = title("Share it with the team", at: 2, for: 3)
+        let fix = Review.fixTitles([a, b], aspect: .landscape, content: 12)
+        XCTAssertEqual(fix.titles[0], a)
+        XCTAssertEqual(fix.titles[1].start, b.start)
+        XCTAssertFalse(Review.overlapping(fix.titles[0], fix.titles[1], aspect: .landscape))
+        XCTAssertEqual(fix.retimed, 1)
+        var i = input(.landscape)
+        i.titles = fix.titles
+        XCTAssertTrue(Review.check(i).isEmpty, "\(Review.check(i).map(\.message))")
+    }
+
+    /// A turned device's box reaches past its corners: a title there, clear of the device itself,
+    /// isn't on it.
+    func testATitleBesideATurnedDevicesCornerIsClear() {
+        let t = title("Plan the week", at: 1, for: 4, y: 0.2)
+        let b = Review.bounds(t, aspect: .portrait)
+        // A diamond whose box holds the title, its left corner just under it.
+        let diamond = [CGPoint(x: 0.5, y: b.maxY + 0.02), CGPoint(x: 0.95, y: 0.55), CGPoint(x: 0.5, y: 0.95), CGPoint(x: 0.05, y: 0.55)]
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = [.portrait: stride(from: 0, through: 12, by: 0.25).map { DeviceSample(time: $0, screen: diamond, body: diamond) }]
+        XCTAssertTrue(Review.check(i).isEmpty)
+        // Its top corner up through the title is on it.
+        let raised = diamond.map { CGPoint(x: $0.x, y: $0.y - 0.1) }
+        i.device = [.portrait: stride(from: 0, through: 12, by: 0.25).map { DeviceSample(time: $0, screen: raised, body: raised) }]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+    }
+
+    /// The camera zoomed in on the screen puts a title in front wholly over it, which is fine; one
+    /// behind the device is hidden.
+    func testZoomedInATitleInFrontIsOverTheScreenAndOneBehindIsHidden() {
+        var t = title("Plan the week", at: 1, for: 4, y: 0.3)
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = [.portrait: device(CGRect(x: -0.2, y: -0.2, width: 1.4, height: 1.4))]
+        XCTAssertTrue(Review.check(i).isEmpty)
+        t.depth = .back
+        i.titles = [t]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+    }
+
+    // MARK: The shapes exported
+
+    /// Exported only in other shapes (Share mode's destinations), the canvas's own isn't checked,
+    /// and what's found is said with the shape it's in.
+    func testOnlyTheShapesExportedAreChecked() {
+        var i = input(.portrait)
+        i.titles = [title("Plan the week", at: 1, for: 4, y: 0.05)]
+        i.otherAspects = [.landscape]
+        i.canvasExported = false
+        XCTAssertEqual(Review.check(i).map(\.aspect), [.landscape])
+        XCTAssertTrue(Review.check(i).allSatisfy { $0.message.hasPrefix("Exported in 16:9") })
+        // Too small captions are said once, whichever shapes.
+        var small = CaptionTrack(cues: [CaptionCue(start: 1, end: 3, text: "Plan the whole week")])
+        small.style.size = 0.02
+        small.style.position = .middle
+        i.captions = small
+        i.otherAspects = [.landscape, .square]
+        XCTAssertEqual(Review.check(i).filter { $0.kind == .captionsSmall }.count, 1)
     }
 
     // MARK: Captions

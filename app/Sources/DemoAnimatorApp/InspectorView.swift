@@ -659,6 +659,16 @@ struct ItemPage: View {
 
     var body: some View {
         let length = max(0.5, preview.trimEnd - preview.trimStart)
+        // What was selected can be gone (taken back by Undo, replaced by the director's move):
+        // the recording's page then, as the tab already says.
+        if model.selection != nil, model.inspectedItem == nil {
+            VideoPage(index: nil, preview: preview)
+        } else {
+            selected(length: length)
+        }
+    }
+
+    @ViewBuilder private func selected(length: Double) -> some View {
         switch model.selection {
         case .title(let id):
             if let title = model.binding(title: id) {
