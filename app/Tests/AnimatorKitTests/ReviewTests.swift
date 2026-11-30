@@ -257,6 +257,19 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(Review.check(i).isEmpty)
     }
 
+    /// A headline too wide for a tall frame goes on two lines at its size rather than shrinking,
+    /// its words as they were.
+    func testATooWideHeadlineGoesOnTwoLinesBeforeShrinking() {
+        var t = title("Every run you take, at a glance", at: 1, for: 4, y: 0.3)
+        t.size = 0.09
+        // (Too wide on one line at that size.)
+        XCTAssertGreaterThan(Review.bounds(t, aspect: .portrait).width, 0.86)
+        let fixed = Review.fixTitles([t], aspect: .portrait, content: 12).titles[0]
+        XCTAssertTrue(fixed.text.contains("\n"), fixed.text)
+        XCTAssertEqual(fixed.text.replacingOccurrences(of: "\n", with: " "), t.text)
+        XCTAssertEqual(fixed.size, t.size, accuracy: 0.001)
+    }
+
     /// Moved out from under the apps' interface, a title would land across the device: it goes to
     /// the nearest spot clear of it instead (above it, a little smaller), and nothing's left to list.
     func testATitleIsMovedClearOfTheDevice() {

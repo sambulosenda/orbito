@@ -145,14 +145,15 @@ extension AppModel {
                         (shots, selection) = before
                     }
                 }
-            } else if hasDirectorMove, let directed = shots.first(where: { !$0.isDevice }),
-                      directed.duration < content - 0.5
+            } else if hasUntouchedDirectorMove || hasDirectorMove, let directed = shots.first(where: { !$0.isDevice }),
+                      hasUntouchedDirectorMove || directed.duration < content - 0.5
                         || !Review.deviceAtEdge(deviceSamples()).isEmpty
                         || !Review.titlesOnDevice(offLanes.contains(.titles) ? [] : titles, aspect: aspect, content: content, device: deviceSamples()).isEmpty {
-                // The director's own move (one over the whole video), gone wrong since it was made
-                // (another shape, template or size), or short of a video that has grown (the
-                // ending held longer, so a tap near the old end was left out): directed again, as
-                // the video now is, if that leaves less wrong.
+                // The director's own move (one over the whole video): untouched since it was made,
+                // or gone wrong since (another shape, template or size), or short of a video that
+                // has grown (the ending held longer, so a tap near the old end was left out):
+                // directed again, as the video now is (its titles, its length), if that leaves
+                // nothing more wrong.
                 let before = (shots, selection)
                 let shown = offLanes.contains(.titles) ? [] : titles
                 let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: deviceSamples())

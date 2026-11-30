@@ -84,7 +84,12 @@ extension AppModel {
             height = abs(b.y - a.y)
         }
         let width = height * frameTall * screenWide
-        return (Float(min(2.1, max(1.25, 0.92 / max(width, 0.05)))), (Float(width), Float(height)))
+        // In a tall frame, closer than the screen edge to edge: a close-up of what's tapped, as
+        // Matte's camera makes it. The director's checks keep titles in view and the device's
+        // edges cropped on purpose.
+        let edgeToEdge = 0.92 / max(width, 0.05)
+        let close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : min(2.1, edgeToEdge)
+        return (Float(max(1.25, close)), (Float(width), Float(height)))
     }
 
     /// The screen's height as a share of the device's at `t` (video seconds), from their outlines'
@@ -95,6 +100,13 @@ extension AppModel {
         let body = side(s.body)
         guard body > 0 else { return nil }
         return Float(min(1, max(0.5, side(s.screen) / body)))
+    }
+
+    /// The director's move as it made it, untouched since: Polish makes it again for the video as
+    /// it has become (other titles, another length), which no hand-made change is lost by.
+    var hasUntouchedDirectorMove: Bool {
+        guard let made = lastDirected, let now = shots.first(where: { $0.id == made.id }) else { return false }
+        return now == made && hasDirectorMove
     }
 
     /// The camera's moves are the director's own: one custom move over the whole video.
@@ -353,6 +365,7 @@ extension AppModel {
         }
         shots = others + [shot]
         selectedShot = shot.id
+        lastDirected = shot
         return true
     }
 }

@@ -655,6 +655,11 @@ extension Review {
         if !fits {
             // A margin past the line, so it reads as placed rather than pushed against it.
             let area = safe.insetBy(dx: 0, dy: 0.008)
+            // Too wide: on two lines first, at its size, before anything smaller.
+            if b.width > area.width, let two = wrapped(t), bounds(two, aspect: aspect).width < b.width {
+                t = two
+                b = bounds(t, aspect: aspect)
+            }
             for _ in 0..<4 where (b.width > area.width || b.height > area.height) && t.size > titleFloor {
                 let scale = min(area.width / b.width, area.height / b.height) * 0.98
                 t.size = max(titleFloor, t.size * Float(scale))
@@ -696,8 +701,15 @@ extension Review {
         // Its own size first, then a tenth smaller at a time, down to the smallest that reads.
         let smaller = stride(from: Float(0.9), to: 0, by: -0.1).map { near.size * $0 }.filter { $0 < t.size && $0 > titleFloor }
         let sizes = [t.size] + smaller + (t.size > titleFloor ? [titleFloor] : [])
-        for size in sizes {
+        // At each size, as it is, as it was (one line, if it was put on two to fit), and on two.
+        var shapes: [Title] = []
+        for candidate in [t, near, wrapped(t), wrapped(near)].compactMap({ $0 }) where !shapes.contains(where: { $0.text == candidate.text }) {
             var c = t
+            c.text = candidate.text
+            shapes.append(c)
+        }
+        for size in sizes { for shape in shapes {
+            var c = shape
             c.size = size
             let b = bounds(c, aspect: aspect)
             guard b.width <= area.width, b.height <= area.height else { continue }
@@ -721,8 +733,23 @@ extension Review {
                 c.y = Float(s.y)
                 return c
             }
-        }
+        } }
         return nil
+    }
+
+    /// The title on two lines, broken at the space nearest its middle, so a headline too wide for
+    /// the frame keeps its size; the words stay as they are. nil for a picture, one word, or a
+    /// title already on more than one line.
+    static func wrapped(_ t: Title) -> Title? {
+        guard !t.isPicture, !t.text.contains("\n") else { return nil }
+        let chars = Array(t.text)
+        let spaces = chars.indices.filter { chars[$0] == " " }
+        guard let middle = spaces.min(by: { abs($0 - chars.count / 2) < abs($1 - chars.count / 2) }) else { return nil }
+        var w = t
+        var broken = chars
+        broken[middle] = "\n"
+        w.text = String(broken)
+        return w
     }
 }
 

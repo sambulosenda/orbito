@@ -243,6 +243,8 @@ final class AppModel {
     @ObservationIgnored private var directedState: Snapshot?
     /// The first pass as an undo step (before and after), so the Edit menu can name it.
     @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
+    /// The director's last move, as it made it (see `hasUntouchedDirectorMove`).
+    @ObservationIgnored var lastDirected: CameraShot?
     /// Steps made on the app's own initiative (Polish Whole Video, fitting text to a new shape),
     /// so the Edit menu can name each as a whole.
     @ObservationIgnored var autoSteps: [(from: Snapshot, to: Snapshot, name: String)] = []
@@ -2223,7 +2225,9 @@ final class AppModel {
         }
         var e = workingEdits
         e.removeSource(cuts)
-        e.exit = .drop
+        // The video ends held on the result, as a viewer last sees what the app did (a device
+        // leaving ends on an empty frame; choose that, with an outro card after it, in Edit).
+        e.exit = nil
         // The recording starts playing as it opens; a reload pauses it, which here nobody asked for.
         let wasPlaying = preview.isPlaying
         await reload(edits: e)?.value

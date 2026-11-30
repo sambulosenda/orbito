@@ -36,19 +36,19 @@ struct Template: Identifiable {
     static let secondLine = "A second line about it"
 
     static let all: [Template] = [
-        Template(name: "Showcase", summary: "The device centred, your recording's colours, and a clean exit. Nothing but the app.",
-                 look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: .drop),
+        Template(name: "Showcase", summary: "The device centred, your recording's colours, and an ending held on the result. Nothing but the app.",
+                 look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: nil),
         Template(name: "Headline", summary: "The device on the right, turned toward a headline on the left.",
-                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: .drop),
+                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: nil),
         Template(name: "Feature", summary: "The device on the left, with a headline and a second line on the right to say what it does.",
-                 look: "Studio", motion: .riseUp, wide: .left, headline: true, subtitle: true, exit: .drop),
+                 look: "Studio", motion: .riseUp, wide: .left, headline: true, subtitle: true, exit: nil),
         Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
-                 look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: .drop),
+                 look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: nil),
         // Smaller in 16:9: the reflection lifts the device, and floating, it would reach the top.
         Template(name: "Midnight", summary: "The device centred on a dark stage with a floor reflection. Nothing but the app.",
-                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: .drop, wideScale: 0.8),
+                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8),
         Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.",
-                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: .drop, aspect: .portrait),
+                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: nil, aspect: .portrait),
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright background between.",
                  look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true),
     ]
