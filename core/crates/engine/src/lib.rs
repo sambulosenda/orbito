@@ -736,6 +736,10 @@ fn lin4(c: [f32; 3]) -> [f32; 4] {
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 const SHADOW_PLANE_Z: f32 = -0.75;
 const FOV_Y_DEG: f32 = 30.0;
+/// The room a motion's sway leaves at the frame's top and bottom, as a share of its height.
+const EDGE_ROOM: f32 = 0.025;
+/// The furthest the camera stands back to make that room.
+const MAX_HEADROOM: f32 = 1.12;
 /// Blurred rectangles on screen at once. Keep in step with `censor` in scene.wgsl.
 const MAX_CENSORS: usize = 32;
 
@@ -1598,7 +1602,20 @@ impl Engine {
 
     /// Resting camera distance and vertical lift (no zoom), shared by the scene and scene layers.
     fn rest_framing(&self) -> (f32, f32) {
-        let aspect = self.cfg.width as f32 / self.cfg.height as f32;
+        self.rest_framing_for(self.cfg.width as f32 / self.cfg.height as f32)
+    }
+
+    /// The same for an output of `aspect` (width / height). The resting phone fills
+    /// `device_scale` of the height, or a bit less of the width on narrow outputs; a reflection
+    /// needs room below the device, so it's a little smaller and the view looks lower. The camera
+    /// then stands back as far as the motion's sway needs (`motion_headroom`).
+    fn rest_framing_for(&self, aspect: f32) -> (f32, f32) {
+        let (dist, lift) = self.size_framing_for(aspect);
+        (dist * self.motion_headroom(dist, lift, (FOV_Y_DEG.to_radians() * 0.5).tan()), lift)
+    }
+
+    /// `rest_framing_for` from the device's size alone, before the motion's headroom.
+    fn size_framing_for(&self, aspect: f32) -> (f32, f32) {
         let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
         let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
@@ -1607,6 +1624,59 @@ impl Engine {
         let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
         let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
         (dist_h.max(dist_w), lift)
+    }
+
+    /// How much further back the camera rests so the motion's steady sway (once it has come in)
+    /// never takes the device's top or bottom closer than `EDGE_ROOM` of the frame to its edge:
+    /// 1 when the sway stays clear, at most `MAX_HEADROOM`. A side the device already rests at or
+    /// past the edge of (sized or placed to bleed off the frame) is left as it is, as is a motion
+    /// that brings the device close on purpose (a push), and the moves added on the timeline
+    /// (camera, device, transitions): they're the user's own.
+    fn motion_headroom(&self, dist: f32, lift: f32, tan_half: f32) -> f32 {
+        let st = &self.cfg.style;
+        let style_rot = Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
+            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
+            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians());
+        let (hw, hh, hd) = (self.dims.half_w, self.dims.half_h, self.dims.half_depth);
+        // The device's top and bottom in the frame (1: the frame's top edge, -1 its bottom).
+        let reach = |model: Mat4| {
+            let (mut top, mut bottom) = (f32::MIN, f32::MAX);
+            for &(x, y, z) in &[(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)] {
+                let p = model.transform_point3(Vec3::new(x, y, z));
+                let v = (p.y + lift) / ((dist - p.z).max(1e-3) * tan_half);
+                top = top.max(v);
+                bottom = bottom.min(v);
+            }
+            (top, bottom)
+        };
+        let (rest_top, rest_bottom) = reach(style_rot);
+        let ref_dist = hh / 0.78 / tan_half;
+        let (mut top, mut bottom) = (rest_top, rest_bottom);
+        // The motion after its entrance, over a few of its slowest sways (its own seconds: a
+        // slower motion takes longer to come in).
+        let speed = (st.motion_speed as f64).clamp(0.25, 4.0);
+        let poses: Vec<_> = (0..=120)
+            .map(|i| self.cfg.preset.pose_tuned((3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
+            .collect();
+        // A motion that brings the device toward the camera frames it close on purpose.
+        if poses.iter().map(|p| p.z as f64).sum::<f64>() / poses.len() as f64 > 0.05 {
+            return 1.0;
+        }
+        for pose in poses {
+            let pose_z = if pose.z > 0.0 { pose.z * (dist / ref_dist).min(1.0) } else { pose.z };
+            let model = Mat4::from_translation(Vec3::new(pose.x, pose.y, pose_z))
+                * style_rot
+                * Mat4::from_rotation_y(pose.yaw)
+                * Mat4::from_rotation_x(pose.pitch)
+                * Mat4::from_rotation_z(pose.roll);
+            let (a, b) = reach(model);
+            top = top.max(a);
+            bottom = bottom.min(b);
+        }
+        let room = 1.0 - 2.0 * EDGE_ROOM;
+        let need_top = if rest_top >= room { 1.0 } else { top / room };
+        let need_bottom = if -rest_bottom >= room { 1.0 } else { -bottom / room };
+        need_top.max(need_bottom).clamp(1.0, MAX_HEADROOM)
     }
 
     /// Writes this frame's placement for each visible overlay piece; returns which layers are
@@ -1711,17 +1781,10 @@ impl Engine {
     /// As `scene_state_at`, framed for an output of `aspect` (width / height) in place of this
     /// renderer's own: where things land in another shape the video is exported in.
     fn scene_state_for(&self, t: f64, aspect: f32) -> (Globals, Mat4, Mat4, Vec3, Vec3) {
-        // Frame the resting phone so it fills `device_scale` of the height, or a bit less of the
-        // width on narrow outputs.
-        // A reflection needs room below the device: shrink it a little and look lower.
+        // Where the camera rests, and how far a reflection lifts the view (see `rest_framing_for`).
         let reflection = self.cfg.style.reflection.clamp(0.0, 1.0);
-        let with_reflection = reflection > 0.0;
-        let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let (fit_w, fit_h) = self.fit_halves();
-        let dist_h = fit_h / fill / tan_half;
-        let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
-        let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
+        let (rest_dist, lift) = self.rest_framing_for(aspect);
         let pose = self.cfg.preset.pose_tuned(
             (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
             self.cfg.style.motion_speed as f64,
@@ -1730,7 +1793,6 @@ impl Engine {
         let st = &self.cfg.style;
         // Transitions at cuts move the device by frame sizes at the resting distance.
         let tp = transition::pose_at(&self.transitions, t);
-        let rest_dist = dist_h.max(dist_w);
         let (frame_h, frame_w) = (2.0 * rest_dist * tan_half, 2.0 * rest_dist * tan_half * aspect);
         // Device moves: the camera's keyframe maths, read as the device's own pose.
         let dm = camera::offset_at(&self.device_moves, t);
@@ -1776,7 +1838,7 @@ impl Engine {
         let video_t = t + self.touch_offset;
         // Auto-zoom: glide the camera towards the tapped point and closer, then back.
         let mut target = Vec3::new(0.0, -lift, 0.0);
-        let mut dist = dist_h.max(dist_w);
+        let mut dist = rest_dist;
         // How far a zoom has taken over; the off-centre placement fades out so zooms stay centred.
         let mut focus_k = 0.0f32;
         let zoom = self.cfg.style.auto_zoom.clamp(0.0, 1.0);
@@ -2858,6 +2920,61 @@ mod multi_device_tests {
         let (back_rad, back_turns) = rotation_at(&markers, 6.0);
         assert!(back_rad.abs() < 1e-4);
         assert_eq!(back_turns, 0);
+    }
+
+    /// Floating at 90% in 16:9 (with a reflection or without), the device's top stays
+    /// `EDGE_ROOM` clear of the frame's; a still device and a push are framed as they were.
+    #[test]
+    fn a_swaying_device_keeps_clear_of_the_frames_top() {
+        for &reflection in &[0.0f32, 0.7] {
+            let mut cfg = EngineConfig::new(1920, 1080, 0.46);
+            cfg.msaa = 1;
+            cfg.preset = Preset::Float;
+            let Ok(mut engine) = Engine::new(cfg) else { return };
+            let mut style = engine.cfg.style.clone();
+            style.device_scale = 0.9;
+            style.reflection = reflection;
+            engine.set_style(style);
+            let top = (60..300)
+                .filter_map(|i| engine.device_outline(i as f64 * 0.05, 16.0 / 9.0))
+                .map(|o| o.iter().map(|p| p[1]).fold(f32::MAX, f32::min))
+                .fold(f32::MAX, f32::min);
+            assert!(top >= EDGE_ROOM - 0.004, "reflection {reflection}: the top reaches {top}");
+            let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
+            for preset in [Preset::Static, Preset::PushCenter] {
+                engine.cfg.preset = preset;
+                let (dist, lift) = engine.size_framing_for(16.0 / 9.0);
+                assert_eq!(engine.motion_headroom(dist, lift, tan_half), 1.0, "{}", preset.name());
+            }
+        }
+    }
+
+    /// How far each motion's sway makes the camera stand back (a diagnostic: run with
+    /// `--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn motion_headroom_by_preset() {
+        for &(w, h) in &[(1920u32, 1080u32), (1080, 1920)] {
+            for &reflection in &[0.0f32, 0.7] {
+                let mut cfg = EngineConfig::new(w, h, 0.46);
+                cfg.msaa = 1;
+                let Ok(mut engine) = Engine::new(cfg) else { return };
+                let mut style = engine.cfg.style.clone();
+                style.device_scale = 0.9;
+                style.reflection = reflection;
+                engine.set_style(style);
+                let aspect = w as f32 / h as f32;
+                let mut line = format!("{w}x{h} reflection {reflection}:");
+                for preset in Preset::ALL {
+                    engine.cfg.preset = preset;
+                    let (dist, lift) = engine.size_framing_for(aspect);
+                    let k = engine.motion_headroom(dist, lift, (FOV_Y_DEG.to_radians() * 0.5).tan());
+                    let z = (0..=120).map(|i| preset.pose_tuned(3.0 + i as f64 * 0.1, 1.0, 0.5).z as f64).sum::<f64>() / 121.0;
+                    line += &format!(" {}={k:.3}(z{z:.2})", preset.name());
+                }
+                println!("{line}");
+            }
+        }
     }
 
     /// The outline in the renderer's own shape is where its points land; in another shape the

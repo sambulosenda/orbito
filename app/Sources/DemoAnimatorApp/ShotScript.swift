@@ -1010,6 +1010,9 @@ enum ShotScript {
                     if let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() {
                         print(String(format: "device reach: x %.3f–%.3f y %.3f–%.3f (%d still moments)", x0, x1, y0, y1, still.count))
                     }
+                    // Once the motion has come in.
+                    let settled = still.filter { $0.time >= 3 }.flatMap { $0.body.map(\.y) }
+                    if let y0 = settled.min(), let y1 = settled.max() { print(String(format: "settled reach: y %.3f–%.3f", y0, y1)) }
                 }
                 // DEMO_ANIMATOR_HOLD=<seconds>: held at 5 s before polishing, for a capture.
                 if let hold = env["DEMO_ANIMATOR_HOLD"].flatMap(Double.init) {
