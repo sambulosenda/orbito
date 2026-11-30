@@ -128,6 +128,8 @@ extension AppModel {
         // The camera: the moves there are (the first pass's zooms, say) are kept, and only made
         // long enough to follow; a video without any gets the director's move.
         let content = max(0.1, preview.trimEnd - preview.trimStart)
+        // The controls tapped, if not read yet (taps added since the recording opened).
+        if !isLocked(.camera), tapTargets.count < touches.tracks.count { await findTapTargets() }
         if !isLocked(.camera) {
             if !shots.contains(where: { !$0.isDevice }) {
                 // Not where its zooms would bring the device over a title that can't be moved

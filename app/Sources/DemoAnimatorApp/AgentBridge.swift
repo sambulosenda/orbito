@@ -87,7 +87,15 @@ final class AgentBridge {
             guard let file = model.projectFile(savedIn: model.document?.fileURL?.deletingLastPathComponent()) else {
                 throw Refusal("NO_VIDEO", "This window has no recording or screenshot open yet.")
             }
-            return describe(model).merging(["json": String(decoding: try file.encoded(), as: UTF8.self)]) { $1 }
+            // What was tapped (the control under each tap, read off the screen), in video seconds.
+            let t0 = model.preview.trimStart
+            let tapped: [[String: Any]] = model.tapTargets.compactMap { target in
+                guard let at = model.editedTime(ofSource: target.sourceTime) else { return nil }
+                var d: [String: Any] = ["time": at - t0, "area": [target.rect.minX, target.rect.minY, target.rect.width, target.rect.height].map(Double.init)]
+                if let words = target.text { d["text"] = words }
+                return d
+            }
+            return describe(model).merging(["json": String(decoding: try file.encoded(), as: UTF8.self), "tapped": tapped]) { $1 }
         case "review":
             // The app's own review, the one Polish fixes against: what an agent hears and what
             // Polish does always agree.

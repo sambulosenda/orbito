@@ -12,6 +12,13 @@ extension AppModel {
         var t: Double
         var end: Double
         var points: [(x: Float, y: Float)]
+        /// What's to be shown, 0...1 of the screen (the control tapped, or the part that changed),
+        /// when it's known: framed whole, around its middle.
+        var target: CGRect?
+        /// Where the shot centres: the target's middle, else the middle of the points.
+        var focus: (x: Float, y: Float) {
+            target.map { (Float($0.midX), Float($0.midY)) } ?? center
+        }
 
         /// The middle of the points, and how far apart they are each way.
         var center: (x: Float, y: Float) {
@@ -39,23 +46,35 @@ extension AppModel {
     private func directorBeats(spacing: Double) -> [Beat] {
         let t0 = preview.trimStart, t1 = preview.trimEnd
         var out: [Beat] = []
-        func add(_ t: Double, end: Double, _ points: [(x: Float, y: Float)]) {
+        func add(_ t: Double, end: Double, _ points: [(x: Float, y: Float)], target: CGRect? = nil) {
             guard t >= t0 + 0.6, t <= t1 - 0.8, !points.isEmpty else { return }
             if let last = out.last, t - last.t < spacing {
                 out[out.count - 1].end = max(last.end, end)
                 out[out.count - 1].points += points
+                if let target { out[out.count - 1].target = last.target.map { $0.union(target) } ?? target }
             } else {
-                out.append(Beat(t: t, end: end, points: points))
+                out.append(Beat(t: t, end: end, points: points, target: target))
             }
+        }
+        // The control each tap is on, where it was read (by when and where the finger lands).
+        let e = workingEdits
+        func target(at t: Double, _ p: (x: Float, y: Float)) -> CGRect? {
+            let source = e.sourceTime(at: t)
+            return tapTargets.first { abs($0.sourceTime - source) < 0.25 && hypot($0.point.x - CGFloat(p.x), $0.point.y - CGFloat(p.y)) < 0.06 }?.rect
         }
         for track in editedTouches.tracks.sorted(by: { $0.begin < $1.begin }) {
             guard let first = track.points.first, let last = track.points.last else { continue }
-            add(Double(first.t), end: Double(last.t), track.points.map { ($0.x, $0.y) })
+            // A drag's whole path is its own target; a tap's, the control under it.
+            add(Double(first.t), end: Double(last.t), track.points.map { ($0.x, $0.y) },
+                target: track.isDrag ? nil : target(at: Double(first.t), (first.x, first.y)))
         }
         if out.isEmpty {
             for a in activities.sorted(by: { $0.start < $1.start }) where a.rect.count == 4 {
                 guard let t = editedTime(ofSource: a.start) else { continue }
-                add(t, end: t, [(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2)])
+                // The part of the screen that changed, framed whole (but never a sliver).
+                let r = CGRect(x: CGFloat(a.rect[0]), y: CGFloat(a.rect[1]), width: CGFloat(a.rect[2]), height: CGFloat(a.rect[3]))
+                add(t, end: t, [(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2)],
+                    target: r.width > 0.15 && r.height > 0.08 ? r : nil)
             }
         }
         if out.isEmpty {
@@ -100,6 +119,32 @@ extension AppModel {
         let body = side(s.body)
         guard body > 0 else { return nil }
         return Float(min(1, max(0.5, side(s.screen) / body)))
+    }
+
+    /// Reads the screen at each tap for the control under the finger (TapTargets), on this Mac.
+    func findTapTargets() async {
+        guard let footage else { return }
+        var times: [Double] = [], points: [CGPoint] = [], sources: [Double] = []
+        for track in touches.tracks {
+            guard let p = track.points.first, let at = editedTime(ofSource: max(0, track.begin - 0.05)) else { continue }
+            times.append(at)
+            points.append(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
+            sources.append(track.begin)
+        }
+        guard !times.isEmpty else {
+            tapTargets = []
+            return
+        }
+        let frames = await preview.videoFrames(at: times, maxSize: 1100)
+        guard sameFootage(footage) else { return }
+        let found: [TapTarget] = await Task.detached(priority: .userInitiated) {
+            zip(frames.indices, frames).compactMap { i, frame in
+                guard let frame, let hit = TapTargets.locate(in: frame, at: points[i]) else { return nil }
+                return TapTarget(sourceTime: sources[i], point: points[i], rect: hit.rect, text: hit.text)
+            }
+        }.value
+        guard sameFootage(footage) else { return }
+        tapTargets = found
     }
 
     /// The director's move as it made it, untouched since: Polish makes it again for the video as
@@ -160,8 +205,13 @@ extension AppModel {
         // at most 60% of the frame each way (a drag's whole path, or two taps close together); a
         // push of less than a quarter isn't worth making, so such a beat is a new angle instead.
         var zooms = beats.map { b -> Float in
-            let fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
-            let fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
+            var fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
+            var fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
+            // A known target fills about three quarters of the frame, whole.
+            if let r = b.target {
+                fitW = min(fitW, 0.75 / (Float(r.width) * onScreen.w))
+                fitH = min(fitH, 0.75 / (Float(r.height) * onScreen.h))
+            }
             let z = max(1, min(close, fitW, fitH))
             return z < 1.25 ? 1 : z
         }
@@ -172,7 +222,7 @@ extension AppModel {
         let frameWide = Float(frameSize.width) / Float(max(1, frameSize.height))
         let deviceTall = max(0.05, onScreen.h / screenH)
         let aims: [(x: Float, y: Float)] = beats.map { b in
-            let c = b.center
+            let c = b.focus
             if let f = preview.framePoint(at: b.t - t0, x: c.x, y: c.y), f.x.isFinite, f.y.isFinite {
                 return ((Float(f.x) - 0.5) * frameWide / deviceTall, (Float(f.y) - 0.5) / deviceTall)
             }

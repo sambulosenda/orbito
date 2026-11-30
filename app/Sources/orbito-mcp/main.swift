@@ -82,7 +82,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "describe_project",
-        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
+        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; what was tapped (the control under each tap, its words and area, read off the screen, for a project open in Orbito); the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -521,6 +521,8 @@ struct OpenedProject {
     var live: String?
     var revision: Int?
     var name: String
+    /// What the app knows besides the file: the controls tapped (a project open in Orbito).
+    var tapped: [[String: Any]] = []
     /// When it was last changed (its file's date, or the window's revision): a renderer kept for
     /// it serves while this is the same.
     var stamp: String
@@ -571,7 +573,7 @@ func liveProject(_ name: String) throws -> OpenedProject {
     try file.findExtraTracks(savedIn: dir)
     let revision = (r["revision"] as? NSNumber)?.intValue
     return OpenedProject(file: file, footage: footage, url: url, live: id, revision: revision,
-                         name: r["name"] as? String ?? id, stamp: "\(id)@\(revision ?? -1)")
+                         name: r["name"] as? String ?? id, tapped: r["tapped"] as? [[String: Any]] ?? [], stamp: "\(id)@\(revision ?? -1)")
 }
 
 /// The project a tool's arguments name: `project` ("live", "live:<id>") or `project_path`.
@@ -756,6 +758,16 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["audio"] = audio
     let taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 >= 0 && $0 <= content }
     d["taps"] = taps.prefix(60).map(secs)
+    if !p.tapped.isEmpty {
+        // The control under each tap, read off the screen: what to call it in a title, and the area
+        // a zoom on it should frame (edit_camera area).
+        d["tapped"] = p.tapped.map { t -> [String: Any] in
+            var x: [String: Any] = ["time": secs((t["time"] as? NSNumber)?.doubleValue ?? 0)]
+            if let words = t["text"] { x["text"] = words }
+            if let a = t["area"] as? [NSNumber] { x["area"] = a.map { secs($0.doubleValue) } }
+            return x
+        }
+    }
     if !f.off.isEmpty { d["rows_off"] = f.off.map(\.rawValue).sorted() }
     d["note"] = "Times are seconds of the video from its in point (the intro card not counted). Positions and sizes are fractions of the frame (x, y from its top left; a title's size of its shorter side)."
     return d

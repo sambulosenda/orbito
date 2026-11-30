@@ -245,6 +245,8 @@ final class AppModel {
     @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
     /// The director's last move, as it made it (see `hasUntouchedDirectorMove`).
     @ObservationIgnored var lastDirected: CameraShot?
+    /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
+    @ObservationIgnored var tapTargets: [TapTarget] = []
     /// Steps made on the app's own initiative (Polish Whole Video, fitting text to a new shape),
     /// so the Edit menu can name each as a whole.
     @ObservationIgnored var autoSteps: [(from: Snapshot, to: Snapshot, name: String)] = []
@@ -2233,8 +2235,10 @@ final class AppModel {
         await reload(edits: e)?.value
         guard sameFootage(footage), !Task.isCancelled else { return }
         if wasPlaying { preview.play() }
-        // The camera: the director's shots, following each tap (or where the screen changes);
-        // failing that (nothing to follow), the suggested zooms.
+        // The camera: the director's shots, framing each control tapped (or where the screen
+        // changes); failing that (nothing to follow), the suggested zooms.
+        await findTapTargets()
+        guard sameFootage(footage), !Task.isCancelled else { return }
         let directed = applyDirector()
         if directed { selectedShot = nil }
         let zooms = directed ? [] : zoomSuggestions
