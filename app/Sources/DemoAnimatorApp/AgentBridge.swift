@@ -101,6 +101,7 @@ final class AgentBridge {
             }
             return describe(model).merging(["done": done]) { $1 }
         default:
+            if let result = try await edit(op, args: args, agent: agent) { return result }
             throw Refusal("UNKNOWN_OP", "Orbito doesn't know “\(op)”. Update Orbito, or the agent server, so both are the same version.")
         }
     }
@@ -111,7 +112,7 @@ final class AgentBridge {
 
     /// The window `args["project"]` names: "live" (the one window with a video in it) or
     /// "live:<id>". With `change`, `expected_revision` (when given) must still be its revision.
-    private func window(_ args: [String: Any], change: Bool = false) throws -> AppModel {
+    func window(_ args: [String: Any], change: Bool = false) throws -> AppModel {
         let name = (args["project"] as? String) ?? "live"
         let model: AppModel
         if name == "live" {
@@ -137,7 +138,7 @@ final class AgentBridge {
     }
 
     /// A window as an agent sees it.
-    private func describe(_ model: AppModel) -> [String: Any] {
+    func describe(_ model: AppModel) -> [String: Any] {
         var d: [String: Any] = [
             "project": "live:\(model.agentID)",
             "name": title(model),

@@ -1,0 +1,324 @@
+import AnimatorKit
+import SwiftUI
+
+/// What agents change in a window's project (see AgentBridge): titles, camera moves and the look.
+/// Each call is one undo step named for the agent, made through the same model the window edits.
+/// Times are seconds of the video from its in point; positions and sizes fractions of the frame.
+extension AgentBridge {
+    func edit(_ op: String, args: [String: Any], agent: String) async throws -> [String: Any]? {
+        switch op {
+        case "edit_title": return try await editTitle(args, agent: agent)
+        case "edit_camera": return try await editCamera(args, agent: agent)
+        case "set_style": return try await setStyle(args, agent: agent)
+        default: return nil
+        }
+    }
+
+    // MARK: Titles
+
+    private func editTitle(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+        let model = try window(args, change: true)
+        let op = args["op"] as? String ?? "list"
+        if op == "list" { return describe(model).merging(["titles": model.titles.map(Self.title)]) { $1 } }
+        try unlocked(model, .titles)
+        let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
+        var touched: UUID?
+        var note: String?
+        let name: String
+        switch op {
+        case "add":
+            var t: Title
+            if let path = args["picture"] as? String {
+                let url = URL(fileURLWithPath: path)
+                guard FileManager.default.fileExists(atPath: url.path) else { throw Refusal("NOT_FOUND", "No picture at \(path).") }
+                t = Title.picture(url)
+                name = "Add Picture"
+            } else {
+                guard let text = args["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    throw Refusal("BAD_REQUEST", "add needs text (or picture: a path)")
+                }
+                t = Title()
+                t.text = text
+                // Where the app puts a new headline: above the device.
+                t.y = model.aspect == .landscape ? 0.09 : 0.1
+                name = "Add Title"
+            }
+            t.start = min(max(0, Self.number(args["time"]) ?? 0), max(0, content - 0.3))
+            t.duration = min(3, max(0.3, content - t.start))
+            try apply(args, to: &t, content: content)
+            let made = t
+            touched = made.id
+            let firstHeadline = !made.isPicture && !model.titles.contains { !$0.isPicture }
+            _ = try await model.agentStep(name, agent: agent, group: group(args)) {
+                // As the app does for the first headline: room above the device for it.
+                if firstHeadline, model.style.deviceScale > 0.64, args["keep_device_size"] as? Bool != true {
+                    model.style.deviceScale = 0.64
+                    note = "The device was made smaller (64%) to leave room above it, as Orbito does for a first headline; pass keep_device_size to keep its size."
+                }
+                model.titles.append(made)
+            }
+        case "set":
+            let ids = try targets(args, in: model.titles.map(\.id))
+            name = ids.count == 1 && model.titles.first(where: { $0.id == ids[0] })?.isPicture == true ? "Picture Change" : "Title Change"
+            var changed = model.titles
+            for i in changed.indices where ids.contains(changed[i].id) { try apply(args, to: &changed[i], content: content) }
+            touched = ids.count == 1 ? ids[0] : nil
+            _ = try await model.agentStep(name, agent: agent, group: group(args)) { model.titles = changed }
+        case "delete":
+            let ids = try targets(args, in: model.titles.map(\.id))
+            name = ids.count == 1 ? "Delete Title" : "Delete \(ids.count) Titles"
+            _ = try await model.agentStep(name, agent: agent, group: group(args)) { model.titles.removeAll { ids.contains($0.id) } }
+        default:
+            throw Refusal("BAD_REQUEST", "op is add, set, delete or list")
+        }
+        var r = describe(model)
+        if let touched, let t = model.titles.first(where: { $0.id == touched }) { r["title"] = Self.title(t) }
+        if let note { r["note"] = note }
+        return r
+    }
+
+    /// The title's settings named in `args`, onto `t`.
+    private func apply(_ args: [String: Any], to t: inout Title, content: Double) throws {
+        if let text = args["text"] as? String, !t.isPicture { t.text = text }
+        if let start = Self.number(args["start"] ?? args["time"]) {
+            t.start = min(max(0, start), max(0, content - 0.3))
+            t.duration = min(t.duration, max(0.3, content - t.start))
+        }
+        if let d = Self.number(args["duration"]) { t.duration = d }
+        if let end = Self.number(args["end"]) { t.duration = end - t.start }
+        guard t.duration >= 0.3 else { throw Refusal("BAD_REQUEST", "A title shows for at least 0.3 s.") }
+        t.duration = min(t.duration, max(0.3, content - t.start))
+        if let x = Self.number(args["x"]) { t.x = Float(min(max(x, 0), 1)) }
+        if let y = Self.number(args["y"]) { t.y = Float(min(max(y, 0), 1)) }
+        if let size = Self.number(args["size"]) { t.size = Float(min(max(size, 0.01), 0.5)) }
+        if let points = Self.number(args["font_size"]) { t.size = Float(min(max(points / 1080, 0.01), 0.5)) }
+        if let font = args["font"] as? String {
+            guard NSFontManager.shared.availableFontFamilies.contains(font) || font == "SF Pro" else {
+                throw Refusal("BAD_REQUEST", "No font family “\(font)” on this Mac.")
+            }
+            t.font = font
+        }
+        if let w = args["weight"] as? String {
+            guard let weight = TitleWeight(rawValue: w) else { throw Refusal("BAD_REQUEST", "weight is one of \(TitleWeight.allCases.map(\.rawValue).joined(separator: ", "))") }
+            t.weight = weight
+        }
+        if let a = args["align"] as? String {
+            guard let align = TitleAlign(rawValue: a) else { throw Refusal("BAD_REQUEST", "align is left, center or right") }
+            t.align = align
+        }
+        if let italic = args["italic"] as? Bool { t.italic = italic }
+        if let c = args["color"] as? String { t.color = try Self.rgb(c) }
+        if let c = args["gradient_color"] as? String {
+            if c == "none" { t.gradient = false } else { t.gradient = true; t.color2 = try Self.rgb(c) }
+        }
+        if let b = args["backing"] as? String {
+            guard let backing = TitleBackground(rawValue: b) else { throw Refusal("BAD_REQUEST", "backing is none, pill or box") }
+            t.background = backing
+        }
+        if let c = args["backing_color"] as? String { t.backgroundColor = try Self.rgb(c) }
+        if let s = args["outline"] as? Bool { t.stroke = s }
+        if let c = args["outline_color"] as? String { t.strokeColor = try Self.rgb(c) }
+        if let s = args["shadow"] as? Bool { t.shadow = s }
+        if let r = Self.number(args["rotation"]) { t.rotation = Float(r) }
+        if let l = args["layer"] as? String {
+            guard let depth = LayerDepth.named(l == "3d" ? "scene" : l) else { throw Refusal("BAD_REQUEST", "layer is front, back or 3d") }
+            t.depth = depth
+        }
+        for (key, keyPath) in [("animation_in", \Title.animIn), ("animation_out", \Title.animOut)] {
+            if let n = args[key] as? String {
+                guard let anim = TextAnim.named(n) else {
+                    throw Refusal("BAD_REQUEST", "\(key) is one of \(TextAnim.names.map(\.0).joined(separator: ", "))")
+                }
+                t[keyPath: keyPath] = anim
+            }
+        }
+    }
+
+    static func title(_ t: Title) -> [String: Any] {
+        var d: [String: Any] = ["id": t.id.uuidString, "start": t.start, "end": t.start + t.duration,
+                                "x": Double(t.x), "y": Double(t.y), "size": Double(t.size),
+                                "layer": LayerDepth.names.first { $0.1 == t.depth }?.0 == "scene" ? "3d" : LayerDepth.names.first { $0.1 == t.depth }?.0 ?? "front",
+                                "animation_in": TextAnim.names.first { $0.1 == t.animIn }?.0 ?? "",
+                                "animation_out": TextAnim.names.first { $0.1 == t.animOut }?.0 ?? "",
+                                "backing": t.background.rawValue, "font": t.font, "weight": t.weight.rawValue]
+        if t.isPicture { d["picture"] = t.image?.path } else { d["text"] = t.text }
+        return d
+    }
+
+    // MARK: Camera
+
+    private func editCamera(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+        let model = try window(args, change: true)
+        let op = args["op"] as? String ?? "list"
+        if op == "list" { return describe(model).merging(["camera_moves": model.shots.map(Self.move)]) { $1 } }
+        try unlocked(model, .camera)
+        let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
+        var touched: UUID?
+        switch op {
+        case "add":
+            let kindName = args["kind"] as? String ?? "zoom"
+            guard let kind = CameraMoveKind.named(kindName), kind != .keyframes else {
+                throw Refusal("BAD_REQUEST", "kind is zoom, orbit, push-in, pull-back or sweep")
+            }
+            var s = CameraShot(kind: kind, start: min(max(0, Self.number(args["time"]) ?? 0), max(0, content - 0.5)))
+            s.duration = min(3, max(0.5, content - s.start))
+            try apply(args, to: &s, content: content)
+            if kind == .zoomToArea, args["area"] == nil, args["target_x"] == nil {
+                throw Refusal("BAD_REQUEST", "A zoom needs where: area [x, y, w, h] or target_x, target_y (fractions of the recorded screen, from its top left; taps from describe_project are good targets).")
+            }
+            let made = s
+            touched = made.id
+            _ = try await model.agentStep(kind == .zoomToArea ? "Add Zoom" : "Add Camera Move", agent: agent, group: group(args)) {
+                model.shots.append(made)
+            }
+        case "set":
+            let ids = try targets(args, in: model.shots.map(\.id))
+            var changed = model.shots
+            for i in changed.indices where ids.contains(changed[i].id) { try apply(args, to: &changed[i], content: content) }
+            touched = ids.count == 1 ? ids[0] : nil
+            _ = try await model.agentStep("Camera Move Change", agent: agent, group: group(args)) { model.shots = changed }
+        case "delete":
+            let ids = try targets(args, in: model.shots.map(\.id))
+            _ = try await model.agentStep(ids.count == 1 ? "Delete Camera Move" : "Delete \(ids.count) Camera Moves", agent: agent, group: group(args)) {
+                model.shots.removeAll { ids.contains($0.id) }
+            }
+        case "direct":
+            // Orbito's director: one move that follows every tap, in place of the camera moves.
+            var directed = false
+            _ = try await model.agentStep("Direct Camera", agent: agent, group: group(args)) { directed = model.applyDirector() }
+            guard directed else { throw Refusal("NOTHING_TO_DIRECT", "There are no taps to direct the camera to.") }
+        default:
+            throw Refusal("BAD_REQUEST", "op is add, set, delete, direct or list")
+        }
+        var r = describe(model)
+        if let touched, let s = model.shots.first(where: { $0.id == touched }) { r["camera_move"] = Self.move(s) }
+        return r
+    }
+
+    private func apply(_ args: [String: Any], to s: inout CameraShot, content: Double) throws {
+        if let start = Self.number(args["start"] ?? args["time"]) { s.start = min(max(0, start), max(0, content - 0.5)) }
+        if let d = Self.number(args["duration"]) { s.duration = d }
+        if let end = Self.number(args["end"]) { s.duration = end - s.start }
+        guard s.duration >= 0.5 else { throw Refusal("BAD_REQUEST", "A camera move lasts at least 0.5 s.") }
+        s.duration = min(s.duration, max(0.5, content - s.start))
+        if let amount = Self.number(args["amount"]) { s.amount = Float(min(max(amount, 0), 1)) }
+        if let hold = args["hold"] as? Bool { s.hold = hold }
+        if let area = args["area"] as? [NSNumber], area.count == 4 {
+            let a = area.map { min(max($0.floatValue, 0), 1) }
+            guard a[2] > 0.02, a[3] > 0.02 else { throw Refusal("BAD_REQUEST", "area is [x, y, w, h] with w and h above 0.02") }
+            s.rect = [a[0], a[1], min(a[2], 1 - a[0]), min(a[3], 1 - a[1])]
+        } else if let x = Self.number(args["target_x"]), let y = Self.number(args["target_y"]) {
+            // An area round the point, as wide as the zoom's size (a fraction of the screen's width).
+            let w = Float(min(max(Self.number(args["size"]) ?? 0.5, 0.1), 1)), h = w * 0.6
+            s.rect = [min(max(Float(x) - w / 2, 0), 1 - w), min(max(Float(y) - h / 2, 0), 1 - h), w, h]
+        }
+    }
+
+    static func move(_ s: CameraShot) -> [String: Any] {
+        var d: [String: Any] = ["id": s.id.uuidString, "kind": CameraMoveKind.names.first { $0.1 == s.kind }?.0 ?? "",
+                                "on": s.isDevice ? "device" : "camera", "start": s.start, "end": s.start + s.duration,
+                                "amount": Double(s.amount)]
+        if s.kind == .zoomToArea { d["area"] = s.rect.map(Double.init) }
+        if s.hold { d["hold"] = true }
+        return d
+    }
+
+    // MARK: Look
+
+    private func setStyle(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+        let model = try window(args, change: true)
+        var parts: [String] = []
+        var changes: [() -> Void] = []
+        if let name = args["template"] as? String {
+            guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+                throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
+            }
+            parts.append("Template")
+            changes.append { model.apply(template) }
+        }
+        if let name = args["look"] as? String {
+            guard let look = Look.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
+                throw Refusal("BAD_REQUEST", "look is one of \(Look.all.map(\.name).joined(separator: ", "))")
+            }
+            parts.append("Look")
+            changes.append { model.apply(look) }
+        }
+        if let name = args["motion"] as? String {
+            guard let preset = MotionPreset.named(name) ?? motionPresets.first(where: { $0.name == name || $0.title.lowercased() == name.lowercased() })?.preset else {
+                throw Refusal("BAD_REQUEST", "motion is a preset name from list_presets (tilt-slide, float, …)")
+            }
+            parts.append("Motion Preset")
+            changes.append { model.motion = preset }
+        }
+        if let name = args["aspect"] as? String {
+            guard let shape = OutputAspect(rawValue: name) else {
+                throw Refusal("BAD_REQUEST", "aspect is one of \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))")
+            }
+            parts.append("Format")
+            changes.append { model.aspect = shape }
+        }
+        if let name = args["background"] as? String {
+            guard let mode = BackgroundMode(rawValue: name), mode != .image, mode != .video else {
+                throw Refusal("BAD_REQUEST", "background is auto, gradient, solid, blur or transparent")
+            }
+            let c1 = try (args["color1"] as? String).map(Self.rgb), c2 = try (args["color2"] as? String).map(Self.rgb)
+            parts.append("Background")
+            changes.append {
+                if let c1 { model.color1 = model.color(c1) }
+                if let c2 { model.color2 = model.color(c2) }
+                model.backgroundMode = mode
+            }
+        }
+        if let scale = Self.number(args["device_scale"]) {
+            parts.append("Device Size")
+            changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
+        }
+        guard !changes.isEmpty else {
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2) or device_scale.")
+        }
+        let name = parts.count == 1 ? parts[0] : "Style Change"
+        _ = try await model.agentStep(name, agent: agent, group: group(args)) {
+            for change in changes { change() }
+            // The preview takes a moment to rebuild for a new shape or template.
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        var r = describe(model)
+        r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
+        r["background"] = model.backgroundMode.rawValue
+        r["device_scale"] = Double(model.style.deviceScale)
+        return r
+    }
+
+    // MARK: Helpers
+
+    func unlocked(_ model: AppModel, _ lane: TrackLane) throws {
+        if model.isLocked(lane) {
+            throw Refusal("LOCKED", "The \(lane.title) row is locked on the timeline; the user has to unlock it first.")
+        }
+    }
+
+    func group(_ args: [String: Any]) -> String? {
+        (args["undo_group"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) }
+    }
+
+    /// The items `args` names (`id`, or `ids`), which must all be among `existing`.
+    func targets(_ args: [String: Any], in existing: [UUID]) throws -> [UUID] {
+        let names = (args["ids"] as? [String]) ?? (args["id"] as? String).map { [$0] } ?? []
+        guard !names.isEmpty else { throw Refusal("BAD_REQUEST", "Say which: id (or ids), from describe_project.") }
+        return try names.map { name in
+            guard let id = UUID(uuidString: name), existing.contains(id) else {
+                throw Refusal("NOT_FOUND", "Nothing in the project has id \(name): describe_project lists them.")
+            }
+            return id
+        }
+    }
+
+    static func number(_ value: Any?) -> Double? {
+        (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+    }
+
+    static func rgb(_ hex: String) throws -> Rgb {
+        guard let c = Rgb(hex: hex) else { throw Refusal("BAD_REQUEST", "A colour is #RRGGBB, not “\(hex)”.") }
+        return c
+    }
+}

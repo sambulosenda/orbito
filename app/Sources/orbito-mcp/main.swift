@@ -96,6 +96,91 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "edit_title",
+        "description": "Titles on a project open in Orbito: every word on screen that isn't spoken (headlines, labels, callouts), and pictures (a logo, a sticker). add puts one at `time`; set changes words, timing, place, size, colour, backing, layer or animation; delete removes; list lists. Each call is one step in the window's Undo, named for you. Positions are fractions of the frame (x, y of the title's centre, from the top left); size is the letters' height as a fraction of the frame's shorter side (0.075 is a headline; font_size takes points on a 1080 frame). layer front stays put while the camera moves, back sits behind the device, 3d is in the scene. Check placement with render_frame, and review_project for titles on the device, too small or too brief.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"op": ["type": "string", "enum": ["add", "set", "delete", "list"]],
+                "id": ["type": "string", "description": "The title to set or delete (ids from describe_project)."],
+                "ids": ["type": "array", "items": ["type": "string"], "description": "Several titles to set or delete at once."],
+                "text": ["type": "string", "description": "The words (\\n breaks a line)."],
+                "picture": ["type": "string", "description": "add: an absolute path to a picture to show instead of words."],
+                "time": ["type": "number", "description": "When it starts, in seconds of the video from its in point."],
+                "duration": ["type": "number", "description": "How long it shows (at least 0.3 s)."],
+                "end": ["type": "number", "description": "When it ends, instead of duration."],
+                "x": ["type": "number"], "y": ["type": "number"],
+                "size": ["type": "number", "description": "Letter height as a fraction of the frame's shorter side."],
+                "font_size": ["type": "number", "description": "Letter height in points on a 1080 frame, instead of size."],
+                "font": ["type": "string", "description": "A font family on this Mac (default SF Pro)."],
+                "weight": ["type": "string", "enum": ["regular", "medium", "semibold", "bold", "heavy"]],
+                "align": ["type": "string", "enum": ["left", "center", "right"]],
+                "italic": ["type": "boolean"],
+                "color": ["type": "string", "description": "#RRGGBB."],
+                "gradient_color": ["type": "string", "description": "#RRGGBB to fill the letters with a gradient from color, or none."],
+                "backing": ["type": "string", "enum": ["none", "pill", "box"], "description": "A shape behind the words, so they read over anything."],
+                "backing_color": ["type": "string", "description": "#RRGGBB."],
+                "outline": ["type": "boolean"], "outline_color": ["type": "string"],
+                "shadow": ["type": "boolean"],
+                "rotation": ["type": "number", "description": "Degrees."],
+                "layer": ["type": "string", "enum": ["front", "back", "3d"]],
+                "animation_in": ["type": "string", "description": "How it arrives: rise, fade, pop, slide, typewriter, words, pop-words, cascade, … (list_presets)."],
+                "animation_out": ["type": "string", "description": "How it leaves (same names; none to stay until the cut)."],
+                "keep_device_size": ["type": "boolean", "description": "add: keep the device's size. Orbito shrinks it to 64% for a first headline, to leave room above it."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "edit_camera",
+        "description": "Camera moves on a project open in Orbito. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; set changes one; delete removes; direct replaces the camera moves with Orbito's director, one move that follows every tap; list lists. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Each call is one undo step, named for you.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"op": ["type": "string", "enum": ["add", "set", "delete", "direct", "list"]],
+                "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
+                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep"], "description": "add: default zoom."],
+                "time": ["type": "number", "description": "When it starts (seconds of the video from its in point)."],
+                "duration": ["type": "number", "description": "How long, moving in and out included (at least 0.5 s; default 3)."],
+                "end": ["type": "number"],
+                "area": ["type": "array", "items": ["type": "number"], "description": "Zoom: [x, y, w, h] of the recorded screen to fill the frame with."],
+                "target_x": ["type": "number", "description": "Zoom toward this point of the recorded screen (0-1 from its left)."],
+                "target_y": ["type": "number"],
+                "size": ["type": "number", "description": "With a target: how much of the screen's width the zoom shows (default 0.5; smaller is closer)."],
+                "amount": ["type": "number", "description": "How strong the move is, 0-1 (default 0.5)."],
+                "hold": ["type": "boolean", "description": "Stay zoomed until the next move instead of easing out."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "set_style",
+        "description": "The look of a project open in Orbito, in one undo step: a template (the look, motion, placement and ending together: Showcase, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"template": ["type": "string"],
+                "look": ["type": "string"],
+                "motion": ["type": "string", "description": "A motion preset name from list_presets."],
+                "aspect": ["type": "string", "description": "16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
+                "background": ["type": "string", "enum": ["auto", "gradient", "solid", "blur", "transparent"]],
+                "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
+                "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
+                "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
         "name": "inspect_media",
         "description": "Inspect a screen recording or screenshot (resolution, aspect ratio, duration, detected device type, audio presence).",
         "inputSchema": [
@@ -692,6 +777,10 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             var a: [String: Any] = ["project": name, "steps": (args["steps"] as? NSNumber)?.intValue ?? 1]
             if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
+
+        case "edit_title", "edit_camera", "set_style":
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+            return toolResult(try AgentLink.call(name, args: args, agent: agentName))
 
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
