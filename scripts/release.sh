@@ -34,6 +34,13 @@ if [ "${NOTARIZE:-1}" != 0 ] && ! xcrun notarytool history --keychain-profile "$
     exit 1
 fi
 
+# The empty window's Try Sample opens samples/sample.mp4, which isn't in git (samples/ is ignored):
+# built without it, a release has no Try Sample, as 1.0 had none. ALLOW_NO_SAMPLE=1 builds anyway.
+if [ ! -f "$REPO_ROOT/samples/sample.mp4" ] && [ "${ALLOW_NO_SAMPLE:-0}" != 1 ]; then
+    echo "samples/sample.mp4 is missing, so this release would have no Try Sample. Copy it in (it isn't in git), or set ALLOW_NO_SAMPLE=1." >&2
+    exit 1
+fi
+
 "$REPO_ROOT/scripts/bundle-app.sh"
 
 # The hardened runtime and a timestamp from Apple are both conditions of notarisation. The app is

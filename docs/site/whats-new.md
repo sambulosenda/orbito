@@ -1,16 +1,22 @@
 # What's new in Orbito
 
-## 1.1
+## 1.1, 30 November 2026
 
 - **A window for each project**: open several at once, side by side or as tabs. File › New starts another, and opening a recording while a project is open gives it a window of its own, in the same look.
 - **Saved as you go**: projects save themselves, File › Revert To › Browse All Versions brings back an earlier state, and Duplicate, Rename and Move To work as in Pages. After a crash or a restart, your windows come back as you left them, unsaved work included.
 - **Projects carry their recordings**: a project keeps its own copy of the recordings, music and pictures it uses, so you can move it, back it up or send it to another Mac and it still opens. A 1.0 project becomes one the next time it's saved. A project from someone else asks before copying in files from your Mac.
+- **Record a Mac window**: Record › This Mac › Mac Window records one window with its clicks as taps, so it opens with ripples where you clicked and zooms there. While anything records, a timer in the menu bar stops it, and so does ⌘⇧2 from any app.
 - **Mac apps and websites**: a recording or screenshot of a Mac screen or a web page shows as the window alone, with rounded corners and a shadow, instead of on a device (Style › Screen, chosen for you).
-- **Pictures on the video**: a logo, a sticker or a screenshot, in front of the device or behind it, timed and animated like a title (Insert › Picture…).
-- **Polish Whole Video**: one step that cuts where nothing happens, directs the camera, makes every title readable, and lists what's left to check.
 - **Record an iPhone or iPad on a cable**, as well as a Simulator.
+- **Pictures on the video**: a logo, a sticker or a screenshot, in front of the device or behind it, timed and animated like a title (Insert › Picture…).
+- **Polish Whole Video**: one step that cuts where nothing happens, directs the camera onto every tap, moves titles off the device and makes them readable, and lists what's left to check. It also catches a cut through the middle of a tap or swipe, a device touching the frame's edge or turned away from its title, and too many typefaces, and fixes them.
+- **A review before you export**: Share mode says how many things to check first, in every shape you export, with Show… and Polish Whole Video.
+- **Slip and roll**: ⌥-drag a clip to show an earlier or later part of its recording in the same place, or ⌥-drag a cut to move it without changing the video's length (also right-click › Slip).
+- **Cut to the music**: music shows its beats and bars on the timeline, and cuts, titles and camera moves snap to them. Insert › Snap to the Beat lines the video up with the music in one step, and Polish does too when there's music.
 - **App Store previews** of the wrong length ask before they're exported, and the "Made with Orbito" mark sits in the corner of one.
-- **Agent tools** can review a saved project and say what to fix.
+- **Agent tools** see the video: they render any frame or a contact sheet of the whole video as the export draws it, and review a saved project with the same checks as the app.
+- The Midnight template keeps the device clear of the frame's top in 16:9, and a floating device clear of its top and bottom.
+- The start screen shows only what you can do there.
 - Typing in the command bar no longer trims the video.
 
 ## 1.0, 28 November 2026
