@@ -141,6 +141,61 @@ public struct EditList: Equatable, Sendable, Codable {
         return true
     }
 
+    /// Shows clip `i` `seconds` of recording later (earlier when negative), in the same place and
+    /// for the same time: a slip. As far as recording time no other clip shows allows, never past
+    /// the recording's ends. False if nothing could change.
+    @discardableResult
+    public mutating func slip(segment i: Int, by seconds: Double, recordingLength: Double) -> Bool {
+        guard segments.indices.contains(i), !segments[i].freeze else { return false }
+        return furthest(seconds, recordingLength: recordingLength) { e, d in
+            e.segments[i].sourceStart += d
+            e.segments[i].sourceEnd += d
+        }
+    }
+
+    /// Moves the cut between clips `k` and `k + 1` by `seconds` (edited time; later when positive):
+    /// the one clip gets longer by as much as the other gets shorter, so nothing after the cut
+    /// moves. Each stays at least 0.1 s, and grows only into recording time no other clip shows.
+    /// False if nothing could change.
+    @discardableResult
+    public mutating func roll(cut k: Int, by seconds: Double, recordingLength: Double) -> Bool {
+        guard segments.indices.contains(k), segments.indices.contains(k + 1),
+              !segments[k].freeze, !segments[k + 1].freeze else { return false }
+        let (a, b) = (segments[k].speed, segments[k + 1].speed)
+        return furthest(seconds, recordingLength: recordingLength) { e, d in
+            e.segments[k].sourceEnd += d * a
+            e.segments[k + 1].sourceStart += d * b
+        }
+    }
+
+    /// Makes `change` by as much of `wanted` as leaves the edit sound (every clip at least 0.1 s,
+    /// within the recording, no recording time shown twice). False if none of it does.
+    private mutating func furthest(_ wanted: Double, recordingLength: Double, _ change: (inout EditList, Double) -> Void) -> Bool {
+        func changed(_ d: Double) -> EditList? {
+            var e = self
+            change(&e, d)
+            let shown = e.segments.filter { !$0.freeze }
+            guard shown.allSatisfy({ $0.sourceEnd - $0.sourceStart >= 0.1 - 1e-9 && $0.sourceStart >= -1e-9 && $0.sourceEnd <= recordingLength + 1e-9 })
+            else { return nil }
+            let r = shown.map { ($0.sourceStart, $0.sourceEnd) }.sorted { $0.0 < $1.0 }
+            return zip(r, r.dropFirst()).allSatisfy { $1.0 >= $0.1 - 1e-6 } ? e : nil
+        }
+        if let e = changed(wanted) {
+            guard abs(wanted) > 1e-4 else { return false }
+            self = e
+            return true
+        }
+        // The furthest that's sound: everything that limits it does so in a straight line.
+        var (lo, hi) = (0.0, wanted)
+        for _ in 0..<40 {
+            let mid = (lo + hi) / 2
+            if changed(mid) != nil { lo = mid } else { hi = mid }
+        }
+        guard abs(lo) > 1e-4, let e = changed(lo) else { return false }
+        self = e
+        return true
+    }
+
     /// How long a freeze holds (output seconds).
     public mutating func setHold(_ seconds: Double, segment i: Int) {
         guard segments.indices.contains(i), segments[i].freeze else { return }

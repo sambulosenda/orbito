@@ -1,0 +1,73 @@
+@testable import AnimatorKit
+import XCTest
+
+/// Slipping a clip and rolling a cut (EditList).
+final class EditingTests: XCTestCase {
+    /// Three clips of a 20 s recording: 2–6, 8–12 and 15–18 (the rest cut out).
+    private func edits() -> EditList {
+        var e = EditList(duration: 20)
+        e.segments = [EditSegment(sourceStart: 2, sourceEnd: 6), EditSegment(sourceStart: 8, sourceEnd: 12),
+                      EditSegment(sourceStart: 15, sourceEnd: 18)]
+        return e
+    }
+
+    func testASlipShowsAnotherMomentInTheSamePlace() {
+        var e = edits()
+        let before = (e.starts, e.duration)
+        XCTAssertTrue(e.slip(segment: 1, by: 1.5, recordingLength: 20))
+        XCTAssertEqual(e.segments[1].sourceStart, 9.5, accuracy: 1e-9)
+        XCTAssertEqual(e.segments[1].sourceEnd, 13.5, accuracy: 1e-9)
+        XCTAssertEqual(e.starts, before.0)
+        XCTAssertEqual(e.duration, before.1, accuracy: 1e-9)
+    }
+
+    /// Only into footage no other clip shows: as far as that goes, and no further.
+    func testASlipStopsAtFootageAnotherClipShows() {
+        var e = edits()
+        XCTAssertTrue(e.slip(segment: 1, by: 10, recordingLength: 20))
+        XCTAssertEqual(e.segments[1].sourceEnd, 15, accuracy: 1e-6)
+        XCTAssertTrue(e.slip(segment: 0, by: -5, recordingLength: 20))
+        XCTAssertEqual(e.segments[0].sourceStart, 0, accuracy: 1e-6)
+        XCTAssertFalse(e.slip(segment: 0, by: -1, recordingLength: 20))
+        var held = edits()
+        held.segments.append(EditSegment(sourceStart: 18, sourceEnd: 18, freeze: true, hold: 2))
+        XCTAssertFalse(held.slip(segment: 3, by: 1, recordingLength: 20))
+    }
+
+    func testARollMovesTheCutAndNothingAfterIt() {
+        var e = edits()
+        let third = e.starts[2], length = e.duration
+        XCTAssertTrue(e.roll(cut: 0, by: 1, recordingLength: 20))
+        XCTAssertEqual(e.segments[0].sourceEnd, 7, accuracy: 1e-9)
+        XCTAssertEqual(e.segments[1].sourceStart, 9, accuracy: 1e-9)
+        XCTAssertEqual(e.starts[1], 5, accuracy: 1e-9)
+        XCTAssertEqual(e.starts[2], third, accuracy: 1e-9)
+        XCTAssertEqual(e.duration, length, accuracy: 1e-9)
+    }
+
+    /// As far as the footage between the clips, and the shorter clip, allow.
+    func testARollStopsWhereAClipWouldRunOut() {
+        var e = edits()
+        // Later, until the second clip is down to its last 0.1 s (its footage moves on as the
+        // first's grows, so they never meet).
+        XCTAssertTrue(e.roll(cut: 0, by: 10, recordingLength: 20))
+        XCTAssertEqual(e.segments[0].sourceEnd, 9.9, accuracy: 1e-6)
+        XCTAssertEqual(e.segments[1].sourceStart, 11.9, accuracy: 1e-6)
+        // Back, the second clip grows into the cut-out 6–8 only as far as the first clip's end.
+        var f = edits()
+        XCTAssertTrue(f.roll(cut: 0, by: -10, recordingLength: 20))
+        XCTAssertEqual(f.segments[0].sourceEnd, 2.1, accuracy: 1e-6)
+        XCTAssertEqual(f.segments[1].sourceStart, 4.1, accuracy: 1e-6)
+    }
+
+    /// At different speeds each side moves by its own recording seconds.
+    func testARollKeepsTheLengthAcrossSpeeds() {
+        var e = edits()
+        e.segments[1].speed = 2
+        let length = e.duration
+        XCTAssertTrue(e.roll(cut: 0, by: 0.5, recordingLength: 20))
+        XCTAssertEqual(e.segments[0].sourceEnd, 6.5, accuracy: 1e-9)
+        XCTAssertEqual(e.segments[1].sourceStart, 9, accuracy: 1e-9)
+        XCTAssertEqual(e.duration, length, accuracy: 1e-9)
+    }
+}

@@ -1964,6 +1964,46 @@ final class AppModel {
         apply(e)
     }
 
+    /// Slips clip `i`: it shows `seconds` of recording later (earlier when negative), in the same
+    /// place for the same time. Nothing else on the timeline moves (the taps go with the footage,
+    /// as they're part of it). Beeps when the clip can't slip that way.
+    func slipClip(_ i: Int, by seconds: Double) {
+        var e = workingEdits
+        guard !refuseLocked(.video), e.slip(segment: i, by: seconds, recordingLength: sourceDuration) else { NSSound.beep(); return }
+        checkpoint()
+        reload(edits: e)
+    }
+
+    /// What clip `i` would show (recording seconds, from the clip's recording start) slipped by
+    /// `seconds`, as far as it can go; nil when it can't slip that way at all.
+    func slipPreview(_ i: Int, by seconds: Double) -> ClosedRange<Double>? {
+        var e = workingEdits
+        guard e.slip(segment: i, by: seconds, recordingLength: sourceDuration) else { return nil }
+        let seg = e.segments[i]
+        // In that recording's own seconds (the footage runs several recordings end to end).
+        let starts = footage?.starts ?? [0]
+        let k = starts.lastIndex { $0 <= seg.sourceStart + 1e-6 } ?? 0
+        let base = starts[k] - (footage?.clips.indices.contains(k) == true ? footage!.clips[k].sourceIn : 0)
+        return (seg.sourceStart - base)...(seg.sourceEnd - base)
+    }
+
+    /// The cut before clip `i` can be moved (both clips are footage, not a held frame).
+    func canRoll(before i: Int) -> Bool {
+        guard let e = edits, i > 0, e.segments.indices.contains(i) else { return false }
+        return !e.segments[i - 1].freeze && !e.segments[i].freeze
+    }
+
+    /// Moves the cut before clip `i` to edited time `t`: the clip before it gets longer by as much
+    /// as clip `i` gets shorter (or the other way), so nothing after the cut moves, and titles and
+    /// moves stay where they are. Beeps when it can't move that way.
+    func rollCut(before i: Int, toEdited t: Double) {
+        var e = workingEdits
+        guard i > 0, e.segments.indices.contains(i), !refuseLocked(.video),
+              e.roll(cut: i - 1, by: t - e.starts[i], recordingLength: sourceDuration) else { NSSound.beep(); return }
+        checkpoint()
+        reload(edits: e)
+    }
+
     /// Moves clip `from` to play before the clip at `to` (`to` = the clip count: last).
     func moveClip(_ from: Int, to: Int) {
         var e = workingEdits

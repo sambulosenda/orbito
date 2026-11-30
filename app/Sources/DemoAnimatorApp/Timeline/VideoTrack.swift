@@ -13,6 +13,10 @@ struct VideoTrack: View {
     @State private var edgeDrag: (index: Int, leading: Bool, t: Double)?
     /// A clip being moved: which one, and where the pointer is (track x).
     @State private var moveDrag: (index: Int, x: CGFloat)?
+    /// A clip being slipped (⌥-drag): which one, and how far the pointer has gone (track x).
+    @State private var slipDrag: (index: Int, dx: CGFloat)?
+    /// A cut being rolled (⌥-drag on it): the clip after it, and the edited time it's at.
+    @State private var rollDrag: (index: Int, t: Double)?
     private let handleWidth: CGFloat = 10
 
     var body: some View {
@@ -115,6 +119,36 @@ struct VideoTrack: View {
                     .offset(x: max(0, scale.x(d.t) - 50), y: -26)
                     .allowsHitTesting(false)
             }
+            if let sd = slipDrag, segs.indices.contains(sd.index), let shows = model.slipPreview(sd.index, by: slipSeconds(sd.index, dx: sd.dx)) {
+                let seg = segs[sd.index]
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(Color.yellow, lineWidth: 2)
+                    .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.yellow.opacity(0.12)))
+                    .frame(width: max(4, scale.x(seg.start + seg.duration) - scale.x(seg.start)), height: height)
+                    .offset(x: scale.x(seg.start))
+                    .allowsHitTesting(false)
+                Text("Shows \(formatTime(shows.lowerBound))–\(formatTime(shows.upperBound)) of the recording")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(x: max(0, scale.x(seg.start)), y: -26)
+                    .allowsHitTesting(false)
+            }
+            if let rd = rollDrag {
+                Capsule().fill(Color.yellow).frame(width: 4, height: height + 8)
+                    .offset(x: scale.x(rd.t) - 2, y: -4)
+                    .allowsHitTesting(false)
+                Text("Cut at \(formatTime(max(0, rd.t - preview.trimStart)))")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Capsule().fill(.black.opacity(0.8)))
+                    .fixedSize()
+                    .offset(x: max(0, scale.x(rd.t) - 40), y: -26)
+                    .allowsHitTesting(false)
+            }
             if let m = moveDrag {
                 let slot = dropSlot(m.x, segs: segs)
                 let x = slot < segs.count ? scale.x(segs[slot].start) : scale.x(segs.last.map { $0.start + $0.duration } ?? 0)
@@ -162,7 +196,7 @@ struct VideoTrack: View {
         // Skim: the preview follows the pointer; the playhead stays until you click.
         .onContinuousHover(coordinateSpace: .local) { phase in
             switch phase {
-            case .active(let p) where trimming == nil && moveDrag == nil && edgeDrag == nil && !model.canvasDragging:
+            case .active(let p) where trimming == nil && moveDrag == nil && edgeDrag == nil && slipDrag == nil && rollDrag == nil && !model.canvasDragging:
                 model.skim(to: scale.t(p.x))
             default:
                 model.skim(to: nil)
@@ -178,17 +212,33 @@ struct VideoTrack: View {
         return segs.firstIndex { t < $0.start + $0.duration / 2 } ?? segs.count
     }
 
+    /// Drag to move the clip; ⌥-drag to slip it (the footage moves under it, as if pulled).
     private func moveGesture(_ i: Int, segs: [(id: UUID, start: Double, duration: Double, label: String?)]) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .named("videoTrack"))
             .onChanged { v in
                 preview.pause()
-                moveDrag = (i, v.location.x)
+                if slipDrag != nil || (moveDrag == nil && NSEvent.modifierFlags.contains(.option) && segs[i].label != "Freeze") {
+                    slipDrag = (i, v.translation.width)
+                } else {
+                    moveDrag = (i, v.location.x)
+                }
             }
             .onEnded { v in
-                let slot = dropSlot(v.location.x, segs: segs)
-                moveDrag = nil
-                model.moveClip(i, to: slot)
+                if let s = slipDrag {
+                    slipDrag = nil
+                    model.slipClip(i, by: slipSeconds(i, dx: s.dx))
+                } else {
+                    let slot = dropSlot(v.location.x, segs: segs)
+                    moveDrag = nil
+                    model.moveClip(i, to: slot)
+                }
             }
+    }
+
+    /// Recording seconds a slip of `dx` (track points) means: pulled right, the clip shows earlier footage.
+    private func slipSeconds(_ i: Int, dx: CGFloat) -> Double {
+        let speed = model.edits.map { $0.segments.indices.contains(i) ? $0.segments[i].speed : 1 } ?? 1
+        return -(scale.t(dx) - scale.t(0)) * speed
     }
 
     /// A thin grab area on a clip's edge: drag to lengthen or shorten that clip.
@@ -203,15 +253,27 @@ struct VideoTrack: View {
                 .onChanged { v in
                     preview.pause()
                     let at = max(0, scale.t(v.location.x))
-                    edgeDrag = (i, leading, at)
+                    // ⌥-drag at a cut between two clips moves the cut itself (a roll).
+                    let after = leading ? i : i + 1
+                    if rollDrag != nil || (edgeDrag == nil && NSEvent.modifierFlags.contains(.option) && model.canRoll(before: after)) {
+                        rollDrag = (after, at)
+                    } else {
+                        edgeDrag = (i, leading, at)
+                    }
                     preview.seek(to: at)
                 }
                 .onEnded { v in
                     let at = max(0, scale.t(v.location.x))
-                    edgeDrag = nil
-                    model.trimClip(i, leading: leading, toEdited: at)
+                    if let r = rollDrag {
+                        rollDrag = nil
+                        model.rollCut(before: r.index, toEdited: at)
+                    } else {
+                        edgeDrag = nil
+                        model.trimClip(i, leading: leading, toEdited: at)
+                    }
                 })
-            .help(leading ? "Drag to change where this clip starts" : "Drag to change where this clip ends")
+            .help(leading ? "Drag to change where this clip starts. ⌥-drag to move the cut, keeping the video's length"
+                          : "Drag to change where this clip ends. ⌥-drag to move the cut, keeping the video's length")
             .accessibilityLabel(leading ? "Clip start" : "Clip end")
     }
 
@@ -478,6 +540,18 @@ struct ClipCell: View {
                             model.setClipSpeed(s)
                         }
                     }
+                }
+                if label != "Freeze" {
+                    // The clip stays where it is and as long; the moment of the recording it shows moves.
+                    Menu("Slip") {
+                        ForEach([-1.0, -0.25, 0.25, 1.0], id: \.self) { d in
+                            Button(d < 0 ? String(format: "Show %g s Earlier", -d) : String(format: "Show %g s Later", d)) {
+                                model.slipClip(index, by: d)
+                            }
+                            .disabled(model.slipPreview(index, by: d) == nil)
+                        }
+                    }
+                    .help("Show an earlier or later moment of the recording in this clip, without moving anything (⌥-drag the clip)")
                 }
                 Button("Delete Clip", role: .destructive) {
                     model.selectedClip = index
