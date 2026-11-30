@@ -200,14 +200,14 @@ extension Review {
         if input.canvasExported {
             out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device[a] ?? [])
             out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
-            out += edgeIssues(input.device[a] ?? [], aspect: a, canvas: a, busy: cameraBusy(input.shots, content: input.content))
+            out += edgeIssues(input.device[a] ?? [], aspect: a, canvas: a, busy: [])
             sizeChecked = true
         }
         for other in Set(input.otherAspects).subtracting([a]).sorted(by: { $0.rawValue < $1.rawValue }) {
             out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a, device: input.device[other] ?? [])
             out += captionIssues(input.captions, aspect: other, trimStart: input.trimStart, canvas: a)
                 .filter { $0.kind != .captionsSmall || !sizeChecked }
-            out += edgeIssues(input.device[other] ?? [], aspect: other, canvas: a, busy: cameraBusy(input.shots, content: input.content))
+            out += edgeIssues(input.device[other] ?? [], aspect: other, canvas: a, busy: [])
             sizeChecked = true
         }
         return out.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
@@ -433,17 +433,39 @@ extension Review {
         placed(t) && !t.isPicture && (t.depth == .back || !carriesItsOwnContrast(t))
     }
 
-    /// `onDevice` for a title's box `b`, with the moments it's on screen.
+    /// `onDevice` for a title's box `b`, with the moments it's on screen. A title behind the
+    /// device also counts when the device hides most of it for a second or more at a time (the
+    /// camera pushing in on the device while a headline sits behind it), however long the rest.
     static func onDevice(_ b: CGRect, behind: Bool, shown: [DeviceSample]) -> Bool {
         let whole = b.width * b.height
         guard !shown.isEmpty, whole > 0 else { return false }
         var hits = 0
-        for s in shown where s.bodyBox.intersects(b) {
+        var hidden: ClosedRange<Double>?
+        var longest = 0.0
+        for s in shown.sorted(by: { $0.time < $1.time }) {
+            let on = s.bodyBox.intersects(b) ? area(clipped(s.body, to: b)) : 0
             // More than a sliver of it on the device, and (in front) not all over the screen.
-            guard area(clipped(s.body, to: b)) > 0.05 * whole else { continue }
-            if behind || area(clipped(s.screen, to: b)) < 0.95 * whole { hits += 1 }
+            if on > 0.05 * whole, behind || area(clipped(s.screen, to: b)) < 0.95 * whole { hits += 1 }
+            if behind, on > 0.5 * whole {
+                hidden = hidden.map { $0.lowerBound...s.time } ?? s.time...s.time
+                longest = max(longest, hidden!.upperBound - hidden!.lowerBound)
+            } else {
+                hidden = nil
+            }
         }
-        return hits * 2 >= shown.count
+        return hits * 2 >= shown.count || longest >= 1
+    }
+
+    /// Whether the device at `s` covers title `t` (or runs across it): what the director checks
+    /// a close framing against.
+    public static func blocks(_ s: DeviceSample, _ t: Title, aspect: OutputAspect) -> Bool {
+        guard checksDevice(t), s.time >= t.start, s.time <= t.start + t.duration else { return false }
+        let b = bounds(t, aspect: aspect)
+        let whole = b.width * b.height
+        guard whole > 0, s.bodyBox.intersects(b) else { return false }
+        let on = area(clipped(s.body, to: b))
+        if t.depth == .back { return on > 0.05 * whole }
+        return on > 0.05 * whole && area(clipped(s.screen, to: b)) < 0.95 * whole
     }
 
     /// The titles `onDevice`, by id.
@@ -773,22 +795,26 @@ extension Review {
         }
     }
 
-    /// Stretches, about a second or more, where the device runs into the frame's edge while the
-    /// camera holds still (outside `cameraBusy`): a sliver of it cut off, or it touching the edge.
-    /// Not a device mostly off the frame (a layout that crops it on purpose), nor a moment as it
-    /// moves past; the camera's zooms crop it as they mean to.
+    /// The device just runs off one of the frame's edges, or touches it: a sliver of it cut off,
+    /// which reads as a mistake. Not a side cropped well past the edge (a tenth of the device or
+    /// more), which a close-up or a layout does on purpose; each side is judged on its own, so a
+    /// close-up cropped at the bottom that grazes the sides still counts.
+    public static func grazes(_ s: DeviceSample) -> Bool {
+        let b = s.bodyBox
+        guard b.width > 0, b.height > 0 else { return false }
+        let margin: CGFloat = 0.004
+        // How far past each edge the device reaches, as a part of its size that way.
+        let past = [-b.minX / b.width, (b.maxX - 1) / b.width, -b.minY / b.height, (b.maxY - 1) / b.height]
+        let size = [b.width, b.width, b.height, b.height]
+        return zip(past, size).contains { over, extent in
+            over < 0.1 && over * extent > -margin
+        }
+    }
+
+    /// Stretches, about a second or more, where the device grazes the frame's edge (`grazes`),
+    /// outside `busy`. Not a moment as it moves past.
     public static func deviceAtEdge(_ device: [DeviceSample], except busy: [ClosedRange<Double>] = []) -> [ClosedRange<Double>] {
         let device = device.filter { s in !busy.contains { $0.contains(s.time) } }
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), margin: CGFloat = 0.004
-        func grazes(_ s: DeviceSample) -> Bool {
-            let all = area(s.body)
-            guard all > 0 else { return false }
-            let inside = area(clipped(s.body, to: whole)) / all
-            if inside < 0.9 { return false }
-            if inside < 0.995 { return true }
-            let b = s.bodyBox
-            return b.minX < margin || b.minY < margin || b.maxX > 1 - margin || b.maxY > 1 - margin
-        }
         var out: [ClosedRange<Double>] = []
         var run: ClosedRange<Double>?
         func close() {
@@ -810,7 +836,7 @@ extension Review {
         let lead = canvas == aspect ? "" : "Exported in \(shapeName(aspect)): "
         return deviceAtEdge(device, except: busy).map {
             ReviewIssue(kind: .deviceAtEdge, start: $0.lowerBound, end: $0.upperBound, aspect: aspect,
-                        message: lead + "The device runs into the edge of the frame here.")
+                        message: lead + "The device just runs off the edge of the frame here, which reads as a mistake: give it room, or crop it well past the edge.")
         }
     }
 

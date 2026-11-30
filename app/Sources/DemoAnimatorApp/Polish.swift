@@ -12,6 +12,29 @@ import AppKit
 extension AppModel {
     var canPolish: Bool { input != nil && !polishing && !detectingTaps }
 
+    /// Zooms that leave the device just off the frame's edge (`Review.grazes`), reframed: closer,
+    /// so the crop is plainly on purpose, or failing that wider, so it has room. Each keeps its
+    /// centre, so it still shows what it was for. How many were.
+    private func reframeGrazingZooms() -> Int {
+        var fixed = 0
+        for id in shots.filter({ $0.kind == .zoomToArea && !$0.isDevice && $0.rect.count == 4 }).map(\.id) {
+            guard let i = shots.firstIndex(where: { $0.id == id }) else { continue }
+            let s = shots[i], original = s.rect
+            let window = (s.start - 0.3)...(s.start + s.duration + 0.3)
+            func grazing() -> Bool { !Review.deviceAtEdge(deviceSamples().filter { window.contains($0.time) }).isEmpty }
+            guard grazing() else { continue }
+            var done = false
+            for f: Float in [0.85, 0.72, 1.25, 1.55, 1.9] {
+                let w = min(1, original[2] * f), h = min(1, original[3] * f)
+                let cx = original[0] + original[2] / 2, cy = original[1] + original[3] / 2
+                shots[i].rect = [min(max(cx - w / 2, 0), 1 - w), min(max(cy - h / 2, 0), 1 - h), w, h]
+                if !grazing() { done = true; break }
+            }
+            if done { fixed += 1 } else { shots[i].rect = original }
+        }
+        return fixed
+    }
+
     /// Polish Whole Video for an agent: waits until it's done. False when it can't run now.
     func polishNow() async -> Bool {
         guard input != nil, !polishing, !detectingTaps else { return false }
@@ -114,6 +137,27 @@ extension AppModel {
                         (shots, selection) = before
                     }
                 }
+            } else if let directed = shots.first(where: { !$0.isDevice }), shots.filter({ !$0.isDevice }).count == 1,
+                      directed.kind == .keyframes, directed.start < 0.05, directed.duration > 0.7 * content,
+                      !Review.deviceAtEdge(deviceSamples()).isEmpty
+                        || !Review.titlesOnDevice(offLanes.contains(.titles) ? [] : titles, aspect: aspect, content: content, device: deviceSamples()).isEmpty {
+                // The director's own move (one over the whole video), gone wrong since it was made
+                // (another shape, template or size): directed again, as the video now is, if that
+                // leaves less wrong.
+                let before = (shots, selection)
+                let shown = offLanes.contains(.titles) ? [] : titles
+                let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: deviceSamples())
+                let edges = Review.deviceAtEdge(deviceSamples()).count
+                if applyDirector() {
+                    let device = deviceSamples()
+                    let placed = isLocked(.titles) ? shown : Review.fixTitles(shown, aspect: aspect, content: content, device: device).titles
+                    if Review.titlesOnDevice(placed, aspect: aspect, content: content, device: device).isSubset(of: onDevice),
+                       Review.deviceAtEdge(device).count <= edges {
+                        did.append("directed the camera again for how the video looks now")
+                    } else {
+                        (shots, selection) = before
+                    }
+                }
             } else {
                 let fix = Review.fixZooms(shots, content: content)
                 if fix.lengthened > 0 {
@@ -121,14 +165,16 @@ extension AppModel {
                     did.append("lengthened \(Self.count(fix.lengthened, "zoom"))")
                 }
             }
+            let reframed = reframeGrazingZooms()
+            if reframed > 0 { did.append("reframed \(Self.count(reframed, "zoom")) so the device isn't just cut off at the frame's edge") }
         }
 
-        // A device running into the frame's edge while the camera holds still: a little smaller,
-        // as little as clears it.
-        let busy = Review.cameraBusy(offLanes.contains(.camera) ? [] : shots, content: content)
-        if !Review.deviceAtEdge(deviceSamples(), except: busy).isEmpty, let scale = trialStyle({ s, k in
+        // A device just running off the frame's edge (camera moves included: the zooms and the
+        // director have been framed by now, so what's left is the device's own size): a little
+        // smaller, as little as clears it.
+        if !Review.deviceAtEdge(deviceSamples()).isEmpty, let scale = trialStyle({ s, k in
             s.deviceScale = self.style.deviceScale * [0.96, 0.92, 0.88, 0.85][k]
-        }, tries: 4, until: { Review.deviceAtEdge(self.deviceSamples(), except: busy).isEmpty })?.deviceScale {
+        }, tries: 4, until: { Review.deviceAtEdge(self.deviceSamples()).isEmpty })?.deviceScale {
             style.deviceScale = scale
             did.append("made the device a little smaller to clear the frame's edge")
         }
@@ -153,14 +199,14 @@ extension AppModel {
             if let side = Set(away.values).first, Set(away.values).count == 1 {
                 let device = deviceSamples()
                 let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: device)
-                let edge = Review.deviceAtEdge(device, except: busy).isEmpty
+                let edge = Review.deviceAtEdge(device).isEmpty
                 if let turned = trialStyle({ s, k in
                     s.deviceYawDeg = self.style.deviceYawDeg + Float(side * 10 * (k + 1))
                 }, tries: 3, until: {
                     let d = self.deviceSamples()
                     return Review.turnedAwayTitles(shown, aspect: self.aspect, content: content, device: d).isEmpty
                         && Review.titlesOnDevice(shown, aspect: self.aspect, content: content, device: d).isSubset(of: onDevice)
-                        && (!edge || Review.deviceAtEdge(d, except: busy).isEmpty)
+                        && (!edge || Review.deviceAtEdge(d).isEmpty)
                 }) {
                     style.deviceYawDeg = turned.deviceYawDeg
                     did.append("turned the device toward \(away.count == 1 ? "its title" : "its titles")")

@@ -222,6 +222,21 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
     }
 
+    /// A headline behind the device that the device hides for a second or more (the camera
+    /// pushing in on it) is listed, though the device is clear of it most of the time; a moment
+    /// isn't.
+    func testAHeadlineHiddenBehindTheDeviceForASecondIsListed() {
+        var t = title("Plan the week", at: 0.5, for: 10, y: 0.17)
+        t.depth = .back
+        var i = input(.portrait)
+        i.titles = [t]
+        let clear = CGRect(x: 0.15, y: 0.3, width: 0.7, height: 0.6), close = CGRect(x: 0.05, y: 0.04, width: 0.9, height: 0.9)
+        i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 6.5) + device(clear, from: 6.75, to: 12)]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+        i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 5.5) + device(clear, from: 5.75, to: 12)]
+        XCTAssertTrue(Review.check(i).isEmpty)
+    }
+
     /// The device passing over a title for a moment (a move, its entrance) isn't listed.
     func testADeviceCrossingBrieflyIsNotListed() {
         let t = title("Plan the week", at: 1, for: 4, y: 0.3)
@@ -373,9 +388,17 @@ final class ReviewTests: XCTestCase {
         // Touching it.
         i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: CGRect(x: 0.6, y: 0.1, width: 0.398, height: 0.8)) }]
         XCTAssertEqual(Review.check(i).map(\.kind), [.deviceAtEdge])
-        // Clear of it; mostly off the frame (zoomed in, or cropped on purpose); grazing it for a moment.
+        // Each side is judged on its own: cropped well past the bottom on purpose, but touching the
+        // right edge, or grazing both sides (a close-up framed screen edge to edge), still reads as
+        // a mistake.
+        for body in [CGRect(x: 0.6, y: 0.4, width: 0.4, height: 0.8), CGRect(x: -0.01, y: 0.14, width: 1.02, height: 1.28)] {
+            i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: body) }]
+            XCTAssertEqual(Review.check(i).map(\.kind), [.deviceAtEdge], "\(body)")
+        }
+        // Clear of it; mostly off the frame (zoomed in, or cropped well past the edges on purpose);
+        // grazing it for a moment.
         for body in [CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.8), CGRect(x: -0.3, y: -0.3, width: 1.6, height: 1.6),
-                     CGRect(x: 0.6, y: 0.4, width: 0.4, height: 0.8)] {
+                     CGRect(x: 0.7, y: 0.4, width: 0.4, height: 0.8)] {
             i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: body) }]
             XCTAssertTrue(Review.check(i).isEmpty, "\(body)")
         }

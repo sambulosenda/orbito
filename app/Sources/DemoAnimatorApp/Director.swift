@@ -114,45 +114,70 @@ extension AppModel {
             k.easing = .smooth
             return k
         }
-        var keys = [key(start)]
-        for (i, b) in beats.enumerated() {
-            let arrive = max(start + 0.3, b.t - t0 - 0.35)
-            var k = key(arrive)
-            let (c, spread) = (b.center, b.spread)
-            k.panX = (c.x - 0.5) * screenH * aspect
-            k.panY = (c.y - 0.5) * screenH
-            // As close as shows all of it: what's spread across the screen at most 60% of the
-            // frame each way (a drag's whole path, or two taps close together in time).
-            let fitW = spread.x > 0.01 ? 0.6 / (spread.x * onScreen.w) : .infinity
-            let fitH = spread.y > 0.01 ? 0.6 / (spread.y * onScreen.h) : .infinity
-            k.zoom = max(1, min(close, fitW, fitH))
-            // Alternate sides so each shot is a new angle, never the same framing nudged.
-            k.yaw = i % 2 == 0 ? 12 : -12
-            k.pitch = 5
-            k.blur = 0.35
-            keys.append(k)
-            // Drift a little while it plays, then move on.
-            var hold = key(min(end - 0.4, b.end - t0 + 0.6))
-            hold.panX = k.panX
-            hold.panY = k.panY
-            hold.zoom = k.zoom * 1.05
-            hold.yaw = k.yaw * 0.7
-            hold.pitch = 5
-            hold.blur = 0.35
-            if hold.at > k.at + 0.01 { keys.append(hold) }
+        // How close each beat goes: as close as shows all of it, what's spread across the screen
+        // at most 60% of the frame each way (a drag's whole path, or two taps close together).
+        var zooms = beats.map { b -> Float in
+            let fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
+            let fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
+            return max(1, min(close, fitW, fitH))
         }
-        var last = key(end)
-        last.easing = .smooth
-        keys.append(last)
-        // Keep keys in order and apart (beats can crowd the end).
-        keys.sort { $0.at < $1.at }
-        var spaced: [CameraKeyframe] = []
-        for k in keys where spaced.last.map({ k.at - $0.at > 0.01 }) ?? true { spaced.append(k) }
+        func move() -> CameraShot {
+            var keys = [key(start)]
+            for (i, b) in beats.enumerated() {
+                let arrive = max(start + 0.3, b.t - t0 - 0.35)
+                var k = key(arrive)
+                let c = b.center
+                k.panX = (c.x - 0.5) * screenH * aspect
+                k.panY = (c.y - 0.5) * screenH
+                k.zoom = zooms[i]
+                // Alternate sides so each shot is a new angle, never the same framing nudged.
+                k.yaw = i % 2 == 0 ? 12 : -12
+                k.pitch = 5
+                k.blur = 0.35
+                keys.append(k)
+                // Drift a little while it plays, then move on.
+                var hold = key(min(end - 0.4, b.end - t0 + 0.6))
+                hold.panX = k.panX
+                hold.panY = k.panY
+                hold.zoom = k.zoom * 1.05
+                hold.yaw = k.yaw * 0.7
+                hold.pitch = 5
+                hold.blur = 0.35
+                if hold.at > k.at + 0.01 { keys.append(hold) }
+            }
+            var last = key(end)
+            last.easing = .smooth
+            keys.append(last)
+            // Keep keys in order and apart (beats can crowd the end).
+            keys.sort { $0.at < $1.at }
+            var spaced: [CameraKeyframe] = []
+            for k in keys where spaced.last.map({ k.at - $0.at > 0.01 }) ?? true { spaced.append(k) }
+            var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
+            shot.keys = spaced
+            shot.blend = 0.6
+            return shot
+        }
 
-        var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
-        shot.keys = spaced
-        shot.blend = 0.6
-        shots.append(shot)
+        // Each close framing looked at as it plays: where the device would hide a title or just
+        // graze the frame's edge (in a tall frame the closest framing puts the screen edge to
+        // edge), that beat pulls back a little, until neither happens or it's as wide as at rest.
+        let others = shots
+        let shown = offLanes.contains(.titles) ? [] : titles
+        var shot = move()
+        for _ in 0..<8 {
+            shots = others + [shot]
+            let wrong = deviceSamples().filter { s in Review.grazes(s) || shown.contains { Review.blocks(s, $0, aspect: self.aspect) } }.map(\.time)
+            var changed = false
+            for (i, b) in beats.enumerated() where zooms[i] > 1 {
+                let from = max(start, b.t - t0 - 0.35 - 0.6), to = b.end - t0 + 0.6 + 0.6
+                guard wrong.contains(where: { $0 >= from && $0 <= to }) else { continue }
+                zooms[i] = max(1, zooms[i] * 0.92)
+                changed = true
+            }
+            guard changed else { break }
+            shot = move()
+        }
+        shots = others + [shot]
         selectedShot = shot.id
         return true
     }
