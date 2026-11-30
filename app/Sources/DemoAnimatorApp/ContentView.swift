@@ -28,7 +28,10 @@ struct ContentView: View {
                     .overlay(alignment: .topLeading) { if model.input != nil { StyleChip() } }
                     .overlay(alignment: .top) { LivePreviewBadge() }
                     .modifier(SelectionKeys())
-                    .inspector(isPresented: $model.showInspector) {
+                    // Only with a video open: the start screen has nothing to inspect, and its
+                    // toolbar has no button to close the inspector with.
+                    .inspector(isPresented: Binding(get: { model.input != nil && model.showInspector },
+                                                    set: { model.showInspector = $0 })) {
                         InspectorView(preview: model.preview)
                             .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
                     }
@@ -56,7 +59,8 @@ struct ContentView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 12) {
-                ModeSwitcher()
+                // The start screen shows only what can be done there: no modes until there's a video.
+                if model.input != nil { ModeSwitcher() }
                 // A recording started with a project open is stopped from here.
                 if model.screenRecording != nil, model.input != nil { RecordScreenButton() }
                 if let a = model.activity {
@@ -139,7 +143,7 @@ struct ContentView: View {
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
-                if model.mode != .share {
+                if model.mode != .share && model.input != nil {
                 Button {
                     model.switchMode(to: .share)
                 } label: {
@@ -148,7 +152,6 @@ struct ContentView: View {
                 }
                 .modifier(ProminentToolbarButton())
                 .tint(.accentColor)
-                .disabled(model.input == nil)
                 .help("Choose where it's going and export (⌘E)")
                 }
             }
