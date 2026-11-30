@@ -24,6 +24,16 @@ extension AppModel {
         }
     }
 
+    /// Where the camera looks from in a shot: how close, how turned and tilted, and which part of
+    /// the device's screen is in the middle (in device heights).
+    private struct Framing {
+        var zoom: Float
+        var yaw: Float
+        var pitch: Float
+        var panX: Float
+        var panY: Float
+    }
+
     /// Spots to visit, one per `spacing` seconds at most. What happens sooner than that after a
     /// spot joins it, to be framed with it, rather than left out of the picture.
     private func directorBeats(spacing: Double) -> [Beat] {
@@ -109,49 +119,111 @@ extension AppModel {
         // Pan is in device heights: the screen's share of the device's height, as it stands
         // (about 94% on a phone; all of it for a window or a screen on its own).
         let screenH = screenShareOfDevice(at: (start + end) / 2) ?? 0.94
-        func key(_ t: Double) -> CameraKeyframe {
-            var k = CameraKeyframe(at: (t - start) / (end - start))
-            k.easing = .smooth
+        // Shots, as Matte's camera makes them (and a camera operator would): the camera holds a
+        // framing, moves fast and lands soft on the next a moment before the tap, drifts slowly
+        // sideways while it plays (never creeping in), and between taps far apart pulls out to a
+        // wide shot, so close-ups and wide shots alternate. Each shot turns well to one side, the
+        // next to the other: a new angle, never the same framing nudged.
+        func key(_ t: Double, _ f: Framing, ease: CameraEasing) -> CameraKeyframe {
+            var k = CameraKeyframe(at: min(1, max(0, (t - start) / (end - start))))
+            k.zoom = f.zoom
+            k.yaw = f.yaw
+            k.pitch = f.pitch
+            k.panX = f.panX
+            k.panY = f.panY
+            k.blur = f.zoom > 1.05 ? 0.35 : 0
+            k.easing = ease
+            if ease == .custom { k.curve = [0.25, 0.9, 0.35, 1] } // fast out, landing soft
             return k
         }
         // How close each beat goes: as close as shows all of it, what's spread across the screen
-        // at most 60% of the frame each way (a drag's whole path, or two taps close together).
+        // at most 60% of the frame each way (a drag's whole path, or two taps close together); a
+        // push of less than a quarter isn't worth making, so such a beat is a new angle instead.
         var zooms = beats.map { b -> Float in
             let fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
             let fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
-            return max(1, min(close, fitW, fitH))
+            let z = max(1, min(close, fitW, fitH))
+            return z < 1.25 ? 1 : z
+        }
+        // Where each beat's spot is in the frame, as the device stands (moves aside: no camera
+        // moves now): the camera aims there, wherever the layout puts the device (to one side
+        // beside a headline, say), not at the middle of the frame. Pan is in device heights.
+        let frameSize = self.aspect.size(.hd1080)
+        let frameWide = Float(frameSize.width) / Float(max(1, frameSize.height))
+        let deviceTall = max(0.05, onScreen.h / screenH)
+        let aims: [(x: Float, y: Float)] = beats.map { b in
+            let c = b.center
+            if let f = preview.framePoint(at: b.t - t0, x: c.x, y: c.y), f.x.isFinite, f.y.isFinite {
+                return ((Float(f.x) - 0.5) * frameWide / deviceTall, (Float(f.y) - 0.5) / deviceTall)
+            }
+            return ((c.x - 0.5) * screenH * aspect, (c.y - 0.5) * screenH)
+        }
+        // Turned 22-28 degrees, to alternating sides; tilted a little, differently each time.
+        var sides: [Float] = beats.indices.map { $0 % 2 == 0 ? 1 : -1 }
+        // Less when the layout already turns the device (toward a headline beside it): the two
+        // add up, and a screen turned much past 40 degrees can't be read.
+        let ownTurn = abs(style.deviceYawDeg)
+        let turnScale = max(0.35, 1 - ownTurn / 40)
+        var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
+        let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] }
+        // On the music's beat, when there's music with one: each shot lands on the beat nearest
+        // where it would (never after its tap).
+        let grid = musicBeats.map { $0 }
+        func onBeat(_ t: Double, before tap: Double) -> Double {
+            guard let b = grid.filter({ $0 <= tap - 0.15 && abs($0 - t) <= 0.3 }).min(by: { abs($0 - t) < abs($1 - t) }) else { return t }
+            return b
         }
         func move() -> CameraShot {
-            var keys = [key(start)]
-            for (i, b) in beats.enumerated() {
-                let arrive = max(start + 0.3, b.t - t0 - 0.35)
-                var k = key(arrive)
-                let c = b.center
-                k.panX = (c.x - 0.5) * screenH * aspect
-                k.panY = (c.y - 0.5) * screenH
-                k.zoom = zooms[i]
-                // Alternate sides so each shot is a new angle, never the same framing nudged.
-                k.yaw = i % 2 == 0 ? 12 : -12
-                k.pitch = 5
-                k.blur = 0.35
-                keys.append(k)
-                // Drift a little while it plays, then move on.
-                var hold = key(min(end - 0.4, b.end - t0 + 0.6))
-                hold.panX = k.panX
-                hold.panY = k.panY
-                hold.zoom = k.zoom * 1.05
-                hold.yaw = k.yaw * 0.7
-                hold.pitch = 5
-                hold.blur = 0.35
-                if hold.at > k.at + 0.01 { keys.append(hold) }
+            let first = sides.first ?? 1
+            let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
+            var keys = [key(start, hero, ease: .linear)]
+            var now = hero, at = start
+            // Move to `f`, landing at `t`: hold (drifting) where it is until the move starts.
+            func cut(to f: Framing, at t: Double, takes: Double) {
+                let leave = max(at + 0.05, t - takes)
+                if leave > at + 0.1 {
+                    // A slow sideways drift while it holds.
+                    var drift = now
+                    drift.yaw += now.yaw >= 0 ? 2 : -2
+                    keys.append(key(leave, drift, ease: .custom))
+                } else {
+                    keys[keys.count - 1].easing = .custom
+                    keys[keys.count - 1].curve = [0.25, 0.9, 0.35, 1]
+                }
+                keys.append(key(t, f, ease: .linear))
+                now = f
+                at = t
             }
-            var last = key(end)
-            last.easing = .smooth
-            keys.append(last)
+            for (i, b) in beats.enumerated() {
+                let tap = b.t - t0
+                // A long way from the last shot: out to a wide one first, so the next close-up reads.
+                if i > 0, zooms[i] > 1, tap - at > 3.2 {
+                    let wide = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
+                    cut(to: wide, at: at + (tap - at) / 2, takes: 0.7)
+                }
+                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i], pitch: tilts[i],
+                                   panX: zooms[i] > 1 ? aims[i].x : 0, panY: zooms[i] > 1 ? aims[i].y : 0)
+                let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
+                // Held through what happens, then on.
+                let held = min(end - 1.2, b.end - t0 + 0.6)
+                if held > at + 0.2 {
+                    var drift = now
+                    drift.yaw += now.yaw >= 0 ? 3 : -3
+                    drift.panX += now.yaw >= 0 ? -0.01 : 0.01
+                    keys.append(key(held, drift, ease: .linear))
+                    now = drift
+                    at = held
+                }
+            }
+            // The ending: back to a whole view of the device from the other side, settled.
+            let last = Framing(zoom: 1, yaw: -12 * (sides.last ?? 1) * turnScale, pitch: 5, panX: 0, panY: 0)
+            if end - at > 0.9 { cut(to: last, at: max(at + 0.6, end - 0.6), takes: 0.9) }
+            keys.append(key(end, now, ease: .linear))
             // Keep keys in order and apart (beats can crowd the end).
             keys.sort { $0.at < $1.at }
             var spaced: [CameraKeyframe] = []
-            for k in keys where spaced.last.map({ k.at - $0.at > 0.01 }) ?? true { spaced.append(k) }
+            for k in keys where spaced.last.map({ k.at - $0.at > 0.004 }) ?? true { spaced.append(k) }
             var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
             shot.keys = spaced
             shot.blend = 0.6
@@ -168,6 +240,7 @@ extension AppModel {
         let shown = offLanes.contains(.titles) ? [] : titles
         let base = zooms
         var pushes = Array(repeating: 0, count: beats.count)
+        var flipped = Array(repeating: false, count: beats.count)
         var shot = move()
         for _ in 0..<14 {
             shots = others + [shot]
@@ -184,10 +257,42 @@ extension AppModel {
                 }
             }
             if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+            // A title beside the device that a shot turns the device away from: that shot turns the
+            // other way, toward it.
+            // A screen turned so far it can't be read (past about 40 degrees, from how much
+            // narrower it looks than it is), for half a second or more: that shot turns less.
+            let screenWide = preview.videoSize.height > 0 ? Float(preview.videoSize.width / preview.videoSize.height) : 0.46
+            var edgeOn: [ClosedRange<Double>] = []
+            var run: ClosedRange<Double>?
+            for s in samples {
+                let p = s.screen
+                let w = (hypot(p[1].x - p[0].x, p[1].y - p[0].y) + hypot(p[2].x - p[3].x, p[2].y - p[3].y)) / 2
+                let h = (hypot(p[3].x - p[0].x, p[3].y - p[0].y) + hypot(p[2].x - p[1].x, p[2].y - p[1].y)) / 2
+                let frameRatio = CGFloat(frameWide)
+                let looks = h > 0 ? Float(w * frameRatio / h) / screenWide : 1
+                if looks < cos(40 * .pi / 180) {
+                    run = run.map { $0.lowerBound...s.time } ?? s.time...s.time
+                } else {
+                    if let r = run, r.upperBound - r.lowerBound >= 0.5 { edgeOn.append(r) }
+                    run = nil
+                }
+            }
+            if let r = run, r.upperBound - r.lowerBound >= 0.5 { edgeOn.append(r) }
+            let away = Review.turnedAwayTitles(shown, aspect: self.aspect, content: end, device: samples)
+            let turnedFrom = shown.filter { away[$0.id] != nil }.map { $0.start...($0.start + $0.duration) }
             var changed = false
             for (i, b) in beats.enumerated() {
                 let from = max(start, b.t - t0 - 0.35 - 0.6), to = b.end - t0 + 0.6 + 0.6
                 func hits(_ r: [ClosedRange<Double>]) -> Bool { r.contains { $0.upperBound >= from && $0.lowerBound <= to } }
+                if !flipped[i], hits(turnedFrom) {
+                    sides[i] = -sides[i]
+                    flipped[i] = true
+                    changed = true
+                }
+                if hits(edgeOn), turns[i] > 4 {
+                    turns[i] *= 0.6
+                    changed = true
+                }
                 if hits(hidden), zooms[i] > 1 {
                     zooms[i] = max(1, zooms[i] * 0.92)
                     pushes[i] = 99
