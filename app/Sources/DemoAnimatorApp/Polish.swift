@@ -86,7 +86,7 @@ extension AppModel {
         }
 
         if !isLocked(.titles), !offLanes.contains(.titles) {
-            let fix = Review.fixTitles(titles, aspect: aspect, content: content)
+            let fix = Review.fixTitles(titles, aspect: aspect, content: content, device: deviceSamples())
             if fix.changed > 0 {
                 titles = fix.titles
                 if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "title")) time to be read") }
@@ -101,8 +101,10 @@ extension AppModel {
         if !isLocked(.titles), !offLanes.contains(.titles) {
             let low = await lowContrastTitles()
             if !low.isEmpty {
+                let device = deviceSamples()
                 for i in titles.indices where low.contains(titles[i].id) {
-                    titles[i] = Review.fitToShape(titles: [Review.backed(titles[i])], captions: CaptionTrack(), aspect: aspect).titles[0]
+                    titles[i] = Review.fitToShape(titles: [Review.backed(titles[i])], captions: CaptionTrack(), aspect: aspect,
+                                                  device: device).titles[0]
                 }
                 did.append("gave \(Self.count(low.count, "title")) a backing so \(low.count == 1 ? "it reads" : "they read") over the screen")
             }
@@ -147,7 +149,7 @@ extension AppModel {
         let titlesFree = !isLocked(.titles) && !offLanes.contains(.titles)
         let captionsFree = !isLocked(.captions) && !offLanes.contains(.captions)
         let fit = Review.fitToShape(titles: titlesFree ? titles : [], captions: captionsFree ? captions : CaptionTrack(),
-                                    aspect: aspect)
+                                    aspect: aspect, device: deviceSamples())
         guard fit.changed else { return }
         let step = beginOneStep()
         if titlesFree { titles = fit.titles }
@@ -164,14 +166,19 @@ extension AppModel {
     // MARK: What the review looks at
 
     /// The project as the review sees it: video seconds from the trim's start, as titles use.
-    func reviewInput() -> ReviewInput {
+    /// `exportShapes`: the shapes it's about to be exported in (Share mode's destinations); nil
+    /// for the Export sheet's choice.
+    func reviewInput(exportShapes: [OutputAspect]? = nil) -> ReviewInput {
         let t0 = preview.trimStart, t1 = preview.trimEnd
         let content = max(0.1, t1 - t0)
         var i = ReviewInput(aspect: aspect, timing: preview.cardTiming)
         // The other shapes are checked only when the video is exported in several.
-        if exportMode == .batch {
+        if let exportShapes {
+            i.otherAspects = exportShapes
+        } else if exportMode == .batch {
             i.otherAspects = ExportPresetSpec.all.filter { batchPresets.contains($0.id) && $0.kind != .png }.map(\.aspect)
         }
+        i.device = deviceSamples()
         i.titles = offLanes.contains(.titles) ? [] : titles
         i.captions = offLanes.contains(.captions) ? CaptionTrack() : captions
         i.trimStart = t0
@@ -205,13 +212,33 @@ extension AppModel {
 
     /// What's wrong with the video now, in the order it happens (without contrast, which takes
     /// looking at frames: see `fullReview`).
-    func reviewIssues() -> [ReviewIssue] { Review.check(reviewInput()) }
+    func reviewIssues(exportShapes: [OutputAspect]? = nil) -> [ReviewIssue] { Review.check(reviewInput(exportShapes: exportShapes)) }
 
     /// Everything, contrast included.
-    func fullReview() async -> [ReviewIssue] {
+    func fullReview(exportShapes: [OutputAspect]? = nil) async -> [ReviewIssue] {
         let low = await lowContrastTitles()
-        let issues = reviewIssues() + titles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: aspect) }
+        let issues = reviewIssues(exportShapes: exportShapes)
+            + titles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: aspect) }
         return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
+    }
+
+    /// Where the device sits in the frame while the camera holds still, every quarter second:
+    /// not in a camera move (or blending into or out of one), the device's entrance or its exit.
+    /// In Share mode, as it was on the way in (see `shareDevice`). Empty when the device isn't
+    /// shown, or the preview shows another shape than the project's.
+    func deviceSamples() -> [DeviceSample] {
+        guard !offLanes.contains(.device) else { return [] }
+        if mode == .share, let stash = shareDevice, stash.aspect == aspect { return stash.samples }
+        let content = max(0.1, preview.trimEnd - preview.trimStart)
+        let moves = offLanes.contains(.camera) ? [] : shots.filter { !$0.isDevice }
+        let moving = moves.map { s in (s.start - s.blend)...(s.hold ? content : s.start + s.duration + s.blend) }
+        let from = motion != .static || preview.cardTiming.lead > 0 ? 1.0 : 0
+        let to = edits?.exit != nil ? content - Review.exitLength : content
+        var out: [DeviceSample] = []
+        for t in stride(from: from, through: to, by: 0.25) where !moving.contains(where: { $0.contains(t) }) {
+            if let box = preview.screenBox(at: t, aspect: aspect) { out.append(DeviceSample(time: t, screen: box)) }
+        }
+        return out
     }
 
     // MARK: Contrast

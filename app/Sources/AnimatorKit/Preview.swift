@@ -589,6 +589,26 @@ public final class PreviewController {
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
     }
 
+    /// The part of the recording the device's screen shows (normalized video coordinates).
+    private var screenCrop: (x: Float, y: Float, w: Float, h: Float) = (0, 0, 1, 1)
+
+    /// The device's screen in a frame of `aspect` at `t` output seconds from the trim start: the
+    /// box around its corners (0...1, y down). nil when the preview shows another shape, or a
+    /// corner is behind the camera.
+    public func screenBox(at t: Double, aspect: OutputAspect) -> CGRect? {
+        let full = aspect.size(.hd1080)
+        guard abs(Double(width) / Double(height) - Double(full.width) / Double(full.height)) < 0.01 else { return nil }
+        let c = screenCrop
+        var xs: [CGFloat] = [], ys: [CGFloat] = []
+        for (x, y) in [(c.x, c.y), (c.x + c.w, c.y), (c.x, c.y + c.h), (c.x + c.w, c.y + c.h)] {
+            guard let p = framePoint(at: t, x: x, y: y) else { return nil }
+            xs.append(p.x)
+            ys.append(p.y)
+        }
+        guard let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() else { return nil }
+        return CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+    }
+
     /// Projects a point on extra device track `trackID`'s screen (0..1) into preview coords (0..1).
     public func extraFramePoint(trackID: UUID, x: Float, y: Float) -> CGPoint? {
         guard let idx = visibleExtraIndex(of: trackID),
@@ -816,6 +836,7 @@ public final class PreviewController {
         settings.style = style
         settings.style.motionDelay = cards.motionDelay
         settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
+        screenCrop = (settings.cropX, settings.cropY, settings.cropW, settings.cropH)
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()

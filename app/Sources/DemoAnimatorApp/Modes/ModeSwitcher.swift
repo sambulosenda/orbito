@@ -49,6 +49,8 @@ extension AppModel {
         }
         // Share shows the video as it will be exported: a selected title's outline is not part of it.
         if mode == .share { selection = nil; editingTitle = nil }
+        // Before its preview takes a destination's shape: what the review checks titles against.
+        if mode == .share && self.mode != .share { shareDevice = (aspect, deviceSamples()) }
         self.mode = mode
     }
 }

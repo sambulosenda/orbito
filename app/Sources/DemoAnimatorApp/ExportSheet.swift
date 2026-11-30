@@ -239,6 +239,10 @@ struct BatchForm: View {
 /// playhead goes there), or Polish Whole Video for whatever it can fix.
 struct ExportReviewNotice: View {
     @Environment(AppModel.self) private var model
+    /// The shapes it's about to be exported in (Share mode's destinations); nil: the sheet's choice.
+    var exportShapes: [OutputAspect]? = nil
+    /// The side the space between it and its neighbour goes on.
+    var gap: Edge.Set = .top
     let close: () -> Void
     @State private var issues: [ReviewIssue] = []
 
@@ -246,27 +250,47 @@ struct ExportReviewNotice: View {
         // (A stack, not a Group: an empty Group is no view at all, and its task would never run.)
         VStack(spacing: 0) {
             if !issues.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                        .accessibilityHidden(true)
-                    Text(issues.count == 1 ? "1 thing to check first" : "\(issues.count) things to check first")
-                        .font(.callout)
-                    Spacer()
-                    ReviewIssuesButton(issues: issues, label: "Show…", onShow: close)
-                    Button("Polish Whole Video") {
-                        close()
-                        model.switchMode(to: .edit)
-                        model.polishWholeVideo()
+                // On one line where it fits; the buttons under the words in a narrow panel.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        label
+                        Spacer()
+                        buttons
                     }
-                    .disabled(!model.canPolish)
-                    .help("Fix what can be fixed on its own, as one step you can undo")
+                    VStack(alignment: .leading, spacing: 8) {
+                        label
+                        HStack(spacing: 8) {
+                            Spacer()
+                            buttons
+                        }
+                    }
                 }
-                .padding(.top, 12)
+                .padding(gap, 12)
             }
         }
         // Again when the shape or the formats change, which change what's checked.
-        .task(id: "\(model.aspect.rawValue) \(model.exportMode == .batch) \(model.batchPresets.sorted())") {
-            issues = await model.fullReview()
+        .task(id: "\(model.aspect.rawValue) \(model.exportMode == .batch) \(model.batchPresets.sorted()) \(exportShapes?.map(\.rawValue) ?? [])") {
+            issues = await model.fullReview(exportShapes: exportShapes)
         }
+    }
+
+    private var label: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            Text(issues.count == 1 ? "1 thing to check first" : "\(issues.count) things to check first")
+                .font(.callout)
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        ReviewIssuesButton(issues: issues, label: "Show…", onShow: close)
+        Button("Polish Whole Video") {
+            close()
+            model.switchMode(to: .edit)
+            model.polishWholeVideo()
+        }
+        .disabled(!model.canPolish)
+        .help("Fix what can be fixed on its own, as one step you can undo")
     }
 }

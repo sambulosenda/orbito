@@ -138,19 +138,23 @@ private struct DestinationPanel: View {
                 .controlSize(.large)
             }
         case .idle:
-            HStack {
-                Button("Custom Export…") {
-                    model.exportMode = .single
-                    model.showExport = true
+            VStack(spacing: 0) {
+                // What the review finds in the shapes picked (a still is a moment, not checked).
+                ExportReviewNotice(exportShapes: selected.filter { $0.kind != .png }.map(\.aspect), gap: .bottom) {}
+                HStack {
+                    Button("Custom Export…") {
+                        model.exportMode = .single
+                        model.showExport = true
+                    }
+                    .help("One file with your own codec, resolution and frame rate")
+                    Spacer()
+                    Button(selected.count == 1 ? "Export 1 File" : "Export \(selected.count) Files") { exportAll() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(selected.isEmpty)
                 }
-                .help("One file with your own codec, resolution and frame rate")
-                Spacer()
-                Button(selected.count == 1 ? "Export 1 File" : "Export \(selected.count) Files") { exportAll() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(selected.isEmpty)
+                .controlSize(.large)
             }
-            .controlSize(.large)
         }
     }
 

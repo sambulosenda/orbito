@@ -310,6 +310,7 @@ struct ReviewIssuesButton: View {
         case .titleSmall, .captionsSmall: return "textformat.size.smaller"
         case .titleOffFrame, .titleNearEdge, .captionsNearEdge: return "rectangle.dashed"
         case .titleCovered, .captionsCovered: return "rectangle.bottomhalf.inset.filled"
+        case .titleOnDevice: return "iphone.gen3"
         case .titlesOverlap: return "square.on.square"
         case .titleLowContrast: return "circle.lefthalf.filled"
         }

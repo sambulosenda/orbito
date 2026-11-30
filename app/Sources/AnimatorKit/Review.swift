@@ -38,6 +38,8 @@ public enum Review {
     public static let previewLengths = OutputAspect.appStorePreviewLengths
     /// Slack in position checks, so a title placed right on a line isn't reported.
     static let tolerance: CGFloat = 0.004
+    /// How far a device's body reaches past its screen, as a share of the screen's width.
+    static let bezel: CGFloat = 0.035
 
     /// How long a line of text takes to read.
     public static func readingTime(_ text: String) -> Double {
@@ -73,6 +75,9 @@ public struct ReviewInput: Sendable {
     public var exit = false
     /// The end of the video is its out point, so footage can be added there (a held last frame).
     public var endIsOpen = true
+    /// Where the device sits in the frame (of `aspect`) while the camera holds still. Empty: not
+    /// known, and titles aren't checked against the device.
+    public var device: [DeviceSample] = []
 
     public init(aspect: OutputAspect, timing: CardTiming) {
         self.aspect = aspect
@@ -82,10 +87,22 @@ public struct ReviewInput: Sendable {
     public var content: Double { timing.content }
 }
 
+/// The device's screen in the frame at a moment: the box around its corners (0...1, y down).
+public struct DeviceSample: Equatable, Sendable {
+    /// Video seconds, as titles use.
+    public var time: Double
+    public var screen: CGRect
+
+    public init(time: Double, screen: CGRect) {
+        self.time = time
+        self.screen = screen
+    }
+}
+
 public struct ReviewIssue: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable, CaseIterable {
         case deadAir, shortEnding, briefZoom, previewLength
-        case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titlesOverlap, titleLowContrast
+        case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titleOnDevice, titlesOverlap, titleLowContrast
         case captionsSmall, captionsCovered, captionsNearEdge
     }
 
@@ -139,7 +156,7 @@ extension Review {
                                    message: "App Store previews must be 15 to 30 seconds long; this one is \(seconds(input.timing.total))."))
         }
         out += titleTiming(input.titles, content: input.content, aspect: a)
-        out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a)
+        out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device)
         out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
         for other in Set(input.otherAspects).subtracting([a]).sorted(by: { $0.rawValue < $1.rawValue }) {
             out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a)
@@ -311,33 +328,56 @@ extension Review {
         a.isAppStore ? "the App Store shape" : a.rawValue
     }
 
-    /// `canvas`: the shape on the canvas. Issues in any other shape say which.
-    static func titlePlacement(_ titles: [Title], aspect: OutputAspect, content: Double, canvas: OutputAspect? = nil) -> [ReviewIssue] {
+    /// `canvas`: the shape on the canvas. Issues in any other shape say which. `device`: where the
+    /// device sits in this shape's frame, when known.
+    static func titlePlacement(_ titles: [Title], aspect: OutputAspect, content: Double, canvas: OutputAspect? = nil,
+                               device: [DeviceSample] = []) -> [ReviewIssue] {
         let safe = safeArea(aspect), tol = tolerance
         let lead = canvas.map { $0 == aspect ? "" : "Exported in \(shapeName(aspect)): " } ?? ""
         var out: [ReviewIssue] = []
         for t in titles where placed(t) && t.start < content {
             let b = bounds(t, aspect: aspect)
             let name = quoted(t)
-            let kind: ReviewIssue.Kind, message: String
+            var found: [(kind: ReviewIssue.Kind, message: String)] = []
             if b.minX < -tol || b.maxX > 1 + tol || b.minY < -tol || b.maxY > 1 + tol {
-                kind = .titleOffFrame
-                message = "\(name) runs off the frame."
+                found.append((.titleOffFrame, "\(name) runs off the frame."))
             } else if aspect == .portrait, b.minY < socialBands.top - tol || b.maxY > 1 - socialBands.bottom + tol {
-                kind = .titleCovered
-                message = b.minY < socialBands.top - tol
+                found.append((.titleCovered, b.minY < socialBands.top - tol
                     ? "Reels, TikTok and Shorts draw their own interface over the top of a 9:16 video; part of \(name) is under it."
-                    : "Reels, TikTok and Shorts put captions and buttons over the bottom of a 9:16 video; part of \(name) is under them."
+                    : "Reels, TikTok and Shorts put captions and buttons over the bottom of a 9:16 video; part of \(name) is under them."))
             } else if b.minX < safe.minX - tol || b.maxX > safe.maxX + tol || b.minY < safe.minY - tol || b.maxY > safe.maxY + tol {
-                kind = .titleNearEdge
-                message = "\(name) is close to the edge of the frame, where phones round the corners and crop."
-            } else {
-                continue
+                found.append((.titleNearEdge, "\(name) is close to the edge of the frame, where phones round the corners and crop."))
             }
-            out.append(ReviewIssue(kind: kind, start: t.start, end: t.start + t.duration, target: .title(t.id), aspect: aspect,
-                                   message: lead + message))
+            if onDevice(t, aspect: aspect, content: content, device: device) {
+                found.append((.titleOnDevice, t.depth == .back
+                    ? "The device hides part of \(name), which is behind it."
+                    : "\(name) sits across the edge of the device."))
+            }
+            for f in found {
+                out.append(ReviewIssue(kind: f.kind, start: t.start, end: t.start + t.duration, target: .title(t.id), aspect: aspect,
+                                       message: lead + f.message))
+            }
         }
         return out
+    }
+
+    /// The device's edge runs through the title (or, with the title behind the device, the device
+    /// covers some of it) for at least half the time it's on screen while the camera holds still.
+    /// Not a title wholly over the screen, which is a choice (checked for contrast instead), nor a
+    /// picture: a logo or a sticker often sits on the device's edge on purpose.
+    static func onDevice(_ t: Title, aspect: OutputAspect, content: Double, device: [DeviceSample]) -> Bool {
+        guard !device.isEmpty, placed(t), !t.isPicture else { return false }
+        let end = min(t.start + t.duration, content)
+        let shown = device.filter { $0.time >= t.start && $0.time <= end }
+        guard !shown.isEmpty else { return false }
+        let b = bounds(t, aspect: aspect), f = frame(aspect), tol = tolerance
+        let hits = shown.filter { s in
+            let dx = s.screen.width * bezel, dy = dx * f.width / f.height
+            let over = s.screen.insetBy(dx: -dx, dy: -dy).intersection(b)
+            guard !over.isNull, over.width > 0.005, over.height > 0.005 else { return false }
+            return t.depth == .back || !s.screen.insetBy(dx: -tol, dy: -tol).contains(b)
+        }.count
+        return hits * 2 >= shown.count
     }
 
     static func titleTiming(_ titles: [Title], content: Double, aspect: OutputAspect) -> [ReviewIssue] {
@@ -387,8 +427,8 @@ extension Review {
     /// Makes titles readable without touching their words: raises small ones to the smallest
     /// size that reads, moves them in from the edges (and out of the parts of 9:16 the apps
     /// cover), lets one leave as the next in its place arrives, and keeps each on screen long
-    /// enough to read where there's room.
-    public static func fixTitles(_ titles: [Title], aspect: OutputAspect, content: Double) -> TitleFixes {
+    /// enough to read where there's room. `device`: where the device sits, which no title is moved onto.
+    public static func fixTitles(_ titles: [Title], aspect: OutputAspect, content: Double, device: [DeviceSample] = []) -> TitleFixes {
         var fix = TitleFixes(titles: titles)
         var ts = titles
         var moved = Set<UUID>(), enlarged = Set<UUID>(), lengthened = Set<UUID>(), retimed = Set<UUID>()
@@ -397,7 +437,7 @@ extension Review {
                 ts[i].size = titleFloor
                 enlarged.insert(ts[i].id)
             }
-            if placed(ts[i]), place(&ts[i], aspect: aspect) { moved.insert(ts[i].id) }
+            if placed(ts[i]), place(&ts[i], aspect: aspect, content: content, device: device) { moved.insert(ts[i].id) }
         }
         // Two in the same place at once: the first leaves as the second arrives, if it has had
         // its reading time by then; otherwise the second waits for it.
@@ -451,14 +491,16 @@ extension Review {
     }
 
     /// Moves (and if it can't fit, shrinks, down to `titleFloor`) a title into the safe area.
-    /// True if it changed.
-    static func place(_ t: inout Title, aspect: OutputAspect) -> Bool {
+    /// True if it changed. Not onto the device (see `onDevice`): a title that would land there
+    /// stays as it was, for the review to list.
+    static func place(_ t: inout Title, aspect: OutputAspect, content: Double = .infinity, device: [DeviceSample] = []) -> Bool {
         let safe = safeArea(aspect), tol = tolerance
         var b = bounds(t, aspect: aspect)
         let fits = { (b: CGRect) in
             b.minX >= safe.minX - tol && b.maxX <= safe.maxX + tol && b.minY >= safe.minY - tol && b.maxY <= safe.maxY + tol
         }
         guard !fits(b) else { return false }
+        let before = t
         // A margin past the line, so it reads as placed rather than pushed against it.
         let area = safe.insetBy(dx: 0, dy: 0.008)
         for _ in 0..<4 where (b.width > area.width || b.height > area.height) && t.size > titleFloor {
@@ -475,6 +517,11 @@ extension Review {
         }
         t.x = Float(x)
         t.y = Float(y)
+        if onDevice(t, aspect: aspect, content: content, device: device),
+           !onDevice(before, aspect: aspect, content: content, device: device) {
+            t = before
+            return false
+        }
         return true
     }
 }
@@ -560,11 +607,12 @@ extension Review {
 
     /// What a new shape needs: titles and captions moved into the part of its frame that shows
     /// (titles that can't fit shrunk, down to the smallest that reads). Nothing else changes:
-    /// not their words, timing or size otherwise.
-    public static func fitToShape(titles: [Title], captions: CaptionTrack, aspect: OutputAspect) -> ShapeFit {
+    /// not their words, timing or size otherwise. No title is moved onto the device (`device`).
+    public static func fitToShape(titles: [Title], captions: CaptionTrack, aspect: OutputAspect,
+                                  device: [DeviceSample] = []) -> ShapeFit {
         var fit = ShapeFit(titles: titles, captions: captions)
         for i in fit.titles.indices where placed(fit.titles[i]) {
-            if place(&fit.titles[i], aspect: aspect) { fit.movedTitles += 1 }
+            if place(&fit.titles[i], aspect: aspect, device: device) { fit.movedTitles += 1 }
         }
         let c = placeCaptions(captions, aspect: aspect)
         fit.captions = c.track

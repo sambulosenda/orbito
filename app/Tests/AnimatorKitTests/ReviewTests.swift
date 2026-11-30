@@ -183,6 +183,71 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(issues[0].message.hasPrefix("Exported in 9:16"))
     }
 
+    // MARK: The device
+
+    /// The device's screen held still from 0 to 12 s, every quarter second.
+    private func device(_ screen: CGRect, from: Double = 0, to: Double = 12) -> [DeviceSample] {
+        stride(from: from, through: to, by: 0.25).map { DeviceSample(time: $0, screen: screen) }
+    }
+
+    /// A screen whose top edge runs through the middle of title `t`.
+    private func screen(topThrough t: Title) -> CGRect {
+        let b = Review.bounds(t, aspect: .portrait)
+        return CGRect(x: 0.2, y: b.midY, width: 0.6, height: 0.6)
+    }
+
+    func testATitleAcrossTheDevicesEdgeIsListed() {
+        let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.3)
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = device(screen(topThrough: t))
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+        // Clear of it, or wholly over the screen, it's fine.
+        i.device = device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4))
+        XCTAssertTrue(Review.check(i).isEmpty)
+        i.device = device(CGRect(x: 0.05, y: 0.15, width: 0.9, height: 0.6))
+        XCTAssertTrue(Review.check(i).isEmpty)
+    }
+
+    /// Behind the device, any of it the device covers is hidden.
+    func testATitleBehindTheDeviceIsListedWhereverItCovers() {
+        var t = title("Plan the week", at: 1, for: 4, y: 0.3)
+        t.depth = .back
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = device(CGRect(x: 0.05, y: 0.15, width: 0.9, height: 0.6))
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+    }
+
+    /// The device passing over a title for a moment (a move, its entrance) isn't listed.
+    func testADeviceCrossingBrieflyIsNotListed() {
+        let t = title("Plan the week", at: 1, for: 4, y: 0.3)
+        var i = input(.portrait)
+        i.titles = [t]
+        i.device = device(screen(topThrough: t), from: 1, to: 2) + device(CGRect(x: 0.2, y: 0.5, width: 0.6, height: 0.4), from: 2.25, to: 12)
+        XCTAssertTrue(Review.check(i).isEmpty)
+    }
+
+    /// Moved out from under the apps' interface, a title would land across the device: it stays,
+    /// and the review lists it.
+    func testATitleIsNotMovedOntoTheDevice() {
+        let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.08)
+        // Where it would go without the device.
+        let free = Review.fixTitles([t], aspect: .portrait, content: 12).titles[0]
+        XCTAssertNotEqual(free.y, t.y)
+        let screen = screen(topThrough: free)
+        let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: device(screen))
+        XCTAssertEqual(fix.moved, 0)
+        XCTAssertEqual(fix.titles[0], t)
+        var i = input(.portrait)
+        i.titles = fix.titles
+        i.device = device(screen)
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleCovered])
+        // With room above the device, it moves as before.
+        let low = CGRect(x: 0.2, y: Review.bounds(free, aspect: .portrait).maxY + 0.05, width: 0.6, height: 0.5)
+        XCTAssertEqual(Review.fixTitles([t], aspect: .portrait, content: 12, device: device(low)).titles[0], free)
+    }
+
     // MARK: Captions
 
     private func captions(_ position: CaptionPosition) -> CaptionTrack {

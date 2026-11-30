@@ -942,17 +942,29 @@ enum ShotScript {
             // its Undo, instead of exporting.
             if env["DEMO_ANIMATOR_POLISH_VIDEO"] != nil {
                 if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
-                var brief = Title()
-                brief.text = "Plan the week in one place"
-                brief.start = 1
-                brief.duration = 0.8
-                var low = Title()
-                low.text = "Share it"
-                low.start = 3
-                low.duration = 2.5
-                low.y = 0.9
-                low.size = 0.03
-                model.titles += [brief, low]
+                // DEMO_ANIMATOR_POLISH_TITLE=<words>: instead, one title added as Overlays › Title adds
+                // it (at the top, the device made room for it) at DEMO_ANIMATOR_TITLE_AT seconds: a
+                // long one reaches under the apps' interface in 9:16, and the room below is the device's.
+                if let words = env["DEMO_ANIMATOR_POLISH_TITLE"] {
+                    await wait(1.0)
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + (Double(env["DEMO_ANIMATOR_TITLE_AT"] ?? "") ?? 4.4))
+                    model.addTitle()
+                    model.editingTitle = nil
+                    model.titles[model.titles.count - 1].text = words
+                } else {
+                    var brief = Title()
+                    brief.text = "Plan the week in one place"
+                    brief.start = 1
+                    brief.duration = 0.8
+                    var low = Title()
+                    low.text = "Share it"
+                    low.start = 3
+                    low.duration = 2.5
+                    low.y = 0.9
+                    low.size = 0.03
+                    model.titles += [brief, low]
+                }
                 // DEMO_ANIMATOR_NO_MOVES=1: without the first pass's zooms, so polishing directs the camera.
                 if env["DEMO_ANIMATOR_NO_MOVES"] != nil { model.shots.removeAll { !$0.isDevice } }
                 await wait(1.0)
@@ -966,6 +978,18 @@ enum ShotScript {
                 let before = model.snapshot
                 print("before polish: \(describe())")
                 print("issues before: \(model.reviewIssues().map(\.message))")
+                // DEMO_ANIMATOR_HOLD=<seconds>: held at 5 s before polishing, for a capture.
+                if let hold = env["DEMO_ANIMATOR_HOLD"].flatMap(Double.init) {
+                    model.preview.pause()
+                    model.preview.seek(to: model.preview.trimStart + 5)
+                    if let t = model.titles.first {
+                        let d = model.deviceSamples()
+                        let r = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
+                        print("hold: \(d.count) still moments\(d.first { $0.time >= 5 }.map { ", screen at \(String(format: "%.2f", $0.time)) s \(r($0.screen))" } ?? ""); \(model.titles.map { "\($0.text.prefix(12)) \($0.depth) \(r(Review.bounds($0, aspect: model.aspect)))" }), first \(t.text.prefix(12))")
+                    }
+                    fflush(stdout)
+                    await wait(hold)
+                }
                 // DEMO_ANIMATOR_SHOW_EXPORT=1: the Export sheet with those issues, held open for a capture.
                 if env["DEMO_ANIMATOR_SHOW_EXPORT"] != nil {
                     model.preview.pause()
@@ -989,6 +1013,24 @@ enum ShotScript {
                     print("director zoom: \(directed.keys.map(\.zoom).max() ?? 0)")
                 }
                 print("left: \((model.polishIssues ?? []).map { "[\($0.aspect.rawValue)] \($0.message)" })")
+                // Where the device is, against the last title.
+                if let t = model.titles.last {
+                    let d = model.deviceSamples()
+                    let r = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
+                    let mid = d.first { $0.time >= t.start + t.duration / 2 } ?? d.last
+                    print("device: \(d.count) still moments\(mid.map { ", at \(String(format: "%.2f", $0.time)) s screen \(r($0.screen))" } ?? ""); title \(r(Review.bounds(t, aspect: model.aspect)))")
+                }
+                // DEMO_ANIMATOR_SHARE=<seconds>: the review as Share mode's notice sees it, held on
+                // screen that long for a capture.
+                if let hold = env["DEMO_ANIMATOR_SHARE"] {
+                    model.switchMode(to: .share)
+                    await wait(1.5)
+                    let shapes = ExportPresetSpec.all.filter { model.batchPresets.contains($0.id) && $0.kind != .png }.map(\.aspect)
+                    let issues = await model.fullReview(exportShapes: shapes)
+                    print("share: destinations \(shapes.map(\.rawValue)), \(model.deviceSamples().count) still moments, issues \(issues.map { "[\($0.aspect.rawValue)] \($0.message)" })")
+                    fflush(stdout)
+                    await wait(Double(hold) ?? 0)
+                }
                 fflush(stdout)
                 model.preview.pause()
                 await shot("polish-summary")
