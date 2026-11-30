@@ -158,21 +158,52 @@ extension AppModel {
             return shot
         }
 
-        // Each close framing looked at as it plays: where the device would hide a title or just
-        // graze the frame's edge (in a tall frame the closest framing puts the screen edge to
-        // edge), that beat pulls back a little, until neither happens or it's as wide as at rest.
+        // Each close framing looked at as it plays. Where the device would graze the frame's edge
+        // (in a tall frame the closest framing puts the screen edge to edge), that beat first goes
+        // closer, so the crop is plainly on purpose, and failing that pulls back until it has room;
+        // where it would cover a title, it pulls back. Both as the review counts them: grazing for
+        // 0.75 s or more (passing through it between two framings is a move, not a mistake), a
+        // title covered for half a second or more.
         let others = shots
         let shown = offLanes.contains(.titles) ? [] : titles
+        let base = zooms
+        var pushes = Array(repeating: 0, count: beats.count)
         var shot = move()
-        for _ in 0..<8 {
+        for _ in 0..<14 {
             shots = others + [shot]
-            let wrong = deviceSamples().filter { s in Review.grazes(s) || shown.contains { Review.blocks(s, $0, aspect: self.aspect) } }.map(\.time)
+            let samples = deviceSamples().sorted { $0.time < $1.time }
+            let grazing = Review.deviceAtEdge(samples)
+            var hidden: [ClosedRange<Double>] = []
+            var covered: ClosedRange<Double>?
+            for s in samples {
+                if shown.contains(where: { Review.blocks(s, $0, aspect: self.aspect) }) {
+                    covered = covered.map { $0.lowerBound...s.time } ?? s.time...s.time
+                } else {
+                    if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+                    covered = nil
+                }
+            }
+            if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
             var changed = false
-            for (i, b) in beats.enumerated() where zooms[i] > 1 {
+            for (i, b) in beats.enumerated() {
                 let from = max(start, b.t - t0 - 0.35 - 0.6), to = b.end - t0 + 0.6 + 0.6
-                guard wrong.contains(where: { $0 >= from && $0 <= to }) else { continue }
-                zooms[i] = max(1, zooms[i] * 0.92)
-                changed = true
+                func hits(_ r: [ClosedRange<Double>]) -> Bool { r.contains { $0.upperBound >= from && $0.lowerBound <= to } }
+                if hits(hidden), zooms[i] > 1 {
+                    zooms[i] = max(1, zooms[i] * 0.92)
+                    pushes[i] = 99
+                    changed = true
+                } else if hits(grazing) {
+                    if pushes[i] < 3 {
+                        zooms[i] = min(base[i] * 1.5, zooms[i] * 1.12)
+                        pushes[i] += 1
+                        changed = true
+                    } else if zooms[i] > 1 {
+                        // Closer didn't do it: back from where it started, until it has room.
+                        zooms[i] = max(1, (pushes[i] == 3 ? base[i] : zooms[i]) * 0.92)
+                        pushes[i] = 4
+                        changed = true
+                    }
+                }
             }
             guard changed else { break }
             shot = move()

@@ -139,11 +139,13 @@ extension AppModel {
                 }
             } else if let directed = shots.first(where: { !$0.isDevice }), shots.filter({ !$0.isDevice }).count == 1,
                       directed.kind == .keyframes, directed.start < 0.05, directed.duration > 0.7 * content,
-                      !Review.deviceAtEdge(deviceSamples()).isEmpty
+                      directed.duration < content - 0.5
+                        || !Review.deviceAtEdge(deviceSamples()).isEmpty
                         || !Review.titlesOnDevice(offLanes.contains(.titles) ? [] : titles, aspect: aspect, content: content, device: deviceSamples()).isEmpty {
                 // The director's own move (one over the whole video), gone wrong since it was made
-                // (another shape, template or size): directed again, as the video now is, if that
-                // leaves less wrong.
+                // (another shape, template or size), or short of a video that has grown (the
+                // ending held longer, so a tap near the old end was left out): directed again, as
+                // the video now is, if that leaves less wrong.
                 let before = (shots, selection)
                 let shown = offLanes.contains(.titles) ? [] : titles
                 let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: deviceSamples())

@@ -26,8 +26,10 @@ extension AgentBridge {
         try unlocked(model, .video)
         let t0 = model.preview.trimStart, content = max(0.1, model.preview.trimEnd - t0)
         if op == "trim" {
-            let start = Self.number(args["in_point"]) ?? t0, end = Self.number(args["out_point"]) ?? model.preview.trimEnd
-            guard end - start >= 0.5, start >= 0, end <= model.preview.duration + 0.01 else {
+            // Past either end is the end: what an agent means by 0 or 999.
+            let start = max(0, Self.number(args["in_point"]) ?? t0)
+            let end = min(Self.number(args["out_point"]) ?? model.preview.trimEnd, model.preview.duration)
+            guard end - start >= 0.5 else {
                 throw Refusal("BAD_REQUEST", "in_point and out_point are seconds of the edited timeline (0 to \(String(format: "%.2f", model.preview.duration))), at least 0.5 s apart.")
             }
             _ = try await model.agentStep("Trim", agent: agent, group: group(args)) {
@@ -68,8 +70,11 @@ extension AgentBridge {
             guard e.split(at: t0 + t) else { throw Refusal("BAD_REQUEST", "\(t) s is on a cut or an end: split inside a clip.") }
             name = "Split"
         case "delete_range":
-            let from = try time("from"), to = try time("to")
-            guard to - from > 0.05, from >= 0, to <= content + 0.01 else { throw Refusal("BAD_REQUEST", "from and to are within the video, at least 0.05 s apart.") }
+            // Up to the end of the edit, past the out point too: cutting the tail is how a video
+            // ends sooner and still lets its last frame hold (an out point set by hand stays put).
+            let whole = max(content, model.preview.duration - t0)
+            let from = try time("from"), to = min(try time("to"), whole)
+            guard to - from > 0.05, from >= 0 else { throw Refusal("BAD_REQUEST", "from and to are within the video, at least 0.05 s apart.") }
             e.cut(from: t0 + from, to: t0 + to)
             name = "Cut"
         case "delete_clip":

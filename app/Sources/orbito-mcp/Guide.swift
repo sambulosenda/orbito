@@ -262,7 +262,9 @@ let guideSections: [(title: String, body: String)] = [
       footage (the best moment of a take).
     - **roll** the cut before a clip, to a time or by seconds: one clip gets longer as the other
       gets shorter, and the video keeps its length.
-    - **trim** the in and out points (seconds of the edited timeline).
+    - **trim** the in and out points (seconds of the edited timeline). To end the video sooner,
+      prefer **delete_range** from that moment to the end (any `to` past the end means the end):
+      an out point set by hand stays where it is, so Polish won't hold the last frame there.
     - **snap_to_beat** with music in (section 5).
 
     Times are seconds of the video from its in point unless said otherwise; describe_project
