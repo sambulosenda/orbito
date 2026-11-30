@@ -97,6 +97,14 @@ extension AppModel {
         return Float(min(1, max(0.5, side(s.screen) / body)))
     }
 
+    /// The camera's moves are the director's own: one custom move over the whole video.
+    var hasDirectorMove: Bool {
+        let camera = shots.filter { !$0.isDevice }
+        let content = max(0.1, preview.trimEnd - preview.trimStart)
+        guard camera.count == 1, let move = camera.first else { return false }
+        return move.kind == .keyframes && move.start < 0.05 && move.duration > 0.7 * content
+    }
+
     /// Replaces the camera moves (not device moves) with one directed move. One undo step.
     func directCamera() {
         guard !refuseLocked(.camera) else { return }
@@ -169,6 +177,7 @@ extension AppModel {
         // On the music's beat, when there's music with one: each shot lands on the beat nearest
         // where it would (never after its tap).
         let grid = musicBeats.map { $0 }
+        let barLines = beatClip.map { self.beats(of: $0, bars: true) } ?? []
         func onBeat(_ t: Double, before tap: Double) -> Double {
             guard let b = grid.filter({ $0 <= tap - 0.15 && abs($0 - t) <= 0.3 }).min(by: { abs($0 - t) < abs($1 - t) }) else { return t }
             return b
@@ -178,6 +187,7 @@ extension AppModel {
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
             var keys = [key(start, hero, ease: .linear)]
             var now = hero, at = start
+            var jumps = 0
             // Move to `f`, landing at `t`: hold (drifting) where it is until the move starts.
             func cut(to f: Framing, at t: Double, takes: Double) {
                 let leave = max(at + 0.05, t - takes)
@@ -203,8 +213,34 @@ extension AppModel {
                 }
                 let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i], pitch: tilts[i],
                                    panX: zooms[i] > 1 ? aims[i].x : 0, panY: zooms[i] > 1 ? aims[i].y : 0)
-                let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
-                cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
+                // Into a close-up from a wide framing, every other time: a cut on the action, the
+                // framing changing on the tap itself, as an editor would cut, instead of a move.
+                let jump = zooms[i] >= 1.35 && now.zoom <= 1.1
+                if jump { jumps += 1 }
+                if jump, jumps % 2 == 1, tap - 0.12 > at + 0.3 {
+                    cut(to: shot, at: tap - 0.12, takes: 1.0 / 60)
+                } else {
+                    let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                    cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
+                }
+                // A punch inside a held close-up: a quarter closer in a fifth of a second, fast out,
+                // then holding there. On the first bar line while it holds; without music, on the
+                // last tap (the payoff) itself.
+                let holdEnd = min(end - 1.2, b.end - t0 + 0.6)
+                if zooms[i] > 1 {
+                    let punchAt = barLines.isEmpty
+                        ? (i == beats.count - 1 ? tap : nil)
+                        : barLines.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 }
+                    if let p = punchAt, p > at + 0.15, p + 0.2 < holdEnd - 0.2 {
+                        keys.append(key(p, now, ease: .custom))
+                        keys[keys.count - 1].curve = [0.2, 0.9, 0.3, 1]
+                        var punched = now
+                        punched.zoom *= 1.25
+                        keys.append(key(p + 0.2, punched, ease: .linear))
+                        now = punched
+                        at = p + 0.2
+                    }
+                }
                 // Held through what happens, then on.
                 let held = min(end - 1.2, b.end - t0 + 0.6)
                 if held > at + 0.2 {
@@ -222,8 +258,10 @@ extension AppModel {
             keys.append(key(end, now, ease: .linear))
             // Keep keys in order and apart (beats can crowd the end).
             keys.sort { $0.at < $1.at }
+            // (A cut's two keys are a frame apart: half a frame is the least that keeps them both.)
+            let gap = (1.0 / 120) / max(0.1, end - start)
             var spaced: [CameraKeyframe] = []
-            for k in keys where spaced.last.map({ k.at - $0.at > 0.004 }) ?? true { spaced.append(k) }
+            for k in keys where spaced.last.map({ k.at - $0.at > gap }) ?? true { spaced.append(k) }
             var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
             shot.keys = spaced
             shot.blend = 0.6

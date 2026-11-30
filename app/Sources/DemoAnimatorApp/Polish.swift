@@ -137,8 +137,7 @@ extension AppModel {
                         (shots, selection) = before
                     }
                 }
-            } else if let directed = shots.first(where: { !$0.isDevice }), shots.filter({ !$0.isDevice }).count == 1,
-                      directed.kind == .keyframes, directed.start < 0.05, directed.duration > 0.7 * content,
+            } else if hasDirectorMove, let directed = shots.first(where: { !$0.isDevice }),
                       directed.duration < content - 0.5
                         || !Review.deviceAtEdge(deviceSamples()).isEmpty
                         || !Review.titlesOnDevice(offLanes.contains(.titles) ? [] : titles, aspect: aspect, content: content, device: deviceSamples()).isEmpty {

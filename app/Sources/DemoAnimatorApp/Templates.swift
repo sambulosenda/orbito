@@ -136,6 +136,8 @@ extension AppModel {
     func apply(_ template: Template, cardName: String? = nil) {
         checkpoint()
         endTemplatePreview()
+        // The director's shots, framed for the layout before: framed again for this one.
+        let directed = hasDirectorMove
         if let shape = template.aspect { aspect = shape }
         if let look = template.builtInLook { apply(look) }
         motion = template.motion
@@ -158,5 +160,6 @@ extension AppModel {
         }
         cards.intro = template.cards && !cards.name.isEmpty
         cards.outro = template.cards && !cards.name.isEmpty
+        if directed, applyDirector() { selectedShot = nil }
     }
 }

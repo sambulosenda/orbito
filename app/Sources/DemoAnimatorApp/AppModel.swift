@@ -2229,15 +2229,20 @@ final class AppModel {
         await reload(edits: e)?.value
         guard sameFootage(footage), !Task.isCancelled else { return }
         if wasPlaying { preview.play() }
-        let zooms = zoomSuggestions
+        // The camera: the director's shots, following each tap (or where the screen changes);
+        // failing that (nothing to follow), the suggested zooms.
+        let directed = applyDirector()
+        if directed { selectedShot = nil }
+        let zooms = directed ? [] : zoomSuggestions
         for t in zooms { addTapZoom(atEdited: t) }
         // No zoom runs into the ending: each is over a second before the device leaves.
         let last = preview.trimEnd - preview.trimStart - 1.0
-        for i in shots.indices where shots[i].start + shots[i].duration > last {
+        for i in shots.indices where shots[i].kind != .keyframes && shots[i].start + shots[i].duration > last {
             shots[i].duration = max(1.2, last - shots[i].start)
         }
         var did: [String] = []
         if !cuts.isEmpty { did.append("shortened \(cuts.count) pause\(cuts.count == 1 ? "" : "s")") }
+        if directed { did.append("directed the camera") }
         if !zooms.isEmpty { did.append("added \(zooms.count) zoom\(zooms.count == 1 ? "" : "s")") }
         // One step, even if part of it settled into history while the preview was rebuilt.
         if history.count > plain + 1 {
