@@ -1014,6 +1014,23 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             return toolResult(["opened": path])
 
         case "review_project":
+            // A project open in Orbito: the app's own review, the one Polish fixes against.
+            if let live = args["project"] as? String, !live.isEmpty {
+                var a: [String: Any] = ["project": live]
+                if let shapes = args["export_shapes"] as? [String] { a["export_shapes"] = shapes }
+                let r = try AgentLink.call("review", args: a, agent: agentName)
+                let issues = (r["issues"] as? [[String: Any]] ?? []).map { i -> [String: Any] in
+                    var d = i
+                    for k in ["start", "end"] { if let v = (i[k] as? NSNumber)?.doubleValue { d[k] = secs(v) } }
+                    return d
+                }
+                return toolResult([
+                    "project": r["project"] ?? live, "revision": r["revision"] ?? 0,
+                    "aspect": r["aspect"] ?? "", "length": secs((r["total"] as? NSNumber)?.doubleValue ?? 0),
+                    "issueCount": issues.count, "issues": issues,
+                    "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. polish_project fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything.",
+                ])
+            }
             let p = try project(args)
             let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
             return toolResult(p.noting(p.identity.merging([

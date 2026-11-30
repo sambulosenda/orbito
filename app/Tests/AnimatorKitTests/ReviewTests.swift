@@ -88,6 +88,17 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(Review.ending(i)!.shortfall, 0)
     }
 
+    /// A pause the video ends on, then the last frame held after it: one still stretch, so the
+    /// hold counts toward the ending (it had looked like the screen changed where the hold began).
+    func testAHeldLastFrameAfterAPauseCountsAsOneStill() throws {
+        var i = input(length: 8.6)
+        i.stills = [2...3, 6.6...8.2, 8.2...8.6]
+        i.entrance = true
+        let e = try XCTUnwrap(Review.ending(i))
+        XCTAssertEqual(e.lastChange, 6.6, accuracy: 1e-9)
+        XCTAssertEqual(e.shortfall, 0)
+    }
+
     // MARK: Titles
 
     func testABriefTitleIsGivenItsReadingTime() {

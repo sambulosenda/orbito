@@ -110,7 +110,15 @@ extension AppModel {
            preview.trimEnd >= preview.duration - 0.01 {
             let before = workingEdits
             var after = before
-            after.freeze(at: max(0, before.duration - 1.0 / 30), seconds: end.shortfall)
+            // At the very end: held a frame early, the last frame of footage played after the hold,
+            // so the screen still changed at the end and the ending never counted as long enough.
+            after.freeze(at: before.duration, seconds: end.shortfall)
+            // Holding the last frame there is (the recording's very end has none to show).
+            if let i = after.segments.indices.last, after.segments[i].freeze {
+                let last = before.sourceTime(at: max(0, before.duration - 1.0 / 30))
+                after.segments[i].sourceStart = last
+                after.segments[i].sourceEnd = last
+            }
             ripple(from: before, to: after)
             await reload(edits: after)?.value
             guard sameFootage(footage) else { return }

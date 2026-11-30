@@ -88,6 +88,26 @@ final class AgentBridge {
                 throw Refusal("NO_VIDEO", "This window has no recording or screenshot open yet.")
             }
             return describe(model).merging(["json": String(decoding: try file.encoded(), as: UTF8.self)]) { $1 }
+        case "review":
+            // The app's own review, the one Polish fixes against: what an agent hears and what
+            // Polish does always agree.
+            let model = try window(args)
+            guard model.input != nil else { throw Refusal("NO_VIDEO", "This window has no recording open yet.") }
+            let others = (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)).filter { $0 != model.aspect }
+            let issues = await model.fullReview(exportShapes: others.isEmpty ? nil : [model.aspect] + others)
+            return describe(model).merging([
+                "issues": issues.map { i -> [String: Any] in
+                    var d: [String: Any] = ["kind": i.kind.rawValue, "start": i.start, "end": i.end, "aspect": i.aspect.rawValue, "message": i.message]
+                    switch i.target {
+                    case .title(let id): d["titleId"] = id.uuidString
+                    case .shot(let id): d["cameraMoveId"] = id.uuidString
+                    case .captions: d["captions"] = true
+                    case nil: break
+                    }
+                    return d
+                },
+                "total": model.preview.cardTiming.total,
+            ]) { $1 }
         case "undo", "redo":
             let model = try window(args, change: true)
             let count = min(max((args["steps"] as? NSNumber)?.intValue ?? 1, 1), 20)

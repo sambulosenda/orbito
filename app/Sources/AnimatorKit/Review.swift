@@ -327,9 +327,13 @@ extension Review {
         guard end > 3 else { return nil }
         var last: [Double] = input.taps.map { $0 + 0.6 } + input.moments.map(\.upperBound)
         if let stills = input.stills {
-            // The screen moves until the still it ends on (if it ends on one).
-            let final = stills.first { $0.upperBound >= end - 0.05 && $0.lowerBound < end }
-            last.append(final?.lowerBound ?? end)
+            // The screen moves until the still it ends on (if it ends on one): stills that touch
+            // count as one (a pause, then the last frame held after it).
+            var from = end
+            for still in stills.sorted(by: { $0.upperBound > $1.upperBound }) where still.upperBound >= from - 0.1 && still.lowerBound < from {
+                from = still.lowerBound
+            }
+            last.append(from)
         }
         guard let change = last.max() else { return nil }
         let need = finalHold + (input.exit ? exitLength : 0)
