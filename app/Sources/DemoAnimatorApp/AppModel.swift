@@ -1816,6 +1816,14 @@ final class AppModel {
         reload(edits: new)
     }
 
+    /// `new` as the edit, as the timeline's own edits make it (titles, moves and audio follow
+    /// their footage), once the preview has it.
+    func applyEdits(_ new: EditList) async {
+        checkpoint()
+        ripple(from: workingEdits, to: new)
+        await reload(edits: new)?.value
+    }
+
     /// Keeps titles, moves and audio with the footage they sit on when clips are cut, moved,
     /// sped up or frozen: each start and end follows its recording moment to where it now plays.
     /// Something whose footage was deleted moves to where the cut is. (Blurs are kept in

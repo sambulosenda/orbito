@@ -10,7 +10,7 @@ extension AgentBridge {
         case "edit_title": return try await editTitle(args, agent: agent)
         case "edit_camera": return try await editCamera(args, agent: agent)
         case "set_style": return try await setStyle(args, agent: agent)
-        default: return nil
+        default: return try await editMore(op, args: args, agent: agent)
         }
     }
 

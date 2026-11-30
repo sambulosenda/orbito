@@ -12,6 +12,15 @@ import AppKit
 extension AppModel {
     var canPolish: Bool { input != nil && !polishing && !detectingTaps }
 
+    /// Polish Whole Video for an agent: waits until it's done. False when it can't run now.
+    func polishNow() async -> Bool {
+        guard input != nil, !polishing, !detectingTaps else { return false }
+        polishing = true
+        await polish()
+        polishing = false
+        return true
+    }
+
     func polishWholeVideo() {
         guard input != nil, !polishing else { return }
         guard !detectingTaps else {

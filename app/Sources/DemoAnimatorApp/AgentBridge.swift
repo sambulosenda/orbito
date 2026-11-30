@@ -101,7 +101,12 @@ final class AgentBridge {
             }
             return describe(model).merging(["done": done]) { $1 }
         default:
-            if let result = try await edit(op, args: args, agent: agent) { return result }
+            let before = models.map(\.revision).reduce(0, +)
+            if var result = try await edit(op, args: args, agent: agent) {
+                // Whether it made a step: a change to what's already so makes none.
+                if op != "save", args["op"] as? String != "list" { result["changed"] = models.map(\.revision).reduce(0, +) != before }
+                return result
+            }
             throw Refusal("UNKNOWN_OP", "Orbito doesn't know “\(op)”. Update Orbito, or the agent server, so both are the same version.")
         }
     }

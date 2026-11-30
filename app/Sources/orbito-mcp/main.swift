@@ -55,8 +55,13 @@ func toolResult(_ payload: Any, isError: Bool = false) -> [String: Any] {
 
 let toolDefinitions: [[String: Any]] = [
     [
+        "name": "orbito_guide",
+        "description": "Read this before making or editing a video with Orbito: the way to work (look, settle the brief, cut, then camera, words and sound, polish, review, look again) and the craft floor every demo video should meet, with how Orbito counts times, positions and undo.",
+        "inputSchema": ["type": "object", "properties": [:]]
+    ],
+    [
         "name": "orbito_status",
-        "description": "Start here when working with Orbito. Says whether Orbito is running and lists the windows open in it, each with the project to pass to the other tools (\"live\" while only one window has a recording, else its own \"live:<id>\"), its name, file, shape, length and revision. Working on a project open in Orbito changes the user's window as they watch: each change is one step in its Edit › Undo, named for you, and undo takes back only yours.",
+        "description": "Start here when working with Orbito (and read orbito_guide once). Says whether Orbito is running and lists the windows open in it, each with the project to pass to the other tools (\"live\" while only one window has a recording, else its own \"live:<id>\"), its name, file, shape, length and revision. Working on a project open in Orbito changes the user's window as they watch: each change is one step in its Edit › Undo, named for you, and undo takes back only yours.",
         "inputSchema": ["type": "object", "properties": [:]]
     ],
     [
@@ -176,6 +181,94 @@ let toolDefinitions: [[String: Any]] = [
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "edit_timeline",
+        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); list (the clips). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "snap_to_beat", "list"]],
+                "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut."],
+                "time": ["type": "number", "description": "split, freeze: where."],
+                "from": ["type": "number"], "to": ["type": "number", "description": "delete_range: the stretch to cut; roll: where the cut goes."],
+                "ranges": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "keep: [[start, end], …] in the recording's seconds, played in this order."],
+                "rate": ["type": "number", "description": "speed: 0.1-8 (2 is twice as fast)."],
+                "seconds": ["type": "number", "description": "freeze: how long to hold (default 1)."],
+                "by": ["type": "number", "description": "slip: recording seconds to shift the clip's footage (negative is earlier); roll: seconds to move the cut."],
+                "in_point": ["type": "number", "description": "trim: seconds of the edited timeline where the video starts."],
+                "out_point": ["type": "number", "description": "trim: where it ends."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "edit_audio",
+        "description": "Music, voice-over and sounds on a project open in Orbito, each call one undo step named for you. add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Orbito adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"op": ["type": "string", "enum": ["add", "set", "delete", "list"]],
+                "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
+                "path": ["type": "string", "description": "add: an audio file (or a video, for its sound)."],
+                "lane": ["type": "string", "enum": ["music", "voice", "effects"], "description": "add: default music."],
+                "time": ["type": "number", "description": "Where it starts, in seconds of the video."],
+                "volume": ["type": "number", "description": "0-2 (1 is as recorded)."],
+                "fade_in": ["type": "number"], "fade_out": ["type": "number"],
+                "loop": ["type": "boolean"], "duck": ["type": "boolean", "description": "Music: quieter under the voice."],
+                "source_in": ["type": "number", "description": "Where in the file it starts playing."],
+                "length": ["type": "number", "description": "How long it plays."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "edit_captions",
+        "description": "Captions (the words spoken, on screen) on a project open in Orbito, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (boldPop, cleanPill, editorial, outline, minimal), on, off, clear, list.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+"op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
+                "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
+                "preset": ["type": "string", "enum": ["boldPop", "cleanPill", "editorial", "outline", "minimal"]]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "polish_project",
+        "description": "Run Orbito's Polish Whole Video on a project open in it, as one undo step named for you: it cuts where nothing happens, directs the camera onto the taps, gives the ending time to land, moves titles off the device and makes them readable, fixes cuts through a gesture, a device at the edge or turned away, too many typefaces, and lines the video up with the music's beat. It never rewords anything. Returns what it did and what's left to check (by hand, or with the editing tools).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "save_project",
+        "description": "Save a project open in Orbito: to its own file, or (path) as a new .orbito package, which takes copies of its recordings and media with it. Orbito also saves by itself as it goes.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
+                "path": ["type": "string", "description": "Where to save it as a new .orbito package (needed for a project never saved)."]
             ],
             "required": ["project"]
         ]
@@ -752,6 +845,9 @@ func parseRotationMarkers(_ raw: Any?) -> [DeviceRotation] {
 func callTool(name: String, args: [String: Any]) async -> [String: Any] {
     do {
         switch name {
+        case "orbito_guide":
+            return toolResult(orbitoGuide)
+
         case "orbito_status":
             do {
                 var r = try AgentLink.call("status", agent: agentName)
@@ -778,9 +874,10 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
 
-        case "edit_title", "edit_camera", "set_style":
+        case "edit_title", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
-            return toolResult(try AgentLink.call(name, args: args, agent: agentName))
+            let op = name == "polish_project" ? "polish" : name == "save_project" ? "save" : name
+            return toolResult(try AgentLink.call(op, args: args, agent: agentName))
 
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
