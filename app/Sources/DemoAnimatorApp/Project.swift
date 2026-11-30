@@ -10,183 +10,6 @@ extension UTType {
     static let demoProject = UTType(exportedAs: "com.sambulosenda.orbito.project", conformingTo: .package)
 }
 
-/// A saved project: everything you edit, plus where the recording is. JSON, so it's readable:
-/// Project.json in an `.orbito` package (version 4), or the whole `.orbito` file before that.
-struct ProjectFile: Codable {
-    /// The newest form of the file this build writes and fully understands.
-    static let currentVersion = 4
-    var version = ProjectFile.currentVersion
-    /// The first clip: absolute path, and the path relative to the project file (used if the
-    /// absolute one moved). Version 1 projects have only this.
-    var video: String
-    var videoRelative: String?
-    /// Every clip in order (version 2), each found the same way as `video`.
-    var clips: [ClipRef]?
-    var motion: MotionPreset
-    var aspect: OutputAspect
-    var backgroundMode: BackgroundMode
-    var color1: Rgb
-    var color2: Rgb
-    var backgroundImage: URL?
-    var backgroundVideo: URL?
-    var style: Style
-    var audio: AudioSettings
-    var titles: [Title]
-    var cards: CardSettings
-    var shots: [CameraShot]
-    var crop: CropSettings
-    var censors: [Censor]
-    var touches: TouchSet
-    var edits: EditList?
-    var trimStart: Double
-    var trimEnd: Double
-    /// How long a screenshot plays (nil: a recording, or the default length).
-    var stillDuration: Double? = nil
-    /// Multi-device tracks, primary placement and mid-clip rotation markers (version 3).
-    var extraTracks: [DeviceTrack]? = nil
-    /// Each extra track's recording relative to the project file, by track id (used if the
-    /// absolute one moved), as for the clips.
-    var extraTrackRelatives: [String: String]? = nil
-    var primaryPlacement: PrimaryPlacement? = nil
-    var primaryVisibleEnd: Double? = nil
-    var rotationMarkers: [DeviceRotation]? = nil
-    var captions: CaptionTrack? = nil
-    /// Timeline rows switched off (left out of the export) and locked, as the timeline shows them.
-    var offLanes: [TrackLane]? = nil
-    var lockedLanes: [TrackLane]? = nil
-    var lockedDeviceTracks: [UUID]? = nil
-    /// A picture lighting the device in place of the studio.
-    var environmentImage: URL? = nil
-    /// The way back to each file the project uses, by its path, for the sandboxed copy of the
-    /// app (see FileAccess). Nil when saved by the copy that isn't sandboxed.
-    var bookmarks: [String: Data]? = nil
-    /// The copies in the package (version 4): each file the project uses, by the path it's
-    /// named by above, to where its copy is in the package ("Media/Recording.mov").
-    var packaged: [String: String]? = nil
-    /// Files named above that a package never copies in: ones on this Mac that a project from
-    /// another Mac named, which its owner chose not to copy (see ProjectDocument).
-    var keepOutside: [String]? = nil
-
-    /// Every file the project reads besides itself.
-    var files: [URL] {
-        let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
-        let extra = extraTracks?.map(\.url) ?? []
-        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music].compactMap { $0 }
-        return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url) + titles.compactMap(\.image)
-    }
-
-    /// The files the project shows, which a package copies in. A background picture or video
-    /// that isn't the background, and a logo with no card on, stay names only: nothing the
-    /// project doesn't show leaves with it.
-    var filesInUse: [URL] {
-        var shown: [URL?] = [environmentImage, audio.music]
-        if backgroundMode == .image { shown.append(backgroundImage) }
-        if backgroundMode == .video { shown.append(backgroundVideo) }
-        if cards.intro || cards.outro { shown.append(cards.logo) }
-        let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
-        let extra = extraTracks?.map(\.url) ?? []
-        return [URL(fileURLWithPath: video)] + recordings + extra + shown.compactMap { $0 } + audio.clips.map(\.url)
-            + titles.compactMap(\.image)
-    }
-
-    /// Follows files that have moved since the project was saved (`moved`: old path to where
-    /// the file is now, from its bookmark).
-    mutating func follow(_ moved: [String: URL]) {
-        guard !moved.isEmpty else { return }
-        func now(_ url: URL?) -> URL? { url.map { moved[$0.path] ?? $0 } }
-        video = moved[video]?.path ?? video
-        for i in (clips ?? []).indices { clips![i].path = moved[clips![i].path]?.path ?? clips![i].path }
-        for i in (extraTracks ?? []).indices {
-            extraTracks![i].url = moved[extraTracks![i].url.path] ?? extraTracks![i].url
-        }
-        backgroundImage = now(backgroundImage)
-        backgroundVideo = now(backgroundVideo)
-        cards.logo = now(cards.logo)
-        environmentImage = now(environmentImage)
-        audio.music = now(audio.music)
-        for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
-        for i in titles.indices { titles[i].image = now(titles[i].image) }
-    }
-}
-
-struct ClipRef: Codable {
-    var path: String
-    var relative: String?
-    var duration: Double
-    /// Seconds into the file where the clip starts (a recording split into clips).
-    var sourceIn: Double?
-}
-
-enum ProjectError: Error, CustomStringConvertible, LocalizedError {
-    case missingVideo(String)
-    case newer
-    /// Not a project file Orbito can read (damaged, or not JSON of a project at all).
-    case unreadable
-    /// Nothing open to save.
-    case empty
-
-    // What AppKit's alerts show (opening or saving a document).
-    var errorDescription: String? {
-        switch self {
-        case .empty: return "There's nothing in this window to save yet."
-        default: return "This project can't be opened."
-        }
-    }
-    var recoverySuggestion: String? {
-        if case .empty = self { return "Open a recording or screenshot first." }
-        return description
-    }
-
-    var description: String {
-        switch self {
-        case .newer: return "It was saved by a newer version of Orbito. Opening it here could lose what this version doesn't know about, so it's left alone. Update Orbito to open it."
-        case .unreadable: return "The project file couldn't be read. It may be damaged, or not an Orbito project."
-        case .empty: return "There's nothing to save yet."
-
-        case .missingVideo(let path):
-            // Sandboxed, a recording that is there but was never handed to this copy of the
-            // app looks the same as one that is gone.
-            return FileAccess.sandboxed
-                ? "Orbito can't get to the recording this project uses (\(path)). If it is still there, open the recording itself once with File > Open, then open the project again."
-                : "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
-        }
-    }
-}
-
-extension ProjectFile {
-    /// A project file's contents, checked first for a version newer than this build knows.
-    static func decode(_ data: Data) throws -> ProjectFile {
-        // Asked of the file before anything else is read from it: a later version may
-        // have changed what the rest means.
-        struct Stamp: Decodable { var version: Int? }
-        if let version = (try? JSONDecoder().decode(Stamp.self, from: data))?.version, version > ProjectFile.currentVersion {
-            throw ProjectError.newer
-        }
-        return try JSONDecoder().decode(ProjectFile.self, from: data)
-    }
-
-    /// Reads a project: a package, whose files are then found at their copies in it, or a
-    /// project file from before packages.
-    static func read(from url: URL) throws -> ProjectFile {
-        let data = try Data(contentsOf: ProjectPackage.jsonURL(for: url))
-        var file: ProjectFile
-        do {
-            file = try decode(data)
-        } catch let error as ProjectError {
-            throw error
-        } catch {
-            throw ProjectError.unreadable
-        }
-        if ProjectPackage.isPackage(url) { file.follow(ProjectPackage.packagedURLs(file.packaged, in: url)) }
-        return file
-    }
-
-    func encoded() throws -> Data {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        return try encoder.encode(self)
-    }
-}
 
 extension AppModel {
     /// The project as it stands. `dir` is the folder its file goes in: the recordings are
@@ -344,41 +167,17 @@ extension AppModel {
     /// The recordings a project uses, found where it says they are or, failing that, where
     /// they are relative to the project's own folder.
     func footage(of file: ProjectFile, savedIn dir: URL?) throws -> Footage {
-        // A list of clips with nothing in it (a file edited by hand, or cut short) is no
-        // list: the project still names its first recording.
-        let listed = file.clips ?? []
-        let refs = listed.isEmpty ? [ClipRef(path: file.video, relative: file.videoRelative, duration: 0)] : listed
-        return Footage(try refs.map { ref -> FootageClip in
-            var video = URL(fileURLWithPath: ref.path)
-            if !FileManager.default.fileExists(atPath: video.path), let rel = ref.relative, let dir {
-                video = URL(fileURLWithPath: rel, relativeTo: dir).standardizedFileURL
-            }
+        try file.footage(savedIn: dir) { ref in
             // A project made with Try Sample names the sample inside the copy of Orbito that made
             // it; once that copy is moved or renamed (or it's opened in another), use this one's.
-            if !FileManager.default.fileExists(atPath: video.path),
-               ref.path.hasSuffix(".app/Contents/Resources/Sample.mp4"), let sample = Self.sampleURL {
-                video = sample
-            }
-            guard FileManager.default.fileExists(atPath: video.path) else { throw ProjectError.missingVideo(ref.path) }
-            return FootageClip(url: video, duration: ref.duration, sourceIn: ref.sourceIn ?? 0)
-        })
+            ref.path.hasSuffix(".app/Contents/Resources/Sample.mp4") ? Self.sampleURL : nil
+        }
     }
 
     /// Points each extra device track at its recording: where the project says, or failing that
     /// where it is relative to the project's folder. Throws for the first that is in neither.
     func findExtraTracks(of file: inout ProjectFile, savedIn dir: URL?) throws {
-        for i in (file.extraTracks ?? []).indices {
-            let track = file.extraTracks![i]
-            guard !FileManager.default.fileExists(atPath: track.url.path) else { continue }
-            if let rel = file.extraTrackRelatives?[track.id.uuidString], let dir {
-                let moved = URL(fileURLWithPath: rel, relativeTo: dir).standardizedFileURL
-                if FileManager.default.fileExists(atPath: moved.path) {
-                    file.extraTracks![i].url = moved
-                    continue
-                }
-            }
-            throw ProjectError.missingVideo(track.url.path)
-        }
+        try file.findExtraTracks(savedIn: dir)
     }
 
     private func relativePath(from dir: URL, to file: URL) -> String {

@@ -26,6 +26,13 @@ public enum Review {
     public static let finalHold = 1.5
     /// How long a device takes to leave at the end, when it does.
     public static let exitLength = EditSegment.defaultTransitionDuration
+    /// When where the device sits is checked (seconds of a video `content` long): every quarter
+    /// second but its entrance, the first second (when it has one), and its exit (when it leaves).
+    public static func deviceTimes(content: Double, entrance: Bool, exit: Bool) -> [Double] {
+        let from = entrance ? 1.0 : 0, to = exit ? content - exitLength : content
+        guard to > from else { return [] }
+        return Array(stride(from: from, through: to, by: 0.25))
+    }
     /// A zoom shorter than this flashes by.
     public static let briefZoom = 1.2
     /// The smallest title, as a fraction of the frame's shorter side (44 px in a 1080 px frame).

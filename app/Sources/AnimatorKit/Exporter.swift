@@ -1,6 +1,7 @@
 import AVFoundation
 import AnimatorBindings
 import CoreImage
+import CoreText
 import CoreVideo
 import ImageIO
 import UniformTypeIdentifiers
@@ -297,30 +298,12 @@ public final class Exporter: @unchecked Sendable {
         footage: Footage, output: URL, options: ExportOptions,
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> ExportStats {
-        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
-        let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
-        var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
-        for track in options.extraTracks where !track.hidden {
-            do {
-                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration)
-                extraMedia.append((track, loaded))
-            } catch {
-                // Named, so the failure says which device's file to put back (or hide).
-                throw ExportError.deviceTrack("Couldn't read “\(track.url.lastPathComponent)”, the recording on device “\(track.name)” (it was at \(track.url.path)). Put it back, or hide or delete that device.")
-            }
-        }
-        let sceneDuration = max(media.duration, extraMedia.map { $0.track.start + $0.track.duration }.max() ?? 0)
-        let start = max(0, min(options.start, sceneDuration))
-        let end = min(options.end ?? sceneDuration, sceneDuration)
-        guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
-        var seconds = end - start
-        if let cap = options.maxSeconds { seconds = min(seconds, cap) }
-        let timing = options.cards.timing(content: seconds)
+        let scene = try await Self.load(footage: footage, options: options)
+        let (media, start, seconds, timing) = (scene.media, scene.start, scene.seconds, scene.timing)
+        let (extraMedia, background, backgroundVideo) = (scene.extraMedia, scene.background, scene.backgroundVideo)
         let kind = options.kind ?? OutputKind(url: output) ?? .mp4
         var recording: AVAsset?
         if case .video(let asset, _) = media.kind { recording = asset }
-        var backgroundVideo: LoopingFrameSource?
-        if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
         let audio = kind == .mp4
             ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio,
                                               lead: timing.lead, tail: timing.tail)
@@ -362,7 +345,44 @@ public final class Exporter: @unchecked Sendable {
         }.value
     }
 
-    private struct Job {
+    /// What a render reads before drawing a frame: the recordings, the background, and where
+    /// the trim and the cards put the video.
+    fileprivate struct Scene {
+        let media: MediaInput
+        let extraMedia: [(track: DeviceTrack, media: MediaInput)]
+        let background: ResolvedBackground
+        let start: Double
+        let seconds: Double
+        let timing: CardTiming
+        let backgroundVideo: LoopingFrameSource?
+    }
+
+    fileprivate static func load(footage: Footage, options: ExportOptions) async throws -> Scene {
+        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
+        let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
+        var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
+        for track in options.extraTracks where !track.hidden {
+            do {
+                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration)
+                extraMedia.append((track, loaded))
+            } catch {
+                // Named, so the failure says which device's file to put back (or hide).
+                throw ExportError.deviceTrack("Couldn't read “\(track.url.lastPathComponent)”, the recording on device “\(track.name)” (it was at \(track.url.path)). Put it back, or hide or delete that device.")
+            }
+        }
+        let sceneDuration = max(media.duration, extraMedia.map { $0.track.start + $0.track.duration }.max() ?? 0)
+        let start = max(0, min(options.start, sceneDuration))
+        let end = min(options.end ?? sceneDuration, sceneDuration)
+        guard end > start + 0.01 else { throw ExportError.reader("trim end must be after start") }
+        var seconds = end - start
+        if let cap = options.maxSeconds { seconds = min(seconds, cap) }
+        var backgroundVideo: LoopingFrameSource?
+        if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
+        return Scene(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
+                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo)
+    }
+
+    fileprivate struct Job {
         let media: MediaInput
         let extraMedia: [(track: DeviceTrack, media: MediaInput)]
         let background: ResolvedBackground
@@ -734,5 +754,138 @@ public final class Exporter: @unchecked Sendable {
         }
         CGImageDestinationAddImage(dest, image, nil)
         guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("cannot write \(url.lastPathComponent)") }
+    }
+}
+
+// MARK: - Stills
+
+/// A video's frames as pictures, and where its device is, without writing a file: what an agent
+/// looks at to judge a video (orbito-mcp's render_frame and render_contact_sheet). Drawn as an
+/// export draws them: the same renderer, set up the same way.
+public final class FrameStills: @unchecked Sendable {
+    private let job: Exporter.Job
+    private let lock = NSLock()
+    private var renderers: [String: FrameRenderer] = [:]
+    private let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Where the video sits in the output, with the cards around it.
+    public var timing: CardTiming { job.timing }
+    /// A screenshot, not a recording.
+    public var isStill: Bool { job.media.isStill }
+    /// The recording's length as edited (the trim's out point can be no later).
+    public var length: Double { job.media.duration }
+
+    public init(footage: Footage, options: ExportOptions) async throws {
+        let scene = try await Exporter.load(footage: footage, options: options)
+        job = Exporter.Job(media: scene.media, extraMedia: scene.extraMedia, background: scene.background, start: scene.start,
+                           seconds: scene.seconds, timing: scene.timing, output: URL(fileURLWithPath: "/dev/null"),
+                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo)
+    }
+
+    /// The frames at `times` (seconds of the output, the cards included), each `width` × `height`.
+    /// The scene is framed for that shape, so another shape than the options' shows the video
+    /// as it would be exported in it.
+    public func images(at times: [Double], width: Int, height: Int) throws -> [CGImage] {
+        guard !times.isEmpty else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        let renderer = try renderer(width: width, height: height)
+        let last = max(0, job.timing.total - 1.0 / 60)
+        let clamped = times.map { min(max(0, $0), last) }
+        let order = clamped.indices.sorted { clamped[$0] < clamped[$1] }
+        // Read forward from a little before the first: one pass through the recording.
+        let from = max(0, job.videoTime(clamped[order[0]]) - 0.25)
+        let source = try job.media.makeSource(start: job.start + from,
+                                              seconds: max(0.1, min(job.seconds - from, job.media.duration - job.start - from)))
+        defer { source.finish() }
+        let extras = try job.makeExtraSources()
+        defer { extras.finish() }
+        var images = [CGImage?](repeating: nil, count: times.count)
+        for i in order {
+            let t = clamped[i]
+            guard let out = makeIOSurfaceBuffer(width: width, height: height) else { throw ExportError.pixelBuffer("no output buffer") }
+            try job.draw(renderer, t: t, frameDuration: 0, input: try source.frame(at: max(0, job.videoTime(t) - from)),
+                         extras: try extras.frames(at: t), output: out)
+            guard let image = context.createCGImage(CIImage(cvPixelBuffer: out), from: CGRect(x: 0, y: 0, width: width, height: height),
+                                                    format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else {
+                throw ExportError.pixelBuffer("cannot read frame")
+            }
+            images[i] = image
+        }
+        return images.compactMap { $0 }
+    }
+
+    /// Where the device is at `times` (seconds of the video from its in point, as titles are
+    /// timed) in a frame of `aspect`'s shape. A time when it isn't shown has no sample.
+    public func deviceSamples(at times: [Double], aspect: OutputAspect) throws -> [DeviceSample] {
+        guard !times.isEmpty else { return [] }
+        lock.lock(); defer { lock.unlock() }
+        // Any renderer of the scene will do: the outline is worked out for the shape asked.
+        let renderer = try renderers.values.first ?? renderer(width: 160, height: 90)
+        let size = aspect.size(.hd1080)
+        let n = renderer.deviceOutlines(times: times.map { max(0, $0 + job.timing.lead) }, aspect: Float(size.width) / Float(size.height))
+        guard n.count == times.count * 16 else { return [] }
+        return times.enumerated().compactMap { i, t in
+            var p: [CGPoint] = []
+            for k in 0..<8 {
+                let x = CGFloat(n[i * 16 + k * 2]), y = CGFloat(n[i * 16 + k * 2 + 1])
+                if x.isFinite && y.isFinite { p.append(CGPoint(x: x, y: y)) }
+            }
+            return p.count == 8 ? DeviceSample(time: t, screen: Array(p[0..<4]), body: Array(p[4..<8])) : nil
+        }
+    }
+
+    /// The frames at `times` (seconds of the output) laid out `columns` across, each `cellWidth`
+    /// wide in the shape `aspect`, with the time it shows under each (as `label` words it).
+    public func contactSheet(at times: [Double], aspect: OutputAspect, columns: Int, cellWidth: Int,
+                             label: (Double) -> String) throws -> CGImage {
+        let full = aspect.size(.hd1080)
+        let w = max(32, cellWidth / 2 * 2)
+        let h = max(32, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
+        let frames = try images(at: times, width: w, height: h)
+        let cols = max(1, min(columns, frames.count)), rows = (frames.count + cols - 1) / cols
+        let gap = max(6, w / 50), strip = max(18, w / 14)
+        let width = cols * w + (cols + 1) * gap, height = rows * (h + strip) + (rows + 1) * gap
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw ExportError.pixelBuffer("cannot make contact sheet")
+        }
+        ctx.setFillColor(CGColor(srgbRed: 0.11, green: 0.11, blue: 0.12, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let font = CTFontCreateUIFontForLanguage(.system, CGFloat(strip) * 0.62, nil)
+        for (i, frame) in frames.enumerated() {
+            let col = i % cols, row = i / cols
+            // CoreGraphics counts y from the bottom: the first row goes at the top.
+            let x = gap + col * (w + gap)
+            let top = height - gap - row * (h + strip + gap)
+            ctx.draw(frame, in: CGRect(x: x, y: top - h, width: w, height: h))
+            let text = NSAttributedString(string: label(times[i]), attributes: [
+                kCTFontAttributeName as NSAttributedString.Key: font as Any,
+                kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(gray: 0.86, alpha: 1),
+            ])
+            let line = CTLineCreateWithAttributedString(text)
+            ctx.textPosition = CGPoint(x: CGFloat(x) + 2, y: CGFloat(top - h - strip) + CGFloat(strip) * 0.3)
+            CTLineDraw(line, ctx)
+        }
+        guard let sheet = ctx.makeImage() else { throw ExportError.pixelBuffer("cannot make contact sheet") }
+        return sheet
+    }
+
+    private func renderer(width: Int, height: Int) throws -> FrameRenderer {
+        let key = "\(width)x\(height)"
+        if let r = renderers[key] { return r }
+        let r = try job.renderer(width: width, height: height)
+        renderers[key] = r
+        return r
+    }
+}
+
+extension CGImage {
+    /// The picture as PNG.
+    public func pngData() -> Data? {
+        let data = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, self, nil)
+        return CGImageDestinationFinalize(dest) ? data as Data : nil
     }
 }

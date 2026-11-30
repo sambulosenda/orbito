@@ -4,22 +4,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-enum BackgroundMode: String, CaseIterable, Identifiable, Codable {
-    case auto, gradient, solid, image, video, blur, transparent
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .auto: return "Automatic"
-        case .gradient: return "Gradient"
-        case .solid: return "Solid Colour"
-        case .image: return "Image"
-        case .blur: return "Blurred Video"
-        case .video: return "Video"
-        case .transparent: return "Transparent"
-        }
-    }
-}
-
 enum ExportState: Equatable {
     case idle
     case running(progress: Double, remaining: Double?)

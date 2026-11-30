@@ -1,33 +1,7 @@
 import AnimatorKit
 import SwiftUI
 
-/// A timeline row that can be switched off (left out of the preview and the export) or locked
-/// against edits on the timeline, as Matte's tracks can. Extra device tracks have their own
-/// switch (`DeviceTrack.hidden`) and lock (`AppModel.lockedDeviceTracks`).
-enum TrackLane: String, Codable, CaseIterable, Sendable {
-    case titles, captions, camera, device, rotation, blur, video, taps, music, voice, effects
-
-    /// Whether the row has an off switch. Blurs don't: one switched off would export what it
-    /// hides. The video is the scene itself.
-    var canSwitchOff: Bool { self != .blur && self != .video }
-
-    /// The row's name, for messages.
-    var title: String {
-        switch self {
-        case .titles: return "Titles"
-        case .captions: return "Captions"
-        case .camera: return "Camera"
-        case .device: return "Device"
-        case .rotation: return "Rotation"
-        case .blur: return "Blur"
-        case .video: return "Video"
-        case .taps: return "Taps"
-        case .music: return "Music"
-        case .voice: return "Voice"
-        case .effects: return "Sound Effects"
-        }
-    }
-
+extension TrackLane {
     init(_ kind: EventKind) {
         switch kind {
         case .title: self = .titles
@@ -36,14 +10,6 @@ enum TrackLane: String, Codable, CaseIterable, Sendable {
         case .device: self = .device
         case .rotation: self = .rotation
         case .blur: self = .blur
-        }
-    }
-
-    init(_ lane: AudioLane) {
-        switch lane {
-        case .music: self = .music
-        case .voice: self = .voice
-        case .effects: self = .effects
         }
     }
 }

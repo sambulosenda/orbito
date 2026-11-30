@@ -146,7 +146,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "review_project",
-        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, an App Store preview outside 15-30 s, titles too brief or small to read, titles overlapping, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Returns each issue with its time (video seconds from the in point) and a plain description. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
+        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, cuts in the middle of a tap or swipe, an App Store preview outside 15-30 s, the device touching the frame's edge or turned away from its title, too many typefaces, titles too brief or small to read, titles overlapping or over the device, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Where the device sits is worked out by the same renderer an export uses, in every shape checked. Returns each issue with its time (video seconds from the in point) and a plain description; look at one with render_frame at its time. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -156,6 +156,43 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "string"],
                     "description": "Other shapes the video will be exported in too (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): their title and caption placement is checked as well."
                 ]
+            ],
+            "required": ["project_path"]
+        ]
+    ],
+    [
+        "name": "render_frame",
+        "description": "Render one frame of a saved .orbito project exactly as an export draws it (same renderer, titles, captions, cards, camera moves and blur), and show it. Use it to look at your work: at an issue review_project found, after a change, or in another export shape. Also says what's on screen then: the titles (with ids, as review_project names them), the caption, and where the device's screen and body are (corners as 0-1 of the frame, y down). The picture is saved as PNG too.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "time": ["type": "number", "description": "Seconds of the video from its in point, as review_project reports times. Below 0 reaches into the intro card, past the video's length into the outro card."],
+                "aspect": ["type": "string", "description": "Render in another shape than the project's own (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920), framed as an export in that shape would be."],
+                "size": ["type": "integer", "description": "The picture's longer side in pixels (default 960, at most 1920)."],
+                "output_path": ["type": "string", "description": "Optional absolute path for the PNG (default: a temporary folder)."],
+                "inline": ["type": "boolean", "description": "Return the picture itself in the answer (default true). False returns only its path."]
+            ],
+            "required": ["project_path", "time"]
+        ]
+    ],
+    [
+        "name": "render_contact_sheet",
+        "description": "Render a grid of frames across a saved .orbito project (or the times you give), each labelled with its time, exactly as an export draws them, and show it: the whole video's flow, pacing and framing at a glance, for critiquing it as a piece. The sheet is saved as PNG too.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "count": ["type": "integer", "description": "How many frames, evenly spaced from `from` to `to` (default 12, 2-48)."],
+                "from": ["type": "number", "description": "First frame, in seconds of the video from its in point (default 0; with include_cards, the intro card's start)."],
+                "to": ["type": "number", "description": "Last frame, in seconds of the video from its in point (default its end; with include_cards, the outro card's end)."],
+                "times": ["type": "array", "items": ["type": "number"], "description": "Exact times to show instead (seconds from the in point), up to 48."],
+                "include_cards": ["type": "boolean", "description": "Span the intro and outro cards too (default false)."],
+                "columns": ["type": "integer", "description": "Frames across (default 4, or 6 for a tall shape)."],
+                "cell_size": ["type": "integer", "description": "Each frame's longer side in pixels (default 360)."],
+                "aspect": ["type": "string", "description": "Render in another shape than the project's own (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920)."],
+                "output_path": ["type": "string", "description": "Optional absolute path for the PNG (default: a temporary folder)."],
+                "inline": ["type": "boolean", "description": "Return the sheet itself in the answer (default true). False returns only its path."]
             ],
             "required": ["project_path"]
         ]
@@ -214,71 +251,64 @@ let toolDefinitions: [[String: Any]] = [
 
 // MARK: - Helpers
 
-/// What review_project reads of a saved project (the app's ProjectFile; the rest is ignored).
-struct ReviewedProject: Decodable {
-    struct Clip: Decodable {
-        var path: String
-        var duration: Double
-        var sourceIn: Double?
-    }
+struct ToolError: Error, CustomStringConvertible {
+    var description: String
+    init(_ description: String) { self.description = description }
+}
 
-    var video: String
-    var clips: [Clip]?
-    var motion: MotionPreset?
-    var aspect: OutputAspect
-    var titles: [Title]
-    var cards: CardSettings
-    var shots: [CameraShot]
-    var touches: TouchSet
-    var edits: EditList?
-    var trimStart: Double
-    var trimEnd: Double
-    var captions: CaptionTrack?
-    var audio: AudioSettings
-    var offLanes: [String]?
-    /// The copies in the package (version 4): file named above to "Media/…" in the package.
-    var packaged: [String: String]?
+/// A saved project, read as the app reads it, with its recordings found (at their copies in the
+/// package, where they are, or where they are relative to the project).
+struct OpenedProject {
+    var url: URL
+    var file: ProjectFile
+    var footage: Footage
+}
 
-    /// Reads the project at `url`: Project.json in a package, with its recordings found at their
-    /// copies there, or a project file from before packages.
-    static func read(_ url: URL) throws -> ReviewedProject {
-        var p = try JSONDecoder().decode(ReviewedProject.self, from: Data(contentsOf: ProjectPackage.jsonURL(for: url)))
-        guard ProjectPackage.isPackage(url) else { return p }
-        let copies = ProjectPackage.packagedURLs(p.packaged, in: url)
-        p.video = copies[p.video]?.path ?? p.video
-        for i in (p.clips ?? []).indices { p.clips![i].path = copies[p.clips![i].path]?.path ?? p.clips![i].path }
-        return p
-    }
+func openProject(_ path: String) throws -> OpenedProject {
+    let url = URL(fileURLWithPath: path)
+    guard FileManager.default.fileExists(atPath: url.path) else { throw ToolError("project not found: \(path)") }
+    var file = try ProjectFile.read(from: url)
+    let dir = url.deletingLastPathComponent()
+    let footage = try file.footage(savedIn: dir)
+    try file.findExtraTracks(savedIn: dir)
+    return OpenedProject(url: url, file: file, footage: footage)
+}
+
+/// The renderer of each project looked at lately, kept while its file is unchanged: an agent
+/// looks at one project many times in a row, and setting one up reads the recordings.
+var stillsCache: [String: (stamp: Date, stills: FrameStills)] = [:]
+
+@MainActor
+func stills(for p: OpenedProject) async throws -> FrameStills {
+    let json = ProjectPackage.jsonURL(for: p.url)
+    let stamp = (try? FileManager.default.attributesOfItem(atPath: json.path)[.modificationDate] as? Date) ?? .distantPast
+    if let hit = stillsCache[p.url.path], hit.stamp == stamp { return hit.stills }
+    let made = try await FrameStills(footage: p.footage, options: p.file.renderOptions())
+    if stillsCache.count >= 4 { stillsCache.removeAll() }
+    stillsCache[p.url.path] = (stamp, made)
+    return made
 }
 
 /// The review Polish Whole Video runs, on a saved project: where the recording holds still is
-/// found here, on the device.
-func reviewIssues(_ p: ReviewedProject, otherShapes: [OutputAspect]) async throws -> [ReviewIssue] {
-    let footage: Footage
-    if let clips = p.clips, !clips.isEmpty {
-        footage = Footage(clips.map { FootageClip(url: URL(fileURLWithPath: $0.path), duration: $0.duration, sourceIn: $0.sourceIn ?? 0) })
-    } else {
-        footage = .single(URL(fileURLWithPath: p.video))
-    }
-    for clip in footage.clips where !FileManager.default.fileExists(atPath: clip.url.path) {
-        throw NSError(domain: "orbito-mcp", code: 1, userInfo: [NSLocalizedDescriptionKey: "recording not found: \(clip.url.path)"])
-    }
-    let isStill = try await MediaInput.load(footage.clips[0].url).isStill
-    let off = Set(p.offLanes ?? [])
-    let t0 = p.trimStart, content = max(0.1, p.trimEnd - p.trimStart)
-    var input = ReviewInput(aspect: p.aspect, timing: p.cards.timing(content: content))
+/// found here, on the device, and where the device sits by the renderer an export uses.
+func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws -> [ReviewIssue] {
+    let f = p.file
+    let scene = try await stills(for: p)
+    let off = f.off
+    let t0 = f.trimStart, content = f.content
+    var input = ReviewInput(aspect: f.aspect, timing: f.cards.timing(content: content))
     input.otherAspects = otherShapes
-    input.titles = off.contains("titles") ? [] : p.titles
-    input.captions = off.contains("captions") ? CaptionTrack() : (p.captions ?? CaptionTrack())
+    input.titles = f.liveTitles
+    input.captions = off.contains(.captions) ? CaptionTrack() : (f.captions ?? CaptionTrack())
     input.trimStart = t0
-    input.shots = p.shots.filter { !off.contains($0.isDevice ? "device" : "camera") }
-    input.taps = (p.edits?.remap(p.touches) ?? p.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
-    input.gestures = p.touches.tracks.map { $0.begin...max($0.begin, $0.end) }
-    input.edits = p.edits
-    if !isStill {
-        let pauses = try await IdleDetection.find(footage, breaks: p.touches.tracks.map(\.begin))
+    input.shots = f.liveShots
+    input.taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
+    input.gestures = f.touches.tracks.map { $0.begin...max($0.begin, $0.end) }
+    input.edits = f.edits
+    if !scene.isStill {
+        let pauses = try await IdleDetection.find(p.footage, breaks: f.touches.tracks.map(\.begin))
         let spans: [(Double, Double)]
-        if let e = p.edits {
+        if let e = f.edits {
             spans = pauses.flatMap { e.editedSpans(sourceStart: $0.start, sourceEnd: $0.end) }
                 + zip(e.segments, e.starts).filter { $0.0.freeze }.map { ($0.1, $0.1 + $0.0.duration) }
         } else {
@@ -290,7 +320,7 @@ func reviewIssues(_ p: ReviewedProject, otherShapes: [OutputAspect]) async throw
         }
     }
     var sounds: [ClosedRange<Double>] = []
-    for clip in p.audio.clips where clip.lane != .music && !off.contains(clip.lane == .voice ? "voice" : "effects") {
+    for clip in f.liveAudio.clips where clip.lane != .music {
         var length = clip.duration
         if length == nil, !clip.loop, let file = try? await AVURLAsset(url: clip.url).load(.duration).seconds {
             length = (file - clip.sourceIn) / clip.rate
@@ -298,10 +328,82 @@ func reviewIssues(_ p: ReviewedProject, otherShapes: [OutputAspect]) async throw
         sounds.append(clip.start...(clip.start + max(0.05, min(length ?? content, content - clip.start))))
     }
     input.sounds = sounds
-    input.entrance = (p.motion ?? .tiltSlide) != .static || input.timing.lead > 0
-    input.exit = p.edits?.exit != nil
+    input.entrance = f.motion != .static || input.timing.lead > 0
+    input.exit = f.edits?.exit != nil
+    input.endIsOpen = f.trimEnd >= scene.length - 0.01
+    let times = Review.deviceTimes(content: content, entrance: input.entrance, exit: input.exit)
+    for shape in Set([f.aspect] + otherShapes) { input.device[shape] = try scene.deviceSamples(at: times, aspect: shape) }
     return Review.check(input)
 }
+
+// MARK: - Pictures
+
+/// Where a picture goes: the path asked for, or a folder of the server's own.
+func picturePath(_ given: String?, name: String) throws -> URL {
+    let url: URL
+    if let given, !given.isEmpty {
+        url = URL(fileURLWithPath: given)
+    } else {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("orbito-mcp", isDirectory: true).appendingPathComponent(name)
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    return url
+}
+
+/// A picture as a tool's answer: saved as PNG, and (with `inline`) shown to the agent itself.
+func imageResult(_ image: CGImage, savedTo url: URL, info: [String: Any], inline: Bool) throws -> [String: Any] {
+    guard let png = image.pngData() else { throw ToolError("couldn't encode the picture") }
+    try png.write(to: url)
+    var info = info
+    info["path"] = url.path
+    info["width"] = image.width
+    info["height"] = image.height
+    var result = toolResult(info)
+    if inline, let text = result["content"] as? [[String: Any]] {
+        result["content"] = [["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]] + text
+    }
+    return result
+}
+
+/// The pixel size of a picture of `shape` whose longer side is `long`.
+func pictureSize(_ shape: OutputAspect, long: Int) -> (width: Int, height: Int) {
+    let full = shape.size(.hd1080)
+    let long = min(max(long, 64), 3840) / 2 * 2
+    if full.width >= full.height {
+        return (long, max(2, Int((Double(long) * Double(full.height) / Double(full.width) / 2).rounded()) * 2))
+    }
+    return (max(2, Int((Double(long) * Double(full.width) / Double(full.height) / 2).rounded()) * 2), long)
+}
+
+/// A number to three places, written as such in the JSON (a Double is written to 17 digits).
+func secs(_ t: Double) -> NSDecimalNumber { NSDecimalNumber(string: String(format: "%.3f", t.isFinite ? t : 0)) }
+
+/// What part of the output video time `t` (from the in point) falls in.
+func part(_ t: Double, timing: CardTiming) -> String {
+    let at = timing.lead + t
+    if timing.lead > 0, at < timing.lead { return "intro card" }
+    if timing.outro > 0, at >= timing.outroStart { return "outro card" }
+    return "video"
+}
+
+/// What's on screen at video time `t` besides the device: the titles and the caption showing.
+func showing(_ f: ProjectFile, at t: Double) -> [String: Any] {
+    var out: [String: Any] = [:]
+    let titles = f.liveTitles.filter { t >= $0.start && t < $0.start + $0.duration }
+    if !titles.isEmpty {
+        out["titles"] = titles.map { title -> [String: Any] in
+            ["id": title.id.uuidString, "text": title.isPicture ? "(picture)" : title.text, "x": secs(Double(title.x)), "y": secs(Double(title.y)),
+             "start": secs(title.start), "end": secs(title.start + title.duration)]
+        }
+    }
+    if let captions = f.captions, captions.enabled,
+       let cue = captions.cues.first(where: { t + f.trimStart >= $0.start && t + f.trimStart < $0.end }) {
+        out["caption"] = cue.text
+    }
+    return out
+}
+
+func corners(_ points: [CGPoint]) -> [[NSDecimalNumber]] { points.map { [secs(Double($0.x)), secs(Double($0.y))] } }
 
 func applyNamedLook(_ name: String, style: inout Style, background: inout BackgroundChoice) {
     switch name.lowercased() {
@@ -454,17 +556,15 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
 
         case "review_project":
             guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
-            let projectURL = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: projectURL.path) else { return toolResult("project not found: \(path)", isError: true) }
-            let p = try ReviewedProject.read(projectURL)
+            let p = try openProject(path)
             let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
             return toolResult([
-                "projectPath": projectURL.path,
-                "aspect": p.aspect.rawValue,
-                "length": p.cards.timing(content: max(0.1, p.trimEnd - p.trimStart)).total,
+                "projectPath": p.url.path,
+                "aspect": p.file.aspect.rawValue,
+                "length": secs(p.file.cards.timing(content: p.file.content).total),
                 "issueCount": issues.count,
                 "issues": issues.map { i -> [String: Any] in
-                    var d: [String: Any] = ["kind": i.kind.rawValue, "start": i.start, "end": i.end, "aspect": i.aspect.rawValue, "message": i.message]
+                    var d: [String: Any] = ["kind": i.kind.rawValue, "start": secs(i.start), "end": secs(i.end), "aspect": i.aspect.rawValue, "message": i.message]
                     switch i.target {
                     case .title(let id): d["titleId"] = id.uuidString
                     case .shot(let id): d["cameraMoveId"] = id.uuidString
@@ -473,8 +573,65 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                     }
                     return d
                 },
-                "note": "Times are seconds of the video from its in point (intro card not counted). Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, and title and caption size, timing and placement; it never rewords anything.",
+                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, and title and caption size, timing and placement; it never rewords anything.",
             ])
+
+        case "render_frame":
+            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
+            guard let time = (args["time"] as? NSNumber)?.doubleValue else { return toolResult("missing required parameter: time", isError: true) }
+            let p = try openProject(path)
+            let shape = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? p.file.aspect
+            let scene = try await stills(for: p)
+            let timing = scene.timing
+            let t = min(max(time, -timing.lead), timing.content + timing.tail)
+            let size = pictureSize(shape, long: min((args["size"] as? NSNumber)?.intValue ?? 960, 1920))
+            guard let image = try scene.images(at: [timing.lead + t], width: size.width, height: size.height).first else {
+                return toolResult("couldn't render that frame", isError: true)
+            }
+            var info: [String: Any] = ["projectPath": p.url.path, "time": secs(t), "aspect": shape.rawValue,
+                                       "videoLength": secs(timing.content), "part": part(t, timing: timing)]
+            if t >= 0, t <= timing.content {
+                info.merge(showing(p.file, at: t)) { $1 }
+                if let d = try scene.deviceSamples(at: [t], aspect: shape).first {
+                    info["device"] = ["screen": corners(d.screen), "body": corners(d.body)]
+                }
+            }
+            let name = "\(p.url.deletingPathExtension().lastPathComponent) \(String(format: "%.2f", t))s \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
+            return try imageResult(image, savedTo: try picturePath(args["output_path"] as? String, name: name), info: info,
+                                   inline: (args["inline"] as? Bool) ?? true)
+
+        case "render_contact_sheet":
+            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
+            let p = try openProject(path)
+            let shape = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? p.file.aspect
+            let scene = try await stills(for: p)
+            let timing = scene.timing
+            let cards = (args["include_cards"] as? Bool) ?? false
+            let first = -timing.lead, last = timing.content + timing.tail - 1.0 / 60
+            var times: [Double]
+            if let given = args["times"] as? [NSNumber], !given.isEmpty {
+                times = given.prefix(48).map { min(max($0.doubleValue, first), last) }
+            } else {
+                let count = min(max((args["count"] as? NSNumber)?.intValue ?? 12, 2), 48)
+                let from = min(max((args["from"] as? NSNumber)?.doubleValue ?? (cards ? first : 0), first), last)
+                let to = min(max((args["to"] as? NSNumber)?.doubleValue ?? (cards ? last : timing.content - 1.0 / 60), from), last)
+                times = (0..<count).map { from + (to - from) * Double($0) / Double(count - 1) }
+            }
+            let full = shape.size(.hd1080)
+            let tall = full.height > full.width
+            let cell = pictureSize(shape, long: min(max((args["cell_size"] as? NSNumber)?.intValue ?? 360, 96), 960))
+            let columns = min(max((args["columns"] as? NSNumber)?.intValue ?? (tall ? 6 : 4), 1), 12)
+            let sheet = try scene.contactSheet(at: times.map { timing.lead + $0 }, aspect: shape, columns: columns, cellWidth: cell.width) { at in
+                let t = at - timing.lead
+                let where_ = part(t, timing: timing)
+                return String(format: "%.2f s", t) + (where_ == "video" ? "" : " · \(where_)")
+            }
+            let info: [String: Any] = ["projectPath": p.url.path, "aspect": shape.rawValue, "videoLength": secs(timing.content),
+                                       "times": times.map(secs), "columns": columns,
+                                       "note": "Frames run left to right, top to bottom; each is labelled with its time in seconds from the video's in point."]
+            let name = "\(p.url.deletingPathExtension().lastPathComponent) sheet \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
+            return try imageResult(sheet, savedTo: try picturePath(args["output_path"] as? String, name: name), info: info,
+                                   inline: (args["inline"] as? Bool) ?? true)
 
         case "create_project":
             guard let inputPath = args["input_path"] as? String,

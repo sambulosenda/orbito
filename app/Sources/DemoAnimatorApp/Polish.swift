@@ -305,11 +305,9 @@ extension AppModel {
     /// second of the video but its entrance and its exit, the camera's moves included: what
     /// titles are checked against, and placed clear of.
     func deviceSamples(in shape: OutputAspect? = nil) -> [DeviceSample] {
-        let content = max(0.1, preview.trimEnd - preview.trimStart)
-        let from = motion != .static || preview.cardTiming.lead > 0 ? 1.0 : 0
-        let to = edits?.exit != nil ? content - Review.exitLength : content
-        guard to > from else { return [] }
-        return preview.deviceSamples(at: Array(stride(from: from, through: to, by: 0.25)), aspect: shape ?? aspect)
+        let times = Review.deviceTimes(content: max(0.1, preview.trimEnd - preview.trimStart),
+                                       entrance: motion != .static || preview.cardTiming.lead > 0, exit: edits?.exit != nil)
+        return preview.deviceSamples(at: times, aspect: shape ?? aspect)
     }
 
     /// Tries `tries` changes to the style on the preview alone (`change` makes the k-th from the

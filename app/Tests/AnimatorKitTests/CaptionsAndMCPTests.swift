@@ -1,5 +1,6 @@
 import AVFoundation
 import AnimatorKit
+import ImageIO
 import XCTest
 
 final class CaptionsAndMCPTests: XCTestCase {
@@ -167,6 +168,16 @@ final class CaptionsAndMCPTests: XCTestCase {
                 "name": "review_project",
                 "arguments": ["project_path": projectOut.path, "export_shapes": ["9:16"]]
             ]],
+            ["jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": [
+                "name": "render_frame",
+                "arguments": ["project_path": projectOut.path, "time": 0.5, "aspect": "9:16", "size": 640,
+                              "output_path": folder.appendingPathComponent("frame.png").path]
+            ]],
+            ["jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": [
+                "name": "render_contact_sheet",
+                "arguments": ["project_path": projectOut.path, "count": 6, "columns": 3, "cell_size": 200,
+                              "output_path": folder.appendingPathComponent("sheet.png").path]
+            ]],
         ]
 
         let inputLines = try requests.map { obj -> String in
@@ -189,17 +200,17 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0)
 
         let lines = String(decoding: outData, as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines.count, 7, "expected 7 JSON-RPC responses (1 per request with id), got: \(lines)")
+        XCTAssertEqual(lines.count, 9, "expected 9 JSON-RPC responses (1 per request with id), got: \(lines)")
 
         // Verify initialize response.
         let initResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
         XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "orbito")
 
-        // Verify tools/list returns all 9 tools.
+        // Verify tools/list returns all 11 tools.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 9)
+        XCTAssertEqual(tools.count, 11)
 
         // Verify create_project wrote a package holding valid v3 project JSON.
         XCTAssertTrue(ProjectPackage.isPackage(projectOut), "create_project writes a package")
@@ -217,5 +228,26 @@ final class CaptionsAndMCPTests: XCTestCase {
         let review = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reviewText.utf8)) as? [String: Any], reviewText)
         let issues = try XCTUnwrap(review["issues"] as? [[String: Any]], reviewText)
         XCTAssertTrue(issues.contains { $0["kind"] as? String == "titleBrief" }, reviewText)
+
+        // render_frame and render_contact_sheet answer with the picture itself, and save it.
+        for (line, name, size) in [(lines[7], "frame.png", (360, 640)), (lines[8], "sheet.png", (0, 0))] {
+            let resp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            let content = try XCTUnwrap((resp["result"] as? [String: Any])?["content"] as? [[String: Any]], line)
+            XCTAssertEqual(content.first?["type"] as? String, "image", line)
+            XCTAssertEqual(content.first?["mimeType"] as? String, "image/png")
+            let png = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(content.first?["data"] as? String)))
+            let image = try XCTUnwrap(CGImageSourceCreateWithData(png as CFData, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            if size.0 > 0 { XCTAssertEqual(image.width, size.0); XCTAssertEqual(image.height, size.1) }
+            XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(name)), png)
+            let info = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(content.last?["text"] as? String).utf8)) as? [String: Any])
+            XCTAssertEqual(info["path"] as? String, folder.appendingPathComponent(name).path)
+        }
+        // The frame says where the device is: a screen inside a body, inside the frame.
+        let frameInfo = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try XCTUnwrap(((JSONSerialization.jsonObject(with: Data(lines[7].utf8)) as? [String: Any])?["result"] as? [String: Any]).flatMap { ($0["content"] as? [[String: Any]])?.last?["text"] as? String }).utf8)) as? [String: Any])
+        let device = try XCTUnwrap(frameInfo["device"] as? [String: [[Double]]], "\(frameInfo)")
+        XCTAssertEqual(device["screen"]?.count, 4)
+        XCTAssertEqual(device["body"]?.count, 4)
+        for p in (device["screen"] ?? []) + (device["body"] ?? []) { XCTAssertTrue((0...1).contains(p[0]) && (0...1).contains(p[1]), "\(p)") }
+        XCTAssertEqual((frameInfo["titles"] as? [[String: Any]])?.first?["text"] as? String, "Hello from the MCP server")
     }
 }
