@@ -199,14 +199,16 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_timeline",
-        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); list (the clips). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); list (the clips). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "snap_to_beat", "list"]],
+"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "list"]],
+                "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame."],
+                "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
                 "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut."],
                 "time": ["type": "number", "description": "split, freeze: where."],
                 "from": ["type": "number"], "to": ["type": "number", "description": "delete_range: the stretch to cut; roll: where the cut goes."],

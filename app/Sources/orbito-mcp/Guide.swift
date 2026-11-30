@@ -265,6 +265,11 @@ let guideSections: [(title: String, body: String)] = [
     - **trim** the in and out points (seconds of the edited timeline). To end the video sooner,
       prefer **delete_range** from that moment to the end (any `to` past the end means the end):
       an out point set by hand stays where it is, so Polish won't hold the last frame there.
+    - **ending**: how the device leaves (`exit` slide, flip, tumble, drop, push) or stays on the
+      last frame (`hold`), and how it arrives (`entrance`). Ending on the result, held, suits a
+      video that ends on what the app did; a device leaving suits one that hands over to an
+      outro card or a loop. The first pass and some templates leave by dropping out, which ends
+      on an empty background: choose it, don't inherit it.
     - **snap_to_beat** with music in (section 5).
 
     Times are seconds of the video from its in point unless said otherwise; describe_project

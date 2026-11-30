@@ -49,6 +49,27 @@ extension AgentBridge {
             _ = try await model.agentStep("Snap to the Beat", agent: agent, group: group(args)) { did = await model.lineUpWithBeat() }
             return describe(model).merging(["did": did.isEmpty ? ["Everything was on the beat already."] : did, "clips": clips(model)]) { $1 }
         }
+        if op == "ending" {
+            // How the device leaves at the end (or stays, holding the last frame), and how it
+            // arrives at the start.
+            func kind(_ key: String, still: String) throws -> TransitionKind?? {
+                guard let name = args[key] as? String else { return .none }
+                if name == still { return .some(nil) }
+                guard let k = TransitionKind.named(name) else {
+                    throw Refusal("BAD_REQUEST", "\(key) is \(still), \(TransitionKind.names.map(\.0).joined(separator: ", "))")
+                }
+                return .some(k)
+            }
+            let exit = try kind("exit", still: "hold"), entrance = try kind("entrance", still: "none")
+            guard exit != nil || entrance != nil else { throw Refusal("BAD_REQUEST", "Say exit (hold, slide, flip, tumble, drop, push) or entrance (none, or the same moves).") }
+            _ = try await model.agentStep(exit != nil && entrance == nil ? "Ending" : entrance != nil && exit == nil ? "Entrance" : "Entrance & Ending",
+                                          agent: agent, group: group(args)) {
+                if let entrance { model.setEntrance(entrance) }
+                if let exit { model.setExit(exit) }
+                try await Task.sleep(for: .milliseconds(200))
+            }
+            return describe(model).merging(["exit": model.exitMove.map { k in TransitionKind.names.first { $0.1 == k }?.0 ?? "" } ?? "hold"]) { $1 }
+        }
         guard model.canEdit else { throw Refusal("NOT_A_RECORDING", "A screenshot has no timeline to cut; only recordings do.") }
         var e = model.workingEdits
         let starts = e.starts
@@ -118,7 +139,7 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, snap_to_beat or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
