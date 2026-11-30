@@ -274,6 +274,34 @@ func openProject(_ path: String) throws -> OpenedProject {
     return OpenedProject(url: url, file: file, footage: footage)
 }
 
+extension OpenedProject {
+    /// The files a render or review of the project reads that aren't in the folder the project
+    /// is in (its package included): a project from elsewhere can name any picture or video on
+    /// this Mac, so what it reached for is said, for the agent and its user to see.
+    var outsideFiles: [String] {
+        let f = file
+        var shown: [URL?] = [f.environmentImage]
+        if f.backgroundMode == .image { shown.append(f.backgroundImage) }
+        if f.backgroundMode == .video { shown.append(f.backgroundVideo) }
+        if f.cards.intro || f.cards.outro { shown.append(f.cards.logo) }
+        let urls = footage.clips.map(\.url) + (f.extraTracks ?? []).filter { !$0.hidden }.map(\.url)
+            + shown.compactMap { $0 } + f.liveTitles.compactMap(\.image) + f.liveAudio.clips.map(\.url)
+        let root = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path + "/"
+        let paths = urls.map { $0.standardizedFileURL.resolvingSymlinksInPath().path }.filter { !$0.hasPrefix(root) }
+        return Array(Set(paths)).sorted()
+    }
+
+    /// `info` with the files from outside the project's folder named, when there are any.
+    func noting(_ info: [String: Any]) -> [String: Any] {
+        let outside = outsideFiles
+        guard !outside.isEmpty else { return info }
+        var info = info
+        info["filesOutsideProjectFolder"] = outside
+        info["filesOutsideNote"] = "This project reads these files from outside its own folder. Usual for a recording kept elsewhere; for a project from someone else, check they are the files you expect before showing its frames."
+        return info
+    }
+}
+
 /// The renderer of each project looked at lately, kept while its file is unchanged: an agent
 /// looks at one project many times in a row, and setting one up reads the recordings.
 var stillsCache: [String: (stamp: Date, stills: FrameStills)] = [:]
@@ -558,7 +586,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
             let p = try openProject(path)
             let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
-            return toolResult([
+            return toolResult(p.noting([
                 "projectPath": p.url.path,
                 "aspect": p.file.aspect.rawValue,
                 "length": secs(p.file.cards.timing(content: p.file.content).total),
@@ -574,7 +602,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                     return d
                 },
                 "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, and title and caption size, timing and placement; it never rewords anything.",
-            ])
+            ]))
 
         case "render_frame":
             guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
@@ -597,7 +625,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 }
             }
             let name = "\(p.url.deletingPathExtension().lastPathComponent) \(String(format: "%.2f", t))s \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
-            return try imageResult(image, savedTo: try picturePath(args["output_path"] as? String, name: name), info: info,
+            return try imageResult(image, savedTo: try picturePath(args["output_path"] as? String, name: name), info: p.noting(info),
                                    inline: (args["inline"] as? Bool) ?? true)
 
         case "render_contact_sheet":
@@ -630,7 +658,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                                        "times": times.map(secs), "columns": columns,
                                        "note": "Frames run left to right, top to bottom; each is labelled with its time in seconds from the video's in point."]
             let name = "\(p.url.deletingPathExtension().lastPathComponent) sheet \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
-            return try imageResult(sheet, savedTo: try picturePath(args["output_path"] as? String, name: name), info: info,
+            return try imageResult(sheet, savedTo: try picturePath(args["output_path"] as? String, name: name), info: p.noting(info),
                                    inline: (args["inline"] as? Bool) ?? true)
 
         case "create_project":

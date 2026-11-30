@@ -902,6 +902,15 @@ enum ShotScript {
                 }
                 print("after typing a headline: \(model.standInTitles.map(\.text))")
             }
+            // DEMO_ANIMATOR_SAVE_PROJECT=<path.orbito>: saves the project as it now is, and quits.
+            if let save = env["DEMO_ANIMATOR_SAVE_PROJECT"] {
+                await wait(1.0)
+                model.write(to: URL(fileURLWithPath: save))
+                print("saved project: \(save), device scale \(model.style.deviceScale)")
+                fflush(stdout)
+                NSApp.terminate(nil)
+                return
+            }
             // DEMO_ANIMATOR_UNDO_PASS=1: instead of exporting, take the first pass back with its Undo.
             if env["DEMO_ANIMATOR_UNDO_PASS"] != nil {
                 await wait(1.0)

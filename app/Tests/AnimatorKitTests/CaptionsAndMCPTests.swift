@@ -249,5 +249,7 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertEqual(device["body"]?.count, 4)
         for p in (device["screen"] ?? []) + (device["body"] ?? []) { XCTAssertTrue((0...1).contains(p[0]) && (0...1).contains(p[1]), "\(p)") }
         XCTAssertEqual((frameInfo["titles"] as? [[String: Any]])?.first?["text"] as? String, "Hello from the MCP server")
+        // Its recording is beside it, so nothing it reads is named as from outside its folder.
+        XCTAssertNil(frameInfo["filesOutsideProjectFolder"], "\(frameInfo)")
     }
 }
