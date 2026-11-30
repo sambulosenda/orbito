@@ -273,6 +273,8 @@ func reviewIssues(_ p: ReviewedProject, otherShapes: [OutputAspect]) async throw
     input.trimStart = t0
     input.shots = p.shots.filter { !off.contains($0.isDevice ? "device" : "camera") }
     input.taps = (p.edits?.remap(p.touches) ?? p.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
+    input.gestures = p.touches.tracks.map { $0.begin...max($0.begin, $0.end) }
+    input.edits = p.edits
     if !isStill {
         let pauses = try await IdleDetection.find(footage, breaks: p.touches.tracks.map(\.begin))
         let spans: [(Double, Double)]

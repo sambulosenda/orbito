@@ -256,7 +256,7 @@ final class ReviewTests: XCTestCase {
     /// With nowhere clear of the device, a title isn't moved onto it: it stays, and is listed.
     func testATitleIsNeverMovedOntoTheDevice() {
         let t = title("Every setting, in one calm place", at: 1, for: 4, y: 0.06)
-        let d = device(CGRect(x: 0, y: 0.13, width: 1, height: 0.87))
+        let d = device(CGRect(x: 0.03, y: 0.13, width: 0.94, height: 0.85))
         let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: d)
         XCTAssertEqual(fix.moved + fix.cleared, 0)
         XCTAssertEqual(fix.titles[0], t)
@@ -322,6 +322,113 @@ final class ReviewTests: XCTestCase {
         t.depth = .back
         i.titles = [t]
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
+    }
+
+    // MARK: Cuts, the device's place and turn, typefaces
+
+    /// Two clips: the recording's 0–3 s and 5–10 s (the 2 s between cut out).
+    private func cutInput(gestures: [ClosedRange<Double>]) -> ReviewInput {
+        var e = EditList(duration: 10)
+        e.segments = [EditSegment(sourceStart: 0, sourceEnd: 3), EditSegment(sourceStart: 5, sourceEnd: 10)]
+        var i = input(.landscape, length: 8)
+        i.edits = e
+        i.gestures = gestures
+        return i
+    }
+
+    func testACutWhileAFingerIsDownIsListedAndTheTouchPutBack() {
+        // A drag still going as the first clip ends, and a tap already down as the second starts.
+        let i = cutInput(gestures: [2.8...3.4, 4.9...5.1])
+        XCTAssertEqual(Review.check(i).map(\.kind), [.cutMidGesture])
+        XCTAssertEqual(Review.check(i)[0].start, 3, accuracy: 1e-9)
+        let fix = Review.fixGestureCuts(i, recordingLength: 10)
+        XCTAssertEqual(fix?.fixed, 1)
+        XCTAssertEqual(fix?.edits.segments[0].sourceEnd ?? 0, 3.65, accuracy: 1e-9)
+        XCTAssertEqual(fix?.edits.segments[1].sourceStart ?? 0, 4.65, accuracy: 1e-9)
+        var fixed = i
+        fixed.edits = fix?.edits
+        XCTAssertTrue(Review.check(fixed).isEmpty)
+        // Touches clear of the cut are fine.
+        XCTAssertTrue(Review.check(cutInput(gestures: [1...1.1, 6...6.1])).isEmpty)
+    }
+
+    /// A finger held down on a still screen is something happening, not dead air.
+    func testALongPressIsNotDeadAir() {
+        var i = input(.landscape, length: 12)
+        i.stills = [1...9]
+        XCTAssertFalse(Review.deadStretches(i).isEmpty)
+        i.gestures = [1.5...8.5]
+        XCTAssertTrue(Review.deadStretches(i).isEmpty)
+    }
+
+    private func sample(_ t: Double, body: CGRect) -> DeviceSample {
+        DeviceSample(time: t, screen: body.insetBy(dx: 0.01, dy: 0.01), body: body)
+    }
+
+    func testADeviceRunningIntoTheFramesEdgeIsListed() {
+        var i = input(.landscape)
+        // A sliver off the right edge for the whole video.
+        i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: CGRect(x: 0.6, y: 0.1, width: 0.42, height: 0.8)) }]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.deviceAtEdge])
+        // Touching it.
+        i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: CGRect(x: 0.6, y: 0.1, width: 0.398, height: 0.8)) }]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.deviceAtEdge])
+        // Clear of it; mostly off the frame (zoomed in, or cropped on purpose); grazing it for a moment.
+        for body in [CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.8), CGRect(x: -0.3, y: -0.3, width: 1.6, height: 1.6),
+                     CGRect(x: 0.6, y: 0.4, width: 0.4, height: 0.8)] {
+            i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map { sample($0, body: body) }]
+            XCTAssertTrue(Review.check(i).isEmpty, "\(body)")
+        }
+        i.device = [.landscape: stride(from: 0, through: 12, by: 0.25).map {
+            sample($0, body: $0 >= 4 && $0 < 4.5 ? CGRect(x: 0.6, y: 0.1, width: 0.42, height: 0.8) : CGRect(x: 0.3, y: 0.1, width: 0.4, height: 0.8))
+        }]
+        XCTAssertTrue(Review.check(i).isEmpty)
+    }
+
+    /// A screen turned to its right (its right side further off, so shorter), beside a title.
+    private func turned(right: Bool) -> [DeviceSample] {
+        let near: CGFloat = 0.6, far: CGFloat = 0.5
+        let (l, r) = right ? (near, far) : (far, near)
+        let screen = [CGPoint(x: 0.6, y: 0.5 - l / 2), CGPoint(x: 0.85, y: 0.5 - r / 2),
+                      CGPoint(x: 0.85, y: 0.5 + r / 2), CGPoint(x: 0.6, y: 0.5 + l / 2)]
+        return stride(from: 0, through: 12, by: 0.25).map { DeviceSample(time: $0, screen: screen, body: screen) }
+    }
+
+    func testADeviceTurnedAwayFromTheTitleBesideItIsListed() {
+        var t = title("Ship faster", at: 1, for: 4, y: 0.5)
+        t.x = 0.3
+        var i = input(.landscape)
+        i.titles = [t]
+        i.device = [.landscape: turned(right: true)]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.deviceTurnedAway])
+        XCTAssertEqual(Review.turnedAwayTitles([t], aspect: .landscape, content: 12, device: turned(right: true))[t.id], -1)
+        // Turned toward it, it's fine; so is a title above the device rather than beside it.
+        i.device = [.landscape: turned(right: false)]
+        XCTAssertTrue(Review.check(i).isEmpty)
+        t.x = 0.72
+        t.y = 0.08
+        i.titles = [t]
+        i.device = [.landscape: turned(right: true)]
+        XCTAssertTrue(Review.check(i).filter { $0.kind == .deviceTurnedAway }.isEmpty)
+    }
+
+    func testThreeTypefacesAreListedAndTheOddOneOutChanged() {
+        var a = title("Plan the week", at: 1, for: 3), b = title("Share it", at: 5, for: 3), c = title("Done", at: 9, for: 2)
+        a.font = "New York"
+        b.font = "New York"
+        c.font = "SF Mono"
+        var captions = CaptionTrack(cues: [CaptionCue(start: 1, end: 3, text: "Plan the whole week")])
+        captions.style.font = "SF Pro Rounded"
+        var i = input(.landscape)
+        i.titles = [a, b, c]
+        XCTAssertTrue(Review.check(i).filter { $0.kind == .tooManyFonts }.isEmpty)
+        i.captions = captions
+        XCTAssertEqual(Review.check(i).filter { $0.kind == .tooManyFonts }.count, 1)
+        let fix = Review.fixTypefaces([a, b, c], captions: captions)
+        XCTAssertEqual(fix?.changed, 1)
+        XCTAssertEqual(fix?.titles.map(\.font), ["New York", "New York", "New York"])
+        i.titles = fix?.titles ?? []
+        XCTAssertTrue(Review.check(i).filter { $0.kind == .tooManyFonts }.isEmpty)
     }
 
     // MARK: The shapes exported

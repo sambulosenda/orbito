@@ -942,6 +942,19 @@ enum ShotScript {
             // its Undo, instead of exporting.
             if env["DEMO_ANIMATOR_POLISH_VIDEO"] != nil {
                 if let a = env["DEMO_ANIMATOR_ASPECT"], let aspect = OutputAspect.allCases.first(where: { "\($0)" == a }) { model.aspect = aspect }
+                // DEMO_ANIMATOR_CLIP_TOUCH=1: a cut through the longest touch, its finger still down
+                // (a second of footage out from just after it goes down).
+                if env["DEMO_ANIMATOR_CLIP_TOUCH"] != nil,
+                   let g = model.touches.tracks.max(by: { $0.end - $0.begin < $1.end - $1.begin }) {
+                    let before = model.workingEdits
+                    var after = before
+                    after.removeSource([Pause(start: g.begin + 0.06, end: g.begin + 1.06)])
+                    model.ripple(from: before, to: after)
+                    await model.reload(edits: after)?.value
+                    print(String(format: "clipped touch %.2f–%.2f s", g.begin, g.end))
+                }
+                // DEMO_ANIMATOR_YAW=<degrees>: the device turned that much in the look (+ to its right).
+                if let yaw = env["DEMO_ANIMATOR_YAW"].flatMap(Float.init) { model.style.deviceYawDeg = yaw }
                 // DEMO_ANIMATOR_POLISH_TITLE=<words>: instead, one title added as Overlays › Title adds
                 // it (at the top, the device made room for it) at DEMO_ANIMATOR_TITLE_AT seconds: a
                 // long one reaches under the apps' interface in 9:16, and the room below is the device's.

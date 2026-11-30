@@ -4,7 +4,8 @@ import AppKit
 /// Polish Whole Video: a review of the whole edit that fixes what spoils a demo video
 /// (stretches where nothing happens, an ending that cuts off, zooms that flash by, titles too
 /// brief, too small or too faint to read, words the frame's edge, a social app's buttons or the
-/// device cover) and lists what it couldn't fix. A video with no camera moves gets the
+/// device cover, cuts through a touch, a device against the frame's edge or turned away from its
+/// title, too many typefaces) and lists what it couldn't fix. A video with no camera moves gets the
 /// director's, unless its zooms would cover a title. One undo step. The checks and the fixes
 /// themselves are in AnimatorKit's Review.swift; the same review shows in Share mode and the
 /// Export sheet, and titles and captions follow a new shape on their own.
@@ -58,6 +59,19 @@ extension AppModel {
             }
         }
 
+        // A cut that clips a touch (a finger still down as the footage jumps): the touch whole
+        // again, from the finger going down to it lifting.
+        if canEdit, !isLocked(.video), let fix = Review.fixGestureCuts(reviewInput(), recordingLength: sourceDuration) {
+            let before = workingEdits
+            let added = fix.edits.duration - before.duration
+            let end = preview.trimEnd < preview.duration - 0.01 ? preview.trimEnd + added : nil
+            ripple(from: before, to: fix.edits)
+            await reload(edits: fix.edits)?.value
+            guard sameFootage(footage) else { return }
+            if let end { _ = preview.setTrim(end: end) }
+            did.append("put back \(Self.count(fix.fixed, "touch")) a cut had clipped")
+        }
+
         // An ending that cuts off: the last frame holds until the last thing lands. Only at the
         // recording's own end; an out point set by hand stays where it is.
         if canEdit, !isLocked(.video), let end = Review.ending(reviewInput()), end.shortfall > 0.05,
@@ -100,6 +114,16 @@ extension AppModel {
             }
         }
 
+        // A device running into the frame's edge while the camera holds still: a little smaller,
+        // as little as clears it.
+        let busy = Review.cameraBusy(offLanes.contains(.camera) ? [] : shots, content: content)
+        if !Review.deviceAtEdge(deviceSamples(), except: busy).isEmpty, let scale = trialStyle({ s, k in
+            s.deviceScale = self.style.deviceScale * [0.96, 0.92, 0.88, 0.85][k]
+        }, tries: 4, until: { Review.deviceAtEdge(self.deviceSamples(), except: busy).isEmpty })?.deviceScale {
+            style.deviceScale = scale
+            did.append("made the device a little smaller to clear the frame's edge")
+        }
+
         if !isLocked(.titles), !offLanes.contains(.titles) {
             let fix = Review.fixTitles(titles, aspect: aspect, content: content, device: deviceSamples())
             if fix.changed > 0 {
@@ -110,6 +134,36 @@ extension AppModel {
                 if fix.cleared > 0 { did.append("moved \(Self.count(fix.cleared, "title")) off the device") }
                 if fix.retimed > 0 { did.append("kept \(Self.count(fix.retimed, "title")) from overlapping") }
             }
+        }
+
+        // The device turned away from a title beside it: turned toward it (in the look; the
+        // motion's own turn stays), by as little as does it, if that puts nothing else wrong.
+        if !offLanes.contains(.titles) {
+            let shown = titles
+            let away = Review.turnedAwayTitles(shown, aspect: aspect, content: content, device: deviceSamples())
+            if let side = Set(away.values).first, Set(away.values).count == 1 {
+                let device = deviceSamples()
+                let onDevice = Review.titlesOnDevice(shown, aspect: aspect, content: content, device: device)
+                let edge = Review.deviceAtEdge(device, except: busy).isEmpty
+                if let turned = trialStyle({ s, k in
+                    s.deviceYawDeg = self.style.deviceYawDeg + Float(side * 10 * (k + 1))
+                }, tries: 3, until: {
+                    let d = self.deviceSamples()
+                    return Review.turnedAwayTitles(shown, aspect: self.aspect, content: content, device: d).isEmpty
+                        && Review.titlesOnDevice(shown, aspect: self.aspect, content: content, device: d).isSubset(of: onDevice)
+                        && (!edge || Review.deviceAtEdge(d, except: busy).isEmpty)
+                }) {
+                    style.deviceYawDeg = turned.deviceYawDeg
+                    did.append("turned the device toward \(away.count == 1 ? "its title" : "its titles")")
+                }
+            }
+        }
+
+        // Two typefaces at most.
+        if !isLocked(.titles), !offLanes.contains(.titles),
+           let fix = Review.fixTypefaces(titles, captions: offLanes.contains(.captions) ? CaptionTrack() : captions) {
+            titles = fix.titles
+            did.append("set \(Self.count(fix.changed, "title")) in the video's main typeface")
         }
 
         // White words over a white app, say: on a pill of their own (placed again, as the pill
@@ -201,6 +255,8 @@ extension AppModel {
         i.trimStart = t0
         i.shots = shots.filter { $0.isDevice ? !offLanes.contains(.device) : !offLanes.contains(.camera) }
         i.taps = editedTouches.tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
+        i.gestures = touches.tracks.map { $0.begin...max($0.begin, $0.end) }
+        i.edits = workingEdits
         i.moments = activities.compactMap { a in
             guard let s = editedTime(ofSource: a.start), let e = editedTime(ofSource: a.end) else { return nil }
             return (s - t0)...(max(s, e) - t0)
@@ -248,6 +304,20 @@ extension AppModel {
         let to = edits?.exit != nil ? content - Review.exitLength : content
         guard to > from else { return [] }
         return preview.deviceSamples(at: Array(stride(from: from, through: to, by: 0.25)), aspect: shape ?? aspect)
+    }
+
+    /// Tries `tries` changes to the style on the preview alone (`change` makes the k-th from the
+    /// style as it is), and returns the first after which `until` holds; the preview is back as
+    /// it was either way. Nothing is changed in the project.
+    private func trialStyle(_ change: (inout Style, Int) -> Void, tries: Int, until done: () -> Bool) -> Style? {
+        defer { preview.setStyle(style) }
+        for k in 0..<tries {
+            var s = style
+            change(&s, k)
+            preview.setStyle(s)
+            if done() { return s }
+        }
+        return nil
     }
 
     // MARK: Contrast

@@ -3,8 +3,10 @@ import Foundation
 
 /// A check of a whole edit for what spoils a demo video and is hard to see one frame at a time:
 /// stretches where nothing happens, an ending that cuts off, zooms that flash by, titles too brief
-/// or too small to read, and words that the frame's edge, a social app's buttons or the device
-/// cover. Polish Whole Video fixes what it can with the plain fixes here and lists the rest.
+/// or too small to read, words that the frame's edge, a social app's buttons or the device cover,
+/// cuts through a touch, a device against the frame's edge or turned away from its title, and
+/// more than two typefaces. Polish Whole Video fixes what it can with the plain fixes here and
+/// lists the rest.
 ///
 /// Times are video seconds (0 = the start of the trimmed video), as titles and camera moves use.
 /// The thresholds follow common practice for videos watched on phones: something new at least
@@ -60,6 +62,10 @@ public struct ReviewInput: Sendable {
     public var shots: [CameraShot] = []
     /// When taps begin.
     public var taps: [Double] = []
+    /// Each touch from the finger going down to it lifting, in recording seconds (not video
+    /// seconds), with `edits`: how the recording is cut.
+    public var gestures: [ClosedRange<Double>] = []
+    public var edits: EditList?
     /// Where the screen changes in a recording without taps.
     public var moments: [ClosedRange<Double>] = []
     /// Where the screen holds still and the recording is silent. nil: not known (a screenshot,
@@ -117,7 +123,7 @@ public struct DeviceSample: Equatable, Sendable {
 
 public struct ReviewIssue: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable, CaseIterable {
-        case deadAir, shortEnding, briefZoom, previewLength
+        case deadAir, shortEnding, briefZoom, previewLength, cutMidGesture, deviceAtEdge, deviceTurnedAway, tooManyFonts
         case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titleOnDevice, titlesOverlap, titleLowContrast
         case captionsSmall, captionsCovered, captionsNearEdge
     }
@@ -171,18 +177,30 @@ extension Review {
             out.append(ReviewIssue(kind: .previewLength, start: 0, end: input.content, aspect: a,
                                    message: "App Store previews must be 15 to 30 seconds long; this one is \(seconds(input.timing.total))."))
         }
+        for cut in gestureCuts(input) {
+            let what = cut.gesture.upperBound - cut.gesture.lowerBound < 0.3 ? "tap" : "gesture"
+            out.append(ReviewIssue(kind: .cutMidGesture, start: cut.at, end: cut.at, aspect: a,
+                                   message: "This cut comes while a finger is on the screen, so the \(what) is cut short."))
+        }
+        let families = typefaces(input)
+        if families.count > 2 {
+            out.append(ReviewIssue(kind: .tooManyFonts, start: 0, end: input.content, aspect: a,
+                                   message: "The words on screen use \(families.count) typefaces (\(families.joined(separator: ", "))); two at most read as one design."))
+        }
         out += titleTiming(input.titles, content: input.content, aspect: a)
         // Captions too small are too small in every shape: said for the first shape checked.
         var sizeChecked = false
         if input.canvasExported {
             out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device[a] ?? [])
             out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
+            out += edgeIssues(input.device[a] ?? [], aspect: a, canvas: a, busy: cameraBusy(input.shots, content: input.content))
             sizeChecked = true
         }
         for other in Set(input.otherAspects).subtracting([a]).sorted(by: { $0.rawValue < $1.rawValue }) {
             out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a, device: input.device[other] ?? [])
             out += captionIssues(input.captions, aspect: other, trimStart: input.trimStart, canvas: a)
                 .filter { $0.kind != .captionsSmall || !sizeChecked }
+            out += edgeIssues(input.device[other] ?? [], aspect: other, canvas: a, busy: cameraBusy(input.shots, content: input.content))
             sizeChecked = true
         }
         return out.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
@@ -218,6 +236,12 @@ extension Review {
         }
         add(cursor, end)
         for t in input.taps { add(t - 0.3, t + 1.0) }
+        // A finger held down (a long press, a slow drag) is something happening, still screen or not.
+        for g in input.gestures {
+            guard let a = input.edits.map({ $0.editedTime(ofSource: g.lowerBound) }) ?? g.lowerBound,
+                  let b = input.edits.map({ $0.editedTime(ofSource: g.upperBound) }) ?? g.upperBound else { continue }
+            add(a - input.trimStart - 0.3, b - input.trimStart + 0.6)
+        }
         for m in input.moments { add(m.lowerBound - 0.2, m.upperBound + 0.6) }
         for s in input.sounds { add(s.lowerBound, s.upperBound) }
         for t in input.titles where !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -375,6 +399,9 @@ extension Review {
                 found.append((.titleOnDevice, t.depth == .back
                     ? "The device hides part of \(name), which is behind it."
                     : "\(name) sits across the edge of the device."))
+            }
+            if turnedAway(t, aspect: aspect, content: content, device: device) != nil {
+                found.append((.deviceTurnedAway, "The device is turned away from \(name), beside it."))
             }
             for f in found {
                 out.append(ReviewIssue(kind: f.kind, start: t.start, end: t.start + t.duration, target: .title(t.id), aspect: aspect,
@@ -663,6 +690,201 @@ extension Review {
             }
         }
         return nil
+    }
+}
+
+// MARK: - Cuts, the device's place and turn, typefaces
+
+extension Review {
+    /// A cut that comes while a finger is on the screen: the footage on one side of it or the
+    /// other shows only part of a touch. `boundary`: the clips it's between (k and k + 1);
+    /// `endCut`, the touch carries on past the end of clip k's footage; `startCut`, it began
+    /// before clip k + 1's.
+    struct GestureCut {
+        var at: Double
+        var boundary: Int
+        var gesture: ClosedRange<Double>
+        var endCut: Bool
+        var startCut: Bool
+    }
+
+    /// Every cut a touch runs through, one per cut (the first touch it clips), in video seconds.
+    static func gestureCuts(_ input: ReviewInput) -> [GestureCut] {
+        guard let e = input.edits, e.segments.count > 1, !input.gestures.isEmpty else { return [] }
+        let starts = e.starts, margin = 0.04
+        var out: [GestureCut] = []
+        for k in 0..<(e.segments.count - 1) {
+            let (a, b) = (e.segments[k], e.segments[k + 1])
+            // A cut is where the footage jumps; a split that carries on, or a held frame, isn't.
+            guard !a.freeze, !b.freeze, abs(b.sourceStart - a.sourceEnd) > 0.02 else { continue }
+            let at = starts[k + 1] - input.trimStart
+            guard at > 0.05, at < input.content - 0.05 else { continue }
+            for g in input.gestures {
+                let endCut = g.lowerBound < a.sourceEnd - margin && g.upperBound > a.sourceEnd + margin
+                let startCut = g.lowerBound < b.sourceStart - margin && g.upperBound > b.sourceStart + margin
+                if endCut || startCut {
+                    out.append(GestureCut(at: at, boundary: k, gesture: g, endCut: endCut, startCut: startCut))
+                    break
+                }
+            }
+        }
+        return out
+    }
+
+    /// Puts back what cuts take out of touches: the clip before a cut runs on until the finger
+    /// lifts, and the clip after it starts as the finger goes down, each with a beat to spare,
+    /// as far as footage no other clip shows allows. nil when there's nothing to put back.
+    public static func fixGestureCuts(_ input: ReviewInput, recordingLength: Double) -> (edits: EditList, fixed: Int)? {
+        guard var e = input.edits else { return nil }
+        let cuts = gestureCuts(input)
+        guard !cuts.isEmpty else { return nil }
+        var fixed = 0
+        for cut in cuts {
+            let (a, b) = (e.segments[cut.boundary], e.segments[cut.boundary + 1])
+            let through = input.gestures.filter { $0.lowerBound < a.sourceEnd && $0.upperBound > a.sourceEnd }
+            let into = input.gestures.filter { $0.lowerBound < b.sourceStart && $0.upperBound > b.sourceStart }
+            var changed = false
+            if let lift = through.map(\.upperBound).max() {
+                changed = e.trim(segment: cut.boundary, sourceEnd: lift + 0.25, recordingLength: recordingLength) || changed
+            }
+            if let down = into.map(\.lowerBound).min() {
+                changed = e.trim(segment: cut.boundary + 1, sourceStart: max(0, down - 0.25), recordingLength: recordingLength) || changed
+            }
+            if changed { fixed += 1 }
+        }
+        return fixed > 0 ? (e, fixed) : nil
+    }
+
+    /// When the camera is moving or close in (its moves, with the blends into and out of them):
+    /// framing the camera chooses, not the device's place.
+    public static func cameraBusy(_ shots: [CameraShot], content: Double) -> [ClosedRange<Double>] {
+        shots.filter { !$0.isDevice }.map { s in
+            (s.start - s.blend - 0.3)...((s.kind == .keyframes && s.hold) ? content : s.start + s.duration + s.blend + 0.3)
+        }
+    }
+
+    /// Stretches, about a second or more, where the device runs into the frame's edge while the
+    /// camera holds still (outside `cameraBusy`): a sliver of it cut off, or it touching the edge.
+    /// Not a device mostly off the frame (a layout that crops it on purpose), nor a moment as it
+    /// moves past; the camera's zooms crop it as they mean to.
+    public static func deviceAtEdge(_ device: [DeviceSample], except busy: [ClosedRange<Double>] = []) -> [ClosedRange<Double>] {
+        let device = device.filter { s in !busy.contains { $0.contains(s.time) } }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1), margin: CGFloat = 0.004
+        func grazes(_ s: DeviceSample) -> Bool {
+            let all = area(s.body)
+            guard all > 0 else { return false }
+            let inside = area(clipped(s.body, to: whole)) / all
+            if inside < 0.9 { return false }
+            if inside < 0.995 { return true }
+            let b = s.bodyBox
+            return b.minX < margin || b.minY < margin || b.maxX > 1 - margin || b.maxY > 1 - margin
+        }
+        var out: [ClosedRange<Double>] = []
+        var run: ClosedRange<Double>?
+        func close() {
+            if let r = run, r.upperBound - r.lowerBound >= 0.75 { out.append(r) }
+            run = nil
+        }
+        for s in device.sorted(by: { $0.time < $1.time }) {
+            if grazes(s) {
+                if let r = run, s.time - r.upperBound <= 0.3 { run = r.lowerBound...s.time } else { close(); run = s.time...s.time }
+            } else {
+                close()
+            }
+        }
+        close()
+        return out
+    }
+
+    static func edgeIssues(_ device: [DeviceSample], aspect: OutputAspect, canvas: OutputAspect, busy: [ClosedRange<Double>]) -> [ReviewIssue] {
+        let lead = canvas == aspect ? "" : "Exported in \(shapeName(aspect)): "
+        return deviceAtEdge(device, except: busy).map {
+            ReviewIssue(kind: .deviceAtEdge, start: $0.lowerBound, end: $0.upperBound, aspect: aspect,
+                        message: lead + "The device runs into the edge of the frame here.")
+        }
+    }
+
+    /// The device turned away from title `t` beside it (level with it, to one side), its screen
+    /// facing the other way, for at least half the time the title is on screen. The side the
+    /// title is on (-1 left, 1 right), or nil.
+    static func turnedAway(_ t: Title, aspect: OutputAspect, content: Double, device: [DeviceSample]) -> Int? {
+        guard placed(t), !t.isPicture, !device.isEmpty else { return nil }
+        let shown = device.filter { $0.time >= t.start && $0.time <= min(t.start + t.duration, content) }
+        guard !shown.isEmpty else { return nil }
+        let b = bounds(t, aspect: aspect), f = frame(aspect)
+        var away = 0, side = 0
+        for s in shown {
+            let d = s.bodyBox
+            guard min(b.maxY, d.maxY) - max(b.minY, d.minY) > 0.5 * b.height else { continue }
+            let at = b.maxX <= d.minX + 0.01 ? -1 : b.minX >= d.maxX - 0.01 ? 1 : 0
+            guard at != 0, let faces = facing(s, frame: f), faces == -at else { continue }
+            away += 1
+            side = at
+        }
+        return away * 2 >= shown.count ? side : nil
+    }
+
+    /// The side of each title the device is turned away from (see `turnedAway`), by id.
+    public static func turnedAwayTitles(_ titles: [Title], aspect: OutputAspect, content: Double, device: [DeviceSample]) -> [UUID: Int] {
+        var out: [UUID: Int] = [:]
+        for t in titles where t.start < content {
+            if let side = turnedAway(t, aspect: aspect, content: content, device: device) { out[t.id] = side }
+        }
+        return out
+    }
+
+    /// Which way the device's screen faces: -1 to the left, 1 to the right, 0 about straight on.
+    /// Its nearer upright side looks taller; turned by about 10° or more, it shows.
+    static func facing(_ s: DeviceSample, frame f: CGSize) -> Int? {
+        let p = s.screen.map { CGPoint(x: $0.x * f.width, y: $0.y * f.height) }
+        guard p.count == 4 else { return nil }
+        // Its upright sides, whichever way round the device is held.
+        let first = [(p[0], p[3]), (p[1], p[2])], second = [(p[0], p[1]), (p[3], p[2])]
+        func upright(_ e: [(CGPoint, CGPoint)]) -> CGFloat { e.map { abs($0.1.y - $0.0.y) - abs($0.1.x - $0.0.x) }.reduce(0, +) }
+        let sides = upright(first) >= upright(second) ? first : second
+        let length = sides.map { hypot($0.1.x - $0.0.x, $0.1.y - $0.0.y) }
+        let middle = sides.map { ($0.0.x + $0.1.x) / 2 }
+        let (left, right) = middle[0] <= middle[1] ? (length[0], length[1]) : (length[1], length[0])
+        if right < left * 0.97 { return 1 }
+        if left < right * 0.97 { return -1 }
+        return 0
+    }
+
+    /// The typefaces the words on screen use (titles, and captions when there are any), the
+    /// most used first.
+    static func typefaces(_ input: ReviewInput) -> [String] {
+        var uses: [String: Int] = [:], order: [String] = []
+        func use(_ f: String) {
+            if uses[f] == nil { order.append(f) }
+            uses[f, default: 0] += 1
+        }
+        for t in input.titles.sorted(by: { $0.start < $1.start }) where !t.isPicture && !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            use(t.font)
+        }
+        if input.captions.enabled, !input.captions.cues.isEmpty { use(input.captions.style.font) }
+        return order.enumerated().sorted { (uses[$0.element]!, -$0.offset) > (uses[$1.element]!, -$1.offset) }.map(\.element)
+    }
+
+    /// Two typefaces at most: the captions' (they're the most read) and the titles' most used;
+    /// titles in any other are set in the titles' most used. Nil when there's nothing to change.
+    public static func fixTypefaces(_ titles: [Title], captions: CaptionTrack) -> (titles: [Title], changed: Int)? {
+        var input = ReviewInput(aspect: .landscape, timing: CardTiming(content: 1))
+        input.titles = titles
+        input.captions = captions
+        let all = typefaces(input)
+        guard all.count > 2 else { return nil }
+        var titleInput = input
+        titleInput.captions = CaptionTrack()
+        guard let main = typefaces(titleInput).first else { return nil }
+        var keep: Set<String> = [main]
+        if captions.enabled, !captions.cues.isEmpty { keep.insert(captions.style.font) }
+        for f in all where keep.count < 2 { keep.insert(f) }
+        var out = titles, changed = 0
+        for i in out.indices where !out[i].isPicture && !keep.contains(out[i].font) {
+            out[i].font = main
+            changed += 1
+        }
+        return changed > 0 ? (out, changed) : nil
     }
 }
 
