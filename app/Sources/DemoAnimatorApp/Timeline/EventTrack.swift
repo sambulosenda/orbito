@@ -437,11 +437,12 @@ struct EventTrack: View {
         if mine.count > 1 { model.setSelection(mine) } else { model.select(mine[0]) }
     }
 
-    /// Edges a dragged bar snaps to: playhead, cuts, taps, trim, and every other bar.
+    /// Edges a dragged bar snaps to: playhead, cuts, taps, trim, the music's beats, and every other bar.
     private func snap(_ v: Double, excluding id: UUID) -> Double {
         var targets = [0, preview.duration, preview.time, preview.trimStart, preview.trimEnd]
         targets += model.clipSegments.map(\.start)
         targets += model.tapTimes
+        targets += model.musicBeats.map { $0 + preview.trimStart }
         for e in Self.events(model, preview: preview) where e.modelID != id {
             targets += [e.start, e.end]
         }

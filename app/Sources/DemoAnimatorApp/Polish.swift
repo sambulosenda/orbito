@@ -166,6 +166,12 @@ extension AppModel {
             did.append("set \(Self.count(fix.changed, "title")) in the video's main typeface")
         }
 
+        // Cut to the music: the cuts, titles and camera moves on its beat.
+        if beatClip != nil {
+            did += await lineUpWithBeat()
+            guard sameFootage(footage) else { return }
+        }
+
         // White words over a white app, say: on a pill of their own (placed again, as the pill
         // makes them a little larger).
         if !isLocked(.titles), !offLanes.contains(.titles) {

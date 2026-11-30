@@ -227,6 +227,8 @@ struct ProjectCommands: Commands {
                     Button("Polish Whole Video") { model.switchMode(to: .edit); model.polishWholeVideo() }
                         .disabled(!model.canPolish)
                     Button("Direct the Whole Video") { model.switchMode(to: .edit); model.directCamera() }
+                    Button("Snap to the Beat") { model.switchMode(to: .edit); model.snapToBeat() }
+                        .disabled(model.beatClip == nil)
                     Button("Auto-Generate Captions") { model.generateCaptions() }
                         .disabled(model.transcribingCaptions)
                 }

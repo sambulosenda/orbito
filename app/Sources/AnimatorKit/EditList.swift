@@ -168,17 +168,26 @@ public struct EditList: Equatable, Sendable, Codable {
         }
     }
 
-    /// Makes `change` by as much of `wanted` as leaves the edit sound (every clip at least 0.1 s,
-    /// within the recording, no recording time shown twice). False if none of it does.
+    /// Makes `change` by as much of `wanted` as leaves the clips it changes sound: each at least
+    /// 0.1 s, within the recording, showing no recording time another clip shows (the others are
+    /// as they were, however short). False if none of it does.
     private mutating func furthest(_ wanted: Double, recordingLength: Double, _ change: (inout EditList, Double) -> Void) -> Bool {
+        let original = segments
         func changed(_ d: Double) -> EditList? {
             var e = self
             change(&e, d)
-            let shown = e.segments.filter { !$0.freeze }
-            guard shown.allSatisfy({ $0.sourceEnd - $0.sourceStart >= 0.1 - 1e-9 && $0.sourceStart >= -1e-9 && $0.sourceEnd <= recordingLength + 1e-9 })
-            else { return nil }
-            let r = shown.map { ($0.sourceStart, $0.sourceEnd) }.sorted { $0.0 < $1.0 }
-            return zip(r, r.dropFirst()).allSatisfy { $1.0 >= $0.1 - 1e-6 } ? e : nil
+            let moved = e.segments.indices.filter {
+                !e.segments[$0].freeze && (e.segments[$0].sourceStart != original[$0].sourceStart || e.segments[$0].sourceEnd != original[$0].sourceEnd)
+            }
+            for i in moved {
+                let s = e.segments[i]
+                guard s.sourceEnd - s.sourceStart >= 0.1 - 1e-9, s.sourceStart >= -1e-9, s.sourceEnd <= recordingLength + 1e-9 else { return nil }
+                for j in e.segments.indices where j != i && !e.segments[j].freeze {
+                    let o = e.segments[j]
+                    if s.sourceStart < o.sourceEnd - 1e-6 && o.sourceStart < s.sourceEnd - 1e-6 { return nil }
+                }
+            }
+            return e
         }
         if let e = changed(wanted) {
             guard abs(wanted) > 1e-4 else { return false }

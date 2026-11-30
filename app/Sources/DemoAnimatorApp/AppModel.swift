@@ -159,6 +159,9 @@ final class AppModel {
     /// Audio files' lengths and waveform peaks, for drawing clips (loaded on demand).
     var audioLengths: [URL: Double] = [:]
     var audioPeaks: [URL: [Float]] = [:]
+    /// The beat of each music file, once found (see BeatSync.swift); and the files looked at.
+    var beatGrids: [URL: BeatGrid] = [:]
+    @ObservationIgnored var beatsSearched: Set<URL> = []
     var titles: [Title] = [] { didSet { pushTitles() } }
     var captions = CaptionTrack() { didSet { preview.setCaptions(captions) } }
     var transcribingCaptions = false

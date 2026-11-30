@@ -27,6 +27,7 @@ extension AppModel {
 
     /// Loads a file's length and waveform for the timeline (once).
     func loadAudioInfo(_ url: URL) {
+        if audio.clips.contains(where: { $0.url == url && $0.lane == .music }) { loadBeat(url) }
         guard audioLengths[url] == nil else { return }
         audioLengths[url] = 0
         Task {

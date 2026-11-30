@@ -235,6 +235,11 @@ struct VideoTrack: View {
             }
     }
 
+    /// `t` (timeline seconds) on the music's beat, when one is within a few points.
+    private func onBeat(_ t: Double) -> Double {
+        scale.snap(t, to: model.musicBeats.map { $0 + preview.trimStart })
+    }
+
     /// Recording seconds a slip of `dx` (track points) means: pulled right, the clip shows earlier footage.
     private func slipSeconds(_ i: Int, dx: CGFloat) -> Double {
         let speed = model.edits.map { $0.segments.indices.contains(i) ? $0.segments[i].speed : 1 } ?? 1
@@ -252,7 +257,7 @@ struct VideoTrack: View {
             .highPriorityGesture(DragGesture(minimumDistance: 1, coordinateSpace: .named("videoTrack"))
                 .onChanged { v in
                     preview.pause()
-                    let at = max(0, scale.t(v.location.x))
+                    let at = onBeat(max(0, scale.t(v.location.x)))
                     // ⌥-drag at a cut between two clips moves the cut itself (a roll).
                     let after = leading ? i : i + 1
                     if rollDrag != nil || (edgeDrag == nil && NSEvent.modifierFlags.contains(.option) && model.canRoll(before: after)) {
@@ -263,7 +268,7 @@ struct VideoTrack: View {
                     preview.seek(to: at)
                 }
                 .onEnded { v in
-                    let at = max(0, scale.t(v.location.x))
+                    let at = onBeat(max(0, scale.t(v.location.x)))
                     if let r = rollDrag {
                         rollDrag = nil
                         model.rollCut(before: r.index, toEdited: at)
@@ -736,6 +741,21 @@ private struct AudioClipBar: View {
                      loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
                 .foregroundStyle(colour.opacity(0.7))
                 .padding(.vertical, 3)
+            // The music's beat: a tick on every beat, a taller one where each bar starts.
+            if clip.lane == .music, dragMove == nil, dragLead == nil, dragTail == nil, model.beatGrids[clip.url] != nil {
+                let beats = model.beats(of: clip), bars = Set(model.beats(of: clip, bars: true).map { Int(($0 * 1000).rounded()) })
+                Canvas { ctx, size in
+                    for t in beats {
+                        let x = scale.x(t - clip.start)
+                        let bar = bars.contains(Int((t * 1000).rounded()))
+                        let h = bar ? size.height : size.height * 0.35
+                        ctx.fill(Path(CGRect(x: x - 0.5, y: size.height - h, width: 1, height: h)),
+                                 with: .color(.primary.opacity(bar ? 0.45 : 0.25)))
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
             // Fades as darkened ramps at the ends.
             if clip.fadeIn > 0 {
                 LinearGradient(colors: [.black.opacity(0.3), .clear], startPoint: .leading, endPoint: .trailing)

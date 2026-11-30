@@ -991,6 +991,24 @@ enum ShotScript {
                         + "titles \(model.titles.map { "\($0.text.prefix(12))@\(f($0.start))+\(f($0.duration)) y\(String(format: "%.2f", $0.y)) s\(String(format: "%.3f", $0.size))" }), "
                         + "trim \(f(model.preview.trimStart))-\(f(model.preview.trimEnd))"
                 }
+                // DEMO_ANIMATOR_BEAT_MUSIC=<file>: that music under the video, its beat found; and how
+                // far the cuts, titles and camera moves are from it, before polishing and after.
+                func beatReport() -> String {
+                    let beats = model.musicBeats, t0 = model.preview.trimStart, content = model.preview.trimEnd - t0
+                    func off(_ t: Double) -> String { String(format: "%.2f", beats.map { abs($0 - t) }.min() ?? -1) }
+                    let cuts = (model.edits?.starts.dropFirst() ?? []).map { $0 - t0 }.filter { $0 > 0.05 && $0 < content - 0.05 }
+                    let on = cuts.filter { c in beats.contains { abs($0 - c) < 0.03 } }.count
+                    let music = model.audio.clips.first { $0.lane == .music }
+                    return "\(model.beatClip.flatMap { model.beatGrids[$0.url] }.map { String(format: "%.1f BPM", $0.bpm) } ?? "no beat"), "
+                        + "music start \(String(format: "%.2f", music?.start ?? 0)) in \(String(format: "%.2f", music?.sourceIn ?? 0)), "
+                        + "cuts on the beat \(on)/\(cuts.count), titles off it \(model.titles.map { off($0.start) }), "
+                        + "camera moves off it \(model.shots.filter { !$0.isDevice }.map { off($0.start) })"
+                }
+                if let path = env["DEMO_ANIMATOR_BEAT_MUSIC"] {
+                    model.addAudio([URL(fileURLWithPath: path)], lane: .music)
+                    for _ in 0..<100 where model.beatClip == nil { await wait(0.1) }
+                    print("beat before: \(beatReport())")
+                }
                 let box = { (b: CGRect) in String(format: "x %.3f–%.3f y %.3f–%.3f", b.minX, b.maxX, b.minY, b.maxY) }
                 // The device's outline (its body) at `time`, as a box.
                 func outline(at time: Double) -> String {
@@ -1052,6 +1070,7 @@ enum ShotScript {
                     print("taps in frame: \(landed)")
                 }
                 print("left: \((model.polishIssues ?? []).map { "[\($0.aspect.rawValue)] \($0.message)" })")
+                if env["DEMO_ANIMATOR_BEAT_MUSIC"] != nil { print("beat after: \(beatReport())") }
                 // Where the device is, against the last title.
                 if let t = model.titles.last {
                     print("device: \(outline(at: t.start + t.duration / 2)); title \(box(Review.bounds(t, aspect: model.aspect)))")

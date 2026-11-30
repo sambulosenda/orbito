@@ -708,6 +708,9 @@ extension Review {
         var startCut: Bool
     }
 
+    /// How many cuts run through a touch (see `gestureCuts`).
+    public static func touchesCut(_ input: ReviewInput) -> Int { gestureCuts(input).count }
+
     /// Every cut a touch runs through, one per cut (the first touch it clips), in video seconds.
     static func gestureCuts(_ input: ReviewInput) -> [GestureCut] {
         guard let e = input.edits, e.segments.count > 1, !input.gestures.isEmpty else { return [] }

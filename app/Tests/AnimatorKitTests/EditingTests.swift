@@ -60,6 +60,15 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(f.segments[1].sourceStart, 4.1, accuracy: 1e-6)
     }
 
+    /// A clip shorter than 0.1 s elsewhere (the first pass can leave one) doesn't stop the others.
+    func testAVeryShortClipElsewhereDoesntStopAnEdit() {
+        var e = edits()
+        e.segments.insert(EditSegment(sourceStart: 0, sourceEnd: 0.07), at: 0)
+        XCTAssertTrue(e.roll(cut: 1, by: 0.5, recordingLength: 20))
+        XCTAssertTrue(e.slip(segment: 2, by: 0.5, recordingLength: 20))
+        XCTAssertEqual(e.segments[0].sourceEnd, 0.07, accuracy: 1e-9)
+    }
+
     /// At different speeds each side moves by its own recording seconds.
     func testARollKeepsTheLengthAcrossSpeeds() {
         var e = edits()
