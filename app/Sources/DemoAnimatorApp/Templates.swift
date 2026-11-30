@@ -26,6 +26,9 @@ struct Template: Identifiable {
     var cards = false
     /// The output shape the template is made for (nil: whatever the project has).
     var aspect: OutputAspect? = nil
+    /// The device's size in a wide frame, where the look or the motion needs more room than the
+    /// shape's own leaves (nil: the shape's own).
+    var wideScale: Float? = nil
 
     var id: String { name }
 
@@ -41,8 +44,9 @@ struct Template: Identifiable {
                  look: "Studio", motion: .riseUp, wide: .left, headline: true, subtitle: true, exit: .drop),
         Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
                  look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: .drop),
+        // Smaller in 16:9: the reflection lifts the device, and floating, it would reach the top.
         Template(name: "Midnight", summary: "The device centred on a dark stage with a floor reflection. Nothing but the app.",
-                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: .drop),
+                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: .drop, wideScale: 0.8),
         Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.",
                  look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: .drop, aspect: .portrait),
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright background between.",
@@ -71,7 +75,9 @@ struct Template: Identifiable {
         placement.apply(to: &s, resting: resting)
         // A basic placement keeps whatever size is set: start it from the shape's own, smaller
         // in a tall frame so the words have room above.
-        if placement.scale == nil { s.deviceScale = aspect != .landscape && headline ? (subtitle ? 0.6 : 0.64) : resting }
+        if placement.scale == nil {
+            s.deviceScale = aspect == .landscape ? wideScale ?? resting : headline ? (subtitle ? 0.6 : 0.64) : resting
+        }
         return s
     }
 

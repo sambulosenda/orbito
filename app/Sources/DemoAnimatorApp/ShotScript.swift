@@ -953,6 +953,9 @@ enum ShotScript {
                     await model.reload(edits: after)?.value
                     print(String(format: "clipped touch %.2f–%.2f s", g.begin, g.end))
                 }
+                // DEMO_ANIMATOR_LOOK=<name>, DEMO_ANIMATOR_MOTION=<motion>: that built-in look, that motion.
+                if let name = env["DEMO_ANIMATOR_LOOK"], let look = Look.all.first(where: { $0.name == name }) { model.apply(look) }
+                if let m = env["DEMO_ANIMATOR_MOTION"], let motion = MotionPreset.named(m) { model.motion = motion }
                 // DEMO_ANIMATOR_YAW=<degrees>: the device turned that much in the look (+ to its right).
                 if let yaw = env["DEMO_ANIMATOR_YAW"].flatMap(Float.init) { model.style.deviceYawDeg = yaw }
                 // DEMO_ANIMATOR_POLISH_TITLE=<words>: instead, one title added as Overlays › Title adds
@@ -999,6 +1002,15 @@ enum ShotScript {
                 let before = model.snapshot
                 print("before polish: \(describe())")
                 print("issues before: \(model.reviewIssues().map(\.message))")
+                // How close the device comes to the frame's edges while the camera holds still.
+                do {
+                    let busy = Review.cameraBusy(model.shots, content: model.preview.trimEnd - model.preview.trimStart)
+                    let still = model.deviceSamples().filter { s in !busy.contains { $0.contains(s.time) } }
+                    let xs = still.flatMap { $0.body.map(\.x) }, ys = still.flatMap { $0.body.map(\.y) }
+                    if let x0 = xs.min(), let x1 = xs.max(), let y0 = ys.min(), let y1 = ys.max() {
+                        print(String(format: "device reach: x %.3f–%.3f y %.3f–%.3f (%d still moments)", x0, x1, y0, y1, still.count))
+                    }
+                }
                 // DEMO_ANIMATOR_HOLD=<seconds>: held at 5 s before polishing, for a capture.
                 if let hold = env["DEMO_ANIMATOR_HOLD"].flatMap(Double.init) {
                     model.preview.pause()
