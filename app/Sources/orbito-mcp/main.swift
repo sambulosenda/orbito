@@ -55,6 +55,47 @@ func toolResult(_ payload: Any, isError: Bool = false) -> [String: Any] {
 
 let toolDefinitions: [[String: Any]] = [
     [
+        "name": "orbito_status",
+        "description": "Start here when working with Orbito. Says whether Orbito is running and lists the windows open in it, each with the project to pass to the other tools (\"live\" while only one window has a recording, else its own \"live:<id>\"), its name, file, shape, length and revision. Working on a project open in Orbito changes the user's window as they watch: each change is one step in its Edit › Undo, named for you, and undo takes back only yours.",
+        "inputSchema": ["type": "object", "properties": [:]]
+    ],
+    [
+        "name": "open_project",
+        "description": "Open a saved .orbito project, a screen recording or a screenshot in a window of Orbito (starting Orbito if needed), or find the window it's already in, and wait until it's ready. Returns the project to pass to the other tools (\"live:<id>\"). A recording opens with Orbito's first pass done: long pauses shortened, zooms on the taps, and an ending.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "path": ["type": "string", "description": "Absolute path to an .orbito project, a .mov/.mp4 recording, or a .png/.jpg/.heic screenshot."]
+            ],
+            "required": ["path"]
+        ]
+    ],
+    [
+        "name": "describe_project",
+        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "A project open in Orbito: \"live\" or \"live:<id>\" from orbito_status."],
+                "project_path": ["type": "string", "description": "Or an absolute path to a saved .orbito project."]
+            ],
+            "required": []
+        ]
+    ],
+    [
+        "name": "undo",
+        "description": "Take back your own latest changes to a project open in Orbito (op undo), or make them again (op redo), as ⌘Z does. It refuses (USER_EDITED_SINCE) when the newest step is the user's, so their work is never undone.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
+                "op": ["type": "string", "enum": ["undo", "redo"], "description": "Default undo."],
+                "steps": ["type": "integer", "description": "How many steps (1-20, default 1)."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
         "name": "inspect_media",
         "description": "Inspect a screen recording or screenshot (resolution, aspect ratio, duration, detected device type, audio presence).",
         "inputSchema": [
@@ -150,14 +191,15 @@ let toolDefinitions: [[String: Any]] = [
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
+                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "export_shapes": [
                     "type": "array",
                     "items": ["type": "string"],
                     "description": "Other shapes the video will be exported in too (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): their title and caption placement is checked as well."
                 ]
             ],
-            "required": ["project_path"]
+            "required": []
         ]
     ],
     [
@@ -166,14 +208,15 @@ let toolDefinitions: [[String: Any]] = [
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
+                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "time": ["type": "number", "description": "Seconds of the video from its in point, as review_project reports times. Below 0 reaches into the intro card, past the video's length into the outro card."],
                 "aspect": ["type": "string", "description": "Render in another shape than the project's own (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920), framed as an export in that shape would be."],
                 "size": ["type": "integer", "description": "The picture's longer side in pixels (default 960, at most 1920)."],
                 "output_path": ["type": "string", "description": "Optional absolute path for the PNG (default: a temporary folder)."],
                 "inline": ["type": "boolean", "description": "Return the picture itself in the answer (default true). False returns only its path."]
             ],
-            "required": ["project_path", "time"]
+            "required": ["time"]
         ]
     ],
     [
@@ -182,7 +225,8 @@ let toolDefinitions: [[String: Any]] = [
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project_path": ["type": "string", "description": "Absolute path to the .orbito project."],
+                "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
+                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "count": ["type": "integer", "description": "How many frames, evenly spaced from `from` to `to` (default 12, 2-48)."],
                 "from": ["type": "number", "description": "First frame, in seconds of the video from its in point (default 0; with include_cards, the intro card's start)."],
                 "to": ["type": "number", "description": "Last frame, in seconds of the video from its in point (default its end; with include_cards, the outro card's end)."],
@@ -194,7 +238,7 @@ let toolDefinitions: [[String: Any]] = [
                 "output_path": ["type": "string", "description": "Optional absolute path for the PNG (default: a temporary folder)."],
                 "inline": ["type": "boolean", "description": "Return the sheet itself in the answer (default true). False returns only its path."]
             ],
-            "required": ["project_path"]
+            "required": []
         ]
     ],
     [
@@ -256,12 +300,42 @@ struct ToolError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// A saved project, read as the app reads it, with its recordings found (at their copies in the
-/// package, where they are, or where they are relative to the project).
+/// A project to look at: a saved one, read as the app reads it, or one open in Orbito's window
+/// as it stands (`live`), with its recordings found.
 struct OpenedProject {
-    var url: URL
     var file: ProjectFile
     var footage: Footage
+    /// The saved file (nil for a window whose project was never saved).
+    var url: URL?
+    /// "live:<id>" for a project open in Orbito.
+    var live: String?
+    var revision: Int?
+    var name: String
+    /// When it was last changed (its file's date, or the window's revision): a renderer kept for
+    /// it serves while this is the same.
+    var stamp: String
+
+    /// How results name it.
+    var identity: [String: Any] {
+        var d: [String: Any] = [:]
+        if let live { d["project"] = live }
+        if let revision { d["revision"] = revision }
+        if let url { d["projectPath"] = url.path }
+        return d
+    }
+}
+
+/// The name the agent goes by in Orbito's Undo menu ("Claude: Add Title"), from the client that
+/// connected.
+nonisolated(unsafe) var agentName = "Agent"
+
+func agentName(fromClient name: String?) -> String {
+    guard let name = name?.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return "Agent" }
+    let lower = name.lowercased()
+    for known in ["Claude", "Cursor", "ChatGPT", "Codex", "Copilot", "Gemini", "Windsurf", "Zed"] where lower.contains(known.lowercased()) {
+        return known
+    }
+    return String(name.prefix(24))
 }
 
 func openProject(_ path: String) throws -> OpenedProject {
@@ -271,7 +345,30 @@ func openProject(_ path: String) throws -> OpenedProject {
     let dir = url.deletingLastPathComponent()
     let footage = try file.footage(savedIn: dir)
     try file.findExtraTracks(savedIn: dir)
-    return OpenedProject(url: url, file: file, footage: footage)
+    let date = (try? FileManager.default.attributesOfItem(atPath: ProjectPackage.jsonURL(for: url).path)[.modificationDate] as? Date) ?? .distantPast
+    return OpenedProject(file: file, footage: footage, url: url, live: nil, revision: nil,
+                         name: url.deletingPathExtension().lastPathComponent, stamp: "\(date.timeIntervalSince1970)")
+}
+
+/// The project open in Orbito's window `name` ("live" or "live:<id>"), as it stands now.
+func liveProject(_ name: String) throws -> OpenedProject {
+    let r = try AgentLink.call("project", args: ["project": name], agent: agentName)
+    guard let json = r["json"] as? String, let id = r["project"] as? String else { throw ToolError("Orbito sent no project") }
+    var file = try ProjectFile.decode(Data(json.utf8))
+    let url = (r["path"] as? String).map { URL(fileURLWithPath: $0) }
+    let dir = url?.deletingLastPathComponent()
+    let footage = try file.footage(savedIn: dir)
+    try file.findExtraTracks(savedIn: dir)
+    let revision = (r["revision"] as? NSNumber)?.intValue
+    return OpenedProject(file: file, footage: footage, url: url, live: id, revision: revision,
+                         name: r["name"] as? String ?? id, stamp: "\(id)@\(revision ?? -1)")
+}
+
+/// The project a tool's arguments name: `project` ("live", "live:<id>") or `project_path`.
+func project(_ args: [String: Any]) throws -> OpenedProject {
+    if let live = args["project"] as? String, !live.isEmpty { return try liveProject(live) }
+    if let path = args["project_path"] as? String, !path.isEmpty { return try openProject(path) }
+    throw ToolError("name the project: project (\"live\", or \"live:<id>\" from orbito_status) for one open in Orbito, or project_path for a saved .orbito file")
 }
 
 extension OpenedProject {
@@ -286,6 +383,8 @@ extension OpenedProject {
         if f.cards.intro || f.cards.outro { shown.append(f.cards.logo) }
         let urls = footage.clips.map(\.url) + (f.extraTracks ?? []).filter { !$0.hidden }.map(\.url)
             + shown.compactMap { $0 } + f.liveTitles.compactMap(\.image) + f.liveAudio.clips.map(\.url)
+        // A project open in the user's own window is theirs: only a file's folder is checked.
+        guard live == nil, let url else { return [] }
         let root = url.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path + "/"
         let paths = urls.map { $0.standardizedFileURL.resolvingSymlinksInPath().path }.filter { !$0.hasPrefix(root) }
         return Array(Set(paths)).sorted()
@@ -302,18 +401,17 @@ extension OpenedProject {
     }
 }
 
-/// The renderer of each project looked at lately, kept while its file is unchanged: an agent
-/// looks at one project many times in a row, and setting one up reads the recordings.
-var stillsCache: [String: (stamp: Date, stills: FrameStills)] = [:]
+/// The renderer of each project looked at lately, kept while it's unchanged: an agent looks at
+/// one project many times in a row, and setting one up reads the recordings.
+var stillsCache: [String: (stamp: String, stills: FrameStills)] = [:]
 
 @MainActor
 func stills(for p: OpenedProject) async throws -> FrameStills {
-    let json = ProjectPackage.jsonURL(for: p.url)
-    let stamp = (try? FileManager.default.attributesOfItem(atPath: json.path)[.modificationDate] as? Date) ?? .distantPast
-    if let hit = stillsCache[p.url.path], hit.stamp == stamp { return hit.stills }
+    let key = p.live ?? p.url?.path ?? p.name
+    if let hit = stillsCache[key], hit.stamp == p.stamp { return hit.stills }
     let made = try await FrameStills(footage: p.footage, options: p.file.renderOptions())
     if stillsCache.count >= 4 { stillsCache.removeAll() }
-    stillsCache[p.url.path] = (stamp, made)
+    stillsCache[key] = (p.stamp, made)
     return made
 }
 
@@ -372,6 +470,85 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     }
     let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) }
     return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
+}
+
+// MARK: - Live projects
+
+/// Starts Orbito (the copy this server came with, else the installed one) when nothing answers,
+/// and waits until it does.
+func ensureOrbitoRunning() async throws {
+    do {
+        _ = try AgentLink.call("status", agent: agentName, timeout: 5)
+        return
+    } catch AgentLink.LinkError.notRunning {}
+    let me = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let app = me.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let launch = Process()
+    launch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    launch.arguments = app.pathExtension == "app" ? ["-a", app.path] : ["-b", AgentLink.mainBundleID]
+    try launch.run()
+    launch.waitUntilExit()
+    for _ in 0..<60 {
+        try await Task.sleep(nanoseconds: 500_000_000)
+        if (try? AgentLink.call("status", agent: agentName, timeout: 5)) != nil { return }
+    }
+    throw ToolError("Orbito didn't start in 30 s (or Settings › AI & MCP Server has agents off).")
+}
+
+/// What's in a project, with ids, for an agent about to change it.
+func describeProject(_ p: OpenedProject) -> [String: Any] {
+    let f = p.file
+    let t0 = f.trimStart, content = f.content
+    let timing = f.cards.timing(content: content)
+    var d = p.identity
+    d["name"] = p.name
+    d["aspect"] = f.aspect.rawValue
+    d["motion"] = motionPresets.first { $0.preset == f.motion }?.name ?? "\(f.motion)"
+    d["background"] = f.backgroundMode.rawValue
+    d["device"] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
+    d["video"] = ["length": secs(content), "in_point": secs(t0), "out_point": secs(f.trimEnd),
+                  "intro_card": f.cards.intro, "outro_card": f.cards.outro, "total_with_cards": secs(timing.total)]
+    if let e = f.edits {
+        d["clips"] = zip(e.segments, e.starts).compactMap { seg, start -> [String: Any]? in
+            let a = start - t0, b = a + seg.duration
+            guard b > 0, a < content else { return nil }
+            var c: [String: Any] = ["id": seg.id.uuidString, "start": secs(a), "end": secs(b),
+                                    "source_start": secs(seg.sourceStart), "source_end": secs(seg.sourceEnd)]
+            if abs(seg.speed - 1) > 1e-4 { c["speed"] = secs(seg.speed) }
+            if seg.freeze { c["freeze"] = secs(seg.hold) }
+            return c
+        }
+        if let exit = e.exit { d["exit"] = "\(exit)" }
+    }
+    d["titles"] = f.titles.map { t -> [String: Any] in
+        var x: [String: Any] = ["id": t.id.uuidString, "start": secs(t.start), "end": secs(t.start + t.duration),
+                                "x": secs(Double(t.x)), "y": secs(Double(t.y)), "size": secs(Double(t.size)),
+                                "layer": "\(t.depth)", "animation_in": "\(t.animIn)", "animation_out": "\(t.animOut)"]
+        if t.isPicture { x["picture"] = t.image?.lastPathComponent } else { x["text"] = t.text }
+        if t.background != .none { x["backing"] = "\(t.background)" }
+        return x
+    }
+    d["camera_moves"] = f.shots.map { m -> [String: Any] in
+        var x: [String: Any] = ["id": m.id.uuidString, "kind": "\(m.kind)", "on": m.isDevice ? "device" : "camera",
+                                "start": secs(m.start), "end": secs(m.start + m.duration), "amount": secs(Double(m.amount))]
+        if m.kind == .zoomToArea { x["area"] = m.rect.map { secs(Double($0)) } }
+        return x
+    }
+    let captions = f.captions ?? CaptionTrack()
+    d["captions"] = ["on": captions.enabled && !captions.cues.isEmpty, "cues": captions.cues.count]
+    var audio: [[String: Any]] = f.audio.clips.map { c in
+        var x: [String: Any] = ["id": c.id.uuidString, "lane": "\(c.lane)", "file": c.url.lastPathComponent, "start": secs(c.start)]
+        if let length = c.duration { x["length"] = secs(length) }
+        if c.loop { x["loop"] = true }
+        return x
+    }
+    if let music = f.audio.music { audio.insert(["lane": "music", "file": music.lastPathComponent, "start": 0], at: 0) }
+    d["audio"] = audio
+    let taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 >= 0 && $0 <= content }
+    d["taps"] = taps.prefix(60).map(secs)
+    if !f.off.isEmpty { d["rows_off"] = f.off.map(\.rawValue).sorted() }
+    d["note"] = "Times are seconds of the video from its in point (the intro card not counted). Positions and sizes are fractions of the frame (x, y from its top left; a title's size of its shorter side)."
+    return d
 }
 
 // MARK: - Pictures
@@ -490,6 +667,32 @@ func parseRotationMarkers(_ raw: Any?) -> [DeviceRotation] {
 func callTool(name: String, args: [String: Any]) async -> [String: Any] {
     do {
         switch name {
+        case "orbito_status":
+            do {
+                var r = try AgentLink.call("status", agent: agentName)
+                r["running"] = true
+                return toolResult(r)
+            } catch AgentLink.LinkError.notRunning {
+                return toolResult(["running": false, "note": "Orbito isn't running (or Settings › AI & MCP Server has agents off). open_project starts it with a project or recording; the tools that take project_path work on saved projects without it."])
+            }
+
+        case "open_project":
+            guard let path = args["path"] as? String, !path.isEmpty else { return toolResult("missing required parameter: path", isError: true) }
+            let url = URL(fileURLWithPath: path)
+            guard FileManager.default.fileExists(atPath: url.path) else { return toolResult("not found: \(path)", isError: true) }
+            try await ensureOrbitoRunning()
+            return toolResult(try AgentLink.call("open", args: ["path": url.path], agent: agentName))
+
+        case "describe_project":
+            let p = try project(args)
+            return toolResult(describeProject(p))
+
+        case "undo":
+            guard let name = args["project"] as? String else { return toolResult("missing required parameter: project", isError: true) }
+            var a: [String: Any] = ["project": name, "steps": (args["steps"] as? NSNumber)?.intValue ?? 1]
+            if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
+            return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
+
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
             let url = URL(fileURLWithPath: path)
@@ -593,11 +796,9 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             return toolResult(["opened": path])
 
         case "review_project":
-            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
-            let p = try openProject(path)
+            let p = try project(args)
             let issues = try await reviewIssues(p, otherShapes: (args["export_shapes"] as? [String] ?? []).compactMap(OutputAspect.init(rawValue:)))
-            return toolResult(p.noting([
-                "projectPath": p.url.path,
+            return toolResult(p.noting(p.identity.merging([
                 "aspect": p.file.aspect.rawValue,
                 "length": secs(p.file.cards.timing(content: p.file.content).total),
                 "issueCount": issues.count,
@@ -611,13 +812,12 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                     }
                     return d
                 },
-                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything.",
-            ]))
+                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything. On a project open in Orbito, polish_project runs it.",
+            ]) { $1 }))
 
         case "render_frame":
-            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
             guard let time = (args["time"] as? NSNumber)?.doubleValue else { return toolResult("missing required parameter: time", isError: true) }
-            let p = try openProject(path)
+            let p = try project(args)
             let shape = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? p.file.aspect
             let scene = try await stills(for: p)
             let timing = scene.timing
@@ -626,21 +826,20 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard let image = try scene.images(at: [timing.lead + t], width: size.width, height: size.height).first else {
                 return toolResult("couldn't render that frame", isError: true)
             }
-            var info: [String: Any] = ["projectPath": p.url.path, "time": secs(t), "aspect": shape.rawValue,
-                                       "videoLength": secs(timing.content), "part": part(t, timing: timing)]
+            var info: [String: Any] = p.identity.merging(["time": secs(t), "aspect": shape.rawValue,
+                                       "videoLength": secs(timing.content), "part": part(t, timing: timing)]) { $1 }
             if t >= 0, t <= timing.content {
                 info.merge(showing(p.file, at: t)) { $1 }
                 if let d = try scene.deviceSamples(at: [t], aspect: shape).first {
                     info["device"] = ["screen": corners(d.screen), "body": corners(d.body)]
                 }
             }
-            let name = "\(p.url.deletingPathExtension().lastPathComponent) \(String(format: "%.2f", t))s \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
+            let name = "\(p.name) \(String(format: "%.2f", t))s \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
             return try imageResult(image, savedTo: try picturePath(args["output_path"] as? String, name: name), info: p.noting(info),
                                    inline: (args["inline"] as? Bool) ?? true)
 
         case "render_contact_sheet":
-            guard let path = args["project_path"] as? String else { return toolResult("missing required parameter: project_path", isError: true) }
-            let p = try openProject(path)
+            let p = try project(args)
             let shape = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? p.file.aspect
             let scene = try await stills(for: p)
             let timing = scene.timing
@@ -664,10 +863,10 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 let where_ = part(t, timing: timing)
                 return String(format: "%.2f s", t) + (where_ == "video" ? "" : " · \(where_)")
             }
-            let info: [String: Any] = ["projectPath": p.url.path, "aspect": shape.rawValue, "videoLength": secs(timing.content),
+            let info: [String: Any] = p.identity.merging(["aspect": shape.rawValue, "videoLength": secs(timing.content),
                                        "times": times.map(secs), "columns": columns,
-                                       "note": "Frames run left to right, top to bottom; each is labelled with its time in seconds from the video's in point."]
-            let name = "\(p.url.deletingPathExtension().lastPathComponent) sheet \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
+                                       "note": "Frames run left to right, top to bottom; each is labelled with its time in seconds from the video's in point."]) { $1 }
+            let name = "\(p.name) sheet \(shape.rawValue.replacingOccurrences(of: ":", with: "x")).png"
             return try imageResult(sheet, savedTo: try picturePath(args["output_path"] as? String, name: name), info: p.noting(info),
                                    inline: (args["inline"] as? Bool) ?? true)
 
@@ -953,6 +1152,7 @@ while let line = readLine(strippingNewline: true) {
 
     switch method {
     case "initialize":
+        agentName = agentName(fromClient: (params["clientInfo"] as? [String: Any])?["name"] as? String)
         guard let id else { continue }
         sendResult(id: id, result: [
             "protocolVersion": protocolVersion,

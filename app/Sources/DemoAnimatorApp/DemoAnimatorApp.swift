@@ -348,6 +348,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if canImport(Sparkle)
         Updater.start()
         #endif
+        // Agents (orbito-mcp) can work on the open projects, unless Settings says not.
+        MainActor.assumeIsolated { AgentBridge.shared.update() }
         // AppKit asks for an empty window (below) once it knows none were brought back and no
         // file was opened. In case that question never reaches here, decide a moment later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -386,6 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Projects stay open in their windows; closing the last one leaves the app running, as
     /// other Mac apps that keep documents do.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { AgentBridge.shared.stop() }
+    }
 
     /// Clicking the Dock icon with no window open opens an empty one.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

@@ -5,6 +5,7 @@ import SwiftUI
 /// Desktop, Claude Code, Cursor, ChatGPT and VS Code with one click.
 struct MCPSettings: View {
     @State private var status = ""
+    @AppStorage(AgentBridge.enabledKey) private var agentsWork = true
 
     /// Where the bundled `orbito-mcp` binary lives.
     static var serverPath: String {
@@ -55,6 +56,11 @@ struct MCPSettings: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Toggle("Let agents work on open projects", isOn: $agentsWork)
+                .onChange(of: agentsWork) { AgentBridge.shared.update() }
+                .disabled(FileAccess.sandboxed)
+                .help("An agent can change the project in a window, as you would: each change is a step in Edit › Undo, named for the agent")
 
             HStack(spacing: 8) {
                 Button("Install for Claude Desktop") {

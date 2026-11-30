@@ -16,6 +16,8 @@ enum ExportState: Equatable {
 @Observable
 final class AppModel {
     let preview = PreviewController()
+    /// This window's name for agents: orbito-mcp's project "live:<id>" (see AgentBridge).
+    let agentID = String(UUID().uuidString.prefix(6)).lowercased()
     let thumbnails = ThumbnailRenderer()
 
     /// The project's recordings, played back to back (one clip for most projects).
@@ -1032,6 +1034,9 @@ final class AppModel {
 
     private var history: [Snapshot] = []
     private(set) var historyIndex = 0
+    /// Goes up with every step made, undone or redone: what an agent checks to see the project
+    /// is as it last saw it (see AgentBridge).
+    @ObservationIgnored private(set) var revision = 0
     @ObservationIgnored private var restoring = false
     /// Counts restores, so one overtaken by the next leaves the finishing to it.
     @ObservationIgnored private var restoreCount = 0
@@ -1072,6 +1077,7 @@ final class AppModel {
     func resetHistory() {
         history = [snapshot]
         historyIndex = 0
+        revision += 1
     }
 
     /// An edit can move the trim (the video is now shorter than where it ended). That belongs
@@ -1094,6 +1100,7 @@ final class AppModel {
         history.append(now)
         if history.count > 200 { history.removeFirst(history.count - 200) }
         historyIndex = history.count - 1
+        revision += 1
         documentChanged()
     }
 
@@ -1235,6 +1242,7 @@ final class AppModel {
         checkpoint()
         guard historyIndex > 0 else { return }
         historyIndex -= 1
+        revision += 1
         restore(history[historyIndex])
         documentChanged()
     }
@@ -1243,8 +1251,80 @@ final class AppModel {
         checkpoint()
         guard canRedo else { return }
         historyIndex += 1
+        revision += 1
         restore(history[historyIndex])
         documentChanged()
+    }
+
+    // MARK: Agents' steps
+
+    /// The steps agents made (see AgentBridge), with the undo group each was made in.
+    @ObservationIgnored private var agentSteps: [(from: Snapshot, to: Snapshot, group: String?)] = []
+
+    enum AgentStepError: Error {
+        /// The step Undo (or Redo) would take is the user's, which an agent leaves alone.
+        case userEditedSince(String)
+        case nothingToUndo
+        case nothingToRedo
+    }
+
+    /// Makes what `change` does one undo step, named "<agent>: <name>". With `group`, it joins the
+    /// agent's last step when that was made in the same group and nothing changed since (several
+    /// calls, one step: "<agent>: <group>"). False when nothing changed. A change that fails is
+    /// taken back whole.
+    func agentStep(_ name: String, agent: String, group: String? = nil, _ change: () async throws -> Void) async throws -> Bool {
+        checkpoint()
+        let first = historyIndex
+        var start = historyIndex
+        var joined = false
+        if let group, historyIndex > 0, let last = agentSteps.last, last.group == group,
+           last.from == history[historyIndex - 1], last.to == history[historyIndex], snapshot == history[historyIndex] {
+            start = historyIndex - 1
+            joined = true
+        }
+        let before = snapshot
+        do {
+            try await change()
+        } catch {
+            // Back to how it was, with no step for the part that was done.
+            if history.count > first + 1 { history.removeSubrange((first + 1)...) }
+            historyIndex = first
+            revision += 1
+            if snapshot != history[first] { restore(history[first]) }
+            throw error
+        }
+        guard snapshot != before, let made = endOneStep(from: start) else { return false }
+        if joined {
+            agentSteps.removeLast()
+            autoSteps.removeAll { $0.to == before }
+        }
+        agentSteps.append((made.from, made.to, group))
+        if agentSteps.count > 200 { agentSteps.removeFirst(agentSteps.count - 200) }
+        autoSteps.append((made.from, made.to, "\(agent): \(joined ? group ?? name : name)"))
+        return true
+    }
+
+    /// Takes back the agents' last step. Refuses when the step Undo would take is the user's.
+    /// What was undone, as the Undo item named it.
+    func agentUndo() throws -> String {
+        checkpoint()
+        guard historyIndex > 0 else { throw AgentStepError.nothingToUndo }
+        let from = history[historyIndex - 1], to = history[historyIndex]
+        guard agentSteps.contains(where: { $0.from == from && $0.to == to }) else { throw AgentStepError.userEditedSince(String(undoTitle.dropFirst("Undo ".count))) }
+        let title = undoTitle
+        undo()
+        return title
+    }
+
+    /// Makes again the agents' step last undone. Refuses when the step Redo would make is the user's.
+    func agentRedo() throws -> String {
+        checkpoint()
+        guard canRedo else { throw AgentStepError.nothingToRedo }
+        let from = history[historyIndex], to = history[historyIndex + 1]
+        guard agentSteps.contains(where: { $0.from == from && $0.to == to }) else { throw AgentStepError.userEditedSince(String(redoTitle.dropFirst("Redo ".count))) }
+        let title = redoTitle
+        redo()
+        return title
     }
 
     func restore(_ s: Snapshot) {
