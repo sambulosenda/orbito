@@ -59,6 +59,48 @@ public struct DeviceRotation: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+/// A face cam: the presenter's video in a bubble in a corner of the frame, over everything (the
+/// cards too), unmoved by the camera. A track with one is drawn so rather than on a device.
+public struct FaceCam: Equatable, Sendable, Codable {
+    public enum Corner: String, CaseIterable, Sendable, Codable {
+        case bottomRight, bottomLeft, topRight, topLeft
+
+        public var name: String {
+            switch self {
+            case .bottomRight: return "Bottom Right"
+            case .bottomLeft: return "Bottom Left"
+            case .topRight: return "Top Right"
+            case .topLeft: return "Top Left"
+            }
+        }
+    }
+
+    public var corner: Corner = .bottomRight
+    /// Its diameter, a fraction of the frame's height.
+    public var size: Float = 0.28
+    /// A rounded square rather than a circle.
+    public var rounded = false
+    public var ring = Rgb(r: 1, g: 1, b: 1)
+
+    public init() {}
+
+    /// Sizes it can be.
+    public static let sizes: ClosedRange<Float> = 0.12...0.5
+
+    /// Its centre in a frame of `aspect` (width / height): in its corner, 4% of the frame's height
+    /// from each edge.
+    public func centre(aspect: Float) -> (x: Float, y: Float) {
+        let r = min(max(size, Self.sizes.lowerBound), Self.sizes.upperBound) / 2
+        let (mx, my) = ((0.04 + r) / max(0.2, aspect), 0.04 + r)
+        switch corner {
+        case .bottomRight: return (1 - mx, 1 - my)
+        case .bottomLeft: return (mx, 1 - my)
+        case .topRight: return (1 - mx, my)
+        case .topLeft: return (mx, my)
+        }
+    }
+}
+
 /// An additional 3D device composited in the same scene on its own video track.
 public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable {
     public var id = UUID()
@@ -106,6 +148,11 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var censors: [Censor] = []
     public var touches = TouchSet()
     public var hidden: Bool = false
+    /// Drawn as a face cam rather than on a device (nil: a device).
+    public var face: FaceCam? = nil
+
+    /// A face cam, not a device in the scene.
+    public var isFaceCam: Bool { face != nil }
 
     public init(id: UUID = UUID(), name: String? = nil, url: URL, duration: Double = 6, start: Double = 0) {
         self.id = id
@@ -116,7 +163,8 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     }
 
     /// Builds the renderer's `DeviceLayerConfig` for this track at the given `trimStart`.
-    public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style) -> DeviceLayerConfig {
+    /// `frameAspect` is the output's (width / height): where a face cam's corner is.
+    public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9) -> DeviceLayerConfig {
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
         return DeviceLayerConfig(
@@ -161,7 +209,12 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             rippleColor: baseStyle.rippleColor,
             rippleAutoColor: baseStyle.rippleAutoColor,
             hideIndicators: baseStyle.hideIndicators,
-            deviceMoves: []
+            deviceMoves: [],
+            faceCam: face.map { f in
+                let c = f.centre(aspect: frameAspect)
+                return FaceCamLayout(x: c.x, y: c.y, size: min(max(f.size, FaceCam.sizes.lowerBound), FaceCam.sizes.upperBound),
+                                     rounded: f.rounded, ring: f.ring, ringWidth: 0.025)
+            }
         )
     }
 }

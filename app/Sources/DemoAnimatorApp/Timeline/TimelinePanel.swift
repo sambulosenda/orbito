@@ -144,7 +144,8 @@ struct TrackLabels: View {
             if !model.extraTracks.isEmpty {
                 Color.clear.frame(height: TimelineMetrics.trackGap)
                 ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
-                    LaneLabel(text: "Device \(idx + 2)", symbol: track.linked ? "link" : "iphone.gen3",
+                    LaneLabel(text: track.isFaceCam ? "Face Cam" : "Device \(model.deviceNumber(track.id))",
+                              symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
                               deviceTrack: track.id, dimmed: track.hidden,
                               highlighted: model.selectedDeviceTrack == track.id) {
                         model.select(.deviceTrack(track.id))
@@ -495,6 +496,7 @@ struct OverlayItems: View {
         Button("Caption") { model.addCaptionCue() }
         Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
         Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }
+        Button("Face Cam…") { model.chooseFaceCam() }
         Divider()
         ForEach(CardKind.allCases, id: \.self) { kind in
             Button(model.cards.isOn(kind) ? "Edit \(kind.title)" : kind.title) { model.insertCard(kind) }

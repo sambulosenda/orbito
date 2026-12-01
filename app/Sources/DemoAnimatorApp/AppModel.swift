@@ -1206,9 +1206,12 @@ final class AppModel {
         }
         if a.stillDuration != b.stillDuration { return "Screenshot Length" }
         if a.extraTracks != b.extraTracks || a.primaryPlacement != b.primaryPlacement || a.primaryVisibleEnd != b.primaryVisibleEnd {
+            let faces = { (s: Snapshot) in s.extraTracks.filter(\.isFaceCam).count }
+            if faces(a) != faces(b) { return faces(a) < faces(b) ? "Add Face Cam" : "Delete Face Cam" }
             if a.extraTracks.count < b.extraTracks.count { return "Add Device Track" }
             if a.extraTracks.count > b.extraTracks.count { return "Delete Device Track" }
-            return "Device Track Change"
+            let changed = b.extraTracks.filter { t in !a.extraTracks.contains(t) }
+            return !changed.isEmpty && changed.allSatisfy(\.isFaceCam) ? "Face Cam Change" : "Device Track Change"
         }
         if a.rotationMarkers != b.rotationMarkers {
             return a.rotationMarkers.count < b.rotationMarkers.count ? "Add Rotation" : a.rotationMarkers.count > b.rotationMarkers.count ? "Delete Rotation" : "Rotation Change"
@@ -2867,7 +2870,7 @@ final class AppModel {
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
         let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : preview.deviceName
-        let devices = extraTracks.isEmpty ? device : "\(extraTracks.count + 1) Devices"
+        let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
         // Set only when it changes: a device drag rebuilds it on every step.

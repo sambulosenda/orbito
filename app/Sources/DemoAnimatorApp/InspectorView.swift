@@ -92,7 +92,7 @@ extension AppModel {
             return InspectedItem(key: "music", symbol: "waveform", name: "Music")
         case .deviceTrack(let id):
             guard let track = extraTracks.first(where: { $0.id == id }) else { return nil }
-            return InspectedItem(key: "deviceTrack.\(id)", symbol: track.linked ? "link" : "iphone.gen3", name: track.name)
+            return InspectedItem(key: "deviceTrack.\(id)", symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3", name: track.name)
         case .rotation(let id):
             guard rotationMarkers.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "rotation.\(id)", symbol: "rotate.right", name: "Rotation")

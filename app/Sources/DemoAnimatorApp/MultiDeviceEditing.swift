@@ -1,4 +1,5 @@
 import AnimatorKit
+import AVFoundation
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -6,9 +7,53 @@ import UniformTypeIdentifiers
 // MARK: - Multi-device, linked groups & mid-clip rotation actions
 
 extension AppModel {
-    var hasMultipleDevices: Bool { !extraTracks.isEmpty }
+    /// The extra tracks that are devices in the scene (not face cams).
+    var deviceTracks: [DeviceTrack] { extraTracks.filter { !$0.isFaceCam } }
 
-    var allDevicesLinked: Bool { !extraTracks.isEmpty && extraTracks.allSatisfy(\.linked) }
+    var hasMultipleDevices: Bool { !deviceTracks.isEmpty }
+
+    /// A device track's number as the app shows it (Device 1 is the recording), face cams not counted.
+    func deviceNumber(_ id: UUID) -> Int { (deviceTracks.firstIndex { $0.id == id } ?? 0) + 2 }
+
+    var allDevicesLinked: Bool { !deviceTracks.isEmpty && deviceTracks.allSatisfy(\.linked) }
+
+    /// Asks for a video of the presenter and adds it as a face cam: a bubble in the corner, over
+    /// everything, from the start of the video, its sound on the Voice row.
+    func chooseFaceCam() {
+        guard input != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+        panel.message = "Choose a video of yourself to show as a face cam"
+        if panel.runModal() == .OK, let url = panel.url { addFaceCam(url) }
+    }
+
+    func addFaceCam(_ url: URL) {
+        guard input != nil else { return }
+        Task {
+            guard let info = try? await ClipCheck.info(url) else {
+                notify("Couldn't read \(url.lastPathComponent) as a video.")
+                return
+            }
+            let length = max(0.5, preview.trimEnd - preview.trimStart)
+            var track = DeviceTrack(name: "Face Cam", url: url, duration: min(info.duration, length), start: preview.trimStart)
+            track.face = FaceCam()
+            track.linked = false
+            checkpoint()
+            extraTracks.append(track)
+            // Its sound with it, as a voice: the presenter speaking.
+            let sound = (try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio).isEmpty == false) ?? false
+            if sound {
+                var voice = AudioClip(url: url, lane: .voice, start: 0)
+                voice.volume = 1
+                voice.duration = track.duration
+                audio.clips.append(voice)
+                loadAudioInfo(url)
+            }
+            switchMode(to: .edit)
+            selection = .deviceTrack(track.id)
+            showInspector = true
+        }
+    }
 
     func binding(deviceTrack id: UUID) -> Binding<DeviceTrack>? {
         guard let current = extraTracks.first(where: { $0.id == id }) else { return nil }
@@ -71,7 +116,7 @@ extension AppModel {
             }
             guard !created.isEmpty else { return }
             checkpoint()
-            let wasEmpty = extraTracks.isEmpty
+            let wasEmpty = deviceTracks.isEmpty
             extraTracks.append(contentsOf: created)
             let layout = preferredLayout ?? (wasEmpty ? .angledPair : activeLayout ?? .angledPair)
             applyLayoutWithoutCheckpoint(layout)
@@ -85,7 +130,7 @@ extension AppModel {
     }
 
     func applyMultiDeviceLayout(_ layout: MultiDeviceLayout) {
-        guard !extraTracks.isEmpty else { return }
+        guard !deviceTracks.isEmpty else { return }
         checkpoint()
         applyLayoutWithoutCheckpoint(layout)
     }
@@ -93,13 +138,14 @@ extension AppModel {
     private func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
         var s = style
         var p = primaryPlacement
-        var tracks = extraTracks
+        // Devices only: a face cam keeps its corner.
+        var tracks = deviceTracks
         let primaryDur = preview.primaryDuration > 0 ? preview.primaryDuration : preview.duration
         let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks)
         style = s
         primaryPlacement = p
         primaryVisibleEnd = visibleEnd
-        extraTracks = tracks
+        extraTracks = extraTracks.map { t in tracks.first { $0.id == t.id } ?? t }
         activeLayout = layout
         // The Sequence handoff slides Device 1 out at `primaryVisibleEnd` by itself (see
         // MultiDeviceLayout.handoffTransition); the video's own Leave stays the user's choice.
@@ -129,7 +175,7 @@ extension AppModel {
 
     /// With the last extra device gone, Device 1 goes back to the centre and stays to the end.
     func resetPrimaryIfAlone() {
-        guard extraTracks.isEmpty else { return }
+        guard deviceTracks.isEmpty else { return }
         primaryPlacement = PrimaryPlacement()
         primaryVisibleEnd = nil
         activeLayout = nil
@@ -216,7 +262,7 @@ struct MultiDeviceSection: View {
     var body: some View {
         InspectorGroupHeader("Multi-Device Scene")
         InspectorSection("Devices & Layout", id: "multidevice") {
-            if model.extraTracks.isEmpty {
+            if model.deviceTracks.isEmpty {
                 Button {
                     model.chooseDeviceTrack()
                 } label: {
@@ -228,7 +274,7 @@ struct MultiDeviceSection: View {
                 // Quick device selector pills.
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("\(model.extraTracks.count + 1) devices in scene")
+                        Text("\(model.deviceTracks.count + 1) devices in scene")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -256,7 +302,7 @@ struct MultiDeviceSection: View {
                             .overlay(Capsule().strokeBorder(model.selectedDeviceTrack == nil ? Color.accentColor : .clear, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
-                        ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
+                        ForEach(Array(model.deviceTracks.enumerated()), id: \.element.id) { idx, track in
                             let on = model.selectedDeviceTrack == track.id
                             Button {
                                 model.select(.deviceTrack(track.id))
@@ -351,6 +397,36 @@ struct MultiDeviceSection: View {
 
 // MARK: - Device Track Inspector (3rd contextual tab)
 
+/// A face cam: where it sits, how big, its shape and ring, and when it's on.
+struct FaceCamInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var track: DeviceTrack
+    let preview: PreviewController
+
+    private var face: Binding<FaceCam> {
+        Binding(get: { track.face ?? FaceCam() }, set: { track.face = $0 })
+    }
+
+    var body: some View {
+        InspectorSection("Face Cam", id: "faceCam") {
+            InspectorPicker("Corner", selection: face.corner) {
+                ForEach(FaceCam.Corner.allCases, id: \.self) { Text($0.name).tag($0) }
+            }
+            ValueSlider("Size", value: face.size, in: FaceCam.sizes, format: .percent, default: FaceCam().size)
+            InspectorSegmented("Shape", selection: face.rounded, items: [SegmentItem(false, "Circle"), SegmentItem(true, "Rounded")])
+            InspectorColorRow("Ring", selection: Binding(get: { model.color(face.wrappedValue.ring) },
+                                                         set: { face.wrappedValue.ring = model.rgbColor($0) }))
+            ValueSlider("Starts", value: Binding(get: { Float(track.start - preview.trimStart) },
+                                                 set: { track.start = preview.trimStart + max(0, Double($0)) }),
+                        in: 0...Float(max(0.5, preview.trimEnd - preview.trimStart)), format: .seconds)
+            ValueSlider("Length", value: Binding(get: { Float(track.duration) }, set: { track.duration = max(0.5, Double($0)) }),
+                        in: 0.5...Float(max(1, preview.duration)), format: .seconds)
+        }
+        .help("Your video in a bubble over the frame (the cards too), unmoved by the camera; its sound is on the Voice row")
+        InspectorDeleteButton("Remove Face Cam") { model.removeDeviceTrack(track.id) }
+    }
+}
+
 struct DeviceTrackInspector: View {
     @Environment(AppModel.self) private var model
     @Binding var track: DeviceTrack
@@ -362,6 +438,14 @@ struct DeviceTrackInspector: View {
     }
 
     var body: some View {
+        if track.isFaceCam {
+            FaceCamInspector(track: $track, preview: preview)
+        } else {
+            deviceBody
+        }
+    }
+
+    @ViewBuilder private var deviceBody: some View {
         let maxTime = max(1, preview.duration)
         let deviceName = preview.extraDeviceNames[track.id] ?? "Phone"
 

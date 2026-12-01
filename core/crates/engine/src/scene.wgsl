@@ -41,6 +41,9 @@ struct Globals {
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
     bg_motion: vec4<f32>,   // kind (0 none, 1 aurora, 2 sweep, 3 orbs), place in loop 0..1, cycles in it, grain
     bg_view: vec4<f32>,     // shift across, down (frame widths, heights), magnification, parallax
+    face: vec4<f32>,        // a face cam: centre x, y (frame), diameter (frame heights), opacity
+    face_style: vec4<f32>,  // 1 rounded square, ring width (share of diameter)
+    face_ring: vec4<f32>,   // the ring's linear colour
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -1026,4 +1029,49 @@ fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
     }
     let reveal = 1.0 - smoothstep(ov.fx.z - 0.06, ov.fx.z, in.uv.x);
     return c * (ov.fx.x * reveal);
+}
+
+// ---------- face cam ----------
+
+struct FaceOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) p: vec2<f32>, // -1..1 across the bubble (a little more, for its shadow), y up
+};
+
+@vertex
+fn vs_face(@builtin(vertex_index) i: u32) -> FaceOut {
+    var corners = array<vec2<f32>, 6>(vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+                                      vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let c = corners[i] * 1.3;
+    let r = g.face.z; // radius in NDC heights (the diameter in frame heights, halved, doubled)
+    let centre = vec2<f32>(g.face.x * 2.0 - 1.0, 1.0 - g.face.y * 2.0);
+    var o: FaceOut;
+    o.pos = vec4<f32>(centre + vec2<f32>(c.x * r / g.shadow.w, c.y * r), 0.0, 1.0);
+    o.p = c;
+    return o;
+}
+
+// The track's video, its middle square, in a circle (or a rounded square) with a ring and a soft
+// shadow under it; premultiplied.
+@fragment
+fn fs_face(in: FaceOut) -> @location(0) vec4<f32> {
+    let p = in.p;
+    let rounded = g.face_style.x > 0.5;
+    let dist = select(length(p) - 1.0, sd_round_rect(p, vec2<f32>(1.0), 0.32), rounded);
+    let aa = max(fwidth(dist), 1e-4);
+    let va = max(g.bg_params.z, 1e-3);
+    // The middle square of the picture (displayed coordinates, y down).
+    let half = select(vec2<f32>(0.5 / va, 0.5), vec2<f32>(0.5, 0.5 * va), va < 1.0);
+    let d = vec2<f32>(0.5 + p.x * half.x, 0.5 - p.y * half.y);
+    let video = textureSampleLevel(video_tex, video_samp, video_uv(clamp(d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb;
+    let inside = 1.0 - smoothstep(-aa, aa, dist);
+    let w = g.face_style.y * 2.0;
+    // The ring: the last `w` inside the edge (dist runs from -1 at the middle to 0 at the edge).
+    let ring = select(0.0, smoothstep(-w - aa, -w + aa, dist), w > 0.0);
+    let col = mix(video, g.face_ring.rgb, ring);
+    // Its shadow: soft, a little below.
+    let sd = select(length(p - vec2<f32>(0.0, -0.06)) - 1.0, sd_round_rect(p - vec2<f32>(0.0, -0.06), vec2<f32>(1.0), 0.32), rounded);
+    let shadow = (1.0 - smoothstep(-0.05, 0.25, sd)) * 0.35;
+    let a = (inside + shadow * (1.0 - inside)) * g.face.w;
+    return vec4<f32>(col * inside * g.face.w, a);
 }

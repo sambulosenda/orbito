@@ -684,7 +684,8 @@ public final class PreviewController {
     private func pushExtraDevices() {
         let configs: [DeviceLayerConfig] = extraTracks.compactMap { track in
             guard !track.hidden, let state = extraStates[track.id] else { return nil }
-            return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style)
+            return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style,
+                                     frameAspect: Float(width) / Float(max(1, height)))
         }
         renderer?.setExtraDevices(devices: configs)
     }

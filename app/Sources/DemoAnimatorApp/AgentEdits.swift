@@ -1,4 +1,5 @@
 import AnimatorKit
+import AVFoundation
 import SwiftUI
 
 /// What agents change in a window's project (see AgentBridge): titles, camera moves and the look.
@@ -270,6 +271,55 @@ extension AgentBridge {
                 if let c1 { model.color1 = model.color(c1) }
                 if let c2 { model.color2 = model.color(c2) }
                 model.backgroundMode = mode
+            }
+        }
+        // A face cam: the presenter's video in a corner bubble, its sound as a voice.
+        if ["face_cam", "face_cam_corner", "face_cam_size", "face_cam_shape"].contains(where: { args[$0] != nil }) {
+            var adding: (track: DeviceTrack, voice: AudioClip?)?
+            if let path = args["face_cam"] as? String, !path.isEmpty {
+                guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No video at \(path).") }
+                let url = URL(fileURLWithPath: path)
+                let asset = AVURLAsset(url: url)
+                let length = (try? await asset.load(.duration).seconds) ?? 0
+                guard length > 0.2 else { throw Refusal("BAD_REQUEST", "\(url.lastPathComponent) isn't a video Orbito can read.") }
+                let content = max(0.5, model.preview.trimEnd - model.preview.trimStart)
+                var track = DeviceTrack(name: "Face Cam", url: url, duration: min(length, content), start: model.preview.trimStart)
+                track.face = FaceCam()
+                track.linked = false
+                var voice: AudioClip?
+                if (try? await asset.loadTracks(withMediaType: .audio).isEmpty == false) == true {
+                    var v = AudioClip(url: url, lane: .voice, start: 0)
+                    v.volume = 1
+                    v.duration = track.duration
+                    voice = v
+                }
+                adding = (track, voice)
+            }
+            let removing = (args["face_cam"] as? String) == ""
+            var corner: FaceCam.Corner?
+            if let c = args["face_cam_corner"] as? String {
+                let names: [String: FaceCam.Corner] = ["bottom_right": .bottomRight, "bottom_left": .bottomLeft, "top_right": .topRight, "top_left": .topLeft]
+                guard let k = names[c] else { throw Refusal("BAD_REQUEST", "face_cam_corner is bottom_right, bottom_left, top_right or top_left") }
+                corner = k
+            }
+            let size = Self.number(args["face_cam_size"]).map { Float(min(max($0, Double(FaceCam.sizes.lowerBound)), Double(FaceCam.sizes.upperBound))) }
+            let rounded = (args["face_cam_shape"] as? String).map { $0 == "rounded" }
+            parts.append("Face Cam")
+            changes.append {
+                if removing || adding != nil {
+                    let gone = model.extraTracks.filter(\.isFaceCam).map(\.url)
+                    model.extraTracks.removeAll(where: \.isFaceCam)
+                    model.audio.clips.removeAll { $0.lane == .voice && gone.contains($0.url) }
+                }
+                if let adding {
+                    model.extraTracks.append(adding.track)
+                    if let voice = adding.voice { model.audio.clips.append(voice); model.loadAudioInfo(voice.url) }
+                }
+                for i in model.extraTracks.indices where model.extraTracks[i].isFaceCam {
+                    if let corner { model.extraTracks[i].face?.corner = corner }
+                    if let size { model.extraTracks[i].face?.size = size }
+                    if let rounded { model.extraTracks[i].face?.rounded = rounded }
+                }
             }
         }
         // The background alive, and how far it answers the camera.

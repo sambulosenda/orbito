@@ -219,7 +219,11 @@ struct CanvasDevice: View {
                 }
                 // Extra 3D device handles (click to select, drag to position, Option-drag to turn).
                 ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
-                    if !track.hidden {
+                    if track.hidden {
+                        EmptyView()
+                    } else if let face = track.face {
+                        CanvasFaceCam(track: track, face: face, size: geo.size)
+                    } else {
                         CanvasExtraDevice(index: idx, track: track, preview: preview, size: geo.size)
                     }
                 }
@@ -300,6 +304,56 @@ struct CanvasDevice: View {
 }
 
 /// Interactive canvas handle for an additional 3D device track.
+/// A face cam on the canvas: click to select it, drag it to another corner.
+private struct CanvasFaceCam: View {
+    @Environment(AppModel.self) private var model
+    let track: DeviceTrack
+    let face: FaceCam
+    let size: CGSize
+
+    @State private var hovering = false
+    @State private var offset: CGSize = .zero
+
+    private var selected: Bool { model.selectedDeviceTrack == track.id }
+
+    var body: some View {
+        let c = face.centre(aspect: Float(size.width / max(1, size.height)))
+        let d = CGFloat(face.size) * size.height
+        let centre = CGPoint(x: CGFloat(c.x) * size.width + offset.width, y: CGFloat(c.y) * size.height + offset.height)
+        let shape = face.rounded ? AnyShape(RoundedRectangle(cornerRadius: d * 0.16, style: .continuous)) : AnyShape(Circle())
+        shape
+            .stroke(selected ? Color.accentColor : Color.white.opacity(hovering || offset != .zero ? 0.6 : 0),
+                    style: StrokeStyle(lineWidth: selected ? 2 : 1, dash: selected ? [] : [4, 3]))
+            .contentShape(shape)
+            .frame(width: d, height: d)
+            .position(centre)
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
+            }
+            .onTapGesture { model.select(.deviceTrack(track.id)) }
+            .gesture(DragGesture(minimumDistance: 3)
+                .onChanged { v in
+                    model.canvasDragging = true
+                    offset = v.translation
+                }
+                .onEnded { _ in
+                    // The corner nearest where it was let go.
+                    let right = centre.x > size.width / 2, bottom = centre.y > size.height / 2
+                    let corner: FaceCam.Corner = bottom ? (right ? .bottomRight : .bottomLeft) : (right ? .topRight : .topLeft)
+                    offset = .zero
+                    model.canvasDragging = false
+                    if corner != face.corner, let i = model.extraTracks.firstIndex(where: { $0.id == track.id }) {
+                        model.checkpoint()
+                        model.extraTracks[i].face?.corner = corner
+                    }
+                    model.select(.deviceTrack(track.id))
+                })
+            .help("Drag the face cam to another corner")
+            .allowsHitTesting(!model.isLocked(deviceTrack: track.id))
+    }
+}
+
 private struct CanvasExtraDevice: View {
     @Environment(AppModel.self) private var model
     let index: Int

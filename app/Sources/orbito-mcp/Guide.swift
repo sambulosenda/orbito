@@ -398,6 +398,14 @@ let guideSections: [(title: String, body: String)] = [
       pushes in, as a distant backdrop would, so camera moves read as depth. Leave it on with
       camera moves; at 0 a turning camera makes the backdrop look pasted on.
     - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
+
+    **A face cam** (set_style `face_cam`: a video of the presenter): a bubble in a corner over
+    everything, the cards too, unmoved by the camera; its sound goes on the Voice row, so the
+    presenter is heard, and music set to duck dips under it as under any voice-over. Put it
+    in the corner away from the device and the titles (`face_cam_corner`); 0.22-0.3 of the frame's
+    height (`face_cam_size`) reads as a person without competing with the app. It runs from the
+    video's start for as long as its video. Callouts' labels and Front titles don't avoid it, so
+    keep them on the other side.
     """),
     ("Words", """
     Every word on screen that isn't spoken is a title (`edit_title`); spoken words are captions

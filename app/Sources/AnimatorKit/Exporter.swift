@@ -496,7 +496,8 @@ public final class Exporter: @unchecked Sendable {
             renderer.setPrimaryVisibleEnd(end: shown.end)
             renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
             if !extraMedia.isEmpty {
-                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style) })
+                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style,
+                                                                                         frameAspect: Float(width) / Float(max(1, height))) })
             }
             let frame = CGSize(width: width, height: height)
             let palette = (background.top, background.bottom)

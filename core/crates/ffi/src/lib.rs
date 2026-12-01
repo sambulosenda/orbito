@@ -238,6 +238,22 @@ pub struct DeviceLayerConfig {
     pub ripple_auto_color: bool,
     pub hide_indicators: bool,
     pub device_moves: Vec<CameraMove>,
+    /// Drawn as a face cam (a bubble of its video pinned to the frame, over everything) rather
+    /// than on a device in the scene.
+    #[uniffi(default = None)]
+    pub face_cam: Option<FaceCamLayout>,
+}
+
+/// Where a face cam sits and how it looks: its centre (fractions of the frame, y down), its
+/// diameter (a fraction of the frame's height), a rounded square or a circle, and its ring.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct FaceCamLayout {
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub rounded: bool,
+    pub ring: Rgb,
+    pub ring_width: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -1255,6 +1271,14 @@ impl FrameRenderer {
                     ripple_auto_color: d.ripple_auto_color,
                     hide_indicators: d.hide_indicators,
                     device_moves: d.device_moves.iter().map(to_engine_move).collect(),
+                    face_cam: d.face_cam.filter(|f| f.x.is_finite() && f.y.is_finite() && f.size.is_finite()).map(|f| engine::FaceCam {
+                        x: f.x,
+                        y: f.y,
+                        size: f.size,
+                        rounded: f.rounded,
+                        ring: [f.ring.r, f.ring.g, f.ring.b],
+                        ring_width: if f.ring_width.is_finite() { f.ring_width } else { 0.0 },
+                    }),
                 }
             })
             .collect();

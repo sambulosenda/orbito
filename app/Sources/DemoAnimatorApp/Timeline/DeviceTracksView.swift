@@ -83,7 +83,7 @@ private struct DeviceTrackRow: View {
 
                 // Its name, length and state in the same chip as a video clip's.
                 ClipChip(name: track.name, seconds: track.duration, speed: nil,
-                         symbol: track.linked ? "link" : "iphone.gen3",
+                         symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
                          symbolTint: track.linked ? Color.accentColor : .white,
                          marks: (track.rotationMarkers.isEmpty ? [] : ["rotate.right"]) + (track.hidden ? ["eye.slash.fill"] : []),
                          leading: posterWidth + 6)

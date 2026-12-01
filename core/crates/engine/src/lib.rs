@@ -451,6 +451,12 @@ struct Globals {
     /// the background as the camera sees it: shift across and down (frame widths and heights),
     /// magnification, parallax amount
     bg_view: [f32; 4],
+    /// a face cam: centre x, y (frame), diameter (frame heights), opacity
+    face: [f32; 4],
+    /// 1 for a rounded square, ring width (share of the diameter), unused x2
+    face_style: [f32; 4],
+    /// the ring's linear colour
+    face_ring: [f32; 4],
 }
 
 struct GpuMesh {
@@ -530,6 +536,21 @@ impl PrimaryPlacement {
     }
 }
 
+/// A face cam: an extra track's video drawn flat in a bubble over everything (the cards too),
+/// pinned to the frame, unmoved by the camera, rather than on a device in the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceCam {
+    /// Its centre (fractions of the frame, y down) and diameter (a fraction of its height).
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    /// A rounded square rather than a circle.
+    pub rounded: bool,
+    /// The ring round it (sRGB) and its width (a fraction of the diameter; 0: none).
+    pub ring: [f32; 3],
+    pub ring_width: f32,
+}
+
 /// Configuration for an additional 3D device composited in the same scene.
 #[derive(Clone, Debug)]
 pub struct ExtraDeviceConfig {
@@ -575,6 +596,8 @@ pub struct ExtraDeviceConfig {
     pub ripple_auto_color: bool,
     pub hide_indicators: bool,
     pub device_moves: Vec<CameraMove>,
+    /// Drawn as a face cam rather than a device (see `FaceCam`).
+    pub face_cam: Option<FaceCam>,
 }
 
 impl ExtraDeviceConfig {
@@ -645,6 +668,7 @@ pub struct Engine {
     /// Post effects and encode to the output format; Front titles into `front`.
     final_pipe: wgpu::RenderPipeline,
     front_pipe: wgpu::RenderPipeline,
+    face_pipe: wgpu::RenderPipeline,
     dof: std::sync::OnceLock<Dof>,
     bloom: std::sync::OnceLock<Bloom>,
     touches: Vec<TouchTrack>,
@@ -1311,6 +1335,27 @@ impl Engine {
             multiview_mask: None,
             cache: None,
         });
+        // Face cams: a track's video in a bubble, drawn with the front titles.
+        let face_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("face cam"),
+            layout: Some(&layout1),
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_face"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_face"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: LINEAR,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
 
         let cfg_studio = cfg.style.studio;
         Engine {
@@ -1324,6 +1369,7 @@ impl Engine {
             black_view,
             final_pipe,
             front_pipe,
+            face_pipe,
             dof: std::sync::OnceLock::new(),
             bloom: std::sync::OnceLock::new(),
             touches: Vec::new(),
@@ -1682,7 +1728,8 @@ impl Engine {
     /// Hit-tests output point `(x, y)` (0..1) onto extra device `index`'s screen at time `t`.
     pub fn extra_screen_point(&self, index: usize, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
         let dev = self.extra_devices.get(index)?;
-        if !dev.cfg.is_active(t) {
+        // A face cam is flat over the frame, not a screen in the scene.
+        if !dev.cfg.is_active(t) || dev.cfg.face_cam.is_some() {
             return None;
         }
         let (primary, group, view_proj, cam, target) = self.scene_state_at(t);
@@ -1709,7 +1756,8 @@ impl Engine {
     /// Projects a screen point `(x, y)` (0..1) on extra device `index` to output coords (0..1) at time `t`.
     pub fn extra_frame_point(&self, index: usize, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
         let dev = self.extra_devices.get(index)?;
-        if !dev.cfg.is_active(t) {
+        // A face cam is flat over the frame, not a screen in the scene.
+        if !dev.cfg.is_active(t) || dev.cfg.face_cam.is_some() {
             return None;
         }
         let (primary, group, view_proj, cam, target) = self.scene_state_at(t);
@@ -2287,6 +2335,9 @@ impl Engine {
                 let mag = (rest_dist * lens / dist.max(1e-4)).clamp(0.2, 8.0);
                 [across * 0.5 * p, down * 0.5 * p, 1.0 + (mag - 1.0) * 0.1 * p, p]
             },
+            face: [0.0; 4],
+            face_style: [0.0; 4],
+            face_ring: [0.0; 4],
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2393,6 +2444,17 @@ impl Engine {
             aspect,
         ];
         g.bg_params[2] = dev.screen_aspect;
+        (g.face, g.face_style, g.face_ring) = match cfg.face_cam {
+            Some(f) => {
+                // Fades in and out over a third of a second at each end of its span.
+                let fade = ((t - cfg.start) / 0.3).min((cfg.end - t) / 0.3).clamp(0.0, 1.0) as f32;
+                let ring = lin4(f.ring);
+                ([f.x, f.y, f.size.clamp(0.02, 1.0), fade * fade * (3.0 - 2.0 * fade)],
+                 [if f.rounded { 1.0 } else { 0.0 }, f.ring_width.clamp(0.0, 0.2), 0.0, 0.0],
+                 [ring[0], ring[1], ring[2], 1.0])
+            }
+            None => ([0.0; 4], [0.0; 4], [0.0; 4]),
+        };
         g.mirror = (Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0))
             * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
             * model)
@@ -2485,7 +2547,7 @@ impl Engine {
             let visible = self.update_overlays(t);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
             self.encode_scene(&mut enc, t, input, extras, background, &self.linear, &visible);
-            let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
+            let front = if self.encode_front(&mut enc, &visible, t, extras) { &self.front } else { &self.black_view };
             self.encode_post(&mut enc, t, &self.linear, front, output);
             return self.queue.submit([enc.finish()]);
         }
@@ -2497,7 +2559,7 @@ impl Engine {
             let visible = self.update_overlays(ti);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sub-frame") });
             self.encode_scene(&mut enc, ti, input, extras, background, &self.linear, &visible);
-            let front = if self.encode_front(&mut enc, &visible) { &self.front } else { &self.black_view };
+            let front = if self.encode_front(&mut enc, &visible, ti, extras) { &self.front } else { &self.black_view };
             self.fullscreen(&mut enc, &mb.accum_pipe, [&self.linear, &self.black_view, &self.black_view], &mb.accum, Some((i == 0, w)));
             self.fullscreen(&mut enc, &mb.accum_pipe, [front, &self.black_view, &self.black_view], &mb.front_accum, Some((i == 0, w)));
             self.queue.submit([enc.finish()]);
@@ -2541,9 +2603,29 @@ impl Engine {
 
     /// Draws visible Front titles into `self.front` (premultiplied, cleared first). False when
     /// there are none (nothing is drawn).
-    fn encode_front(&self, enc: &mut wgpu::CommandEncoder, visible: &[bool]) -> bool {
+    fn encode_front(&self, enc: &mut wgpu::CommandEncoder, visible: &[bool], t: f64, extras: &[Option<&wgpu::TextureView>]) -> bool {
+        // Face cams on now, with their frames.
+        let faces: Vec<(&GpuExtraDevice, wgpu::BindGroup)> = self
+            .extra_devices
+            .iter()
+            .enumerate()
+            .filter(|(_, dev)| dev.cfg.face_cam.is_some() && dev.cfg.is_active(t))
+            .filter_map(|(i, dev)| {
+                let tex = extras.get(i).and_then(|v| *v)?;
+                Some((dev, self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("face cam video"),
+                    layout: &self.video_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(tex) },
+                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.bg_view) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.blur.0) },
+                    ],
+                })))
+            })
+            .collect();
         let any = self.overlays.iter().zip(visible).any(|(o, on)| *on && o.layer.depth == Depth::Front);
-        if !any {
+        if !any && faces.is_empty() {
             return false;
         }
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -2568,6 +2650,13 @@ impl Engine {
                     pass.draw(0..6, 0..1);
                 }
             }
+        }
+        // Over everything, the cards too: a face cam is the presenter.
+        pass.set_pipeline(&self.face_pipe);
+        for (dev, group) in &faces {
+            pass.set_bind_group(0, &dev.globals_bg, &[]);
+            pass.set_bind_group(1, group, &[]);
+            pass.draw(0..6, 0..1);
         }
         true
     }
@@ -2772,7 +2861,8 @@ impl Engine {
             .iter()
             .enumerate()
             .map(|(i, dev)| {
-                if !dev.cfg.is_active(t) {
+                // A face cam isn't in the scene: it's drawn flat with the front titles.
+                if !dev.cfg.is_active(t) || dev.cfg.face_cam.is_some() {
                     return None;
                 }
                 let tex = extras.get(i).and_then(|v| *v)?;
@@ -2928,6 +3018,12 @@ impl Engine {
             view_formats: &[],
         });
         self.render_blurred(t, frame_duration, max_samples, input, &target.create_view(&Default::default()));
+        self.read_back(&target)
+    }
+
+    /// The pixels of an output-sized `target` (made with COPY_SRC), as RGBA8.
+    pub fn read_back(&self, target: &wgpu::Texture) -> Vec<u8> {
+        let (w, h) = (self.cfg.width, self.cfg.height);
         let row = (w * 4).div_ceil(256) * 256;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("readback"),
@@ -3344,6 +3440,7 @@ mod multi_device_tests {
             ripple_auto_color: true,
             hide_indicators: false,
             device_moves: Vec::new(),
+            face_cam: None,
         }]);
         let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
         let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
@@ -3529,6 +3626,47 @@ mod multi_device_tests {
         assert_eq!(flat[0], 0.0);
         assert!(deep[0].abs() > 0.05, "{deep:?}");
         assert!((deep[2] - 1.0).abs() < 1e-4, "no push-in, no magnification: {deep:?}");
+    }
+
+    /// A face cam is drawn flat in its bubble where it's placed, over the scene; outside it, the
+    /// scene shows.
+    #[test]
+    fn a_face_cam_is_a_bubble_of_its_video_over_the_scene() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        let mut face = ExtraDeviceConfig {
+            screen_aspect: 16.0 / 9.0, input_quarter_turns: 0, crop: [0.0, 0.0, 1.0, 1.0], start: 0.0, end: 10.0,
+            pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0, yaw_deg: 0.0, pitch_deg: 0.0, roll_deg: 0.0,
+            device_model: None, device_color: mesh::DeviceColor::Black, device_size: mesh::DeviceSize::Pro,
+            device_logo: false, flat: true, screen_only: true, screen_corner: 0.02, clay: false, clay_color: [0.9; 3],
+            corner_radius: 0.42, linked: false, preset: Preset::Static, motion_speed: 1.0, motion_bounce: 0.5,
+            enter: None, leave: None, rotation_markers: Vec::new(), censors: Vec::new(), touches: Vec::new(),
+            touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
+            hide_indicators: false, device_moves: Vec::new(),
+            face_cam: Some(FaceCam { x: 0.85, y: 0.75, size: 0.3, rounded: false, ring: [1.0; 3], ring_width: 0.03 }),
+        };
+        face.end = 10.0;
+        engine.set_extra_devices(vec![face]);
+        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+        let red = engine.texture_from_rgba(32, 18, &[230, 20, 20, 255].repeat(32 * 18));
+        let (gv, rv) = (grey.create_view(&Default::default()), red.create_view(&Default::default()));
+        let out = engine.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("face out"), size: wgpu::Extent3d { width: 320, height: 180, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+            format: engine.cfg.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
+        });
+        let ov = out.create_view(&Default::default());
+        let idx = engine.render_multi(2.0, 0.0, 1, &gv, &[Some(&rv)], None, &ov);
+        engine.wait(idx);
+        let rgba = engine.read_back(&out);
+        let px = |x: usize, y: usize| { let i = (y * 320 + x) * 4; [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32] };
+        let centre = px((0.85 * 320.0) as usize, (0.75 * 180.0) as usize);
+        assert!(centre[0] > 180 && centre[1] < 80, "the video in the bubble: {centre:?}");
+        let away = px((0.85 * 320.0) as usize, (0.2 * 180.0) as usize);
+        assert!(!(away[0] > 180 && away[1] < 80), "the scene outside it: {away:?}");
     }
 }
 
