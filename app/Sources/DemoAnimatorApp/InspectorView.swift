@@ -1180,6 +1180,15 @@ struct TapInspector: View {
                 }
                 .buttonStyle(InspectorPillButtonStyle())
                 .help("Adds a camera zoom framing this tap")
+                if !track.isDrag {
+                    Button {
+                        Task { await model.addCallout(forTapAtEdited: time) }
+                    } label: {
+                        Label("Add Callout", systemImage: "text.badge.plus")
+                    }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Rings the control this tap hit and names it beside the device, leading up to the tap")
+                }
             }
             InspectorGroupHeader("All Taps")
             TapEffectsSections()
@@ -1205,7 +1214,10 @@ struct TapEffectsSections: View {
             }
             .help("The Mac's pointer, drawn by Orbito along the path it took while recording: smoothed, larger, and fading away when it's still")
         }
-        if !model.touches.isEmpty { ripplesAndZooms }
+        if !model.touches.isEmpty {
+            ripplesAndZooms
+            CalloutsSection()
+        }
     }
 
     @ViewBuilder private var ripplesAndZooms: some View {

@@ -188,6 +188,7 @@ public struct ExportOptions: Sendable {
     public var touches = TouchSet()
     public var audio = AudioSettings()
     public var titles: [Title] = []
+    public var callouts: [Callout] = []
     public var captions = CaptionTrack()
     public var cards = CardSettings()
     /// Cuts, speed changes and freezes (nil: the recording as is). Trim and every other time
@@ -499,6 +500,14 @@ public final class Exporter: @unchecked Sendable {
             var layers = TitleRenderer.titleLayers(options.titles, frame: frame, lead: lead)
             layers += CaptionRenderer.layers(track: options.captions, frame: frame, trimStart: start, palette: palette)
                 .placed(in: timing)
+            let screen = options.crop.rect.map { CGFloat($0) }
+            layers += CalloutRenderer.layers(options.callouts, frame: frame, lead: lead,
+                                             screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
+                                             screenAspect: CGFloat(media.displayAspect) * screen[2] / screen[3],
+                                             firstIndex: layers.count)
+            renderer.setHighlights(highlights: CalloutRenderer.highlights(options.callouts, lead: lead,
+                                                                          screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
+                                                                          screenAspect: CGFloat(media.displayAspect) * screen[2] / screen[3]))
             // The cards cover the titles and captions under them; the mark goes over everything.
             layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette)
             if options.watermark {

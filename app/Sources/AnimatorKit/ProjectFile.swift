@@ -96,6 +96,8 @@ public struct ProjectFile: Codable, Sendable {
     public var primaryVisibleEnd: Double? = nil
     public var rotationMarkers: [DeviceRotation]? = nil
     public var captions: CaptionTrack? = nil
+    /// Callouts pointing at controls on the screen (none before they existed).
+    public var callouts: [Callout]? = nil
     /// Timeline rows switched off (left out of the export) and locked, as the timeline shows them.
     public var offLanes: [TrackLane]? = nil
     public var lockedLanes: [TrackLane]? = nil
@@ -328,6 +330,9 @@ extension ProjectFile {
     /// What the preview and the export get: everything except what's switched off.
     public var liveTitles: [Title] { off.contains(.titles) ? [] : titles }
 
+    /// Callouts are words on screen: they go with the titles' row.
+    public var liveCallouts: [Callout] { off.contains(.titles) ? [] : (callouts ?? []) }
+
     public var liveShots: [CameraShot] {
         off.isDisjoint(with: [.camera, .device]) ? shots : shots.filter { !off.contains($0.isDevice ? .device : .camera) }
     }
@@ -368,6 +373,7 @@ extension ProjectFile {
         o.edits = edits
         o.audio = liveAudio
         o.titles = liveTitles
+        o.callouts = liveCallouts
         o.captions = captions ?? CaptionTrack()
         o.cameraShots = liveShots
         o.crop = crop

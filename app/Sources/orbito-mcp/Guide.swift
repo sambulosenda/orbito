@@ -71,7 +71,7 @@ let guideSections: [(title: String, body: String)] = [
     4. **Shape and look.** `set_style`: a template (Templates, looks and motion) sets the look, motion, placement
        and ending together; then a look, a motion preset, the shape.
     5. **Camera, words, sound.** `edit_camera` (or op direct for Orbito's director), `edit_title`,
-       `edit_audio`, `edit_captions`. Build the two or three hero moments first and look at each
+       `edit_callout` (a control named where it is pressed), `edit_audio`, `edit_captions`. Build the two or three hero moments first and look at each
        full size with render_frame before building the rest.
     6. **Polish and review.** `polish_project` fixes what Orbito knows how to fix: dead air, the
        ending, cuts through a gesture, titles and the device in each other's way, zooms that
@@ -399,6 +399,21 @@ let guideSections: [(title: String, body: String)] = [
     - **Captions:** `transcribe` from the recording's speech or the voice-overs, or `set_srt`.
       Styles: boldPop, cleanPill, editorial, outline, minimal. In 9:16 they sit above the bottom
       20%.
+    - **Callouts** (`edit_callout`) point at a control rather than sit in the frame: an outline
+      round it on the device's screen, its name on a label beside the device, and a line between,
+      all pinned to the control as the device turns and the camera moves. Use one where the viewer
+      must see *what* is pressed (a setting, a menu item, a small button); a headline says *why*.
+      - `label_taps` puts one on every tap's control, named from its words: the fastest way to
+        make a walkthrough readable. Then trim it: two or three callouts on the taps that matter
+        beat one on every tap (`delete` the rest).
+      - Each leads up to its tap (1.5-2.5 s, enough to read) and leaves just after it, when the
+        screen changes: an outline left up rings whatever slides under it.
+      - Labels are short: the control's own name ("Privacy & Security"), or a 2-4 word action
+        ("Turn on backups"). Rename with `set` text.
+      - `spotlight` dims the rest of the screen: for the one moment that matters most, once.
+      - Keep them clear of titles: a label goes on the side the control is nearer; put the
+        headline on the other side, or set `side`.
+      - Callouts ride the Titles row: switching it off or locking it covers them too.
     """),
     ("The timeline", """
     `edit_timeline` cuts the recording. Titles, camera moves and sounds follow the footage they're

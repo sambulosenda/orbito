@@ -151,6 +151,8 @@ final class AppModel {
     var beatGrids: [URL: BeatGrid] = [:]
     @ObservationIgnored var beatsSearched: Set<URL> = []
     var titles: [Title] = [] { didSet { pushTitles() } }
+    /// Callouts pointing at controls on the screen (output seconds, as titles are).
+    var callouts: [Callout] = [] { didSet { if callouts != oldValue { preview.setCallouts(liveCallouts) } } }
     var captions = CaptionTrack() { didSet { preview.setCaptions(captions) } }
     var transcribingCaptions = false
     var captionStatus = ""
@@ -749,7 +751,8 @@ final class AppModel {
                              rotationMarkers: file.rotationMarkers ?? [],
                              captions: file.captions ?? CaptionTrack(),
                              offLanes: Set(file.offLanes ?? []),
-                             environmentImage: file.environmentImage))
+                             environmentImage: file.environmentImage,
+                             callouts: file.callouts ?? []))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
             preview.setTouches(editedTouches)
@@ -1004,6 +1007,7 @@ final class AppModel {
         var captions = CaptionTrack()
         var offLanes: Set<TrackLane> = []
         var environmentImage: URL? = nil
+        var callouts: [Callout] = []
     }
 
     /// The in and out points, in seconds of the edited video. They are kept by the preview,
@@ -1036,7 +1040,7 @@ final class AppModel {
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
                  rotationMarkers: rotationMarkers, captions: captions, offLanes: offLanes,
-                 environmentImage: environmentImage)
+                 environmentImage: environmentImage, callouts: callouts)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -1209,6 +1213,9 @@ final class AppModel {
         }
         if a.clips != b.clips { return "Clips Change" }
         if a.trim != b.trim { return "Trim" }
+        if a.callouts != b.callouts {
+            return a.callouts.count < b.callouts.count ? "Add Callout" : a.callouts.count > b.callouts.count ? "Delete Callout" : "Callout Change"
+        }
         if a.titles != b.titles {
             // Named for what was added, removed or changed: a picture or words.
             let changed = a.titles.count < b.titles.count ? b.titles.last
@@ -1355,6 +1362,7 @@ final class AppModel {
         style = s.style
         audio = s.audio
         titles = s.titles
+        callouts = s.callouts
         cards = s.cards
         shots = s.shots
         crop = s.crop
@@ -1441,6 +1449,7 @@ final class AppModel {
         // What was made for the last recording doesn't follow to this one: its titles, camera
         // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
         titles = []
+        callouts = []
         captions = CaptionTrack()
         captionStatus = ""
         shots = []
@@ -1872,6 +1881,11 @@ final class AppModel {
             let a = max(0, map(titles[i].start)), b = map(titles[i].start + titles[i].duration)
             titles[i].start = a
             titles[i].duration = b - a > 0.3 ? b - a : titles[i].duration
+        }
+        for i in callouts.indices {
+            let a = max(0, map(callouts[i].start)), b = map(callouts[i].end)
+            callouts[i].start = a
+            callouts[i].duration = b - a > 0.3 ? b - a : callouts[i].duration
         }
         for i in shots.indices {
             let a = max(0, map(shots[i].start)), b = map(shots[i].start + shots[i].duration)
@@ -2908,6 +2922,7 @@ final class AppModel {
         options.edits = edits
         options.audio = liveAudio
         options.titles = liveTitles
+        options.callouts = liveCallouts
         options.captions = captions
         options.cameraShots = liveShots
         options.crop = crop

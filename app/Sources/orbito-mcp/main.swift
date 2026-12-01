@@ -145,6 +145,31 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "edit_callout",
+        "description": "Callouts on a project open in Orbito: each rings a control on the device's screen (an outline drawn on the screen itself, in perspective) and names it on a label beside the device, on a line from it. Both are pinned to the control, so they stay on it as the device turns and the camera moves; a close-up that would push the label out of the frame slides it back in. label_taps puts one on every tap's control, named from its words, each leading up to its tap and leaving as it happens (what the screen shows after a tap usually changes), in place of the callouts there were. add points one at a control: area ([x, y, w, h] of the recorded screen from its top left), words (found on screen at time) or tap_time (the control the nearest tap hit); set changes one; delete removes; list lists. style label (outline + label), outline (no label) or spotlight (outline + label, the rest of the screen dimmed). Each call is one undo step, named for you. Callouts go with the Titles row (switched off or locked with it).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step."],
+                "op": ["type": "string", "enum": ["label_taps", "add", "set", "delete", "list"]],
+                "id": ["type": "string", "description": "The callout to set or delete (ids from list)."],
+                "ids": ["type": "array", "items": ["type": "string"], "description": "Several callouts to set or delete at once."],
+                "text": ["type": "string", "description": "The label's words (short: a control's name, 28 characters or so)."],
+                "area": ["type": "array", "items": ["type": "number"], "description": "The control: [x, y, width, height], fractions of the recorded screen from its top left."],
+                "words": ["type": "string", "description": "The control by the words on it, found on the screen at `time`."],
+                "tap_time": ["type": "number", "description": "The control the tap nearest this time (seconds of the video) hit."],
+                "time": ["type": "number", "description": "When it starts, in seconds of the video from its in point. A callout reads best starting 1.5–2.5 s before its tap and ending just after it."],
+                "duration": ["type": "number", "description": "How long it shows (at least 0.3 s)."],
+                "end": ["type": "number", "description": "When it ends, instead of duration."],
+                "style": ["type": "string", "enum": ["label", "outline", "spotlight"]],
+                "side": ["type": "string", "enum": ["auto", "left", "right", "above", "below"], "description": "Where the label goes: auto puts it on the side the control is nearer (above or below a wide screen)."],
+                "color": ["type": "string", "description": "#RRGGBB for the outline, line and dot (default a blue that reads on light and dark screens)."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
         "name": "edit_camera",
         "description": "Camera moves on a project open in Orbito. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; set changes one; delete removes; direct replaces the camera moves with Orbito's director, one move that follows every tap; list lists. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Each call is one undo step, named for you.",
         "inputSchema": [
@@ -1034,7 +1059,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
 
-        case "edit_title", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
+        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
             return toolResult(try AgentLink.call(op, args: args, agent: agentName))

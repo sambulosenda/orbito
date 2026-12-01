@@ -48,6 +48,7 @@ public final class PreviewController {
     private var loadedFootage: Footage?
     private var audio = AudioSettings()
     private var titles: [Title] = []
+    private var callouts: [Callout] = []
     private var captions = CaptionTrack()
     private var shots: [CameraShot] = []
     /// The edit being shown (for its transitions at cuts).
@@ -400,6 +401,14 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// The callouts pointing at controls on the screen.
+    public func setCallouts(_ callouts: [Callout]) {
+        guard callouts != self.callouts else { return }
+        self.callouts = callouts
+        pushOverlays()
+        renderCurrent()
+    }
+
     public func setTitles(_ titles: [Title], cards: CardSettings) {
         let oldTiming = cardTiming
         self.titles = titles
@@ -449,6 +458,14 @@ public final class PreviewController {
         let timing = cardTiming
         var layers = TitleRenderer.titleLayers(titles, frame: frame, lead: timing.lead)
         layers += captionLayers(frame: frame, palette: palette).placed(in: timing)
+        let screen = crop.rect.map { CGFloat($0) }
+        layers += CalloutRenderer.layers(callouts, frame: frame, lead: timing.lead,
+                                         screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
+                                         screenAspect: CGFloat(media?.displayAspect ?? 0.46) * screen[2] / screen[3],
+                                         firstIndex: layers.count)
+        renderer.setHighlights(highlights: CalloutRenderer.highlights(callouts, lead: timing.lead,
+                                                                      screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
+                                                                      screenAspect: CGFloat(media?.displayAspect ?? 0.46) * screen[2] / screen[3]))
         // Last, so they cover the titles and captions under them.
         layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette)
         renderer.setOverlays(layers: layers)

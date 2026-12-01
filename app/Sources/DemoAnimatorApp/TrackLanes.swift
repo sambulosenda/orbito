@@ -106,6 +106,9 @@ extension AppModel {
 
     var liveTitles: [Title] { offLanes.contains(.titles) ? [] : titles }
 
+    /// Callouts are words on screen: they go with the titles' row.
+    var liveCallouts: [Callout] { offLanes.contains(.titles) ? [] : callouts }
+
     var liveShots: [CameraShot] {
         offLanes.isDisjoint(with: [.camera, .device]) ? shots
             : shots.filter { !offLanes.contains($0.isDevice ? .device : .camera) }
@@ -124,6 +127,7 @@ extension AppModel {
     /// Sends what switching rows on or off changed to the preview.
     func pushLanes() {
         preview.setTitles(liveTitles, cards: cards)
+        preview.setCallouts(liveCallouts)
         preview.setCameraShots(liveShots)
         preview.setPrimaryRotations(liveRotations)
         preview.setAudio(liveAudio)

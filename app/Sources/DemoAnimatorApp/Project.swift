@@ -41,6 +41,7 @@ extension AppModel {
             lockedLanes: lockedLanes.isEmpty ? nil : lockedLanes.sorted { $0.rawValue < $1.rawValue },
             lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString },
             environmentImage: environmentImage)
+        file.callouts = callouts.isEmpty ? nil : callouts
         file.bookmarks = FileAccess.bookmarks(for: file.files)
         return file
     }
