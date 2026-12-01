@@ -418,9 +418,7 @@ public final class PreviewController {
         if cardTiming != oldTiming {
             // The video moved in the output, or the output got longer or shorter: everything
             // timed from the video's start moves with it, and the playhead stays in range.
-            var s = style
-            s.motionDelay = cards.motionDelay
-            renderer?.setStyle(style: s)
+            renderer?.setStyle(style: rendered(style))
             pushTimed()
             scheduleMusicRebuild(delay: 0.25)
             // In a card that went away or got shorter: to the nearest end of what's left.
@@ -794,9 +792,7 @@ public final class PreviewController {
         undelayed.motionDelay = 0
         renderer?.setStyle(style: undelayed)
         let baked = renderer?.bakeMotion(length: length)
-        var delayed = style
-        delayed.motionDelay = cards.motionDelay
-        renderer?.setStyle(style: delayed)
+        renderer?.setStyle(style: rendered(style))
         guard let m = baked, let first = m.keys.first, let last = m.keys.last else { return nil }
         let duration = max(last.t - first.t, 0.1)
         var shot = CameraShot(kind: .keyframes, start: first.t, duration: duration)
@@ -828,9 +824,7 @@ public final class PreviewController {
             || newStyle.rippleAutoColor != style.rippleAutoColor
             || newStyle.hideIndicators != style.hideIndicators
         style = newStyle
-        var s = newStyle
-        s.motionDelay = cards.motionDelay
-        renderer?.setStyle(style: s)
+        renderer?.setStyle(style: rendered(newStyle))
         if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
         renderCurrent()
     }
@@ -853,8 +847,7 @@ public final class PreviewController {
         settings.apply(crop: crop, displayAspect: media.displayAspect)
         settings.preset = motion
         background?.apply(to: &settings)
-        settings.style = style
-        settings.style.motionDelay = cards.motionDelay
+        settings.style = rendered(style)
         settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
@@ -996,8 +989,19 @@ public final class PreviewController {
         return (s, e)
     }
 
+    /// The style as the renderer takes it: the motion waits for the intro card, and the
+    /// background's motion loops over the whole video (so a looping video has no seam).
+    private func rendered(_ s: Style) -> Style {
+        var s = s
+        s.motionDelay = cards.motionDelay
+        s.bgLoop = Float(cardTiming.total)
+        return s
+    }
+
     /// Everything timed from the trim, after it changes.
     private func pushTrimDependents() {
+        // The video's length is the background's loop.
+        if style.bgMotion != .none { renderer?.setStyle(style: rendered(style)) }
         pushTouches()
         pushTransitions()
         pushRotations()

@@ -29,6 +29,9 @@ struct Template: Identifiable {
     /// The device's size in a wide frame, where the look or the motion needs more room than the
     /// shape's own leaves (nil: the shape's own).
     var wideScale: Float? = nil
+    /// How its background moves (a calm pace), and how much grain is on it.
+    var background: BackgroundMotion = .none
+    var grain: Float = 0
 
     var id: String { name }
 
@@ -45,12 +48,15 @@ struct Template: Identifiable {
         Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
                  look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: nil),
         // Smaller in 16:9: the reflection lifts the device, and floating, it would reach the top.
-        Template(name: "Midnight", summary: "The device centred on a dark stage with a floor reflection. Nothing but the app.",
-                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8),
-        Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device.",
-                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: nil, aspect: .portrait),
-        Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright background between.",
-                 look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true),
+        Template(name: "Midnight", summary: "The device centred on a dark stage with a floor reflection, orbs drifting up behind it. Nothing but the app.",
+                 look: "Mirror", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8,
+                 background: .orbs, grain: 0.25),
+        Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device, on a drifting background.",
+                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: nil, aspect: .portrait,
+                 background: .aurora),
+        Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright, drifting background between.",
+                 look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true,
+                 background: .aurora),
     ]
 
     var builtInLook: Look? { Look.all.first { $0.name == look } }
@@ -78,6 +84,10 @@ struct Template: Identifiable {
         if placement.scale == nil {
             s.deviceScale = aspect == .landscape ? wideScale ?? resting : headline ? (subtitle ? 0.6 : 0.64) : resting
         }
+        // The whole look: a template without motion leaves the background still.
+        s.bgMotion = background
+        s.bgMotionSpeed = 0.8
+        s.bgGrain = grain
         return s
     }
 

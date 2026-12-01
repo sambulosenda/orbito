@@ -105,6 +105,12 @@ extension BackgroundPattern: NamedEnumCodable {
     }
 }
 
+extension BackgroundMotion: NamedEnumCodable {
+    public static var names: [(String, BackgroundMotion)] {
+        [("none", .none), ("aurora", .aurora), ("sweep", .sweep), ("orbs", .orbs)]
+    }
+}
+
 extension Studio: NamedEnumCodable {
     public static var names: [(String, Studio)] {
         [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
@@ -128,7 +134,7 @@ extension Style: Codable {
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, deviceLogo,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
-             bgVideoBlur, bgVideoDim, clay, clayColor, scrollScreen,
+             bgVideoBlur, bgVideoDim, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens
     }
@@ -181,6 +187,11 @@ extension Style: Codable {
         s.patternRotationDeg = try f(.patternRotationDeg) ?? s.patternRotationDeg
         s.bgVideoBlur = try f(.bgVideoBlur) ?? s.bgVideoBlur
         s.bgVideoDim = try f(.bgVideoDim) ?? s.bgVideoDim
+        // Missing in projects from before the background moved: still, and flat to the camera.
+        s.bgMotion = try c.decodeIfPresent(BackgroundMotion.self, forKey: .bgMotion) ?? .none
+        s.bgMotionSpeed = min(4, max(0.1, try f(.bgMotionSpeed) ?? 1))
+        s.bgGrain = min(1, max(0, try f(.bgGrain) ?? 0))
+        s.bgParallax = min(1, max(0, try f(.bgParallax) ?? 0))
         s.clay = try b(.clay) ?? s.clay
         s.clayColor = try c.decodeIfPresent(Rgb.self, forKey: .clayColor) ?? s.clayColor
         s.scrollScreen = try b(.scrollScreen) ?? s.scrollScreen
@@ -252,6 +263,13 @@ extension Style: Codable {
         }
         try c.encode(bgVideoBlur, forKey: .bgVideoBlur)
         try c.encode(bgVideoDim, forKey: .bgVideoDim)
+        if bgMotion != .none {
+            try c.encode(bgMotion, forKey: .bgMotion)
+            try c.encode(bgMotionSpeed, forKey: .bgMotionSpeed)
+        }
+        if bgGrain > 0 { try c.encode(bgGrain, forKey: .bgGrain) }
+        // Always written: a project from before parallax opens flat, so 0 must be told apart.
+        try c.encode(bgParallax, forKey: .bgParallax)
         if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }
         if clay {
             try c.encode(clay, forKey: .clay)

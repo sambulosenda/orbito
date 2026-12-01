@@ -272,6 +272,24 @@ extension AgentBridge {
                 model.backgroundMode = mode
             }
         }
+        // The background alive, and how far it answers the camera.
+        if args["background_motion"] != nil || args["background_speed"] != nil || args["parallax"] != nil || args["grain"] != nil {
+            var motion: BackgroundMotion?
+            if let name = args["background_motion"] as? String {
+                guard let m = BackgroundMotion.names.first(where: { $0.0 == name })?.1 else {
+                    throw Refusal("BAD_REQUEST", "background_motion is none, aurora, sweep or orbs")
+                }
+                motion = m
+            }
+            let speed = Self.number(args["background_speed"]), parallax = Self.number(args["parallax"]), grain = Self.number(args["grain"])
+            parts.append("Background Motion")
+            changes.append {
+                if let motion { model.style.bgMotion = motion }
+                if let speed { model.style.bgMotionSpeed = Float(min(3, max(0.25, speed))) }
+                if let parallax { model.style.bgParallax = Float(min(1, max(0, parallax))) }
+                if let grain { model.style.bgGrain = Float(min(1, max(0, grain))) }
+            }
+        }
         // The intro and outro cards: the app's name, a line under it, its icon.
         let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo"]
         if cardKeys.contains(where: { args[$0] != nil }) {

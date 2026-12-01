@@ -83,6 +83,9 @@ struct BackgroundSection: View {
         if [.auto, .gradient, .solid].contains(model.backgroundMode) {
             PatternSection()
         }
+        if model.backgroundMode != .transparent {
+            BackgroundMotionSection()
+        }
     }
 
     private var kind: Binding<BackgroundKind> {
@@ -335,6 +338,55 @@ struct PatternSection: View {
                 }
                 AngleDial(title: "Rotation", degrees: $model.style.patternRotationDeg, range: -90...90, size: 70)
             }
+        }
+    }
+}
+
+/// The background alive: colour fields drifting, a light sweeping, orbs floating; and how far it
+/// answers the camera, as a distant backdrop does (Matte's stays flat as the camera moves).
+struct BackgroundMotionSection: View {
+    @Environment(AppModel.self) private var model
+
+    private var colours: Bool { [.auto, .gradient, .solid].contains(model.backgroundMode) }
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Background Motion", isOn: Binding(
+            get: { model.style.bgMotion != .none },
+            set: { model.style.bgMotion = $0 ? (colours ? .aurora : .sweep) : .none })) {
+            let kinds: [BackgroundMotion] = colours ? [.aurora, .sweep, .orbs] : [.sweep, .orbs]
+            InspectorSegmented(nil, selection: $model.style.bgMotion, items: kinds.map { SegmentItem($0, $0.title) })
+            Text(model.style.bgMotion.detail)
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ValueSlider("Speed", value: $model.style.bgMotionSpeed, in: 0.25...3, format: .multiplier, default: 1)
+        }
+        .help("Moves the background slowly, looping over the whole video so a looping video has no seam")
+        InspectorSection("Depth") {
+            ValueSlider("Parallax", value: $model.style.bgParallax, in: 0...1, format: .percent, default: AppModel.restingParallax)
+                .help("The background shifts as the camera turns and pans, and grows a touch as it pushes in, like a distant backdrop. At 0 it stays flat to the frame.")
+            ValueSlider("Grain", value: $model.style.bgGrain, in: 0...1, format: .percent, default: 0)
+                .help("Fine moving grain over the background, as film has; it also smooths banding in soft gradients")
+        }
+    }
+}
+
+extension BackgroundMotion {
+    var title: String {
+        switch self {
+        case .none: return "None"
+        case .aurora: return "Aurora"
+        case .sweep: return "Light Sweep"
+        case .orbs: return "Orbs"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .none: return ""
+        case .aurora: return "Soft fields of the background's colours drifting and blending."
+        case .sweep: return "A soft band of light crossing the frame now and then."
+        case .orbs: return "Out-of-focus orbs floating up; nearer ones move more with the camera."
         }
     }
 }

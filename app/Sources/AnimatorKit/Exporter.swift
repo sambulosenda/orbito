@@ -469,6 +469,7 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             settings.style = options.style
             settings.style.motionDelay = Float(timing.lead)
+            settings.style.bgLoop = Float(timing.total)
             settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)

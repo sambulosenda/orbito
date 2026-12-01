@@ -80,6 +80,10 @@ extension Style {
         patternSize = o.patternSize
         patternWeight = o.patternWeight
         patternRotationDeg = o.patternRotationDeg
+        bgMotion = o.bgMotion
+        bgMotionSpeed = o.bgMotionSpeed
+        bgGrain = o.bgGrain
+        bgParallax = o.bgParallax
         clay = o.clay
         clayColor = o.clayColor
     }

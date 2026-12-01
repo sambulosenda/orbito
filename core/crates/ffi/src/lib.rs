@@ -90,6 +90,19 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// The background alive (see `BackgroundMotion`), at `bg_motion_speed` (1: a cycle about
+    /// every 10 s), looping over `bg_loop` output seconds (the host sets it: the whole video).
+    pub bg_motion: BackgroundMotion,
+    #[uniffi(default = 1.0)]
+    pub bg_motion_speed: f32,
+    #[uniffi(default = 0.0)]
+    pub bg_loop: f32,
+    /// Fine moving grain over the background, 0..1.
+    #[uniffi(default = 0.0)]
+    pub bg_grain: f32,
+    /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
+    #[uniffi(default = 0.0)]
+    pub bg_parallax: f32,
     /// Clay: the body in one matte colour; the screen still shows the video.
     pub clay: bool,
     pub clay_color: Rgb,
@@ -113,6 +126,15 @@ pub struct Style {
     pub camera_pan_y: f32,
     pub camera_distance: f32,
     pub camera_lens: f32,
+}
+
+/// How a background moves: soft colour fields drifting, a light sweeping across, orbs floating up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BackgroundMotion {
+    None,
+    Aurora,
+    Sweep,
+    Orbs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -649,6 +671,16 @@ impl From<Style> for engine::Style {
             pattern_rotation_deg: s.pattern_rotation_deg,
             bg_video_blur: s.bg_video_blur,
             bg_video_dim: s.bg_video_dim,
+            bg_motion: match s.bg_motion {
+                BackgroundMotion::None => engine::BgMotion::None,
+                BackgroundMotion::Aurora => engine::BgMotion::Aurora,
+                BackgroundMotion::Sweep => engine::BgMotion::Sweep,
+                BackgroundMotion::Orbs => engine::BgMotion::Orbs,
+            },
+            bg_motion_speed: if s.bg_motion_speed.is_finite() { s.bg_motion_speed } else { 1.0 },
+            bg_loop: if s.bg_loop.is_finite() { s.bg_loop } else { 0.0 },
+            bg_grain: if s.bg_grain.is_finite() { s.bg_grain } else { 0.0 },
+            bg_parallax: if s.bg_parallax.is_finite() { s.bg_parallax } else { 0.0 },
             clay: s.clay,
             clay_color: [s.clay_color.r, s.clay_color.g, s.clay_color.b],
             scroll_screen: s.scroll_screen,
@@ -945,6 +977,11 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 pattern_rotation_deg: d.pattern_rotation_deg,
                 bg_video_blur: d.bg_video_blur,
                 bg_video_dim: d.bg_video_dim,
+                bg_motion: BackgroundMotion::None,
+                bg_motion_speed: d.bg_motion_speed,
+                bg_loop: d.bg_loop,
+                bg_grain: d.bg_grain,
+                bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
                 scroll_screen: d.scroll_screen,

@@ -131,8 +131,14 @@ final class AppModel {
     static var startingStyle: Style {
         var s = defaultStyle
         s.deviceLogo = false
+        // A new project's background answers the camera, as a distant backdrop does; one made
+        // before parallax opens flat, as it was.
+        s.bgParallax = restingParallax
         return s
     }
+
+    /// How far a new project's background answers the camera.
+    static let restingParallax: Float = 0.6
     var style: Style = { var s = AppModel.startingStyle; s.deviceScale = AppModel.restingScale(for: .landscape); return s }() {
         didSet {
             preview.setStyle(style)
@@ -1162,6 +1168,8 @@ final class AppModel {
             (a.pattern != b.pattern || a.patternColor != b.patternColor || a.patternOpacity != b.patternOpacity
                 || a.patternSize != b.patternSize || a.patternWeight != b.patternWeight || a.patternRotationDeg != b.patternRotationDeg, "Pattern"),
             (a.bgVideoBlur != b.bgVideoBlur || a.bgVideoDim != b.bgVideoDim, "Background"),
+            (a.bgMotion != b.bgMotion || a.bgMotionSpeed != b.bgMotionSpeed, "Background Motion"),
+            (a.bgParallax != b.bgParallax || a.bgGrain != b.bgGrain, "Background Depth"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),

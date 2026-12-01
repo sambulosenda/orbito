@@ -39,6 +39,8 @@ struct Globals {
     highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
     highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
+    bg_motion: vec4<f32>,   // kind (0 none, 1 aurora, 2 sweep, 3 orbs), place in loop 0..1, cycles in it, grain
+    bg_view: vec4<f32>,     // shift across, down (frame widths, heights), magnification, parallax
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -167,13 +169,94 @@ fn device_glow_centre() -> vec3<f32> {
     return vec3<f32>(cu - vec2<f32>(0.0, 0.16 * half_h), clamp(half_h / 0.5, 0.6, 1.8));
 }
 
+// A colour turned about the grey axis by `a` radians (a hue shift that keeps its lightness).
+fn hue_turn(c: vec3<f32>, a: f32) -> vec3<f32> {
+    let k = vec3<f32>(0.57735027);
+    let ca = cos(a);
+    return max(c * ca + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - ca), vec3<f32>(0.0));
+}
+
+// The background's motion goes round `g.bg_motion.z` whole cycles in its loop, so it ends where
+// it began: everything below moves at whole multiples of `bg_phase()`.
+fn bg_phase() -> f32 { return g.bg_motion.y * g.bg_motion.z; }
+
+// Aurora: four soft fields of the background's colours (and two turned from them) drifting on
+// slow loops and blending into each other, over `base`.
+fn bg_aurora(uv: vec2<f32>, base: vec3<f32>) -> vec3<f32> {
+    let w = 6.2831853 * bg_phase();
+    let aspect = g.shadow.w;
+    let p = (uv - 0.5) * vec2<f32>(aspect, 1.0);
+    let top = g.bg_top.rgb;
+    let bottom = g.bg_bottom.rgb;
+    var cols = array<vec3<f32>, 4>(mix(top, vec3<f32>(1.0), 0.22), hue_turn(top, 0.5), bottom, hue_turn(mix(top, bottom, 0.5), -0.55));
+    var acc = base * 0.35;
+    var wsum = 0.35;
+    for (var i = 0; i < 4; i++) {
+        let fi = f32(i);
+        // Whole-number rates: each is back where it started at the loop's end.
+        let rx = f32(1 + i % 2);
+        let ry = f32(1 + (i + 1) % 2);
+        let q = vec2<f32>(sin(w * rx + fi * 1.7) * 0.32 * aspect, cos(w * ry + fi * 2.3) * 0.34);
+        let d = p - q;
+        let r = 0.38 + 0.07 * fi;
+        let k = exp(-dot(d, d) / (r * r));
+        acc += cols[i] * k;
+        wsum += k;
+    }
+    return acc / wsum;
+}
+
+// Sweep: a soft band of light crossing the frame diagonally once a cycle, in its first half,
+// off the frame the rest (so the loop's seam falls where nothing shows). How bright it adds.
+fn bg_sweep(uv: vec2<f32>) -> f32 {
+    let s = fract(bg_phase());
+    let at = mix(-0.45, 1.45, smoothstep(0.0, 0.5, s));
+    let along = (uv.x * g.shadow.w + uv.y * 0.7) / (g.shadow.w + 0.7);
+    let d = (along - at) / 0.11;
+    return exp(-d * d);
+}
+
+// Orbs: out-of-focus discs floating up, nearer ones larger, brighter, faster and moved more by
+// the camera. What they add.
+fn bg_orbs(uv: vec2<f32>) -> vec3<f32> {
+    var add = vec3<f32>(0.0);
+    let ph = bg_phase();
+    let aspect = g.shadow.w;
+    let ink = mix(g.bg_top.rgb, vec3<f32>(1.0), 0.55);
+    for (var i = 0; i < 14; i++) {
+        let fi = f32(i);
+        // Each orb's place, size and pace from low-discrepancy sequences, not the usual
+        // fract(sin(n) * 43758.5): fast-math folds that into `uv - at` with a value near 40000,
+        // where a float can't tell pixels 8 apart, and the orbs' edges came out in steps.
+        let h1 = fract(fi * 0.6180340 + 0.13);
+        let h2 = fract(fi * 0.7548777 + 0.41);
+        let h3 = fract(fi * 0.5698403 + 0.77);
+        let near = 0.35 + 0.65 * h3;
+        let rate = f32(1 + i % 2);
+        let y = fract(h2 + ph * rate);
+        let x = h1 + 0.025 * sin(6.2831853 * ph * rate + fi);
+        let at = vec2<f32>(x, 1.15 - y * 1.3) + g.bg_view.xy * near * 1.6;
+        let r = 0.018 + 0.05 * near;
+        let d = length((uv - at) * vec2<f32>(aspect, 1.0));
+        let disc = 1.0 - smoothstep(r * 0.82, r, d);
+        let rim = smoothstep(r * 0.55, r * 0.97, d) * disc;
+        add += ink * (disc * 0.07 + rim * 0.05) * near;
+    }
+    return add;
+}
+
 @fragment
 fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
     let mode = u32(g.bg_params.x + 0.5);
+    // As the camera sees it (parallax): fields shift fully; pictures shift less, magnified a
+    // little so their edges never show.
+    let par = g.bg_view.w;
+    let uvp = (uv - 0.5) / g.bg_view.z + 0.5 + g.bg_view.xy;
+    let uvi = (uv - 0.5) / (g.bg_view.z * (1.0 + 0.12 * par)) + 0.5 + clamp(g.bg_view.xy * 0.3, vec2<f32>(-0.05), vec2<f32>(0.05));
     // Sample unconditionally (uniform control flow), then choose.
-    let img = textureSample(bg_tex, video_samp, cover(uv, g.shadow.w, g.bg_params.y)).rgb;
-    let buv = cover(uv, g.shadow.w, g.bg_params.z);
+    let img = textureSample(bg_tex, video_samp, cover(uvi, g.shadow.w, g.bg_params.y)).rgb;
+    let buv = cover(uvi, g.shadow.w, g.bg_params.z);
     let o = vec2<f32>(0.035, 0.035 * g.shadow.w);
     var blur = textureSample(small_tex, video_samp, buv).rgb * 0.36;
     blur += textureSample(small_tex, video_samp, buv + vec2<f32>(o.x, 0.0)).rgb * 0.16;
@@ -188,7 +271,7 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     } else if (mode == 5u) {
         // A background video frame: cover-fitted, softened and dimmed by the style.
         let dims = vec2<f32>(textureDimensions(bg_tex));
-        let vuv = cover(uv, g.shadow.w, dims.x / max(dims.y, 1.0));
+        let vuv = cover(uvi, g.shadow.w, dims.x / max(dims.y, 1.0));
         let r = g.bg_video.x;
         var acc = textureSample(bg_tex, video_samp, vuv).rgb;
         var n = 1.0;
@@ -204,16 +287,32 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
         let luma = dot(blur, vec3<f32>(0.2126, 0.7152, 0.0722));
         c = mix(vec3<f32>(luma), blur, 0.85) * 0.55;
     } else {
-        c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uv.y * 0.85 + uv.x * 0.15));
+        c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uvp.y * 0.85 + uvp.x * 0.15));
         // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
         // moving with the camera), a little above its middle and as wide as it is tall.
         let glow = device_glow_centre();
         let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
         c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
     }
+    // Motion: the aurora over colours (pictures and video have their own); the sweep and the
+    // orbs over anything.
+    let motion = u32(g.bg_motion.x + 0.5);
+    if (motion == 1u && (mode == 0u || mode == 1u)) {
+        c = bg_aurora(uvp, c);
+    } else if (motion == 2u) {
+        c += mix(g.bg_top.rgb, vec3<f32>(1.0), 0.6) * bg_sweep(uvp) * 0.16;
+    } else if (motion == 3u) {
+        c += bg_orbs(uv);
+    }
     // Vignette.
     let v = uv - 0.5;
     c *= 1.0 - 0.35 * dot(v, v);
+    // Grain, new each frame: hides banding in soft gradients, as film does. In proportion to
+    // the colour under it (added evenly, it would swamp a dark background).
+    if (g.bg_motion.w > 0.0) {
+        let n = hash(in.pos.xy * 0.37 + vec2<f32>(g.bg_motion.y * 977.0, g.bg_motion.y * 613.0)) - 0.5;
+        c *= 1.0 + n * 0.22 * g.bg_motion.w;
+    }
     // Patterns go on solid and gradient backgrounds (images and video have their own detail).
     if (g.pattern.x > 0.5 && (mode == 0u || mode == 1u)) {
         c = mix(c, g.pattern_color.rgb, pattern_mask(in.pos.xy) * g.pattern_color.a);

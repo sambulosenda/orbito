@@ -157,6 +157,18 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9, so the device stays the subject.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// The background alive: soft colour fields drifting, a light sweeping across, or orbs
+    /// floating up (from the background's own colours), at `bg_motion_speed` (1: a cycle about
+    /// every 10 s). It loops over `bg_loop` seconds (the host's: the whole video), so a looping
+    /// video has no seam.
+    pub bg_motion: BgMotion,
+    pub bg_motion_speed: f32,
+    pub bg_loop: f32,
+    /// Fine moving grain over the background, 0 (off) ..1.
+    pub bg_grain: f32,
+    /// How far the background answers the camera, 0 (a flat card) ..1: shifting as a distant
+    /// backdrop does when the camera turns or pans, and a little larger as it pushes in.
+    pub bg_parallax: f32,
     /// Clay: the whole body in one soft matte colour (the screen still shows the video).
     pub clay: bool,
     /// sRGB colour of the clay.
@@ -196,6 +208,29 @@ pub enum Pattern {
     Checks,
     Diagonal,
     Waves,
+}
+
+/// How a background moves (see `Style::bg_motion`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BgMotion {
+    None,
+    /// Soft colour fields drifting and blending, like a slow aurora.
+    Aurora,
+    /// A soft band of light sweeping across, resting between passes.
+    Sweep,
+    /// Out-of-focus orbs floating up, nearer ones larger and faster.
+    Orbs,
+}
+
+impl BgMotion {
+    fn code(self) -> f32 {
+        match self {
+            BgMotion::None => 0.0,
+            BgMotion::Aurora => 1.0,
+            BgMotion::Sweep => 2.0,
+            BgMotion::Orbs => 3.0,
+        }
+    }
 }
 
 impl Pattern {
@@ -259,6 +294,11 @@ impl Default for Style {
             pattern_rotation_deg: 0.0,
             bg_video_blur: 0.25,
             bg_video_dim: 0.2,
+            bg_motion: BgMotion::None,
+            bg_motion_speed: 1.0,
+            bg_loop: 0.0,
+            bg_grain: 0.0,
+            bg_parallax: 0.0,
             clay: false,
             clay_color: [0.93, 0.93, 0.92],
             scroll_screen: true,
@@ -406,6 +446,11 @@ struct Globals {
     highlight_fx: [[f32; 4]; MAX_HIGHLIGHTS],
     /// the outline's linear colour and width (screen heights)
     highlight_color: [[f32; 4]; MAX_HIGHLIGHTS],
+    /// background motion: kind, place in its loop (0..1), whole cycles in the loop, grain
+    bg_motion: [f32; 4],
+    /// the background as the camera sees it: shift across and down (frame widths and heights),
+    /// magnification, parallax amount
+    bg_view: [f32; 4],
 }
 
 struct GpuMesh {
@@ -2210,6 +2255,27 @@ impl Engine {
             highlight: highlights.0,
             highlight_fx: highlights.1,
             highlight_color: highlights.2,
+            bg_motion: {
+                // Whole cycles in the loop, so it ends where it began; about one per 10 s at speed 1.
+                let looped = if st.bg_loop > 0.5 { st.bg_loop } else { 20.0 };
+                let cycles = (looped * st.bg_motion_speed.clamp(0.1, 4.0) / 10.0).round().max(1.0);
+                [st.bg_motion.code(), (t as f32 / looped).rem_euclid(1.0), cycles, st.bg_grain.clamp(0.0, 1.0)]
+            },
+            bg_view: {
+                // A distant backdrop: turning the camera slides it across by the angle turned,
+                // panning by a little (it's far), pushing in magnifies it a touch. Half of what a
+                // real far plane does, so it reads as depth, not as the world swinging.
+                let p = st.bg_parallax.clamp(0.0, 1.0);
+                let yaw = cm.yaw + st.camera_yaw_deg.to_radians();
+                let pitch = cm.pitch + st.camera_pitch_deg.to_radians();
+                let fov_x = 2.0 * ((fov_y * 0.5).tan() * aspect).atan();
+                let pan = target - Vec3::new(0.0, -lift, 0.0);
+                let far = 4.0 * rest_dist;
+                let across = -yaw / fov_x + pan.x / (2.0 * far * (fov_x * 0.5).tan());
+                let down = -pitch / fov_y - pan.y / (2.0 * far * (fov_y * 0.5).tan());
+                let mag = (rest_dist * lens / dist.max(1e-4)).clamp(0.2, 8.0);
+                [across * 0.5 * p, down * 0.5 * p, 1.0 + (mag - 1.0) * 0.1 * p, p]
+            },
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2528,6 +2594,15 @@ impl Engine {
             let (Some(a), Some(b)) = (o.layer.state_at(t0), o.layer.state_at(t1)) else { continue };
             let d = ((a.dx - b.dx) * w).hypot((a.dy - b.dy) * h) + (a.scale - b.scale).abs() * o.layer.size * h;
             travel = travel.max(d);
+        }
+        // Orbs floating up: the fastest of them goes 1.3 frame heights per cycle, at twice the
+        // cycle rate (see bg_orbs); a crisp disc needs a sample every pixel and a half of that.
+        // Nearer orbs also slide with the camera by up to 2.6 times the background's shift.
+        if g0.bg_motion[0] == BgMotion::Orbs.code() {
+            let looped = if self.cfg.style.bg_loop > 0.5 { self.cfg.style.bg_loop } else { 20.0 };
+            let per_second = 2.0 * g0.bg_motion[2] / looped * 1.3 * h;
+            let slide = ((g1.bg_view[0] - g0.bg_view[0]) * w).hypot((g1.bg_view[1] - g0.bg_view[1]) * h) * 2.6;
+            travel = travel.max(per_second * (t1 - t0) as f32 + slide);
         }
         ((travel / 1.5).ceil() as u32).clamp(1, max_samples)
     }
@@ -3402,4 +3477,47 @@ mod multi_device_tests {
         let m = pixel(&out, mid);
         assert!(m[0] > 200 && m[1] < 80, "{m:?} at {mid:?}");
     }
+
+    /// An aurora background drifts, and is back where it began at the end of its loop (a looping
+    /// video has no seam); without motion it holds still.
+    #[test]
+    fn a_moving_background_drifts_and_loops_without_a_seam() {
+        let mut cfg = EngineConfig::new(160, 90, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.bg_motion = BgMotion::Aurora;
+        cfg.style.bg_loop = 10.0;
+        let Ok(engine) = Engine::new(cfg) else { return };
+        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+        let input = grey.create_view(&Default::default());
+        // The left eighth of the frame: background only.
+        let strip = |rgba: &[u8]| -> Vec<i32> {
+            (0..90).flat_map(|y| (0..20).map(move |x| (y * 160 + x) * 4)).flat_map(|i| [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]).collect()
+        };
+        let diff = |a: &[i32], b: &[i32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).max().unwrap_or(0);
+        let start = strip(&engine.render_to_rgba(0.0, &input));
+        let later = strip(&engine.render_to_rgba(2.5, &input));
+        let end = strip(&engine.render_to_rgba(10.0, &input));
+        assert!(diff(&start, &later) > 6, "it moves: {}", diff(&start, &later));
+        assert!(diff(&start, &end) <= 2, "it loops: {}", diff(&start, &end));
+    }
+
+    /// With parallax, turning the camera slides the background; without, it doesn't.
+    #[test]
+    fn parallax_slides_the_background_as_the_camera_turns() {
+        let view = |parallax: f32| {
+            let mut cfg = EngineConfig::new(160, 90, 0.46);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.style.bg_parallax = parallax;
+            cfg.style.camera_yaw_deg = 20.0;
+            let engine = Engine::new(cfg).ok()?;
+            Some(engine.globals_at(1.0).bg_view)
+        };
+        let (Some(flat), Some(deep)) = (view(0.0), view(1.0)) else { return };
+        assert_eq!(flat[0], 0.0);
+        assert!(deep[0].abs() > 0.05, "{deep:?}");
+        assert!((deep[2] - 1.0).abs() < 1e-4, "no push-in, no magnification: {deep:?}");
+    }
 }
+
