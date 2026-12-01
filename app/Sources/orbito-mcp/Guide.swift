@@ -48,11 +48,15 @@ let guideSections: [(title: String, body: String)] = [
     1. **Gather.** `orbito_status`; `open_project` for a recording (it opens with Orbito's first
        pass done: long pauses shortened, the director's shots on each control tapped, an ending
        held on the result). `describe_project` lists what's there with ids, the taps' times
-       and what each tap was on (`tapped`: its words and area).
-       `render_contact_sheet` shows the whole recording at a glance. Look at what happens and
-       when before you decide anything.
+       and what each tap was on (`tapped`: its words and area). `analyze_recording` (project
+       "live") maps what happens: each screen and its title, every tap and the control it's on
+       and the screen it opens, scrolls and where they land, still stretches, and the moments
+       most worth a close-up, ranked with why. `render_contact_sheet` shows the whole recording
+       at a glance. Look at what happens and when before you decide anything.
     2. **Direct.** Pitch yourself two or three concepts (a fast tour, one feature in depth, a
-       before and after) and keep the strongest. Then write a board: each shot with its time
+       before and after) and keep the strongest; the map's first moments are the hero shots,
+       and its screens' words are the raw material for the headline (say what the user gets,
+       don't paste a label). Then write a board: each shot with its time
        range, the stretch of the recording it shows (recording seconds), the framing and camera
        move, the words on screen, and the beat it lands on. Pick the tempo (section 5).
     3. **Cut.** `edit_timeline` op keep takes the stretches of the recording you want, in order:

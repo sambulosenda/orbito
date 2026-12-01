@@ -347,16 +347,19 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "analyze_recording",
-        "description": "Run on-device analysis on a screen recording: detect recorded touch indicators (taps/drags), find private PII info (emails, phones, cards, API keys), and/or detect idle pauses.",
+        "description": "What happens in a recording, read on this Mac: start here to plan a video. Returns what_happens: each screen it shows (when, its title read off it, its most prominent words), every tap and swipe (when, where, the control it's on by its words and area, the screen it opens), scrolls, stretches where nothing moves, and the moments most worth a close-up, ranked with why. Also finds private info to blur (emails, phones, cards, API keys) and, asked, idle pauses. Takes a video file (path), a saved project (project_path) or one open in Orbito (project, which also knows a Mac recording's clicks). Times are seconds of the recording, as edit_timeline keep takes them. Usually a few seconds; the first call in a while can take up to a minute while macOS loads text recognition.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "path": ["type": "string", "description": "Absolute path to the screen recording."],
+                "project_path": ["type": "string", "description": "A saved .orbito project: its recording, with the taps it has."],
+                "project": ["type": "string", "description": "A project open in Orbito (\"live\" or \"live:<id>\"): its recording, with the taps it has."],
+                "what_happens": ["type": "boolean", "description": "The map of screens, taps, scrolls, still stretches and ranked moments (default true)."],
                 "detect_taps": ["type": "boolean", "description": "Detect recorded touch indicators for ripples & auto-zoom."],
                 "find_private_info": ["type": "boolean", "description": "Run on-device Vision OCR scan for emails, phones, keys, card/bank numbers."],
                 "find_pauses": ["type": "boolean", "description": "Detect still/idle stretches that can be trimmed."]
             ],
-            "required": ["path"]
+            "required": []
         ]
     ],
     [
@@ -593,6 +596,43 @@ func liveProject(_ name: String) throws -> OpenedProject {
     let revision = (r["revision"] as? NSNumber)?.intValue
     return OpenedProject(file: file, footage: footage, url: url, live: id, revision: revision,
                          name: r["name"] as? String ?? id, tapped: r["tapped"] as? [[String: Any]] ?? [], stamp: "\(id)@\(revision ?? -1)")
+}
+
+/// A recording's map (RecordingAnalysis) as a tool returns it.
+func whatHappens(_ map: RecordingMap) -> [String: Any] {
+    func area(_ r: CGRect?) -> [Double]? {
+        guard let r else { return nil }
+        let parts: [CGFloat] = [r.minX, r.minY, r.width, r.height]
+        return parts.map { (Double($0) * 1000).rounded() / 1000 }
+    }
+    return [
+        "length": secs(map.duration),
+        "screens": map.screens.map { s -> [String: Any] in
+            var d: [String: Any] = ["start": secs(s.start), "end": secs(s.end), "words": s.words]
+            if let t = s.title { d["title"] = t }
+            return d
+        },
+        "taps": map.taps.map { t -> [String: Any] in
+            var d: [String: Any] = ["time": secs(t.start), "end": secs(t.end), "kind": t.isDrag ? "swipe" : "tap",
+                                    "x": secs(Double(t.x)), "y": secs(Double(t.y))]
+            if let c = t.control { d["control"] = c }
+            if let a = area(t.area) { d["area"] = a }
+            if let o = t.opens { d["opens"] = o }
+            return d
+        },
+        "scrolls": map.scrolls.map { s -> [String: Any] in
+            var d: [String: Any] = ["start": secs(s.start), "end": secs(s.end)]
+            if let r = s.reaches { d["reaches"] = r }
+            return d
+        },
+        "still": map.still.map { ["start": secs($0.start), "end": secs($0.end)] },
+        "moments": map.moments.map { m -> [String: Any] in
+            var d: [String: Any] = ["time": secs(m.time), "why": m.why]
+            if let a = area(m.area) { d["area"] = a }
+            return d
+        },
+        "note": "Seconds of the recording (edit_timeline keep takes them). moments are best first: build the hero shots on them, framing each one's area (edit_camera). Words are what the app's screens say: material for a headline about what the user gets, not one to paste. still stretches are where a cut goes.",
+    ]
 }
 
 /// The project a tool's arguments name: `project` ("live", "live:<id>") or `project_path`.
@@ -993,14 +1033,37 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             ])
 
         case "analyze_recording":
-            guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
-            let url = URL(fileURLWithPath: path)
-            guard FileManager.default.fileExists(atPath: url.path) else { return toolResult("file not found: \(path)", isError: true) }
+            // A video, or a project's recording (with the taps it knows: a Mac window's clicks).
+            let footage: Footage
+            var known: TouchSet?
+            if let path = args["path"] as? String, !path.isEmpty {
+                let url = URL(fileURLWithPath: path)
+                guard FileManager.default.fileExists(atPath: url.path) else { return toolResult("file not found: \(path)", isError: true) }
+                footage = Footage.single(url)
+            } else if (args["project"] as? String).map({ !$0.isEmpty }) == true || (args["project_path"] as? String).map({ !$0.isEmpty }) == true {
+                let p = try project(args)
+                footage = p.footage
+                if !p.file.touches.tracks.isEmpty { known = p.file.touches }
+            } else {
+                return toolResult("name the recording: path (a video), project_path (a saved project) or project (one open in Orbito)", isError: true)
+            }
+            guard let url = footage.first else { return toolResult("the project has no recording", isError: true) }
+            let doMap = (args["what_happens"] as? Bool) ?? true
             let doTaps = (args["detect_taps"] as? Bool) ?? true
             let doPrivacy = (args["find_private_info"] as? Bool) ?? true
             let doPauses = (args["find_pauses"] as? Bool) ?? false
             var result: [String: Any] = ["path": url.path]
-            if doTaps {
+            if doMap {
+                let map = try await RecordingAnalysis.map(footage, touches: known)
+                result["what_happens"] = whatHappens(map)
+                if doTaps {
+                    result["taps"] = map.taps.map { t -> [String: Any] in
+                        var d: [String: Any] = ["begin": secs(t.start), "end": secs(t.end), "isDrag": t.isDrag, "x": secs(Double(t.x)), "y": secs(Double(t.y))]
+                        if let c = t.control { d["control"] = c }
+                        return d
+                    }
+                }
+            } else if doTaps {
                 let touches = try await TouchDetection.detect(url)
                 result["taps"] = touches.tracks.map { t in
                     ["begin": t.begin, "end": t.end, "isDrag": t.isDrag, "x": t.points.first?.x ?? 0.5, "y": t.points.first?.y ?? 0.5]
@@ -1013,7 +1076,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 }
             }
             if doPauses {
-                let pauses = try await IdleDetection.find(Footage.single(url), breaks: [])
+                let pauses = try await IdleDetection.find(footage, breaks: [])
                 result["pauses"] = pauses.map { ["start": $0.start, "end": $0.end, "duration": $0.end - $0.start] }
             }
             return toolResult(result)
