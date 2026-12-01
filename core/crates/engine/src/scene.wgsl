@@ -34,6 +34,8 @@ struct Globals {
     shadow_tint: vec4<f32>,  // linear colour, 1 = tinted
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
+    laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
+    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -99,6 +101,12 @@ fn env_lod(rough: f32) -> f32 {
 // its key straight up; it turns with the light angle (around the view axis) and its own yaw.
 // Studios also pick up the background colours so the device sits in its scene.
 fn env_lod_at(dir: vec3<f32>, lod: f32) -> vec3<f32> {
+    return env_lod_tinted(dir, lod, 1.0);
+}
+
+// The environment with `k` of the background's tint (a laptop's aluminium keeps less of it: it
+// stays silver on a coloured backdrop).
+fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
     let cr = cos(g.env.z);
     let sr = sin(g.env.z);
     var d = vec3<f32>(dir.x * cr - dir.y * sr, dir.x * sr + dir.y * cr, dir.z);
@@ -108,7 +116,7 @@ fn env_lod_at(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let u = atan2(d.x, d.z) / 6.2831853 + 0.5;
     let v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
     let light = textureSampleLevel(env_tex, env_samp, vec2<f32>(u, v), lod).rgb * g.env.x;
-    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w;
+    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
     return light + tint;
 }
 
@@ -329,9 +337,8 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
         // On the floor: a soft footprint under the device's lower edge, lying flat, deeper the
-        // further the shadow distance, nudged away from the light (a laptop's: under its base,
-        // centred `style.y` in front of the lid).
-        let centre = (g.model * vec4<f32>(0.0, 0.0, g.style.y, 1.0)).xyz;
+        // further the shadow distance, nudged away from the light.
+        let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
         let depth = g.shadow_geo.z;
         var across = local.x;
         var along = local.y / (g.phone.y + SHADOW_MARGIN);
@@ -342,6 +349,15 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
         p = vec3<f32>(centre.x + across - g.light_dir.x * depth * 0.5,
                       g.shadow_geo.y,
                       centre.z + along * depth * 1.6);
+        if (g.laptop_hinge.z > 0.5) {
+            // A laptop: under its base, in the plane the base stands on (in the lid's space).
+            let dir = vec3<f32>(0.0, -g.laptop.x, g.laptop.y);
+            let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
+            // The footprint's shape spans the lid's height (local.y -1..1): the base's depth.
+            let s = (local.y / g.phone.y * 0.5 + 0.5) * g.laptop.z;
+            let q = vec3<f32>(local.x, g.laptop_hinge.x, g.laptop_hinge.y) + dir * s - up * (g.laptop.w + 0.004);
+            p = (g.model * vec4<f32>(q, 1.0)).xyz;
+        }
     } else {
         // Project the phone's mid-plane onto the shadow plane along the light direction (never forward).
         let travel = -g.light_dir.xyz;
@@ -611,7 +627,8 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f0 = mix(vec3<f32>(0.04), in.color, metal);
         // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
-        let diffuse = in.color * (1.0 - metal) * irradiance(n);
+        let tint_k = select(1.0, 0.25, g.laptop_hinge.z > 0.5);
+        let diffuse = in.color * (1.0 - metal) * env_lod_tinted(n, ENV_LEVELS, tint_k);
         // The studio's lights are close, not at infinity: what a point reflects depends on
         // where on the device it is, so a flat face carries a soft sweep of light across it
         // instead of one even tone. The reflection is taken where the ray meets a room a
@@ -621,7 +638,7 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let room = 2.0;
         let b = dot(at, r);
         let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-        c = diffuse + env_lod_at(near, env_lod(rough)) * f;
+        c = diffuse + env_lod_tinted(near, env_lod(rough), tint_k) * f;
         // Light also falls off from the lit end of the device to the far one.
         let along = dot(in.world - g.model[3].xyz, l) / size;
         c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);

@@ -394,6 +394,10 @@ struct Globals {
     shadow_geo: [f32; 4],
     /// the pointer drawn on a Mac recording: tip x, y (display coordinates), height (screen heights), alpha
     pointer: [f32; 4],
+    /// a laptop's base, for its shadow: sin and cos of the lid's lean, its depth and thickness
+    laptop: [f32; 4],
+    /// and its hinge (y, z in the lid's space); 1 for a laptop
+    laptop_hinge: [f32; 4],
 }
 
 struct GpuMesh {
@@ -761,6 +765,8 @@ pub struct Censor {
 }
 /// Gap between the resting device's bottom edge and the reflective floor.
 const FLOOR_GAP: f32 = 0.05;
+/// How much longer a laptop's lens is than a phone's (see `globals_at`).
+const LAPTOP_LENS: f32 = 1.7;
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
@@ -1430,7 +1436,10 @@ impl Engine {
             for (j, (sx, sy)) in corners.iter().enumerate() {
                 // A laptop's body reaches down to its base's front edge.
                 let p = match self.dims.base {
-                    Some(b) if i == 1 && *sy < 0.0 => Vec3::new(sx * hx, -self.dims.half_h - b.thickness, b.front_z()),
+                    Some(b) if i == 1 && *sy < 0.0 => {
+                        let f = b.front_bottom();
+                        Vec3::new(sx * hx, f.x, f.y)
+                    }
                     _ => Vec3::new(sx * hx, sy * hy, z),
                 };
                 let clip = view_proj * model.transform_point3(p).extend(1.0);
@@ -1461,8 +1470,8 @@ impl Engine {
         // The floor goes under the device as it stands (on its side, its width is its height).
         let (_, fit_h) = self.fit_halves();
         if let Some(b) = self.dims.base {
-            // A laptop stands on its base: the floor is right under it.
-            return (SHADOW_PLANE_Z * k, -(self.dims.half_h + b.thickness + 0.002));
+            // A laptop stands on its base: the floor is at its lowest edge.
+            return (SHADOW_PLANE_Z * k, b.front_bottom().x - 0.002);
         }
         (SHADOW_PLANE_Z * k, -(fit_h + (FLOOR_GAP + 0.12) * k))
     }
@@ -1644,15 +1653,24 @@ impl Engine {
         let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
         let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let (fit_w, mut fit_h) = self.fit_halves();
-        let mut lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
-        // A laptop's deck shows below its lid: framed with it, the two centred together.
-        if self.dims.base.is_some() {
-            fit_h += 0.45 * self.dims.half_h;
-            lift += 0.4 * self.dims.half_h;
+        let (fit_w, fit_h) = self.fit_halves();
+        let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
+        let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
+        if let Some(b) = self.dims.base {
+            // A laptop: its lid's top and its base's front edge (nearer the camera, so lower in the
+            // frame than its height says) as far from the frame's top and bottom, the camera
+            // moved down (not tilted) to centre them.
+            // (On its longer lens the camera stands further back, so the base's reach toward it
+            // counts for less: its depth over the lens.)
+            let (top, f) = (self.dims.half_h, b.front_bottom());
+            let f = glam::Vec2::new(f.x, f.y / LAPTOP_LENS);
+            // A little more room than a phone gets: the base's front swings with the motion's sway.
+            let h = fill * 0.88 * tan_half;
+            let dist = (((top - f.x) / h + f.y) / 2.0).max(dist_w);
+            let down = -((dist - f.y) * top + f.x * dist) / (2.0 * dist - f.y);
+            return (dist, lift + down);
         }
         let dist_h = fit_h / fill / tan_half;
-        let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
         (dist_h.max(dist_w), lift)
     }
 
@@ -1669,16 +1687,17 @@ impl Engine {
             * Mat4::from_rotation_z(-st.device_roll_deg.to_radians());
         let (hw, hh, hd) = (self.dims.half_w, self.dims.half_h, self.dims.half_depth);
         // The device's top and bottom in the frame (1: the frame's top edge, -1 its bottom).
-        // A laptop's base reaches out to its front edge.
-        let mut points = vec![(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)];
-        if let Some(b) = self.dims.base {
-            points.extend([(hw, -hh - b.thickness, b.front_z()), (-hw, -hh - b.thickness, b.front_z())]);
-        }
+        // The lid's corners (a laptop's base, reaching out toward the camera, swings well past the
+        // frame's bottom with the least sway: it's cropped there, as a close shot of a laptop is).
+        let points = [(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)];
+        // (A laptop is shot on a longer lens, from further back: what comes toward the camera
+        // counts for that much less, as in `size_framing_for`.)
+        let near_k = if self.dims.base.is_some() { 1.0 / LAPTOP_LENS } else { 1.0 };
         let reach = |model: Mat4| {
             let (mut top, mut bottom) = (f32::MIN, f32::MAX);
-            for &(x, y, z) in &points {
+            for &(x, y, z) in points.iter() {
                 let p = model.transform_point3(Vec3::new(x, y, z));
-                let v = (p.y + lift) / ((dist - p.z).max(1e-3) * tan_half);
+                let v = (p.y + lift) / ((dist - p.z * near_k).max(1e-3) * tan_half);
                 top = top.max(v);
                 bottom = bottom.min(v);
             }
@@ -1909,7 +1928,9 @@ impl Engine {
         // Keyframed camera, and the scene camera: look at another part of the device.
         target += Vec3::new(cm.pan[0] + st.camera_pan_x, -(cm.pan[1] + st.camera_pan_y), 0.0) * (2.0 * self.dims.half_h);
         // Lens: a narrower view from further away keeps the framing and flattens perspective.
-        let lens = (cm.lens * st.camera_lens.clamp(0.3, 5.0)).clamp(0.3, 5.0);
+        // A laptop is shot on a longer lens: its base, reaching toward the camera, isn't
+        // stretched wider than its lid.
+        let lens = (cm.lens * st.camera_lens.clamp(0.3, 5.0) * if self.dims.base.is_some() { LAPTOP_LENS } else { 1.0 }).clamp(0.3, 6.0);
         let fov_y = 2.0 * ((FOV_Y_DEG.to_radians() * 0.5).tan() / lens).atan();
         dist *= lens;
         let far = (dist * 4.0).max(50.0);
@@ -1962,7 +1983,7 @@ impl Engine {
         } else {
             ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
         };
-        let floor_y = -(self.dims.half_h + self.dims.base.map_or(FLOOR_GAP, |b| b.thickness + 0.002));
+        let floor_y = self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
         let g = Globals {
@@ -1986,17 +2007,13 @@ impl Engine {
             ],
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
             // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse).
-            // y: where the floor shadow's footprint centres (a laptop's: under its base).
-            style: [
-                0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0),
-                self.dims.base.map_or(0.0, |b| b.back_z + b.depth / 2.0),
-                0.0,
-                0.0,
-            ],
-            mirror: (Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0))
-                * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
-                * model)
-                .to_cols_array_2d(),
+            style: [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            // Mirrored in the floor; a laptop in the plane its base stands on.
+            mirror: match self.dims.base {
+                Some(b) => model * b.floor_mirror(),
+                None => Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0)) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * model,
+            }
+            .to_cols_array_2d(),
             refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, 0.0],
             touches,
             censor,
@@ -2043,8 +2060,7 @@ impl Engine {
                 // A laptop stands on the floor, its shadow under its base.
                 if st.shadow_below || self.dims.base.is_some() { 1.0 } else { 0.0 },
                 shadow_floor_y,
-                // A laptop's footprint is its base's, as deep as it is.
-                self.dims.base.map_or(self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0), |b| b.depth * 0.36),
+                self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0),
                 // 1 when the device is on its side: its long side lies along the floor.
                 if self.fit_halves().0 > self.dims.half_w + 1e-4 { 1.0 } else { 0.0 },
             ],
@@ -2052,6 +2068,8 @@ impl Engine {
                 .pointer
                 .as_ref()
                 .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
+            laptop: self.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]),
+            laptop_hinge: self.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2144,7 +2162,7 @@ impl Engine {
         let device_z = model.w_axis.z;
         let (shadow_z, _) = self.shadow_planes();
         let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
-        let floor_y = -(self.dims.half_h + self.dims.base.map_or(FLOOR_GAP, |b| b.thickness + 0.002));
+        let floor_y = self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002);
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         g.model = model.to_cols_array_2d();
@@ -2171,6 +2189,8 @@ impl Engine {
         g.touches = touches;
         // The pointer belongs to the main recording.
         g.pointer = [0.0; 4];
+        g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
+        g.laptop_hinge = dev.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
         g.censor = censor;
         g.censor_params = [censor_count as f32, 0.025, 0.0, 0.0];
         g.touch_params = [r0, cfg.indicator_radius, visible.len() as f32, 0.0];
