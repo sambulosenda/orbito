@@ -784,6 +784,8 @@ public final class FrameStills: @unchecked Sendable {
     public var isStill: Bool { job.media.isStill }
     /// The recording's length as edited (the trim's out point can be no later).
     public var length: Double { job.media.duration }
+    /// The recording's shape as shown (width / height), before a crop.
+    public var displayAspect: CGFloat { CGFloat(job.media.displayAspect) }
 
     public init(footage: Footage, options: ExportOptions) async throws {
         let scene = try await Exporter.load(footage: footage, options: options)

@@ -216,6 +216,8 @@ public final class PreviewController {
 
     /// Whether the loaded input is a still screenshot (animated by the presets).
     public var isStill: Bool { media?.isStill ?? false }
+    /// The recording's shape as shown (width / height), before a crop; a phone's before one loads.
+    public var displayAspect: Float { media?.displayAspect ?? 0.46 }
     /// The loaded (and edited) video asset, for on-device speech transcription.
     public var loadedVideoAsset: AVAsset? {
         if case .video(let asset, _)? = media?.kind { return asset }

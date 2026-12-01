@@ -337,6 +337,9 @@ struct ReviewIssuesButton: View {
         case .tooManyFonts: return "textformat"
         case .titlesOverlap: return "square.on.square"
         case .titleLowContrast: return "circle.lefthalf.filled"
+        case .calloutBrief: return "timer"
+        case .calloutAfterTap: return "hand.tap"
+        case .calloutOverTitle: return "square.on.square"
         }
     }
 }

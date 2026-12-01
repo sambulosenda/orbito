@@ -63,6 +63,11 @@ public struct ReviewInput: Sendable {
     /// Where the cards sit; `content` is the video's length.
     public var timing: CardTiming
     public var titles: [Title] = []
+    /// Callouts, timed as titles are; `screen` is the part of the recording on the device's
+    /// screen (after a crop) and `screenAspect` its shape there, for where their labels land.
+    public var callouts: [Callout] = []
+    public var screen = CGRect(x: 0, y: 0, width: 1, height: 1)
+    public var screenAspect: CGFloat = 0.46
     /// Captions, timed from the edited video's start (see `trimStart`).
     public var captions = CaptionTrack()
     public var trimStart: Double = 0
@@ -133,10 +138,11 @@ public struct ReviewIssue: Identifiable, Equatable, Sendable {
         case deadAir, shortEnding, briefZoom, previewLength, cutMidGesture, deviceAtEdge, deviceTurnedAway, tooManyFonts
         case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titleOnDevice, titlesOverlap, titleLowContrast
         case captionsSmall, captionsCovered, captionsNearEdge
+        case calloutBrief, calloutAfterTap, calloutOverTitle
     }
 
     public enum Target: Hashable, Sendable {
-        case title(UUID), shot(UUID), captions
+        case title(UUID), shot(UUID), captions, callout(UUID)
     }
 
     public var kind: Kind
@@ -153,6 +159,7 @@ public struct ReviewIssue: Identifiable, Equatable, Sendable {
         case .title(let id): t = id.uuidString
         case .shot(let id): t = id.uuidString
         case .captions: t = "captions"
+        case .callout(let id): t = id.uuidString
         case nil: t = ""
         }
         return "\(kind.rawValue)|\(aspect.rawValue)|\(t)|\(Int((start * 100).rounded()))"
@@ -195,16 +202,19 @@ extension Review {
                                    message: "The words on screen use \(families.count) typefaces (\(families.joined(separator: ", "))); two at most read as one design."))
         }
         out += titleTiming(input.titles, content: input.content, aspect: a)
+        out += calloutTiming(input.callouts, taps: input.taps, content: input.content, aspect: a)
         // Captions too small are too small in every shape: said for the first shape checked.
         var sizeChecked = false
         if input.canvasExported {
             out += titlePlacement(input.titles, aspect: a, content: input.content, canvas: a, device: input.device[a] ?? [])
+            out += calloutsOverTitles(input, aspect: a)
             out += captionIssues(input.captions, aspect: a, trimStart: input.trimStart, canvas: a)
             out += edgeIssues(input.device[a] ?? [], aspect: a, canvas: a, busy: [])
             sizeChecked = true
         }
         for other in Set(input.otherAspects).subtracting([a]).sorted(by: { $0.rawValue < $1.rawValue }) {
             out += titlePlacement(input.titles, aspect: other, content: input.content, canvas: a, device: input.device[other] ?? [])
+            out += calloutsOverTitles(input, aspect: other)
             out += captionIssues(input.captions, aspect: other, trimStart: input.trimStart, canvas: a)
                 .filter { $0.kind != .captionsSmall || !sizeChecked }
             out += edgeIssues(input.device[other] ?? [], aspect: other, canvas: a, busy: [])

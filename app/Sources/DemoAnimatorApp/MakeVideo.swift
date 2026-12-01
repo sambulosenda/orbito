@@ -47,6 +47,16 @@ enum Destination: String, CaseIterable, Identifiable {
         }
     }
 
+    /// How many tapped controls it points out with a callout: every step of a walkthrough; the
+    /// moments that matter in the shorter videos (more would crowd them).
+    var callouts: Int {
+        switch self {
+        case .walkthrough: return .max
+        case .appStore, .launch: return 3
+        case .reels, .website: return 2
+        }
+    }
+
     /// The template that suits it, with a headline or without (a template made for a headline
     /// would leave its space empty).
     func template(headline: Bool) -> String {
@@ -130,6 +140,21 @@ extension AppModel {
         if let template { made.did.append("used the \(template.name) template") }
         if !words.isEmpty { made.did.append("titled it “\(words)”\(onCard ? " on its opening card" : "")") }
         if destination == .launch, name.isEmpty { made.notes.append("Give your app's name for the closing card (and the opening one).") }
+
+        // What's tapped, pointed out: a callout on the controls that matter, named from their
+        // words (in place of any there were). Polish then keeps their labels off the titles in
+        // each shape.
+        if !touches.isEmpty, !isLocked(.titles), !offLanes.contains(.titles) {
+            progress("Pointing out what's tapped")
+            let taps = await tapsWithControls()
+            let pointed = CalloutRenderer.key(CalloutRenderer.fromTaps(taps, length: outputLength), count: destination.callouts)
+            if !pointed.isEmpty {
+                callouts = pointed
+                let named = pointed.filter(\.hasLabel).count
+                made.did.append(named == pointed.count ? "named \(Self.count(named, "tapped control")) with a callout"
+                                : "pointed out \(Self.count(pointed.count, "tapped control")) with a callout")
+            }
+        }
 
         // The music, if any: added, its beat found, for Polish to cut to.
         if let music {

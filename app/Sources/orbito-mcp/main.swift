@@ -746,6 +746,10 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     var input = ReviewInput(aspect: f.aspect, timing: f.cards.timing(content: content))
     input.otherAspects = otherShapes
     input.titles = f.liveTitles
+    input.callouts = f.liveCallouts
+    let crop = f.crop.rect.map { CGFloat($0) }
+    input.screen = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
+    input.screenAspect = scene.displayAspect * crop[2] / crop[3]
     input.captions = off.contains(.captions) ? CaptionTrack() : (f.captions ?? CaptionTrack())
     input.trimStart = t0
     input.shots = f.liveShots
@@ -1220,6 +1224,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                     case .title(let id): d["titleId"] = id.uuidString
                     case .shot(let id): d["cameraMoveId"] = id.uuidString
                     case .captions: d["captions"] = true
+                    case .callout(let id): d["calloutId"] = id.uuidString
                     case nil: break
                     }
                     return d

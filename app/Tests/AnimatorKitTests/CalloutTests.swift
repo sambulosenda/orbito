@@ -107,4 +107,75 @@ final class CalloutTests: XCTestCase {
         c.side = .left
         XCTAssertEqual(c.resolvedSide(screenAspect: 1.6), .left)
     }
+
+    /// A phone held straight on in the middle of a 16:9 frame, every quarter second.
+    private func phone(until end: Double) -> [DeviceSample] {
+        stride(from: 0.0, through: end, by: 0.25).map {
+            DeviceSample(time: $0, screen: CGRect(x: 0.4, y: 0.1, width: 0.2, height: 0.8),
+                         body: CGRect(x: 0.39, y: 0.09, width: 0.22, height: 0.82))
+        }
+    }
+
+    private func input(_ callouts: [Callout], titles: [Title] = [], taps: [Double] = []) -> ReviewInput {
+        var i = ReviewInput(aspect: .landscape, timing: CardSettings().timing(content: 10))
+        i.callouts = callouts
+        i.titles = titles
+        i.taps = taps
+        i.screenAspect = 0.46
+        i.device[.landscape] = phone(until: 10)
+        return i
+    }
+
+    /// One left up long after its tap is ended just after it; one too short to read is started
+    /// earlier, never into the one before.
+    func testReviewEndsACalloutAtItsTapAndGivesOneTimeToBeRead() {
+        let late = Callout(text: "General", rect: CGRect(x: 0.1, y: 0.3, width: 0.3, height: 0.05), start: 1, duration: 4)
+        let quick = Callout(text: "Privacy & Security", rect: CGRect(x: 0.1, y: 0.5, width: 0.3, height: 0.05), start: 5.6, duration: 0.8)
+        let issues = Review.check(input([late, quick], taps: [2.5, 6.3]))
+        XCTAssertEqual(Set(issues.filter { $0.kind == .calloutAfterTap }.map(\.target)), [.callout(late.id)])
+        XCTAssertEqual(Set(issues.filter { $0.kind == .calloutBrief }.map(\.target)), [.callout(quick.id)])
+        let fix = Review.fixCallouts(input([late, quick], taps: [2.5, 6.3]))
+        XCTAssertEqual(fix.ended, 1)
+        XCTAssertEqual(fix.lengthened, 1)
+        XCTAssertEqual(fix.callouts[0].end, 2.8, accuracy: 1e-9)
+        XCTAssertGreaterThanOrEqual(fix.callouts[1].start, fix.callouts[0].end)
+        XCTAssertEqual(fix.callouts[1].end, quick.end, accuracy: 1e-9, "it still leaves when it did")
+        XCTAssertTrue(Review.check(input(fix.callouts, taps: [2.5, 6.3])).filter { $0.kind == .calloutAfterTap || $0.kind == .calloutBrief }.isEmpty)
+    }
+
+    /// A label landing on a title beside the device is reported, and moved to the other side.
+    func testALabelOverATitleMovesToTheOtherSide() {
+        let c = Callout(text: "General", rect: CGRect(x: 0.6, y: 0.3, width: 0.3, height: 0.05), start: 1, duration: 3)
+        var t = Title()
+        t.text = "Ship faster"
+        t.x = 0.73
+        t.y = 0.36
+        t.start = 0.5
+        t.duration = 4
+        guard let label = CalloutRenderer.labelRect(c, frame: CGSize(width: 1920, height: 1080),
+                                                    screenCorners: phone(until: 0)[0].screen, screenAspect: 0.46) else {
+            return XCTFail("no label")
+        }
+        XCTAssertGreaterThan(label.minX, 0.6, "right of the phone: \(label)")
+        XCTAssertEqual(label.midY, 0.1 + 0.8 * 0.325, accuracy: 0.01, "level with the control")
+        let issues = Review.check(input([c], titles: [t]))
+        XCTAssertEqual(issues.filter { $0.kind == .calloutOverTitle }.map(\.target), [.callout(c.id)])
+        let fix = Review.fixCallouts(input([c], titles: [t]))
+        XCTAssertEqual(fix.moved, 1)
+        XCTAssertEqual(fix.callouts[0].side, .left)
+        XCTAssertTrue(Review.check(input(fix.callouts, titles: [t])).filter { $0.kind == .calloutOverTitle }.isEmpty)
+    }
+
+    /// The key callouts of many: labelled ones first, the first and last always, spread between.
+    func testTheKeyCalloutsAreSpreadOverTheVideo() {
+        let many = (0..<7).map { k in
+            Callout(text: k == 3 ? "" : "Step \(k)", rect: CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.05),
+                    start: Double(k) * 2, duration: 1.5, style: k == 3 ? .outline : .label)
+        }
+        let three = CalloutRenderer.key(many, count: 3)
+        XCTAssertEqual(three.map(\.text), ["Step 0", "Step 4", "Step 6"])
+        XCTAssertEqual(CalloutRenderer.key(many, count: .max).count, 7, "every step, an icon's outline included")
+        XCTAssertEqual(CalloutRenderer.key(Array(many.prefix(2)), count: 3).count, 2)
+        XCTAssertTrue(CalloutRenderer.key(many, count: 0).isEmpty)
+    }
 }

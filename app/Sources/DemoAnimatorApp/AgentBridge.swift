@@ -110,6 +110,7 @@ final class AgentBridge {
                     case .title(let id): d["titleId"] = id.uuidString
                     case .shot(let id): d["cameraMoveId"] = id.uuidString
                     case .captions: d["captions"] = true
+                    case .callout(let id): d["calloutId"] = id.uuidString
                     case nil: break
                     }
                     return d

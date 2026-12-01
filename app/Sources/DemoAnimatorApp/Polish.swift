@@ -207,6 +207,18 @@ extension AppModel {
             }
         }
 
+        // Callouts: each ended just after a tap it would outlive, given time to be read, and its
+        // label moved off any title it covers (after the titles have found their places).
+        if !isLocked(.titles), !offLanes.contains(.titles), !callouts.isEmpty {
+            let fix = Review.fixCallouts(reviewInput())
+            if fix.changed > 0 {
+                callouts = fix.callouts
+                if fix.ended > 0 { did.append("ended \(Self.count(fix.ended, "callout")) as \(fix.ended == 1 ? "its tap happens" : "their taps happen")") }
+                if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "callout")) time to be read") }
+                if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "callout label")) off the titles") }
+            }
+        }
+
         // The device turned away from a title beside it: turned toward it (in the look; the
         // motion's own turn stays), by as little as does it, if that puts nothing else wrong.
         if !offLanes.contains(.titles) {
@@ -334,6 +346,10 @@ extension AppModel {
         }
         for shape in Set((i.canvasExported ? [aspect] : []) + i.otherAspects) { i.device[shape] = deviceSamples(in: shape) }
         i.titles = offLanes.contains(.titles) ? [] : titles
+        i.callouts = liveCallouts
+        let crop = self.crop.rect.map { CGFloat($0) }
+        i.screen = CGRect(x: crop[0], y: crop[1], width: crop[2], height: crop[3])
+        i.screenAspect = CGFloat(preview.displayAspect) * crop[2] / crop[3]
         i.captions = offLanes.contains(.captions) ? CaptionTrack() : captions
         i.trimStart = t0
         i.shots = shots.filter { $0.isDevice ? !offLanes.contains(.device) : !offLanes.contains(.camera) }

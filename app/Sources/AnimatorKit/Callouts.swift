@@ -168,38 +168,12 @@ public enum CalloutRenderer {
         let short = min(frame.width, frame.height)
         for c in callouts where c.hasLabel {
             guard let label = labelPicture(c.text, shortSide: short, frame: frame) else { continue }
-            let side = c.resolvedSide(screenAspect: screenAspect)
             let start = lead + c.start, end = lead + c.end
-            // Screen heights across, in the recording's x (its width is `screenAspect` heights).
-            let perHeight = screen.width / max(0.05, screenAspect)
-            let padX = CGFloat(pad) * perHeight, padY = CGFloat(pad) * screen.height
-            let r = outlined(c, screen: screen, screenAspect: screenAspect)
-            // Where the line leaves the control (its edge facing the label) and where the label
-            // is pinned (beside the screen, level with the control).
-            let from: CGPoint, pin: CGPoint
-            switch side {
-            case .left, .auto:
-                from = CGPoint(x: r.minX - padX, y: r.midY)
-                pin = CGPoint(x: screen.minX - reach * perHeight, y: r.midY)
-            case .right:
-                from = CGPoint(x: r.maxX + padX, y: r.midY)
-                pin = CGPoint(x: screen.maxX + reach * perHeight, y: r.midY)
-            case .above:
-                from = CGPoint(x: r.midX, y: r.minY - padY)
-                pin = CGPoint(x: r.midX, y: screen.minY - reach * screen.height)
-            case .below:
-                from = CGPoint(x: r.midX, y: r.maxY + padY)
-                pin = CGPoint(x: r.midX, y: screen.maxY + reach * screen.height)
-            }
-            // The label's near edge at its pin: its centre half its size further out.
-            let size = Float(CGFloat(label.height) / frame.height)
-            let halfW = Float(CGFloat(label.width) / frame.width) / 2, halfH = size / 2
-            let (ox, oy): (Float, Float) = switch side {
-            case .left, .auto: (-halfW, 0)
-            case .right: (halfW, 0)
-            case .above: (0, -halfH)
-            case .below: (0, halfH)
-            }
+            let place = placement(c, label: CGSize(width: label.width, height: label.height), frame: frame,
+                                  screen: screen, screenAspect: screenAspect)
+            let (from, pin) = (place.from, place.pin)
+            let size = Float(place.size.height)
+            let (ox, oy) = (Float(place.offset.x), Float(place.offset.y))
             let labelIndex = firstIndex + out.count
             out.append(OverlayLayer(rgba: label.data, width: UInt32(label.width), height: UInt32(label.height),
                                     x: ox, y: oy, size: size, start: start + 0.3, end: end,
@@ -222,6 +196,68 @@ public enum CalloutRenderer {
             }
         }
         return out
+    }
+
+    /// Where a callout's parts go: `from`, where its line leaves the control (the edge facing the
+    /// label), and `pin`, where its label is pinned (beside the screen, level with the control),
+    /// both in the recording's coordinates (0...1 of it, beyond them off the screen); the label's
+    /// centre's offset from its pin and its size, as fractions of the frame (so its near edge is
+    /// at the pin). `label` is the label picture's size in pixels.
+    static func placement(_ c: Callout, label: CGSize, frame: CGSize, screen: CGRect, screenAspect: CGFloat)
+        -> (from: CGPoint, pin: CGPoint, offset: CGPoint, size: CGSize) {
+        let side = c.resolvedSide(screenAspect: screenAspect)
+        // Screen heights across, in the recording's x (its width is `screenAspect` heights).
+        let perHeight = screen.width / max(0.05, screenAspect)
+        let padX = CGFloat(pad) * perHeight, padY = CGFloat(pad) * screen.height
+        let r = outlined(c, screen: screen, screenAspect: screenAspect)
+        let from: CGPoint, pin: CGPoint
+        switch side {
+        case .left, .auto:
+            from = CGPoint(x: r.minX - padX, y: r.midY)
+            pin = CGPoint(x: screen.minX - reach * perHeight, y: r.midY)
+        case .right:
+            from = CGPoint(x: r.maxX + padX, y: r.midY)
+            pin = CGPoint(x: screen.maxX + reach * perHeight, y: r.midY)
+        case .above:
+            from = CGPoint(x: r.midX, y: r.minY - padY)
+            pin = CGPoint(x: r.midX, y: screen.minY - reach * screen.height)
+        case .below:
+            from = CGPoint(x: r.midX, y: r.maxY + padY)
+            pin = CGPoint(x: r.midX, y: screen.maxY + reach * screen.height)
+        }
+        let size = CGSize(width: label.width / frame.width, height: label.height / frame.height)
+        let offset: CGPoint = switch side {
+        case .left, .auto: CGPoint(x: -size.width / 2, y: 0)
+        case .right: CGPoint(x: size.width / 2, y: 0)
+        case .above: CGPoint(x: 0, y: -size.height / 2)
+        case .below: CGPoint(x: 0, y: size.height / 2)
+        }
+        return (from, pin, offset, size)
+    }
+
+    /// Where a callout's label is in a frame of `frame` size when the screen's corners are
+    /// `screenCorners` (0...1 of the frame, going round from the top left): its pin carried with
+    /// the screen, its near edge there, slid inside the frame as the renderer slides it. nil for
+    /// a callout without a label.
+    public static func labelRect(_ c: Callout, frame: CGSize, screenCorners q: [CGPoint],
+                                 screen: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+                                 screenAspect: CGFloat) -> CGRect? {
+        guard c.hasLabel, q.count == 4,
+              let pic = labelPicture(c.text, shortSide: min(frame.width, frame.height), frame: frame) else { return nil }
+        let place = placement(c, label: CGSize(width: pic.width, height: pic.height), frame: frame, screen: screen, screenAspect: screenAspect)
+        // The pin in the screen's own 0...1 (beyond it, off the screen), carried by the corners.
+        let u = (place.pin.x - screen.minX) / max(1e-3, screen.width), v = (place.pin.y - screen.minY) / max(1e-3, screen.height)
+        let top = CGPoint(x: q[0].x + (q[1].x - q[0].x) * u, y: q[0].y + (q[1].y - q[0].y) * u)
+        let bottom = CGPoint(x: q[3].x + (q[2].x - q[3].x) * u, y: q[3].y + (q[2].y - q[3].y) * u)
+        let at = CGPoint(x: top.x + (bottom.x - top.x) * v, y: top.y + (bottom.y - top.y) * v)
+        var centre = CGPoint(x: at.x + place.offset.x, y: at.y + place.offset.y)
+        // As the renderer keeps it in the frame: 3% of its height from each edge.
+        let aspect = frame.width / max(1, frame.height)
+        let (mx, my) = (0.03 / aspect + place.size.width / 2, 0.03 + place.size.height / 2)
+        centre.x = mx <= 1 - mx ? min(max(centre.x, mx), 1 - mx) : 0.5
+        centre.y = my <= 1 - my ? min(max(centre.y, my), 1 - my) : 0.5
+        return CGRect(x: centre.x - place.size.width / 2, y: centre.y - place.size.height / 2,
+                      width: place.size.width, height: place.size.height)
     }
 
     /// The label: white words on a dark pill, sized as a supporting line is (readable on a phone).
@@ -260,6 +296,20 @@ public enum CalloutRenderer {
             return true
         }
         return ok ? data : nil
+    }
+
+    /// At most `count` of `callouts`, spread over the video: the labelled ones first (a control's
+    /// name says more than a ring round an icon), the first and last of them always, the rest
+    /// evenly between. In the order they happen.
+    public static func key(_ callouts: [Callout], count: Int) -> [Callout] {
+        guard count > 0 else { return [] }
+        let sorted = callouts.sorted { $0.start < $1.start }
+        let labelled = sorted.filter(\.hasLabel)
+        let pool = labelled.count >= min(count, sorted.count) ? labelled : sorted
+        guard pool.count > count else { return pool }
+        guard count > 1 else { return [pool[pool.count / 2]] }
+        let picks = Set((0..<count).map { Int((Double($0) * Double(pool.count - 1) / Double(count - 1)).rounded()) })
+        return picks.sorted().map { pool[$0] }
     }
 
     /// A callout for each tap on a control, in the order they happen: labelled with the
