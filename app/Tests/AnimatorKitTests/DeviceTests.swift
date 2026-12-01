@@ -86,7 +86,7 @@ final class StyleCodingTests: XCTestCase {
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop"])
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "blue", "orange"])
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }
     }

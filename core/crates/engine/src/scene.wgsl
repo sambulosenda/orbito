@@ -329,8 +329,9 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
         // On the floor: a soft footprint under the device's lower edge, lying flat, deeper the
-        // further the shadow distance, nudged away from the light.
-        let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+        // further the shadow distance, nudged away from the light (a laptop's: under its base,
+        // centred `style.y` in front of the lid).
+        let centre = (g.model * vec4<f32>(0.0, 0.0, g.style.y, 1.0)).xyz;
         let depth = g.shadow_geo.z;
         var across = local.x;
         var along = local.y / (g.phone.y + SHADOW_MARGIN);

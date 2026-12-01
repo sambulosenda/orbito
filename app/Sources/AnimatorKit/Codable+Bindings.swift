@@ -118,7 +118,7 @@ extension DeviceColor: NamedEnumCodable {
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("laptop", .laptop)] }
 }
 
 extension Style: Codable {

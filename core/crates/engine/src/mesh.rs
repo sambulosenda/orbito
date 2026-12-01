@@ -36,6 +36,8 @@ pub enum DeviceSize {
     /// An Android phone, about 153 mm tall: a camera bar across the back, both buttons on the
     /// right, a punch-hole front camera. A different phone, not a size of the others.
     Android,
+    /// A laptop (see `laptop.rs`): the screen in its lid, a base with a keyboard and trackpad.
+    Laptop,
 }
 
 impl DeviceSize {
@@ -45,6 +47,7 @@ impl DeviceSize {
             DeviceSize::Pro => 1.0,
             DeviceSize::ProMax => 150.0 / 163.4,
             DeviceSize::Android => 150.0 / 152.8,
+            DeviceSize::Laptop => 1.0,
         }
     }
 }
@@ -93,6 +96,8 @@ pub struct PhoneDims {
     pub hardware_scale: f32,
     /// Which phone this is (a tablet or the flat look is the same whichever).
     pub model: DeviceSize,
+    /// A laptop's base, under and in front of its lid (the lid being the device).
+    pub base: Option<crate::laptop::LaptopBase>,
 }
 
 impl PhoneDims {
@@ -104,6 +109,15 @@ impl PhoneDims {
 
     /// As `for_screen_aspect`, for a given phone. A tablet or the flat look is the same whichever.
     pub fn for_device(screen_aspect: f32, corner_r: f32, flat: bool, size: DeviceSize) -> Self {
+        if size == DeviceSize::Laptop {
+            // The flat look: the lid alone, a plain slab.
+            let mut d = crate::laptop::dims(screen_aspect);
+            if flat {
+                d.flat = true;
+                d.base = None;
+            }
+            return d;
+        }
         let tablet = is_tablet(screen_aspect);
         // The bezel, thickness and edge are the same in millimetres on every phone, so they are
         // smaller against a larger body.
@@ -129,6 +143,7 @@ impl PhoneDims {
             flat,
             hardware_scale: k,
             model: size,
+            base: None,
         }
     }
 
@@ -152,6 +167,7 @@ impl PhoneDims {
             flat: true,
             hardware_scale: 1.0,
             model: DeviceSize::Pro,
+            base: None,
         }
     }
 
@@ -213,6 +229,9 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
 pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     if d.flat {
         return flat_body(d);
+    }
+    if d.model == DeviceSize::Laptop {
+        return crate::laptop::body(d, color);
     }
     crate::hardware::detailed_body(d, color, logo)
 }

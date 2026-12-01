@@ -1434,8 +1434,11 @@ struct DeviceModelPicker: View {
         let families = DeviceModels.installed
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
-        // A tablet-shaped recording has one built-in device; a phone-shaped one has the two phones.
-        if tablet && families.isEmpty {
+        // A tablet-shaped recording has one built-in device, a computer's screen another; a
+        // phone-shaped one has the phones.
+        if genericName == "Computer" && families.isEmpty {
+            LabeledContent("Model", value: "Laptop")
+        } else if tablet && families.isEmpty {
             LabeledContent("Model", value: "iPad Pro")
         } else {
             InspectorPicker("Model", selection: Binding(

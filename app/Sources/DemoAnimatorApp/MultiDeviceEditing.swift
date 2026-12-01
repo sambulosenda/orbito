@@ -57,7 +57,7 @@ extension AppModel {
                     if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
                        let px = try? await loaded.pixelSize() {
                         track.deviceSize = .matching(pixels: px)
-                        if DeviceSize.isComputerScreen(pixels: px) { track.screenOnly = true }
+                        if DeviceSize.isComputerScreen(pixels: px) { track.deviceSize = .laptop }
                     }
                     // Alternate frame finish so paired phones immediately read as distinct hardware.
                     let colors: [DeviceColor] = [.black, .silver, .blue, .orange]
@@ -397,6 +397,7 @@ struct DeviceTrackInspector: View {
                     Text("iPhone 17 Pro").tag(DeviceSize.pro)
                     Text("iPhone 17 Pro Max").tag(DeviceSize.proMax)
                     Text("Android Phone").tag(DeviceSize.android)
+                    Text("Laptop").tag(DeviceSize.laptop)
                 }
             }
             let screenOnly = track.screenOnly ?? false

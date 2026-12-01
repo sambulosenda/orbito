@@ -294,6 +294,24 @@ extension AgentBridge {
                 if let logo { model.cards.logo = logo }
             }
         }
+        if let name = args["device"] as? String {
+            // The device the recording plays on.
+            let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
+                "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
+                "iphone-pro-max": (.proMax, false), "android": (.android, false),
+            ]
+            guard let choice = choices[name] else {
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max or android.")
+            }
+            parts.append("Device")
+            changes.append {
+                model.style.screenOnly = choice.screenOnly
+                if let size = choice.size {
+                    model.style.deviceSize = size
+                    model.style.deviceModel = ""
+                }
+            }
+        }
         if let scale = Self.number(args["device_scale"]) {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
@@ -306,7 +324,7 @@ extension AgentBridge {
             changes.append { model.setPointerScale(Float(scale)) }
         }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device_scale, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
@@ -318,6 +336,8 @@ extension AgentBridge {
         r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
+        r["device"] = model.style.screenOnly ? "screen"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "android": "android", "laptop": "laptop"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         return r
     }

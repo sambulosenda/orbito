@@ -6,6 +6,7 @@
 pub mod camera;
 pub mod envmap;
 mod hardware;
+pub mod laptop;
 mod logo;
 pub mod mesh;
 pub mod model;
@@ -1427,7 +1428,12 @@ impl Engine {
         let corners = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
         for (i, (hx, hy)) in [(sh.x, sh.y), (bw, bh)].into_iter().enumerate() {
             for (j, (sx, sy)) in corners.iter().enumerate() {
-                let clip = view_proj * model.transform_point3(Vec3::new(sx * hx, sy * hy, z)).extend(1.0);
+                // A laptop's body reaches down to its base's front edge.
+                let p = match self.dims.base {
+                    Some(b) if i == 1 && *sy < 0.0 => Vec3::new(sx * hx, -self.dims.half_h - b.thickness, b.front_z()),
+                    _ => Vec3::new(sx * hx, sy * hy, z),
+                };
+                let clip = view_proj * model.transform_point3(p).extend(1.0);
                 if clip.w <= 1e-6 {
                     return None;
                 }
@@ -1454,6 +1460,10 @@ impl Engine {
         let k = self.cfg.style.shadow_distance.clamp(0.3, 3.0);
         // The floor goes under the device as it stands (on its side, its width is its height).
         let (_, fit_h) = self.fit_halves();
+        if let Some(b) = self.dims.base {
+            // A laptop stands on its base: the floor is right under it.
+            return (SHADOW_PLANE_Z * k, -(self.dims.half_h + b.thickness + 0.002));
+        }
         (SHADOW_PLANE_Z * k, -(fit_h + (FLOOR_GAP + 0.12) * k))
     }
 
@@ -1634,10 +1644,15 @@ impl Engine {
         let with_reflection = self.cfg.style.reflection.clamp(0.0, 1.0) > 0.0;
         let fill = self.cfg.style.device_scale.clamp(0.3, 2.2) * if with_reflection { 0.8 } else { 1.0 };
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-        let (fit_w, fit_h) = self.fit_halves();
+        let (fit_w, mut fit_h) = self.fit_halves();
+        let mut lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
+        // A laptop's deck shows below its lid: framed with it, the two centred together.
+        if self.dims.base.is_some() {
+            fit_h += 0.45 * self.dims.half_h;
+            lift += 0.4 * self.dims.half_h;
+        }
         let dist_h = fit_h / fill / tan_half;
         let dist_w = fit_w / (fill * 0.8) / (tan_half * aspect);
-        let lift = if with_reflection { 0.3 * self.dims.half_h } else { 0.0 };
         (dist_h.max(dist_w), lift)
     }
 
@@ -1654,9 +1669,14 @@ impl Engine {
             * Mat4::from_rotation_z(-st.device_roll_deg.to_radians());
         let (hw, hh, hd) = (self.dims.half_w, self.dims.half_h, self.dims.half_depth);
         // The device's top and bottom in the frame (1: the frame's top edge, -1 its bottom).
+        // A laptop's base reaches out to its front edge.
+        let mut points = vec![(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)];
+        if let Some(b) = self.dims.base {
+            points.extend([(hw, -hh - b.thickness, b.front_z()), (-hw, -hh - b.thickness, b.front_z())]);
+        }
         let reach = |model: Mat4| {
             let (mut top, mut bottom) = (f32::MIN, f32::MAX);
-            for &(x, y, z) in &[(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)] {
+            for &(x, y, z) in &points {
                 let p = model.transform_point3(Vec3::new(x, y, z));
                 let v = (p.y + lift) / ((dist - p.z).max(1e-3) * tan_half);
                 top = top.max(v);
@@ -1935,8 +1955,14 @@ impl Engine {
         // projects forward toward the light.
         let device_z = model.w_axis.z;
         let (shadow_z, shadow_floor_y) = self.shadow_planes();
-        let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
-        let floor_y = -(self.dims.half_h + FLOOR_GAP);
+        // On the floor (and a laptop always is): fainter the further the device is lifted off it,
+        // or sunk under it as it arrives from below the frame.
+        let depth_shadow = if self.cfg.style.shadow_below || self.dims.base.is_some() {
+            (1.0 - model.w_axis.y.abs() / (0.6 * self.dims.half_h)).clamp(0.0, 1.0)
+        } else {
+            ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
+        };
+        let floor_y = -(self.dims.half_h + self.dims.base.map_or(FLOOR_GAP, |b| b.thickness + 0.002));
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
         let g = Globals {
@@ -1960,7 +1986,13 @@ impl Engine {
             ],
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
             // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse).
-            style: [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            // y: where the floor shadow's footprint centres (a laptop's: under its base).
+            style: [
+                0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0),
+                self.dims.base.map_or(0.0, |b| b.back_z + b.depth / 2.0),
+                0.0,
+                0.0,
+            ],
             mirror: (Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0))
                 * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0))
                 * model)
@@ -2008,9 +2040,11 @@ impl Engine {
                 [c[0], c[1], c[2], if st.shadow_tinted { 1.0 } else { 0.0 }]
             },
             shadow_geo: [
-                if st.shadow_below { 1.0 } else { 0.0 },
+                // A laptop stands on the floor, its shadow under its base.
+                if st.shadow_below || self.dims.base.is_some() { 1.0 } else { 0.0 },
                 shadow_floor_y,
-                self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0),
+                // A laptop's footprint is its base's, as deep as it is.
+                self.dims.base.map_or(self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0), |b| b.depth * 0.36),
                 // 1 when the device is on its side: its long side lies along the floor.
                 if self.fit_halves().0 > self.dims.half_w + 1e-4 { 1.0 } else { 0.0 },
             ],
@@ -2110,7 +2144,7 @@ impl Engine {
         let device_z = model.w_axis.z;
         let (shadow_z, _) = self.shadow_planes();
         let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
-        let floor_y = -(self.dims.half_h + FLOOR_GAP);
+        let floor_y = -(self.dims.half_h + self.dims.base.map_or(FLOOR_GAP, |b| b.thickness + 0.002));
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         g.model = model.to_cols_array_2d();

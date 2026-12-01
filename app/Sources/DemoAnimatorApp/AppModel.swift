@@ -1475,8 +1475,11 @@ final class AppModel {
             // A new recording starts on the phone it was made on (before history, so it's the
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
-            // A Mac app or a website shows as the screen alone; a phone or tablet, on its device.
-            style.screenOnly = DeviceSize.isComputerScreen(pixels: preview.videoSize) || Self.recordedTouches[url] != nil
+            // A computer's screen (a Mac app, a website) plays on a laptop; a window recorded in
+            // Orbito at a shape no screen has, as the screen alone; a phone or tablet, on its device.
+            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize)
+            if computer { style.deviceSize = .laptop }
+            style.screenOnly = !computer && Self.recordedTouches[url] != nil
             documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }

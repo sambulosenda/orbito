@@ -185,6 +185,7 @@ let toolDefinitions: [[String: Any]] = [
                 "background": ["type": "string", "enum": ["auto", "gradient", "solid", "blur", "transparent"]],
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "android"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), or a phone. A tablet-shaped recording plays on a tablet whichever phone is chosen."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],

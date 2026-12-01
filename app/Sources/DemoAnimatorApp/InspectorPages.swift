@@ -691,8 +691,8 @@ enum DeviceLookKind: Hashable {
             : [SegmentItem(.realistic, "Realistic"), SegmentItem(.flat, "Flat"), SegmentItem(.screen, "Screen")]
     }
 
-    static let help = "Realistic: metal frame and glass. Flat: a thin matte bezel, like a 2D mockup. "
-        + "Screen: the recording alone, with rounded corners and a shadow, for Mac apps and websites."
+    static let help = "Realistic: metal frame and glass (a laptop, for a Mac app or a website). Flat: a thin matte bezel, like a 2D mockup. "
+        + "Screen: the recording alone, with rounded corners and a shadow."
 }
 
 /// The device's model, style (realistic, flat or the screen alone) and finish: Matte's "Device Bezel".
@@ -704,14 +704,20 @@ struct DeviceLookSection: View {
         @Bindable var model = model
         InspectorSection("Device", id: "Device") {
             let screenOnly = model.style.screenOnly
+            // A computer's screen (a Mac app, a website) goes on a laptop; a phone's or a tablet's
+            // on the phone or tablet its shape says.
+            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || model.style.deviceSize == .laptop
             if !screenOnly {
-                DeviceModelPicker(genericName: model.input != nil ? preview.deviceName : nil)
+                DeviceModelPicker(genericName: model.input != nil ? (computer ? "Computer" : preview.deviceName) : nil)
             }
             InspectorSegmented("Style", selection: Binding(
                 get: { DeviceLookKind.of(flat: model.style.flat, screenOnly: model.style.screenOnly) },
                 set: { kind in
                     model.style.screenOnly = kind == .screen
-                    if kind != .screen { model.style.flat = kind == .flat }
+                    if kind != .screen {
+                        model.style.flat = kind == .flat
+                        if computer { model.style.deviceSize = .laptop }
+                    }
                 }), items: DeviceLookKind.items(hasModel: !model.style.deviceModel.isEmpty))
                 .help(DeviceLookKind.help)
             if screenOnly {
@@ -745,7 +751,8 @@ struct DeviceLookSection: View {
                 })
             }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
+                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop
+                    && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
                 }

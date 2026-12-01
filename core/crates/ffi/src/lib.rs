@@ -240,6 +240,8 @@ pub enum DeviceSize {
     Pro,
     ProMax,
     Android,
+    /// A laptop: the screen in its lid, a base with a keyboard and trackpad.
+    Laptop,
 }
 
 fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
@@ -247,6 +249,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
+        DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
     }
 }
 
