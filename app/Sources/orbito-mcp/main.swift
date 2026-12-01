@@ -56,7 +56,7 @@ func toolResult(_ payload: Any, isError: Bool = false) -> [String: Any] {
 let toolDefinitions: [[String: Any]] = [
     [
         "name": "orbito_guide",
-        "description": "Read this before making or editing a video with Orbito (sections 1-3 at least): the brief, how to make it (gather, direct with a board, cut, camera, words, sound, polish, critique twice, report), the craft floor every demo video should meet, camera craft, pace and the beat, music, looking and critique, then how Orbito works and counts. Whole, or one section at a time.",
+        "description": "Read this before making or editing a video with Orbito (sections 1-4 at least, and 11 to see it done): the brief, how to make it (map the recording, direct with a board, build it with apply_board, polish, critique twice, report), a recipe for each destination (Reels, App Store, website, launch, walkthrough), openings that hook, the craft floor every demo video should meet, camera craft, pace and the beat, music, looking and critique, what to do about each issue the review lists, a worked example call by call, then how Orbito works and counts. Whole, or one section at a time.",
         "inputSchema": [
             "type": "object",
             "properties": [

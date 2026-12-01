@@ -13,8 +13,10 @@ let guideSections: [(title: String, body: String)] = [
     editor sitting beside them would: look before you change anything, change things for a
     reason you can say, and say what you did.
 
-    Two parts follow. Sections 1-7 are how to make a video that's worth watching. Sections 8-14
-    are how Orbito works and how its tools count. Read 1-3 before anything else.
+    Two parts follow. Sections 1-11 are how to make a video that's worth watching: the brief, the
+    steps, a recipe for each destination, openings that hook, the craft, and how to fix what the
+    review finds, ending on a worked example. Sections 12-18 are how Orbito works and how its
+    tools count. Read 1-4 before anything else, and 11 to see it done.
     """),
     ("The brief", """
     Before you build, know these. Ask the user what you can't work out; otherwise decide and say
@@ -58,14 +60,15 @@ let guideSections: [(title: String, body: String)] = [
        and its screens' words are the raw material for the headline (say what the user gets,
        don't paste a label). Then write a board: each shot with its time
        range, the stretch of the recording it shows (recording seconds), the framing and camera
-       move, the words on screen, and the beat it lands on. Pick the tempo (section 5).
+       move, the words on screen, and the beat it lands on. Pick the tempo (Pace and the beat) and
+       the opening (Openings that hook).
     3. **Build the board.** `apply_board` takes the board's shots and builds them in one step:
        each shot's stretch of the recording (in order, at its speed) as the cut, its framing by
        Orbito's director (auto, close, wide, a control by its words, or an area), and its words
        as a title (on a backing over a close-up). It refuses a shot it can't frame and changes
        nothing then. Then refine with `edit_timeline`: speed up waits, freeze a frame worth
        reading, slip a clip to show a better moment, roll a cut onto a beat.
-    4. **Shape and look.** `set_style`: a template (section 9) sets the look, motion, placement
+    4. **Shape and look.** `set_style`: a template (Templates, looks and motion) sets the look, motion, placement
        and ending together; then a look, a motion preset, the shape.
     5. **Camera, words, sound.** `edit_camera` (or op direct for Orbito's director), `edit_title`,
        `edit_audio`, `edit_captions`. Build the two or three hero moments first and look at each
@@ -73,12 +76,73 @@ let guideSections: [(title: String, body: String)] = [
     6. **Polish and review.** `polish_project` fixes what Orbito knows how to fix: dead air, the
        ending, cuts through a gesture, titles and the device in each other's way, zooms that
        crop the device by a sliver, too many typefaces. Then `review_project` for what's left.
-    7. **Critique, fix, look again,** at least twice (section 7).
+    7. **Critique, fix, look again,** at least twice (Looking and critique; Fixing what review
+       finds).
     8. **Deliver:** `export_project` when the user wants the file.
-    9. **Report** (section 14), and offer another pass.
+    9. **Report** (How Orbito counts, and reporting), and offer another pass.
 
     Group each stage's calls with `undo_group` ("Rough cut", "Titles"), so the user can take a
     stage back in one Undo.
+    """),
+    ("Recipes by destination", """
+    A starting shape for each destination: change it when the recording or the brief asks. Times
+    are the video's. `make_video` with the destination builds a first version of each in one call;
+    the board below is what to build when you direct it yourself (`apply_board`).
+
+    **Reels, TikTok, Shorts** (9:16, 10-20 s; most watch muted, and scroll in a second)
+    - Concept: one result, fast. The point lands in the first second.
+    - Board: the most striking moment first, `close`, with a 3-5 word hook (0-3 s); then the
+      steps, 2-3 s each, `auto` (each tap framed); the result last, `wide`, held 1.5 s or more.
+    - Look: template Vertical. Music 120-130 BPM, `snap_to_beat`. The hook is the only headline,
+      gone by about 3 s; keep words between the top 10% and the bottom 20%.
+
+    **App Store preview** (appstore-886x1920 and appstore-1080x1920, 15-30 s; it autoplays muted
+    in search, so the first 3 s carry it)
+    - Concept: the app's two or three core jobs, most important first. Its own screens only: no
+      prices, other platforms or hands.
+    - Board: 4-6 shots of 3-5 s, each one job, each with a short line (2-5 words) that says what
+      the user gets; a close-up on the control that does it; the last shot on the result.
+    - Look: template Vertical, then the App Store shape. Words carry it; music is optional.
+      Hold to 15-30 s or export refuses. Export both sizes.
+
+    **A website's hero** (16:9, an 8-15 s loop, usually silent, beside the page's own headline)
+    - Concept: the product in motion, calm. No words on it, or one line on the intro card.
+    - Board: 3-4 shots with long holds (3-4 s), mostly `auto` and `wide`; end on a screen like the
+      first, so the loop doesn't jump.
+    - Look: Showcase or Midnight, a calm motion (float, tilt-slide), 80-100 BPM if there's music.
+
+    **A launch post** (16:9 and 1:1, 15-30 s, for X and LinkedIn)
+    - Concept: name it, show three things, call to action.
+    - Board: 3-5 shots of 3-4 s, each a feature with its line; cards around them.
+    - Look: template Launch with `card_name`, `tagline` and an outro line ("Download on the App
+      Store"); bright and fast, 120 BPM. Check the 1:1 too (`export_shapes`).
+
+    **A walkthrough** (16:9, as long as the task takes, for help pages and onboarding)
+    - Concept: every step, in order, at a pace someone can follow. Nothing cut that a user needs.
+    - Board: one shot per step, `auto`; speed up only the waits; freeze a frame where there's
+      something to read.
+    - Look: Showcase; captions on (a voice-over, transcribed, or the steps as short lines); in a
+      Mac recording the keycaps show the shortcuts.
+    """),
+    ("Openings that hook", """
+    The first second decides whether anyone watches the rest. Something lands, moves or is
+    revealed in it. Never open on a still screen, a logo held, a loading spinner or a menu.
+
+    - **The result first.** Open on the finished outcome (the full calendar, the sent invoice) for
+      a second or so, then show how. On a board: the last stretch of the recording as shot 1,
+      `close`, then the steps from the start.
+    - **The tap.** A close-up that lands on the first tap within half a second: shot 1 starts
+      just before it, framed on its control.
+    - **The problem, in words.** A headline that names the pain over the first shot ("Still
+      copying from spreadsheets?"), paid off by the next shots.
+    - **The number.** A promise the cut keeps: "Three taps. Done." over shot 1, then exactly
+      three taps.
+    - **Before and after.** Two shots framed the same way: the old way (or the empty state), then
+      the app's result.
+    - **The reveal.** The device arrives with motion (a launch's entrance) as the headline lands
+      on the first beat. For launches; too slow for Reels.
+
+    Whichever you choose: at most five words, on screen by 0.3 s, and paid off before the end.
     """),
     ("The craft floor", """
     The minimum before you start polishing, never the finish line. review_project checks the
@@ -127,10 +191,14 @@ let guideSections: [(title: String, body: String)] = [
     - **Orbit, push-in, pull-back, sweep** (edit_camera op add, kind ...): whole-scene moves for
       a reveal or an ending. Use them sparingly: one per moment that deserves it.
 
-    Orbito's **director** (edit_camera op direct) makes one flowing move that visits every tap,
-    alternating its angle shot to shot, and pulls back wherever going closer would hide a title
-    or cut the device off by a sliver. It's the quickest good camera for a recording with taps;
-    polish_project uses it when there are no camera moves.
+    Orbito's **director** (edit_camera op direct) makes one flowing move in shots: it holds a
+    framing, moves fast and lands soft a moment before each tap, framing the control tapped (read
+    off the screen) rather than the fingertip; it cuts into some close-ups on the action, turns
+    to a new angle shot to shot, lands on the music's beat, and pulls back wherever going closer
+    would hide a title or cut the device off by a sliver. It's the quickest good camera for a
+    recording with taps; the first pass and polish_project use it. `apply_board` gives it your
+    shots instead of the taps: you choose what each shot frames, it shoots it, and Polish, a
+    template or a new shape frame your board again rather than replacing it.
 
     Rules that hold for every move:
 
@@ -157,7 +225,7 @@ let guideSections: [(title: String, body: String)] = [
     It refuses (NO_BEAT) for music without a steady beat: then cut by eye, on phrases.
 
     Length: say it in the brief and hold to it. Trim from the middle, never by cutting off the
-    ending (section 3).
+    ending (The craft floor).
     """),
     ("Music and sound", """
     - **The user's music first.** Ask for a track when the brief calls for one; Orbito doesn't
@@ -195,6 +263,69 @@ let guideSections: [(title: String, body: String)] = [
     Then fix, look again, and critique again: at least two passes. The first pass always has
     something the second catches.
     """),
+    ("Fixing what review finds", """
+    review_project lists each issue with its kind, its time and what's wrong. polish_project fixes
+    most of them in one step (and never rewords anything); what's left, or what you'd rather fix
+    your own way:
+
+    - `deadAir`: nothing new for over 2 s. Polish cuts it. Or `edit_timeline` delete_range, or
+      speed the clip, or show something there (a zoom, a title).
+    - `shortEnding`: under 1.5 s on the result. Polish holds the last frame, unless an out point
+      was set by hand: then delete_range from there to the end instead, or `edit_timeline` freeze
+      at the end, or ending exit to hand over to an outro card.
+    - `briefZoom`: a zoom under 1.2 s. Polish lengthens it. Or `edit_camera` set its duration, or
+      delete it.
+    - `previewLength`: an App Store preview outside 15-30 s. Not Polish: cut (delete_range, keep)
+      or add (freeze a result, slow a clip) until it fits.
+    - `cutMidGesture`: a cut through a tap or swipe. Polish puts the gesture back whole. Or
+      `edit_timeline` roll the cut clear of it (analyze_recording gives the taps' times).
+    - `deviceAtEdge`: the device just past the frame's edge. Polish reframes the zooms,
+      re-directs, or makes the device a little smaller. Or go closer (a crop well past the edge)
+      or wider (`edit_camera`, or `apply_board` frame wide), or `set_style` device_scale.
+    - `deviceTurnedAway`: the device faces away from the title beside it. Polish turns it. Or
+      move the title to the side it faces, or a template that pairs them.
+    - `tooManyFonts`: Polish sets the titles in the video's main typeface. Or `edit_title` font.
+    - `titleBrief`, `titleSmall`: Polish lengthens and enlarges. Or `edit_title` duration (half a
+      second plus a second per 15 characters) and size (0.041 at least; a headline 0.06-0.09).
+    - `titleOffFrame`, `titleNearEdge`, `titleCovered`: Polish moves it in (out from under the
+      bands social apps draw over 9:16). Or `edit_title` x, y: 7% in from each edge, and in 9:16
+      the whole title between 0.1 and 0.8 of the height.
+    - `titleOnDevice`: Polish moves it clear, or leaves it listed when nowhere is clear. Or put
+      it beside or above the device, give it a `backing` and `layer` front, or keep the camera
+      wide while it shows.
+    - `titlesOverlap`: Polish lets the first leave as the next arrives. Or `edit_title` time,
+      duration, or move one.
+    - `titleLowContrast`: Polish gives it a backing. Or a darker or lighter `color`.
+    - `captionsSmall`, `captionsCovered`, `captionsNearEdge`: Polish enlarges and moves them. Or
+      another `edit_captions` style.
+
+    After any fix: review_project again, and look at the moment with render_frame. A clean review
+    is the floor, not the finish.
+    """),
+    ("A worked example", """
+    A 16 s Settings recording with touch dots, for Reels. What an agent does, call by call:
+
+    1. `orbito_status`: one window with a recording, so project "live".
+    2. `analyze_recording` project "live": screens "Settings" (0-9.9 s) and "General" (9.9-15);
+       taps on "General" at 2.0 s, "Privacy & Security" at 5.0 and the General page's
+       description at 12.0; still stretches at 8.7-9.9; the moments ranked.
+    3. Concept, said in a sentence: every setting is one tap away. Hook: the tap (shot 1 lands on
+       "General"). Words from the screens, rewritten: "Every setting, one tap away".
+    4. `set_style` template Vertical, undo_group "Look".
+    5. `apply_board`, undo_group "Board":
+       `[{"from": 0.5, "to": 3.0, "words": "Every setting, one tap away"},
+         {"from": 9.8, "to": 11.4, "frame": {"control": "Keyboard"}, "words": "Find it in seconds"},
+         {"from": 4.6, "to": 6.2, "frame": "wide", "words": "Find it in seconds"},
+         {"from": 11.6, "to": 15.0, "frame": "close"}]`
+       It returns each shot as it plays ("close on “General”, 0-2.5 s"), and a short ending to check.
+    6. `edit_audio` op add the user's track (lane music), then `edit_timeline` op snap_to_beat.
+    7. `polish_project`: it holds the last frame, re-frames the board for how the video is now,
+       lines it up with the beat.
+    8. `review_project`: nothing listed. `render_contact_sheet` count 12, then render_frame either
+       side of each cut. Critique: shot 3 drags; `edit_timeline` speed that clip 1.4. Look again.
+    9. `export_project` path ".../Settings Reel.mp4" when the user wants the file, then report:
+       the concept, each pass, what's left, what you'd do next.
+    """),
     ("How an Orbito video is built", """
     - **The scene:** one recording (or several clips of it, back to back) plays on the screen of
       a 3D device in a studio: the device model and size, its finish and placement, the light,
@@ -206,8 +337,13 @@ let guideSections: [(title: String, body: String)] = [
       a line under it and its icon (`set_style` intro, outro, card_name, tagline, outro_tagline,
       logo). The Launch template turns both on. An outro with a call to action ("Download on the
       App Store") is the usual ending for a launch; the video gets longer by the cards.
-    - **The first pass:** opening a recording shortens long pauses, zooms on the taps, and sends
-      the device off at the end. It's one undo step, and a starting point.
+    - **The first pass:** opening a recording shortens long pauses, frames each tapped control with
+      the director's shots, and holds the ending on the result. It's one undo step, and a
+      starting point.
+    - **A Mac window recorded in Orbito** has its pointer drawn by Orbito along the path it took
+      (smoothed, half as big again as the system's, fading when still; `set_style`
+      pointer_scale sizes or hides it) and, when the user turned on Show Keyboard Shortcuts, the
+      shortcuts pressed as keycap titles at the bottom (ordinary titles: edit or delete them).
     - **Rows the user locked** on the timeline refuse changes (LOCKED): ask before going round
       them.
     """),
@@ -215,8 +351,8 @@ let guideSections: [(title: String, body: String)] = [
     A **template** (set_style template) sets the look, the motion, where the device sits and
     the titles go, and the ending, in one step:
 
-    - **Showcase:** the device centred, the recording's own colours, a clean exit. Nothing but the
-      app: for a recording that speaks for itself.
+    - **Showcase:** the device centred, the recording's own colours, an ending held on the result.
+      Nothing but the app: for a recording that speaks for itself.
     - **Headline:** the device on the right, turned toward a headline on the left (16:9).
     - **Feature:** the device on the left, with a headline and a second line on the right, to say
       what a feature does.
@@ -229,6 +365,8 @@ let guideSections: [(title: String, body: String)] = [
 
     A template's headline starts as stand-in words ("Your headline"): replace them
     (edit_title op set), or delete the title. Orbito asks the user before exporting stand-ins.
+    The side-by-side templates (Headline, Feature, Spotlight) suit a phone; a wide recording (a
+    website, a Mac app) fills a 16:9 frame, so put its headline on the intro card instead.
 
     **Looks** (set_style look): Studio (the recording's colours, a soft key light), Daylight
     (bright, airy), Dramatic (low hard light, deep shadow), Floating (hovering over a wide soft
@@ -280,9 +418,9 @@ let guideSections: [(title: String, body: String)] = [
     - **ending**: how the device leaves (`exit` slide, flip, tumble, drop, push) or stays on the
       last frame (`hold`), and how it arrives (`entrance`). Ending on the result, held, suits a
       video that ends on what the app did; a device leaving suits one that hands over to an
-      outro card or a loop. The first pass and some templates leave by dropping out, which ends
-      on an empty background: choose it, don't inherit it.
-    - **snap_to_beat** with music in (section 5).
+      outro card or a loop. The first pass and the templates end held; a saved project may have
+      the device leave, which ends on an empty background: choose that, don't inherit it.
+    - **snap_to_beat** with music in (Pace and the beat).
 
     Times are seconds of the video from its in point unless said otherwise; describe_project
     after a cut shows where everything now is.
