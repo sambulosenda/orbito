@@ -186,6 +186,7 @@ let toolDefinitions: [[String: Any]] = [
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
+                "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
                 "outro": ["type": "boolean", "description": "An outro card after it."],
                 "card_name": ["type": "string", "description": "The app's name on the intro (and the outro, unless outro_name). Giving it turns both cards on, unless intro or outro say otherwise; with template Launch, pass it in the same call."],
@@ -776,6 +777,10 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["audio"] = audio
     let taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 >= 0 && $0 <= content }
     d["taps"] = taps.prefix(60).map(secs)
+    if let pointer = p.file.touches.pointer {
+        d["pointer"] = ["scale": Double(pointer.scale),
+                        "note": "Orbito draws this Mac recording's pointer along the path it took (smoothed, fading when still); set_style pointer_scale sizes or hides it."]
+    }
     if !p.tapped.isEmpty {
         // The control under each tap, read off the screen: what to call it in a title, and the area
         // a zoom on it should frame (edit_camera area).

@@ -1185,7 +1185,7 @@ struct ClipPrivacyAndTaps: View {
                 Toggle("Click Preview to Add Taps", isOn: $model.addingTaps)
                     .help("Pause where the finger lands, then click that spot on the device")
             }
-            if !model.touches.isEmpty { TapEffectsSections() }
+            if !model.touches.isEmpty || model.touches.pointer != nil { TapEffectsSections() }
         }
     }
 }

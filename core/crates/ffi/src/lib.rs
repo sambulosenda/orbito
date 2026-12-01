@@ -986,6 +986,14 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_touches(to_engine_tracks(tracks), offset, indicator_radius);
     }
 
+    /// Draws a pointer along a Mac recording's pointer path (seconds of the input video, the tip
+    /// in normalized display coordinates), `height` screen heights tall; nil or 0 draws none.
+    /// Uses the touches' offset (`set_touches`).
+    pub fn set_pointer(&self, path: Option<TouchTrack>, height: f32) {
+        let path = path.and_then(|t| to_engine_tracks(vec![t]).into_iter().next());
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_pointer(path, height);
+    }
+
     /// The point on the device screen under output position (x, y) (0..1) at time `t`, as
     /// normalized video coordinates, or nil when the screen is not there.
     pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {

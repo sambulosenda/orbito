@@ -53,9 +53,11 @@ public enum MacWindowRecorder {
     }
 }
 
-/// A recording of one window in progress, written to a movie as it goes, with the pointer drawn
-/// in and every click and drag inside the window noted (they become the recording's taps, for
-/// ripples and zooms). The window is recorded on its own: what covers it isn't, and it can move.
+/// A recording of one window in progress, written to a movie as it goes, with every click and
+/// drag inside the window noted (they become the recording's taps, for ripples and zooms) and the
+/// pointer's path recorded beside it: the movie leaves the system's pointer out, and Orbito draws
+/// its own along the path (smoothed, larger, fading when still). The window is recorded on its
+/// own: what covers it isn't, and it can move.
 public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     public let window: MacWindow
     public let url: URL
@@ -76,6 +78,13 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     private var points: [(t: Double, x: Float, y: Float, phase: String)] = []
     private var pressInside = false
     @MainActor private var monitor: Any?
+    /// The pointer's tip, about 60 times a second while it moves (and now and then while it
+    /// doesn't): seconds from the first frame, 0..1 of the window (beyond, outside it).
+    private var pointer: [(t: Double, x: Float, y: Float)] = []
+    /// The window's height in points, for the pointer's size.
+    private var windowHeight: CGFloat = 0
+    @MainActor private var pointerTimer: Timer?
+    @MainActor private var bounds: (rect: CGRect, top: CGFloat, at: Double)?
 
     private init(window: MacWindow, url: URL, writer: AVAssetWriter, input: AVAssetWriterInput) {
         self.window = window
@@ -105,7 +114,8 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        config.showsCursor = true
+        // Orbito draws the pointer itself, along the path recorded below.
+        config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB
         config.queueDepth = 6
@@ -215,6 +225,39 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             self?.note(event)
         }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.samplePointer() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        pointerTimer = timer
+    }
+
+    /// Where the window is (it may have moved), in the top-left-origin points the pointer is
+    /// measured in, and the main screen's top; looked up at most every quarter second.
+    @MainActor private func windowBounds(now: Double) -> (rect: CGRect, top: CGFloat)? {
+        if let b = bounds, now - b.at < 0.25 { return (b.rect, b.top) }
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]])?.first,
+              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: boundsDict), rect.width > 0, rect.height > 0,
+              let top = NSScreen.screens.first?.frame.maxY else { return nil }
+        bounds = (rect, top, now)
+        return (rect, top)
+    }
+
+    /// Notes where the pointer is, when it has moved (or a quarter second has passed).
+    @MainActor private func samplePointer() {
+        guard let start = lock.withLock({ first }) else { return }
+        let now = CMClockGetTime(CMClockGetHostTimeClock()).seconds
+        guard let (rect, top) = windowBounds(now: now) else { return }
+        let p = NSEvent.mouseLocation
+        let x = Float((p.x - rect.minX) / rect.width), y = Float((top - p.y - rect.minY) / rect.height)
+        let t = now - start.seconds
+        guard t >= 0 else { return }
+        lock.withLock {
+            windowHeight = rect.height
+            if let last = pointer.last, abs(last.x - x) < 0.0005, abs(last.y - y) < 0.0005, t - last.t < 0.25 { return }
+            pointer.append((t, x, y))
+        }
     }
 
     @MainActor private func note(_ event: NSEvent) {
@@ -247,8 +290,20 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         lock.withLock { points.append(point) }
     }
 
-    /// The clicks and drags made inside the window while it was recorded, as taps.
-    public var recordedTouches: TouchSet? { Self.touches(lock.withLock { self.points }) }
+    /// The clicks and drags made inside the window while it was recorded, as taps, and the
+    /// pointer's path.
+    public var recordedTouches: TouchSet? {
+        var set = Self.touches(lock.withLock { self.points })
+        let (path, height) = lock.withLock { (pointer, windowHeight) }
+        if !path.isEmpty, height > 0 {
+            set.pointer = PointerPath(path: TouchTrack(points: path.map { TouchPoint(t: Float($0.t), x: $0.x, y: $0.y) }),
+                                      height: Float(Self.pointerHeight / height))
+        }
+        return set
+    }
+
+    /// The system's arrow pointer from its tip to the end of its tail, in points.
+    static let pointerHeight: CGFloat = 21
 
     /// Pointer events (seconds, 0..1 of the window, began, moved or ended) as taps and drags.
     static func touches(_ points: [(t: Double, x: Float, y: Float, phase: String)]) -> TouchSet {
@@ -300,13 +355,15 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         guard writer.status == .completed else {
             throw SimulatorError.failed("“\(window.name)” wasn't recorded: \(writer.error?.localizedDescription ?? "the movie couldn't be finished").")
         }
-        recordLog.info("finished \(self.url.lastPathComponent, privacy: .public): \((end - first).seconds) s, \(self.points.count) pointer events")
+        recordLog.info("finished \(self.url.lastPathComponent, privacy: .public): \((end - first).seconds) s, \(self.points.count) click events, \(self.pointer.count) pointer samples")
         return url
     }
 
     @MainActor private func stopWatching() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        pointerTimer?.invalidate()
+        pointerTimer = nil
     }
 
     public func cancel() {

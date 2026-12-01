@@ -334,6 +334,7 @@ public struct EditList: Equatable, Sendable, Codable {
             }
             return pts.isEmpty ? nil : TouchTrack(points: pts)
         }
+        out.pointer = set.pointer?.remapped { editedTime(ofSource: $0) }
         return out
     }
 }

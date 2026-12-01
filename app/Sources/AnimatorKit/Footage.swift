@@ -223,6 +223,7 @@ public struct FootageRemap {
             let pts = track.points.compactMap { p in map(Double(p.t)).map { TouchPoint(t: Float($0), x: p.x, y: p.y) } }
             return pts.isEmpty ? nil : TouchTrack(points: pts)
         }
+        out.pointer = set.pointer?.remapped { map($0) }
         return out
     }
 

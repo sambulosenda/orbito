@@ -298,8 +298,15 @@ extension AgentBridge {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
         }
+        if let scale = Self.number(args["pointer_scale"]) {
+            guard model.touches.pointer != nil else {
+                throw Refusal("NO_POINTER", "This recording has no pointer path: only a Mac window recorded in Orbito (1.2 on) has one.")
+            }
+            parts.append("Pointer")
+            changes.append { model.setPointerScale(Float(scale)) }
+        }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device_scale, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
@@ -311,6 +318,7 @@ extension AgentBridge {
         r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
+        if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         return r
     }
 

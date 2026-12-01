@@ -90,6 +90,53 @@ pub fn ripple_uniforms(tracks: &[TouchTrack], t: f64, r0: f32, hide_original: bo
     out
 }
 
+/// Seconds of stillness before the drawn pointer fades, and how long the fade takes.
+const POINTER_HIDE_AFTER: f64 = 1.5;
+const POINTER_FADE: f64 = 0.35;
+
+/// The pointer Orbito draws along a Mac recording's pointer path (one recorded without the
+/// system's pointer drawn in): `[x, y, height, alpha]`, x and y its tip (normalized display
+/// coordinates), height in screen heights. Its path is smoothed over ±60 ms; it shows while the
+/// path lasts, fades after 1.5 s without moving and comes back as it moves (or around a click,
+/// one of `clicks`), fading in and out over a moment rather than popping.
+pub fn pointer_uniform(path: &TouchTrack, t: f64, height: f32, clicks: &[TouchTrack]) -> [f32; 4] {
+    if path.points.is_empty() || height <= 0.0 || t < path.begin() - 0.2 || t > path.end() + 0.5 {
+        return [0.0; 4];
+    }
+    let (mut x, mut y, mut w) = (0.0f32, 0.0f32, 0.0f32);
+    for k in -3i32..=3 {
+        let wk = (-((k * k) as f32) / 4.5).exp();
+        let [px, py] = path.position(t + k as f64 * 0.02);
+        x += px * wk;
+        y += py * wk;
+        w += wk;
+    }
+    // Shown or not, averaged over the last 0.15 s: it fades in rather than pops.
+    let mut alpha = 0.0;
+    for k in 0..4 {
+        alpha += pointer_shown(path, t - k as f64 * 0.05, clicks);
+    }
+    let span = ((t - path.begin() + 0.2) / 0.2).clamp(0.0, 1.0) * ((path.end() + 0.5 - t) / 0.3).clamp(0.0, 1.0);
+    [x / w, y / w, height, (alpha / 4.0 * span) as f32]
+}
+
+/// 1 while the pointer moves (or a click is near), falling to 0 once it has been still a while.
+fn pointer_shown(path: &TouchTrack, t: f64, clicks: &[TouchTrack]) -> f64 {
+    if clicks.iter().any(|c| t >= c.begin() - 0.6 && t <= c.end() + 0.8) {
+        return 1.0;
+    }
+    let here = path.position(t);
+    // Back from `t` to the last point that was somewhere else.
+    let mut since = path.begin();
+    for p in path.points.iter().rev().filter(|p| p.t as f64 <= t) {
+        if (p.x - here[0]).abs() > 0.002 || (p.y - here[1]).abs() > 0.002 {
+            since = p.t as f64;
+            break;
+        }
+    }
+    1.0 - ((t - since - POINTER_HIDE_AFTER) / POINTER_FADE).clamp(0.0, 1.0)
+}
+
 fn smoothstep(e0: f64, e1: f64, x: f64) -> f64 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -164,5 +211,30 @@ mod tests {
         assert!(k > 0.8, "{k}");
         assert_eq!(f, [0.2, 0.3]);
         assert!(zoom_at(&tracks, 8.0, 1.0).0 < 0.01);
+    }
+
+    fn path(points: &[(f32, f32, f32)]) -> TouchTrack {
+        TouchTrack { points: points.iter().map(|&(t, x, y)| TouchPoint { t, x, y }).collect() }
+    }
+
+    #[test]
+    fn the_pointer_shows_while_it_moves_and_fades_when_still() {
+        // Moves from 1 s to 2 s, then rests until 8 s.
+        let mut pts: Vec<(f32, f32, f32)> = (0..=60).map(|i| (1.0 + i as f32 / 60.0, 0.2 + 0.3 * i as f32 / 60.0, 0.5)).collect();
+        pts.push((8.0, 0.5, 0.5));
+        let p = path(&pts);
+        let at = |t: f64| pointer_uniform(&p, t, 0.03, &[]);
+        assert!(at(1.5)[3] > 0.99, "moving: {:?}", at(1.5));
+        assert!(at(3.0)[3] > 0.99, "just stopped: {:?}", at(3.0));
+        assert!(at(4.5)[3] < 0.01, "still a while: {:?}", at(4.5));
+        assert!(at(0.0)[3] < 0.01 && at(9.0)[3] < 0.01, "outside its path");
+        // Its tip, smoothed, is where it is; its height as given.
+        let u = at(1.5);
+        assert!((u[0] - 0.35).abs() < 0.01 && (u[1] - 0.5).abs() < 1e-4 && u[2] == 0.03, "{u:?}");
+        // A click while it rests brings it back.
+        let click = path(&[(5.0, 0.5, 0.5), (5.1, 0.5, 0.5)]);
+        assert!(pointer_uniform(&p, 5.0, 0.03, &[click])[3] > 0.99);
+        // Not drawn at height 0.
+        assert_eq!(pointer_uniform(&p, 1.5, 0.0, &[]), [0.0; 4]);
     }
 }

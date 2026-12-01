@@ -506,6 +506,7 @@ public final class Exporter: @unchecked Sendable {
             }
             renderer.setOverlays(layers: layers)
             renderer.setTouches(tracks: options.touches.tracks, offset: origin, indicatorRadius: options.touches.indicatorRadius)
+            renderer.setPointer(path: options.touches.pointer?.path, height: options.touches.pointer?.drawnHeight ?? 0)
             return renderer
         }
     }

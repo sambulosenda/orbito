@@ -2476,14 +2476,23 @@ final class AppModel {
         for i in sorted where set.tracks.indices.contains(i) {
             set.tracks.remove(at: i)
         }
-        touches = set.tracks.isEmpty ? TouchSet() : set
+        touches = set.tracks.isEmpty ? TouchSet.pointerOnly(set.pointer) : set
         pauses = nil
     }
 
     func clearTaps() {
         checkpoint()
-        touches = TouchSet()
+        // The pointer isn't a tap: it stays.
+        touches = TouchSet.pointerOnly(touches.pointer)
         pauses = nil
+    }
+
+    /// How big the pointer of a Mac recording is drawn (1 the system's size; 0 not drawn). Settles
+    /// into history as other settings do (a slider's drag is one step).
+    func setPointerScale(_ scale: Float) {
+        guard var pointer = touches.pointer else { return }
+        pointer.scale = min(max(scale, 0), 3)
+        touches.pointer = pointer
     }
 
     // MARK: Camera moves

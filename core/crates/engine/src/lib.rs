@@ -391,6 +391,8 @@ struct Globals {
     shadow_tint: [f32; 4],
     /// shadow: 1 on the floor (else a wall), floor y, unused x2
     shadow_geo: [f32; 4],
+    /// the pointer drawn on a Mac recording: tip x, y (display coordinates), height (screen heights), alpha
+    pointer: [f32; 4],
 }
 
 struct GpuMesh {
@@ -588,6 +590,10 @@ pub struct Engine {
     dof: std::sync::OnceLock<Dof>,
     bloom: std::sync::OnceLock<Bloom>,
     touches: Vec<TouchTrack>,
+    /// A Mac recording's pointer path (input-video seconds), drawn as a pointer, and its height in
+    /// screen heights.
+    pointer: Option<TouchTrack>,
+    pointer_height: f32,
     /// Added to output time to get input-video time (the trim start).
     touch_offset: f64,
     /// Radius of recorded touch indicators, in screen heights (for hiding them).
@@ -1220,6 +1226,8 @@ impl Engine {
             dof: std::sync::OnceLock::new(),
             bloom: std::sync::OnceLock::new(),
             touches: Vec::new(),
+            pointer: None,
+            pointer_height: 0.0,
             touch_offset: 0.0,
             indicator_radius: 0.03,
             dims,
@@ -1353,6 +1361,13 @@ impl Engine {
         self.touches = tracks.into_iter().filter(|t| !t.points.is_empty()).collect();
         self.touch_offset = offset;
         self.indicator_radius = indicator_radius;
+    }
+
+    /// Sets the pointer to draw along `path` (input-video seconds, normalized display coordinates
+    /// of its tip), `height` screen heights tall; None or 0 draws none.
+    pub fn set_pointer(&mut self, path: Option<TouchTrack>, height: f32) {
+        self.pointer = path.filter(|p| !p.points.is_empty());
+        self.pointer_height = height.max(0.0);
     }
 
     /// Where an output pixel lands on the device screen at time `t`: normalized video coordinates
@@ -1999,6 +2014,10 @@ impl Engine {
                 // 1 when the device is on its side: its long side lies along the floor.
                 if self.fit_halves().0 > self.dims.half_w + 1e-4 { 1.0 } else { 0.0 },
             ],
+            pointer: self
+                .pointer
+                .as_ref()
+                .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2116,6 +2135,8 @@ impl Engine {
             0.0,
         ];
         g.touches = touches;
+        // The pointer belongs to the main recording.
+        g.pointer = [0.0; 4];
         g.censor = censor;
         g.censor_params = [censor_count as f32, 0.025, 0.0, 0.0];
         g.touch_params = [r0, cfg.indicator_radius, visible.len() as f32, 0.0];

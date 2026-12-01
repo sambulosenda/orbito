@@ -1197,6 +1197,19 @@ struct TapEffectsSections: View {
 
     var body: some View {
         @Bindable var model = model
+        if model.touches.pointer != nil {
+            InspectorSection("Pointer", isOn: Binding(get: { (model.touches.pointer?.scale ?? 0) > 0 },
+                                                      set: { model.setPointerScale($0 ? PointerPath.defaultScale : 0) })) {
+                ValueSlider("Size", value: Binding(get: { model.touches.pointer?.scale ?? 0 }, set: { model.setPointerScale($0) }),
+                            in: 0.5...3, format: .multiplier, default: PointerPath.defaultScale)
+            }
+            .help("The Mac's pointer, drawn by Orbito along the path it took while recording: smoothed, larger, and fading away when it's still")
+        }
+        if !model.touches.isEmpty { ripplesAndZooms }
+    }
+
+    @ViewBuilder private var ripplesAndZooms: some View {
+        @Bindable var model = model
         InspectorSection("Ripples", isOn: Binding(get: { model.style.rippleSize > 0 },
                                                   set: { model.style.rippleSize = $0 ? 0.4 : 0 })) {
             ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)

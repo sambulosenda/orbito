@@ -33,6 +33,7 @@ struct Globals {
     clay: vec4<f32>,         // linear colour, 1 = clay mode
     shadow_tint: vec4<f32>,  // linear colour, 1 = tinted
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
+    pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -741,6 +742,46 @@ fn touch_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
     return c;
 }
 
+// Signed distance to the arrow (a polygon, corners in order), negative inside.
+fn sd_arrow(p: vec2<f32>) -> f32 {
+    // The macOS arrow, its tip at the origin, x right, y down, 1 tall.
+    var v = array<vec2<f32>, 7>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(0.0, 0.8), vec2<f32>(0.19, 0.62), vec2<f32>(0.32, 0.93),
+        vec2<f32>(0.45, 0.87), vec2<f32>(0.32, 0.57), vec2<f32>(0.57, 0.57));
+    var d = dot(p - v[0], p - v[0]);
+    var s = 1.0;
+    var j = 6u;
+    for (var i = 0u; i < 7u; i++) {
+        let e = v[j] - v[i];
+        let w = p - v[i];
+        let b = w - e * clamp(dot(w, e) / dot(e, e), 0.0, 1.0);
+        d = min(d, dot(b, b));
+        let c1 = p.y >= v[i].y;
+        let c2 = v[j].y > p.y;
+        let c3 = e.x * w.y > e.y * w.x;
+        if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) { s = -s; }
+        j = i;
+    }
+    return s * sqrt(d);
+}
+
+// The pointer Orbito draws on a Mac recording: a black arrow with a white edge and a soft shadow,
+// its tip at the recorded point. `aa` is one pixel in screen heights.
+fn pointer_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
+    let h = g.pointer.z;
+    if (g.pointer.w <= 0.001 || h <= 0.0) { return base; }
+    let aspect = g.bg_params.z;
+    let p = (d - g.pointer.xy) * vec2<f32>(aspect, 1.0) / h;
+    let px = aa / h;
+    let edge = 0.06;
+    let dist = sd_arrow(p);
+    let shadow = sd_arrow(p - vec2<f32>(0.03, 0.06));
+    var c = mix(base, base * 0.55, (1.0 - smoothstep(-0.02, 0.12, shadow)) * 0.5 * g.pointer.w);
+    c = mix(c, vec3<f32>(1.0), (1.0 - smoothstep(edge - px, edge + px, dist)) * g.pointer.w);
+    c = mix(c, vec3<f32>(0.0), (1.0 - smoothstep(-px, px, dist)) * g.pointer.w);
+    return c;
+}
+
 fn screen_color(in: VOut) -> vec3<f32> {
     let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
     // The video has no mipmaps, so when the screen is drawn smaller than the video (most
@@ -759,6 +800,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
     c /= 9.0;
     c = censor_layer(d, c);
     c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
+    c = pointer_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     if (g.refl.z > 0.5) { return c; }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);

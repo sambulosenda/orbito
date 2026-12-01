@@ -533,6 +533,7 @@ public final class PreviewController {
 
     private func pushTouches() {
         renderer?.setTouches(tracks: touches.tracks, offset: origin, indicatorRadius: touches.indicatorRadius)
+        renderer?.setPointer(path: touches.pointer?.path, height: touches.pointer?.drawnHeight ?? 0)
     }
 
     /// The point on the device screen under a point of the preview (x, y in 0..1), as normalized

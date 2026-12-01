@@ -15,6 +15,8 @@ public struct TouchSet: Equatable, @unchecked Sendable, Codable {
     /// Radius of indicators recorded into the video, in screen heights (0 if none).
     public var indicatorRadius: Float = 0
     public var source: TouchSource = .none
+    /// A Mac recording's pointer, when it was recorded without the system's drawn in.
+    public var pointer: PointerPath? = nil
 
     public init(tracks: [TouchTrack] = [], indicatorRadius: Float = 0, source: TouchSource = .none) {
         self.tracks = tracks
@@ -24,8 +26,46 @@ public struct TouchSet: Equatable, @unchecked Sendable, Codable {
 
     public var isEmpty: Bool { tracks.isEmpty }
 
+    /// No taps, and the pointer `pointer`, if there is one.
+    public static func pointerOnly(_ pointer: PointerPath?) -> TouchSet {
+        var set = TouchSet()
+        set.pointer = pointer
+        return set
+    }
+
     public static func tap(at t: Double, x: Float, y: Float) -> TouchTrack {
         TouchTrack(points: [TouchPoint(t: Float(t), x: x, y: y), TouchPoint(t: Float(t + 0.1), x: x, y: y)])
+    }
+}
+
+/// The pointer of a Mac window recording: its path, recorded as it went (the recording itself
+/// leaves the system's pointer out), for Orbito to draw its own along, smoothed, larger, and
+/// fading away when it's still.
+public struct PointerPath: Equatable, @unchecked Sendable, Codable {
+    /// Its tip, about 60 times a second while it moves: seconds of the recording, and 0..1 of the
+    /// window from its top left (beyond, when it's outside).
+    public var path: TouchTrack
+    /// The system pointer's height, in heights of the window.
+    public var height: Float
+    /// How big it's drawn: 1 the system's own size; 0 not drawn.
+    public var scale: Float
+
+    public init(path: TouchTrack, height: Float, scale: Float = PointerPath.defaultScale) {
+        self.path = path
+        self.height = height
+        self.scale = scale
+    }
+
+    /// Half as big again as the system's: a pointer reads at the size of a video.
+    public static let defaultScale: Float = 1.5
+
+    /// Its height as drawn, in screen heights (0: not drawn).
+    public var drawnHeight: Float { path.points.isEmpty ? 0 : height * max(0, scale) }
+
+    /// The same pointer along a path with its times changed by `map` (nil: that moment is gone).
+    public func remapped(_ map: (Double) -> Double?) -> PointerPath? {
+        let pts = path.points.compactMap { p in map(Double(p.t)).map { TouchPoint(t: Float($0), x: p.x, y: p.y) } }
+        return pts.isEmpty ? nil : PointerPath(path: TouchTrack(points: pts), height: height, scale: scale)
     }
 }
 

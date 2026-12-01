@@ -35,4 +35,25 @@ final class MacWindowTests: XCTestCase {
         XCTAssertEqual(touches.source, .imported)
         XCTAssertEqual(touches.indicatorRadius, 0, "nothing in the video to paint over")
     }
+
+    /// The pointer's path is kept with the project, follows the cuts, and an older project
+    /// without one still opens.
+    func testThePointerPathIsSavedAndFollowsTheCuts() throws {
+        var set = TouchSet(tracks: [TouchSet.tap(at: 3, x: 0.5, y: 0.5)], source: .imported)
+        let path = TouchTrack(points: [TouchPoint(t: 1, x: 0.1, y: 0.2), TouchPoint(t: 3, x: 0.5, y: 0.5), TouchPoint(t: 9, x: 0.7, y: 0.6)])
+        set.pointer = PointerPath(path: path, height: 0.025)
+        let back = try JSONDecoder().decode(TouchSet.self, from: JSONEncoder().encode(set))
+        XCTAssertEqual(back, set)
+        XCTAssertEqual(back.pointer?.scale, PointerPath.defaultScale)
+        XCTAssertEqual(back.pointer?.drawnHeight ?? 0, 0.025 * PointerPath.defaultScale, accuracy: 1e-6)
+        let old = try JSONDecoder().decode(TouchSet.self, from: Data(#"{"indicatorRadius":0,"source":"imported","tracks":[]}"#.utf8))
+        XCTAssertNil(old.pointer)
+        // 2–6 s of the recording, then 8–12 s: the point at 9 s plays at 5 s; the one at 1 s is gone.
+        var e = EditList(duration: 12)
+        e.segments = [EditSegment(sourceStart: 2, sourceEnd: 6), EditSegment(sourceStart: 8, sourceEnd: 12)]
+        let cut = e.remap(set)
+        XCTAssertEqual(cut.pointer?.path.points.map(\.t), [1, 5])
+        // Taps cleared, the pointer stays.
+        XCTAssertEqual(TouchSet.pointerOnly(set.pointer).pointer, set.pointer)
+    }
 }
