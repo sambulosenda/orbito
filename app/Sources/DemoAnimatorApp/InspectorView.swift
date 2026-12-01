@@ -96,6 +96,9 @@ extension AppModel {
         case .rotation(let id):
             guard rotationMarkers.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "rotation.\(id)", symbol: "rotate.right", name: "Rotation")
+        case .callout(let id):
+            guard callouts.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "callout.\(id)", symbol: "scope", name: "Callout")
         case .caption(let id):
             guard captions.cues.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "caption.\(id)", symbol: "captions.bubble", name: "Caption")
@@ -696,6 +699,8 @@ struct ItemPage: View {
             if let cue = model.binding(caption: id) { CaptionCueInspector(cue: cue, maxDuration: preview.duration) }
         case .card(let kind):
             CardInspector(kind: kind)
+        case .callout(let id):
+            if let callout = model.binding(callout: id) { CalloutInspector(callout: callout, length: length) }
         case nil:
             VideoPage(index: model.selectedClip, preview: preview)
         }

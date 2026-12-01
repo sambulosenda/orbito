@@ -178,4 +178,21 @@ final class CalloutTests: XCTestCase {
         XCTAssertEqual(CalloutRenderer.key(Array(many.prefix(2)), count: 3).count, 2)
         XCTAssertTrue(CalloutRenderer.key(many, count: 0).isEmpty)
     }
+
+    /// A phone at the frame's right edge leaves no room for a label on its right: it would slide
+    /// over the screen. Reported, and moved to the left, where there's room.
+    func testALabelWithNoRoomBesideTheDeviceMovesToWhereThereIs() {
+        let c = Callout(text: "Manage your overall setup", rect: CGRect(x: 0.6, y: 0.3, width: 0.3, height: 0.05), start: 1, duration: 3)
+        var i = input([c])
+        i.device[.landscape] = stride(from: 0.0, through: 10, by: 0.25).map {
+            DeviceSample(time: $0, screen: CGRect(x: 0.76, y: 0.1, width: 0.2, height: 0.8),
+                         body: CGRect(x: 0.75, y: 0.09, width: 0.22, height: 0.82))
+        }
+        XCTAssertEqual(Review.check(i).filter { $0.kind == .calloutOnDevice }.map(\.target), [.callout(c.id)])
+        let fix = Review.fixCallouts(i)
+        XCTAssertEqual(fix.moved, 1)
+        XCTAssertEqual(fix.callouts[0].side, .left)
+        i.callouts = fix.callouts
+        XCTAssertTrue(Review.check(i).filter { $0.kind == .calloutOnDevice }.isEmpty)
+    }
 }

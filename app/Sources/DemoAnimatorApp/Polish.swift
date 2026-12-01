@@ -215,7 +215,7 @@ extension AppModel {
                 callouts = fix.callouts
                 if fix.ended > 0 { did.append("ended \(Self.count(fix.ended, "callout")) as \(fix.ended == 1 ? "its tap happens" : "their taps happen")") }
                 if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "callout")) time to be read") }
-                if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "callout label")) off the titles") }
+                if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "callout label")) where \(fix.moved == 1 ? "it has" : "they have") room") }
             }
         }
 
@@ -442,6 +442,7 @@ extension AppModel {
         switch issue.target {
         case .title(let id) where titles.contains(where: { $0.id == id }): select(.title(id))
         case .shot(let id) where shots.contains(where: { $0.id == id }): select(.shot(id))
+        case .callout(let id) where callouts.contains(where: { $0.id == id }): select(.callout(id))
         case .captions:
             let now = preview.time
             if let cue = captions.cues.min(by: { abs($0.start - now) < abs($1.start - now) }) { select(.caption(cue.id)) }

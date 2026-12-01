@@ -4,7 +4,7 @@ import SwiftUI
 extension TrackLane {
     init(_ kind: EventKind) {
         switch kind {
-        case .title: self = .titles
+        case .title, .callout: self = .titles
         case .caption: self = .captions
         case .camera: self = .camera
         case .device: self = .device
@@ -66,7 +66,7 @@ extension AppModel {
     /// The row a selected item sits in (nil for a device track, which has its own lock).
     func lane(of s: Selection) -> TrackLane? {
         switch s {
-        case .title: return .titles
+        case .title, .callout: return .titles
         case .caption: return .captions
         case .shot(let id): return shots.first { $0.id == id }.map { $0.isDevice ? .device : .camera }
         case .censor: return .blur

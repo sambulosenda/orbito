@@ -105,6 +105,29 @@ struct CalloutsSection: View {
     }
 }
 
+/// The selected callout (from the timeline's Callouts row): its words, look and side, when it's
+/// on, and what it points at.
+struct CalloutInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var callout: Callout
+    let length: Double
+
+    var body: some View {
+        InspectorSection("Callout", id: "callout") {
+            CalloutRow(callout: $callout)
+            // As the timeline shows it: past an intro card the video, and so this, starts later.
+            let lead = model.preview.introLead
+            ValueSlider("Starts", value: Binding(get: { Float(callout.start + lead) },
+                                                 set: { callout.start = min(max(0, Double($0) - lead), max(0, length - 0.3)) }),
+                        in: Float(lead)...Float(lead + max(0.3, length)), format: .seconds)
+            ValueSlider("Length", value: Binding(get: { Float(callout.duration) }, set: { callout.duration = max(0.3, Double($0)) }),
+                        in: 0.3...Float(max(0.6, min(15, length))), format: .seconds)
+        }
+        .help("Rings a control on the screen and names it beside the device, pinned to it as the device and camera move")
+        InspectorDeleteButton("Delete Callout") { model.deleteCallout(callout.id) }
+    }
+}
+
 /// One callout: its words, look, side and colour, and when it's on.
 struct CalloutRow: View {
     @Environment(AppModel.self) private var model

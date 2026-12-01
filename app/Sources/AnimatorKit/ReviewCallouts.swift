@@ -54,13 +54,34 @@ extension Review {
         return nil
     }
 
+    /// Whether `c`'s label lies over the device for half the time it's up or more: no room
+    /// beside it on that side, so it was slid onto the screen (over the app, often over what it
+    /// points at). A third of the label on the device counts.
+    static func labelOnDevice(_ c: Callout, aspect: OutputAspect, device: [DeviceSample], input: ReviewInput) -> Bool {
+        guard c.hasLabel else { return false }
+        let shown = labelShown(c)
+        let during = device.filter { shown.contains($0.time) }
+        guard !during.isEmpty else { return false }
+        let on = during.filter { s in
+            guard let label = labelRect(c, at: s, aspect: aspect, input: input), s.bodyBox.intersects(label) else { return false }
+            return area(clipped(s.body, to: label)) > 0.33 * label.width * label.height
+        }
+        return on.count * 2 >= during.count
+    }
+
     static func calloutsOverTitles(_ input: ReviewInput, aspect: OutputAspect) -> [ReviewIssue] {
         guard let device = input.device[aspect], !device.isEmpty else { return [] }
         return input.callouts.compactMap { c in
-            guard let t = titleUnder(c, titles: input.titles, aspect: aspect, device: device, input: input) else { return nil }
-            return ReviewIssue(kind: .calloutOverTitle, start: max(c.start, t.start), end: min(c.end, t.start + t.duration),
-                               target: .callout(c.id), aspect: aspect,
-                               message: "The callout “\(c.text)” covers the title \(quoted(t)) in \(shapeName(aspect)).")
+            if let t = titleUnder(c, titles: input.titles, aspect: aspect, device: device, input: input) {
+                return ReviewIssue(kind: .calloutOverTitle, start: max(c.start, t.start), end: min(c.end, t.start + t.duration),
+                                   target: .callout(c.id), aspect: aspect,
+                                   message: "The callout “\(c.text)” covers the title \(quoted(t)) in \(shapeName(aspect)).")
+            }
+            if labelOnDevice(c, aspect: aspect, device: device, input: input) {
+                return ReviewIssue(kind: .calloutOnDevice, start: c.start, end: c.end, target: .callout(c.id), aspect: aspect,
+                                   message: "The callout “\(c.text)” has no room beside the device in \(shapeName(aspect)), so its label sits over the screen.")
+            }
+            return nil
         }
     }
 
@@ -70,14 +91,15 @@ extension Review {
         public var ended = 0
         /// Started earlier so they can be read.
         public var lengthened = 0
-        /// Labels moved to another side, off a title.
+        /// Labels moved to another side, off a title or the device.
         public var moved = 0
         public var changed: Int { ended + lengthened + moved }
     }
 
     /// The callouts with what the review finds wrong with them put right: each ended just after
     /// a tap it would outlive, started earlier (never before the last one ends) if too short to
-    /// read, and its label moved to the first side where it covers no title.
+    /// read, and its label moved to the first side where it covers no title and has room beside
+    /// the device (left where it is when no side does).
     public static func fixCallouts(_ input: ReviewInput) -> CalloutFixes {
         var fix = CalloutFixes(callouts: input.callouts.sorted { $0.start < $1.start })
         for i in fix.callouts.indices {
@@ -100,15 +122,19 @@ extension Review {
         }
         let a = input.aspect
         if let device = input.device[a], !device.isEmpty {
+            func clear(_ c: Callout) -> Bool {
+                titleUnder(c, titles: input.titles, aspect: a, device: device, input: input) == nil
+                    && !labelOnDevice(c, aspect: a, device: device, input: input)
+            }
             for i in fix.callouts.indices {
                 let c = fix.callouts[i]
-                guard titleUnder(c, titles: input.titles, aspect: a, device: device, input: input) != nil else { continue }
+                guard !clear(c) else { continue }
                 let now = c.resolvedSide(screenAspect: input.screenAspect)
                 let opposite: CalloutSide = [.left: .right, .right: .left, .above: .below, .below: .above][now] ?? .right
                 for side in [opposite, .above, .below, .left, .right] where side != now {
                     var moved = c
                     moved.side = side
-                    if titleUnder(moved, titles: input.titles, aspect: a, device: device, input: input) == nil {
+                    if clear(moved) {
                         fix.callouts[i] = moved
                         fix.moved += 1
                         break

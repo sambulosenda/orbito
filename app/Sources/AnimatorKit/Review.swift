@@ -138,7 +138,7 @@ public struct ReviewIssue: Identifiable, Equatable, Sendable {
         case deadAir, shortEnding, briefZoom, previewLength, cutMidGesture, deviceAtEdge, deviceTurnedAway, tooManyFonts
         case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titleOnDevice, titlesOverlap, titleLowContrast
         case captionsSmall, captionsCovered, captionsNearEdge
-        case calloutBrief, calloutAfterTap, calloutOverTitle
+        case calloutBrief, calloutAfterTap, calloutOverTitle, calloutOnDevice
     }
 
     public enum Target: Hashable, Sendable {

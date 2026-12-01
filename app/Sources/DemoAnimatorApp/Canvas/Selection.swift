@@ -21,6 +21,8 @@ enum Selection: Equatable {
     case caption(UUID)
     /// The intro or outro card.
     case card(CardKind)
+    /// A callout pointing at a control on the screen.
+    case callout(UUID)
 
     var isTitle: Bool { if case .title = self { true } else { false } }
 }
@@ -105,6 +107,7 @@ extension AppModel {
         case .rotation(let id): removeRotationMarker(id)
         case .caption(let id): removeCaptionCue(id)
         case .card(let kind): setCard(kind, on: false)
+        case .callout(let id): deleteCallout(id)
         case nil: return
         }
         selection = nil

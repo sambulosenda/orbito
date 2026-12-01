@@ -42,7 +42,7 @@ extension AppModel {
     func selectAllTimelineItems() {
         // Nothing in a locked row: it isn't to be changed.
         let unlockedShots = shots.filter { !isLocked($0.isDevice ? .device : .camera) }
-        setSelection((isLocked(.titles) ? [] : titles.map { .title($0.id) })
+        setSelection((isLocked(.titles) ? [] : titles.map { .title($0.id) } + callouts.map { .callout($0.id) })
             + unlockedShots.map { .shot($0.id) }
             + (isLocked(.blur) ? [] : censors.map { .censor($0.id) })
             + (isLocked(.captions) ? [] : captions.cues.map { .caption($0.id) })
@@ -60,7 +60,7 @@ extension AppModel {
             case .censor(let id): return censors.first { $0.id == id }.map(TimelineItem.censor)
             case .audio(let id): return audio.clips.first { $0.id == id }.map(TimelineItem.audio)
             case .caption(let id): return captions.cues.first { $0.id == id }.map(TimelineItem.caption)
-            case .tap, .music, .deviceTrack, .rotation, .card: return nil
+            case .tap, .music, .deviceTrack, .rotation, .card, .callout: return nil
             }
         }
     }
@@ -199,6 +199,7 @@ extension AppModel {
             case .rotation(let id): rotationMarkers.removeAll { $0.id == id }
             case .caption(let id): captions.cues.removeAll { $0.id == id }
             case .card(let kind): if kind == .intro { cards.intro = false } else { cards.outro = false }
+            case .callout(let id): callouts.removeAll { $0.id == id }
             }
         }
         if !tapIndices.isEmpty {

@@ -340,6 +340,7 @@ struct ReviewIssuesButton: View {
         case .calloutBrief: return "timer"
         case .calloutAfterTap: return "hand.tap"
         case .calloutOverTitle: return "square.on.square"
+        case .calloutOnDevice: return "iphone.gen3"
         }
     }
 }

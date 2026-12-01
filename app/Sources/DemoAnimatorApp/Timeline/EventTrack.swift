@@ -2,13 +2,14 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, caption, camera, device, rotation, blur
+    case title, callout, caption, camera, device, rotation, blur
 
     /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
     /// brightest thing on the timeline; names are in the text colour.
     var color: Color {
         switch self {
         case .title: return Color(red: 0.30, green: 0.55, blue: 1.0)
+        case .callout: return Color(red: 0.25, green: 0.78, blue: 1.0)
         case .caption: return Color(red: 0.96, green: 0.68, blue: 0.22)
         case .camera: return Color(red: 0.62, green: 0.48, blue: 1.0)
         case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
@@ -18,11 +19,12 @@ enum EventKind {
     }
 
     /// Top to bottom on the timeline.
-    static let order: [EventKind] = [.title, .caption, .camera, .device, .rotation, .blur]
+    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .blur]
 
     var lane: String {
         switch self {
         case .title: return "Titles"
+        case .callout: return "Callouts"
         case .caption: return "Captions"
         case .camera: return "Camera"
         case .device: return "Device"
@@ -34,6 +36,7 @@ enum EventKind {
     var symbol: String {
         switch self {
         case .title: return "textformat"
+        case .callout: return "scope"
         case .caption: return "captions.bubble.fill"
         case .camera: return "video.fill"
         case .device: return "iphone.gen3"
@@ -84,6 +87,11 @@ struct EventTrack: View {
             out.append(TimelineEvent(id: "t" + title.id.uuidString, kind: .title, modelID: title.id,
                                      start: t0 + title.start, end: t0 + title.start + title.duration,
                                      label: label, symbol: title.isPicture ? "photo" : nil))
+        }
+        for c in model.callouts {
+            out.append(TimelineEvent(id: "co" + c.id.uuidString, kind: .callout, modelID: c.id,
+                                     start: t0 + c.start, end: t0 + c.end,
+                                     label: c.hasLabel ? c.text : "Outline"))
         }
         for cue in model.captions.cues {
             let text = cue.text.split(separator: "\n").first.map(String.init) ?? ""
@@ -274,6 +282,7 @@ struct EventTrack: View {
     private func selection(for e: TimelineEvent) -> Selection {
         switch e.kind {
         case .title: return .title(e.modelID)
+        case .callout: return .callout(e.modelID)
         case .caption: return .caption(e.modelID)
         case .camera, .device: return .shot(e.modelID)
         case .rotation: return .rotation(e.modelID)
@@ -390,6 +399,10 @@ struct EventTrack: View {
             guard let i = model.titles.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.titles[i].start = max(0, s - t0)
             model.titles[i].duration = max(0.3, en - s)
+        case .callout:
+            guard let i = model.callouts.firstIndex(where: { $0.id == e.modelID }) else { return }
+            model.callouts[i].start = max(0, s - t0)
+            model.callouts[i].duration = max(0.3, en - s)
         case .caption:
             guard let i = model.captions.cues.firstIndex(where: { $0.id == e.modelID }) else { return }
             let oldStart = model.captions.cues[i].start
@@ -451,8 +464,9 @@ struct EventTrack: View {
 
     @ViewBuilder private func menu(for e: TimelineEvent) -> some View {
         let n = isSelected(e) ? model.allSelected.count : selections(for: e).count
-        // A turn isn't something the timeline's clipboard carries: no Copy or Duplicate for it.
-        if e.kind != .rotation {
+        // A turn or a callout isn't something the timeline's clipboard carries: no Copy or
+        // Duplicate for it.
+        if e.kind != .rotation && e.kind != .callout {
             Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
             Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
         }
@@ -467,6 +481,16 @@ struct EventTrack: View {
             Button("Paste Style to All Titles") { model.pasteStyle(toAllTitles: true) }
             Divider()
             Button("Delete Title", role: .destructive) { model.removeTitle(e.modelID) }
+        case .callout:
+            ForEach(CalloutStyle.allCases, id: \.self) { style in
+                Button(style.name) {
+                    guard let i = model.callouts.firstIndex(where: { $0.id == e.modelID }), model.callouts[i].style != style else { return }
+                    model.checkpoint()
+                    model.callouts[i].style = style
+                }
+            }
+            Divider()
+            Button("Delete Callout", role: .destructive) { model.deleteCallout(e.modelID) }
         case .caption:
             Button("Delete Caption", role: .destructive) { model.removeCaptionCue(e.modelID) }
         case .camera:
