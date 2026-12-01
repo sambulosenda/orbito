@@ -407,7 +407,8 @@ let guideSections: [(title: String, body: String)] = [
       camera moves; at 0 a turning camera makes the backdrop look pasted on.
     - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
 
-    **A glow round the device** (set_style `glow` 0.5-0.8, `glow_color` the app's accent): a soft
+    **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,
+    which describe_project reports as `accent`, read off the recording): a soft
     halo of light behind the device that hugs it through every move. On a dark background it's the
     difference between a device placed on a backdrop and one lit on a stage; on a light one, leave
     it off.
@@ -434,7 +435,9 @@ let guideSections: [(title: String, body: String)] = [
     - **Headlines:** 2-6 words, saying what the viewer gets ("Plan your week in seconds"), not
       what the app is called. Big: 0.09-0.11 of the frame's shorter side, heavy, on two lines of
       two or three words ("Hit every\ntarget") so it can be large without running into the
-      device. A small headline above a shrunken device is the weakest layout there is.
+      device. A small headline above a shrunken device is the weakest layout there is. Templates
+      fade a white headline into the app's accent, top to bottom, where it stands out from the
+      background (edit_title `gradient_color` does it by hand).
     - **A second line** (smaller, about 0.045) when the headline needs one; never a paragraph.
     - **Place:** x, y are the title's centre as fractions of the frame from the top left.
       Beside the device in 16:9 (the side it faces), above it in 9:16 (below the top 10%). In

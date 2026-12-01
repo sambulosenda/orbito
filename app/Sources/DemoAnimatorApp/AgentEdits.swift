@@ -279,10 +279,14 @@ extension AgentBridge {
             let colour = try (args["glow_color"] as? String).map(Self.rgb)
             parts.append("Glow")
             changes.append {
+                let wasOff = model.style.glow == 0
                 if let strength { model.style.glow = strength }
                 if let colour {
                     model.style.glowColor = colour
-                    if strength == nil, model.style.glow == 0 { model.style.glow = 0.6 }
+                    if strength == nil, wasOff { model.style.glow = 0.6 }
+                } else if wasOff, let accent = model.recordingAccent {
+                    // Turned on with no colour given: the app's own.
+                    model.style.glowColor = accent
                 }
             }
         }

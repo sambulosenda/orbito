@@ -83,6 +83,42 @@ public func paletteColors(_ image: CGImage) -> (Rgb, Rgb) {
     return (c[0], c[1])
 }
 
+/// The app's accent in a frame of its recording: the most common strong colour (saturated and
+/// bright, as an app's buttons, highlights and charts are), however little of the screen it
+/// covers. Nil when the frame has none (a grey or black-and-white screen).
+public func accentColor(_ image: CGImage) -> Rgb? {
+    let (px, _, _) = rgbaPixels(image, maxEdge: 128)
+    var bins = [(weight: Float, r: Float, g: Float, b: Float)](repeating: (0, 0, 0, 0), count: 24)
+    var count = 0
+    for i in stride(from: 0, to: px.count - 3, by: 4) {
+        let a = Float(px[i + 3]) / 255
+        guard a > 0.5 else { continue }
+        count += 1
+        let (r, g, b) = (Float(px[i]) / 255 / a, Float(px[i + 1]) / 255 / a, Float(px[i + 2]) / 255 / a)
+        let hi = max(r, g, b), lo = min(r, g, b)
+        guard hi > 0.45, hi - lo > 0.3 else { continue }
+        let s = (hi - lo) / hi
+        guard s > 0.45 else { continue }
+        var h: Float
+        if hi == r { h = (g - b) / (hi - lo) } else if hi == g { h = 2 + (b - r) / (hi - lo) } else { h = 4 + (r - g) / (hi - lo) }
+        h = (h / 6).truncatingRemainder(dividingBy: 1)
+        if h < 0 { h += 1 }
+        let k = min(23, Int(h * 24)), w = s * hi
+        bins[k].weight += w
+        bins[k].r += r * w
+        bins[k].g += g * w
+        bins[k].b += b * w
+    }
+    // The strongest hue, with its neighbours (a colour's shades straddle a bin's edge).
+    guard count > 0, let top = bins.indices.max(by: { bins[$0].weight < bins[$1].weight }) else { return nil }
+    let near = [(top + 23) % 24, top, (top + 1) % 24].map { bins[$0] }
+    let weight = near.reduce(0) { $0 + $1.weight }
+    // At least a few dots' worth: a third of a percent of the frame.
+    guard weight > Float(count) * 0.003 else { return nil }
+    let sum = near.reduce((Float(0), Float(0), Float(0))) { ($0.0 + $1.r, $0.1 + $1.g, $0.2 + $1.b) }
+    return Rgb(r: min(1, sum.0 / weight), g: min(1, sum.1 / weight), b: min(1, sum.2 / weight))
+}
+
 public enum BackgroundResolver {
     /// A frame from early in the video (after the intro), right way up, for palette extraction.
     public static func thumbnail(_ asset: AVAsset, duration: Double) async throws -> CGImage {

@@ -9,6 +9,12 @@ import SwiftUI
 /// it takes the camera's zooms out (a zoom brings the device to the middle, over the words).
 /// They come back as suggestions on the timeline. In a video of 7 s or more the headline holds
 /// the opening and the ending, and the director closes in on what happens between them.
+/// Each recording's accent, once read.
+@MainActor final class AccentCache {
+    static let shared = AccentCache()
+    var colours: [URL: Rgb?] = [:]
+}
+
 struct Template: Identifiable {
     let name: String
     let summary: String
@@ -109,7 +115,8 @@ struct Template: Identifiable {
     /// The titles the template leaves: the project's, with its first as the headline (and its
     /// second as the second line), placed and sized, keeping their words. New ones are added
     /// where the project has none. `length` is the video's, in seconds.
-    func titles(from existing: [Title], aspect: OutputAspect, length: Double, wideDevice: Bool = false) -> [Title] {
+    /// `accent`: the app's own colour; a white headline fades into it, top to bottom.
+    func titles(from existing: [Title], aspect: OutputAspect, length: Double, wideDevice: Bool = false, accent: Rgb? = nil) -> [Title] {
         guard headline else { return existing }
         // Beside a wide device the words have half the frame: larger, on two lines, from the edge.
         let besideWide = wideDevice && aspect == .landscape
@@ -150,6 +157,10 @@ struct Template: Identifiable {
             if out.count > 1 { out[1] = second } else { out.append(second) }
         }
         if besideWide { out = Self.besideWideDevice(out, subtitle: subtitle, deviceOnRight: wide.pose.0 > 0) }
+        if let accent, !out.isEmpty, out[0].color.r > 0.9, out[0].color.g > 0.9, out[0].color.b > 0.9 {
+            out[0].gradient = true
+            out[0].color2 = accent
+        }
         if long {
             // The headline again over the ending hold (in place of one an earlier template left).
             let used = subtitle ? 2 : 1
@@ -224,6 +235,24 @@ struct Template: Identifiable {
 }
 
 extension AppModel {
+    /// The app's own colour, read once from an early frame of its recording (see `accentColor`).
+    var recordingAccent: Rgb? {
+        guard let input, let poster = preview.poster else { return nil }
+        if let cached = AccentCache.shared.colours[input] { return cached }
+        let found = accentColor(poster)
+        AccentCache.shared.colours[input] = found
+        return found
+    }
+
+    /// The colour a white headline fades into: the brand's accent or the recording's, when it stands
+    /// out from the background (an orange headline end on an orange background would vanish).
+    var headlineAccent: Rgb? {
+        guard let accent = brandKit.isEmpty ? recordingAccent : brandKit.accentColor else { return nil }
+        let behind: [Rgb] = backgroundMode == .auto ? preview.palette : [rgbColor(color1), rgbColor(color2)]
+        let a = Review.luminance(accent)
+        return behind.allSatisfy { Review.contrast(a, Review.luminance($0)) >= 2.5 } ? accent : nil
+    }
+
     /// The device is wider than tall: a laptop, or a landscape recording floating alone.
     var deviceIsWide: Bool {
         style.deviceSize == .laptop && !style.screenOnly
@@ -248,7 +277,7 @@ extension AppModel {
         if template.headline {
             let new = titles.isEmpty
             titles = template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
-                                     wideDevice: deviceIsWide)
+                                     wideDevice: deviceIsWide, accent: headlineAccent)
             // New words are a placeholder: put the cursor in them, so they get replaced.
             selectedTitle = titles.first?.id
             if new { editingTitle = titles.first?.id }

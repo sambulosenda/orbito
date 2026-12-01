@@ -184,6 +184,9 @@ final class AgentBridge {
         if let url = model.document?.fileURL { d["path"] = url.path }
         if model.input != nil {
             d["aspect"] = model.aspect.rawValue
+            if let a = model.recordingAccent {
+                d["accent"] = String(format: "#%02X%02X%02X", Int((a.r * 255).rounded()), Int((a.g * 255).rounded()), Int((a.b * 255).rounded()))
+            }
             d["length"] = (model.outputLength * 1000).rounded() / 1000
             d["undo"] = model.canUndo ? model.undoTitle : nil
         }

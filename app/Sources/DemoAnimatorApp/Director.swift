@@ -231,6 +231,10 @@ extension AppModel {
         // sideways while it plays (never creeping in), and between taps far apart pulls out to a
         // wide shot, so close-ups and wide shots alternate. Each shot turns well to one side, the
         // next to the other: a new angle, never the same framing nudged.
+        // A headline behind the device stays sharp: the lens blur a close-up brings would blur
+        // it with the background.
+        let behind = titles.filter { !$0.isPicture && $0.depth == .back }
+        func headlineBehind(_ t: Double) -> Bool { behind.contains { t >= $0.start - 0.3 && t <= $0.start + $0.duration + 0.3 } }
         func key(_ t: Double, _ f: Framing, ease: CameraEasing) -> CameraKeyframe {
             var k = CameraKeyframe(at: min(1, max(0, (t - start) / (end - start))))
             k.zoom = f.zoom
@@ -238,7 +242,7 @@ extension AppModel {
             k.pitch = f.pitch
             k.panX = f.panX
             k.panY = f.panY
-            k.blur = f.zoom > 1.05 ? 0.35 : 0
+            k.blur = f.zoom > 1.05 && !headlineBehind(t) ? 0.35 : 0
             k.easing = ease
             if ease == .custom { k.curve = [0.25, 0.9, 0.35, 1] } // fast out, landing soft
             return k
@@ -246,11 +250,17 @@ extension AppModel {
         // How close each beat goes: as close as shows all of it, what's spread across the screen
         // at most 60% of the frame each way (a drag's whole path, or two taps close together); a
         // push of less than a quarter isn't worth making, so such a beat is a new angle instead.
+        let wideScreen = preview.videoSize.width > preview.videoSize.height
         var zooms = beats.map { b -> Float in
             var fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
             var fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
-            // A known target fills about three quarters of the frame, whole.
-            if let r = b.target {
+            // A known target fills about three quarters of the frame, whole. On a wide screen (a
+            // window, a page) with something small under the pointer (a dot, a button), with what's
+            // round it: at least 40% of the screen across and 35% down, not a frame of empty canvas.
+            if var r = b.target {
+                if wideScreen {
+                    r = r.insetBy(dx: -max(0, (0.4 - r.width) / 2), dy: -max(0, (0.35 - r.height) / 2))
+                }
                 fitW = min(fitW, 0.75 / (Float(r.width) * onScreen.w))
                 fitH = min(fitH, 0.75 / (Float(r.height) * onScreen.h))
             }
@@ -279,7 +289,6 @@ extension AppModel {
         let ownTurn = abs(style.deviceYawDeg)
         // And a wide screen (a page, a window) turned as far as a phone loses its far side and
         // crops its near edge in a close-up: nearer face-on, as a reader holds a page.
-        let wideScreen = preview.videoSize.width > preview.videoSize.height
         let turnScale = max(0.35, 1 - ownTurn / 40) * (wideScreen ? 0.5 : 1)
         var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
         let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] }

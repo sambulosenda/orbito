@@ -962,7 +962,11 @@ struct DeviceGlowSection: View {
         @Bindable var model = model
         InspectorSection("Glow", id: "deviceGlow", isOn: Binding(
             get: { model.style.glow > 0 },
-            set: { model.style.glow = $0 ? 0.6 : 0 })) {
+            set: { on in
+                // Turned on, in the app's own colour.
+                if on, model.style.glow == 0, let accent = model.recordingAccent { model.style.glowColor = accent }
+                model.style.glow = on ? 0.6 : 0
+            })) {
             ValueSlider("Strength", value: $model.style.glow, in: 0...1, format: .percent, default: 0.6)
             InspectorColorRow("Colour", spoken: "Glow colour", selection: Binding(
                 get: { model.color(model.style.glowColor) }, set: { model.style.glowColor = model.rgbColor($0) }))
