@@ -179,6 +179,18 @@ pub struct OverlayLayer {
     pub pieces: Vec<Piece>,
     /// A clockwise turn of the whole layer about its centre, degrees (its animations turn on top).
     pub rotation_deg: f32,
+    /// A point of the main device's screen (normalized video coordinates, x right, y down) the
+    /// layer is pinned to: `x` and `y` are then the layer's centre's offset from where that point
+    /// is in the frame (fractions of its width and height), so it follows the device as the
+    /// camera and the device move. The layer hides while the point is behind the camera.
+    pub anchor: Option<[f32; 2]>,
+    /// Kept wholly inside the frame (a callout's label a close-up would push out of it): slid
+    /// back in, a margin from the edge.
+    pub keep_in_frame: bool,
+    /// A line: the layer's picture is stretched from its own point (its anchor, plus `x`, `y`)
+    /// to the edge of the layer at this index (drawn before it), `size` thick; its picture's left
+    /// is at its own point, so a reveal draws it on from there.
+    pub line_to: Option<usize>,
 }
 
 /// How a layer (or one piece) looks at one moment.
@@ -567,6 +579,9 @@ mod tests {
             depth: Depth::Front,
             pieces,
             rotation_deg: 0.0,
+            anchor: None,
+            keep_in_frame: false,
+            line_to: None,
         }
     }
 

@@ -272,6 +272,28 @@ fn map_studio(s: Studio) -> engine::envmap::Studio {
     }
 }
 
+/// A control picked out on the main device's screen between two output times: an outline round
+/// it, on the screen itself, and the rest of the screen dimmed by `dim` (a spotlight).
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct ScreenHighlight {
+    /// x, y, width, height in displayed-video coordinates (0..1, y down).
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub start: f64,
+    pub end: f64,
+    /// The outline's colour (sRGB 0..1) and width in screen heights (0: no outline).
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub width: f32,
+    /// Room round the control and the outline's corner radius, in screen heights.
+    pub pad: f32,
+    pub radius: f32,
+    pub dim: f32,
+}
+
 /// A rectangle blurred out between two video times (the same clock as touches).
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 pub struct CensorRegion {
@@ -429,6 +451,18 @@ pub struct OverlayLayer {
     pub pieces: Vec<OverlayPiece>,
     /// A clockwise turn of the whole layer about its centre, degrees.
     pub rotation_deg: f32,
+    /// A point of the main device's screen (normalized video coordinates, x right, y down) the
+    /// layer is pinned to: `x` and `y` are then its centre's offset from where that point is in
+    /// the frame, so it follows the device. Two numbers, or none.
+    #[uniffi(default = None)]
+    pub anchor: Option<Vec<f32>>,
+    /// Kept wholly inside the frame, slid back in from an edge (a callout's label).
+    #[uniffi(default = false)]
+    pub keep_in_frame: bool,
+    /// A line from the layer's point to the edge of the layer at this index (earlier in the
+    /// list): its picture is stretched along it, `size` thick, its left at the layer's point.
+    #[uniffi(default = None)]
+    pub line_to: Option<u32>,
 }
 
 /// A part of an overlay's picture: x, y, w, h (0..1, y down) and the letter, word and line it
@@ -1284,9 +1318,34 @@ impl FrameRenderer {
                     .map(|p| engine::Piece { rect: [p.x, p.y, p.w, p.h], letter: p.letter, word: p.word, line: p.line })
                     .collect(),
                 rotation_deg: if l.rotation_deg.is_finite() { l.rotation_deg } else { 0.0 },
+                anchor: l.anchor.as_deref().and_then(|a| match a {
+                    [x, y] if x.is_finite() && y.is_finite() => Some([*x, *y]),
+                    _ => None,
+                }),
+                keep_in_frame: l.keep_in_frame,
+                line_to: l.line_to.map(|i| i as usize),
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_overlays(layers);
+    }
+
+    /// Replaces the controls picked out on the main device's screen.
+    pub fn set_highlights(&self, highlights: Vec<ScreenHighlight>) {
+        let highlights = highlights
+            .into_iter()
+            .filter(|h| [h.x, h.y, h.w, h.h].iter().all(|v| v.is_finite()) && h.end > h.start)
+            .map(|h| engine::Highlight {
+                rect: [h.x, h.y, h.w, h.h],
+                start: h.start,
+                end: h.end,
+                color: [h.r, h.g, h.b],
+                width: if h.width.is_finite() { h.width } else { 0.0 },
+                pad: if h.pad.is_finite() { h.pad } else { 0.0 },
+                radius: if h.radius.is_finite() { h.radius } else { 0.0 },
+                dim: if h.dim.is_finite() { h.dim } else { 0.0 },
+            })
+            .collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_highlights(highlights);
     }
 
     /// Changes the motion preset for subsequent frames.

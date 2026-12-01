@@ -399,6 +399,13 @@ struct Globals {
     laptop: [f32; 4],
     /// and its hinge (y, z in the lid's space); 1 for a laptop
     laptop_hinge: [f32; 4],
+    /// Controls picked out on the screen: x, y, width, height (displayed-video coordinates)
+    highlight: [[f32; 4]; MAX_HIGHLIGHTS],
+    /// opacity, how far the rest of the screen dims, extra room round the control (screen
+    /// heights), corner radius (screen heights)
+    highlight_fx: [[f32; 4]; MAX_HIGHLIGHTS],
+    /// the outline's linear colour and width (screen heights)
+    highlight_color: [[f32; 4]; MAX_HIGHLIGHTS],
 }
 
 struct GpuMesh {
@@ -621,6 +628,7 @@ pub struct Engine {
     transitions: Vec<DeviceTransition>,
     device_moves: Vec<CameraMove>,
     censors: Vec<Censor>,
+    highlights: Vec<Highlight>,
     globals_layout: wgpu::BindGroupLayout,
     env_sampler: wgpu::Sampler,
     env_view: wgpu::TextureView,
@@ -763,6 +771,43 @@ pub struct Censor {
     /// Video seconds (the same clock as touches).
     pub start: f64,
     pub end: f64,
+}
+
+/// Highlights drawn on the screen at once. Keep in step with `highlight` in scene.wgsl.
+pub const MAX_HIGHLIGHTS: usize = 2;
+
+/// A control picked out on the main device's screen: an outline drawn round it on the screen
+/// itself (so it's in perspective and moves with the device), and optionally the rest of the
+/// screen dimmed, a spotlight. It settles onto the control from a little wider as it fades in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Highlight {
+    /// x, y, width, height in displayed-video coordinates (0..1, y down).
+    pub rect: [f32; 4],
+    /// Output seconds.
+    pub start: f64,
+    pub end: f64,
+    /// The outline's colour (sRGB) and width, in screen heights (0: none).
+    pub color: [f32; 3],
+    pub width: f32,
+    /// Room left round the control and the outline's corner radius, in screen heights.
+    pub pad: f32,
+    pub radius: f32,
+    /// How far the rest of the screen dims (0: not at all, 1: to black).
+    pub dim: f32,
+}
+
+impl Highlight {
+    /// Its opacity and the extra room it settles in from at output time `t`; None while it's off.
+    pub fn state_at(&self, t: f64) -> Option<(f32, f32)> {
+        if !(t >= self.start && t < self.end) {
+            return None;
+        }
+        let ease = |p: f64| 1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(3);
+        let arrive = ease((t - self.start) / 0.35);
+        let leave = ease((self.end - t) / 0.3);
+        let opacity = arrive.min(leave) as f32;
+        (opacity > 0.001).then_some((opacity, (1.0 - arrive as f32) * 0.03))
+    }
 }
 /// Gap between the resting device's bottom edge and the reflective floor.
 const FLOOR_GAP: f32 = 0.05;
@@ -1264,6 +1309,7 @@ impl Engine {
             transitions: Vec::new(),
             device_moves: Vec::new(),
             censors: Vec::new(),
+            highlights: Vec::new(),
             globals_layout,
             env_sampler,
             env_view,
@@ -1405,7 +1451,11 @@ impl Engine {
     /// coordinates, x right, y down) appears in the output at time `t`, as 0..1 of the output.
     /// None when the point is behind the camera.
     pub fn frame_point(&self, t: f64, x: f32, y: f32) -> Option<[f32; 2]> {
-        let g = self.globals_at(t);
+        self.project_screen_point(&self.globals_at(t), x, y)
+    }
+
+    /// `frame_point` with this frame's globals already worked out.
+    fn project_screen_point(&self, g: &Globals, x: f32, y: f32) -> Option<[f32; 2]> {
         let [cx, cy, cw, ch] = self.cfg.crop;
         let (u, v) = ((x - cx) / cw.max(1e-3), (y - cy) / ch.max(1e-3));
         let sh = self.dims.screen_half();
@@ -1486,6 +1536,26 @@ impl Engine {
     /// Replaces the blurred-out regions (video seconds, like touches).
     pub fn set_censors(&mut self, censors: Vec<Censor>) {
         self.censors = censors;
+    }
+
+    /// Replaces the controls picked out on the main device's screen (output seconds).
+    pub fn set_highlights(&mut self, highlights: Vec<Highlight>) {
+        self.highlights = highlights;
+    }
+
+    /// This frame's highlights for the shader: the first `MAX_HIGHLIGHTS` on screen at `t`.
+    fn highlight_uniforms(&self, t: f64) -> ([[f32; 4]; MAX_HIGHLIGHTS], [[f32; 4]; MAX_HIGHLIGHTS], [[f32; 4]; MAX_HIGHLIGHTS]) {
+        let mut rect = [[0.0f32; 4]; MAX_HIGHLIGHTS];
+        let mut fx = [[0.0f32; 4]; MAX_HIGHLIGHTS];
+        let mut color = [[0.0f32; 4]; MAX_HIGHLIGHTS];
+        let on = self.highlights.iter().filter_map(|h| h.state_at(t).map(|s| (h, s)));
+        for (i, (h, (opacity, settle))) in on.take(MAX_HIGHLIGHTS).enumerate() {
+            rect[i] = h.rect;
+            fx[i] = [opacity, h.dim.clamp(0.0, 0.95), h.pad.max(0.0) + settle, h.radius.max(0.0)];
+            let c = lin4(h.color);
+            color[i] = [c[0], c[1], c[2], h.width.clamp(0.0, 0.05)];
+        }
+        (rect, fx, color)
     }
 
     /// Replaces the device moves (output seconds): keyframed poses of the device itself, using
@@ -1741,16 +1811,81 @@ impl Engine {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         let (dist, lift) = self.rest_framing();
         let half_h_world = dist * (FOV_Y_DEG.to_radians() * 0.5).tan();
+        // Layers pinned to the screen follow where the device puts their point this frame.
+        let scene = self.overlays.iter().any(|o| o.layer.anchor.is_some()).then(|| self.scene_state_at(t).0);
+        let visible = self.primary_visible(t);
+        // Where each layer is this frame: its state, its centre (fractions of the frame) and half
+        // its size (fractions of the frame's width and height), lines left for the next pass.
+        let mut placed: Vec<Option<(overlay::LayerState, [f32; 2], [f32; 2])>> = Vec::with_capacity(self.overlays.len());
+        for o in &self.overlays {
+            let l = &o.layer;
+            let spot = match l.state_at(t) {
+                Some(st) if l.line_to.is_none() => {
+                    let origin = match (l.anchor, &scene) {
+                        (Some([x, y]), Some(g)) => self.project_screen_point(g, x, y).filter(|_| visible),
+                        _ => Some([0.0, 0.0]),
+                    };
+                    origin.map(|origin| {
+                        let half = [l.width as f32 / l.height as f32 * l.size * 0.5 / aspect, l.size * 0.5];
+                        let mut c = [origin[0] + l.x + st.dx, origin[1] + l.y + st.dy];
+                        if l.keep_in_frame {
+                            let m = 0.03;
+                            for k in 0..2 {
+                                let (lo, hi) = (m * if k == 0 { 1.0 / aspect } else { 1.0 } + half[k], 1.0 - m * if k == 0 { 1.0 / aspect } else { 1.0 } - half[k]);
+                                c[k] = if lo <= hi { c[k].clamp(lo, hi) } else { 0.5 };
+                            }
+                        }
+                        (st, c, half)
+                    })
+                }
+                _ => None,
+            };
+            placed.push(spot);
+        }
         self.overlays
             .iter()
-            .map(|o| {
-                let Some(mut st) = o.layer.state_at(t) else { return false };
+            .enumerate()
+            .map(|(index, o)| {
                 let l = &o.layer;
+                let (mut st, (cx, cy), line) = if let Some(to) = l.line_to {
+                    // A line from its point to the edge of the layer it leads to.
+                    let Some(mut st) = l.state_at(t) else { return false };
+                    let Some(Some((_, target, half))) = placed.get(to).filter(|_| to < index) else { return false };
+                    let from = match (l.anchor, &scene) {
+                        (Some([x, y]), Some(g)) => match self.project_screen_point(g, x, y).filter(|_| visible) {
+                            Some(p) => [p[0] + l.x, p[1] + l.y],
+                            None => return false,
+                        },
+                        _ => [l.x, l.y],
+                    };
+                    // In frame heights, x right, y down.
+                    let (fx, fy) = (from[0] * aspect, from[1]);
+                    let (tx, ty) = (target[0] * aspect, target[1]);
+                    let (hx, hy) = (half[0] * aspect, half[1]);
+                    let (dx, dy) = (fx - tx, fy - ty);
+                    // Leave the target where the line meets its edge, a hair outside it.
+                    let k = 1.0 / (dx.abs() / hx.max(1e-5)).max(dy.abs() / hy.max(1e-5)).max(1e-5);
+                    let gap = 0.006;
+                    let len_d = dx.hypot(dy).max(1e-5);
+                    let (ex, ey) = (tx + dx * k.min(1.0) + dx / len_d * gap, ty + dy * k.min(1.0) + dy / len_d * gap);
+                    let (vx, vy) = (ex - fx, ey - fy);
+                    let len = vx.hypot(vy);
+                    if k >= 1.0 || len < 1e-4 {
+                        return false;
+                    }
+                    st.rot = vy.atan2(vx);
+                    st.dx = 0.0;
+                    st.dy = 0.0;
+                    st.scale = 1.0;
+                    (st, ((fx + vx * 0.5) / aspect, fy + vy * 0.5), Some(len))
+                } else {
+                    let Some(Some((st, c, _))) = placed.get(index) else { return false };
+                    (*st, (c[0], c[1]), None)
+                };
                 // The layer's own turn; its letters turn about its centre with it.
                 st.rot += l.rotation_deg.to_radians();
-                let pic_aspect = l.width as f32 / l.height as f32;
-                // Frame-fraction centre of the layer.
-                let (cx, cy) = (l.x + st.dx, l.y + st.dy);
+                // A line's picture stretches along it: as wide (in frame heights) as it is long.
+                let pic_aspect = line.map_or(l.width as f32 / l.height as f32, |len| len / l.size.max(1e-5));
                 for gp in &o.pieces {
                     let ps = l.piece_state(t, &gp.piece);
                     let [px, py, pw, ph] = gp.piece.rect;
@@ -1987,6 +2122,7 @@ impl Engine {
         let floor_y = self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002);
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
+        let highlights = self.highlight_uniforms(t);
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2071,6 +2207,9 @@ impl Engine {
                 .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
             laptop: self.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]),
             laptop_hinge: self.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
+            highlight: highlights.0,
+            highlight_fx: highlights.1,
+            highlight_color: highlights.2,
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2188,8 +2327,9 @@ impl Engine {
             0.0,
         ];
         g.touches = touches;
-        // The pointer belongs to the main recording.
+        // The pointer and the highlights belong to the main recording.
         g.pointer = [0.0; 4];
+        g.highlight_fx = [[0.0; 4]; MAX_HIGHLIGHTS];
         g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
         g.laptop_hinge = dev.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
         g.censor = censor;
@@ -3143,5 +3283,123 @@ mod multi_device_tests {
         let ov = out.create_view(&Default::default());
         let idx = engine.render_multi(1.0, 0.0, 1, &rv, &[Some(&bv)], None, &ov);
         engine.wait(idx);
+    }
+
+    #[test]
+    fn a_highlight_fades_in_settling_onto_its_control_and_out() {
+        let h = Highlight { rect: [0.2, 0.3, 0.4, 0.1], start: 1.0, end: 3.0, color: [1.0, 0.5, 0.0], width: 0.01, pad: 0.01, radius: 0.01, dim: 0.5 };
+        assert!(h.state_at(0.9).is_none() && h.state_at(3.0).is_none());
+        let (o0, room0) = h.state_at(1.05).expect("arriving");
+        let (o1, room1) = h.state_at(2.0).expect("on");
+        let (o2, _) = h.state_at(2.95).expect("leaving");
+        assert!(o0 < 0.6 && room0 > 0.01, "{o0} {room0}");
+        assert!((o1 - 1.0).abs() < 1e-4 && room1 < 1e-4, "{o1} {room1}");
+        assert!(o2 < 0.6, "{o2}");
+    }
+
+    /// A highlight outlines its control on the screen and dims the rest; a layer pinned to a
+    /// screen point is drawn where the device puts that point.
+    #[test]
+    fn highlights_and_pinned_layers_follow_the_screen() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+        let input = grey.create_view(&Default::default());
+        let pixel = |rgba: &[u8], p: [f32; 2]| {
+            let (x, y) = ((p[0] * 320.0) as usize, (p[1] * 180.0) as usize);
+            let i = (y * 320 + x) * 4;
+            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
+        };
+        let plain = engine.render_to_rgba(2.0, &input);
+        engine.set_highlights(vec![Highlight {
+            rect: [0.25, 0.4, 0.5, 0.2],
+            start: 0.0,
+            end: 10.0,
+            color: [1.0, 0.0, 0.0],
+            width: 0.02,
+            pad: 0.0,
+            radius: 0.0,
+            dim: 0.6,
+        }]);
+        let lit = engine.render_to_rgba(2.0, &input);
+        // Outside the control, the screen is dimmed; inside it, not.
+        let away = engine.frame_point(2.0, 0.5, 0.12).expect("away");
+        let inside = engine.frame_point(2.0, 0.5, 0.5).expect("inside");
+        assert!(pixel(&lit, away)[1] < pixel(&plain, away)[1] - 20, "{:?} vs {:?}", pixel(&lit, away), pixel(&plain, away));
+        assert!((pixel(&lit, inside)[1] - pixel(&plain, inside)[1]).abs() < 6, "{:?} vs {:?}", pixel(&lit, inside), pixel(&plain, inside));
+        // On its edge, the outline: red.
+        let edge = engine.frame_point(2.0, 0.5, 0.4 - 0.01).expect("edge");
+        let e = pixel(&lit, edge);
+        assert!(e[0] > e[1] + 60, "{e:?}");
+
+        engine.set_highlights(Vec::new());
+        engine.set_overlays(vec![overlay::OverlayLayer {
+            rgba: [255u8, 255, 255, 255].repeat(4 * 4),
+            width: 4,
+            height: 4,
+            x: 0.0,
+            y: 0.0,
+            size: 0.06,
+            start: 0.0,
+            end: 10.0,
+            anim_in: overlay::Anim::None,
+            anim_out: overlay::Anim::None,
+            dur_in: 0.0,
+            dur_out: 0.0,
+            depth: overlay::Depth::Front,
+            pieces: Vec::new(),
+            rotation_deg: 0.0,
+            anchor: Some([0.5, 0.75]),
+            keep_in_frame: false,
+            line_to: None,
+        }]);
+        let pinned = engine.render_to_rgba(2.0, &input);
+        let at = engine.frame_point(2.0, 0.5, 0.75).expect("anchor");
+        assert!(pixel(&pinned, at).iter().all(|&c| c > 240), "{:?}", pixel(&pinned, at));
+        assert!(pixel(&plain, at).iter().all(|&c| c < 200), "{:?}", pixel(&plain, at));
+    }
+
+    /// A callout's label pinned to a point well off the frame is slid back into it, and a line
+    /// runs from the control to the label's edge.
+    #[test]
+    fn a_line_runs_from_the_control_to_a_label_kept_in_frame() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+        let input = grey.create_view(&Default::default());
+        let pixel = |rgba: &[u8], p: [f32; 2]| {
+            let (x, y) = ((p[0] * 320.0).clamp(0.0, 319.0) as usize, (p[1] * 180.0).clamp(0.0, 179.0) as usize);
+            let i = (y * 320 + x) * 4;
+            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
+        };
+        let solid = |rgb: [u8; 3], w: u32, h: u32| [rgb[0], rgb[1], rgb[2], 255].repeat((w * h) as usize);
+        let layer = |rgba: Vec<u8>, w: u32, h: u32, size: f32, anchor: [f32; 2], keep: bool, line_to: Option<usize>| overlay::OverlayLayer {
+            rgba, width: w, height: h, x: 0.0, y: 0.0, size, start: 0.0, end: 10.0,
+            anim_in: overlay::Anim::None, anim_out: overlay::Anim::None, dur_in: 0.0, dur_out: 0.0,
+            depth: overlay::Depth::Front, pieces: Vec::new(), rotation_deg: 0.0,
+            anchor: Some(anchor), keep_in_frame: keep, line_to,
+        };
+        // The label: pinned far to the right of the screen, out of the frame.
+        engine.set_overlays(vec![
+            layer(solid([0, 200, 0], 8, 4), 8, 4, 0.1, [6.0, 0.5], true, None),
+            layer(solid([255, 0, 0], 4, 1), 4, 1, 0.02, [0.9, 0.5], false, Some(0)),
+        ]);
+        let out = engine.render_to_rgba(2.0, &input);
+        // The label sits at the frame's right edge, in it.
+        let from = engine.frame_point(2.0, 0.9, 0.5).unwrap();
+        let green = |x: usize| {
+            let p = pixel(&out, [x as f32 / 320.0, from[1]]);
+            p[1] > 150 && p[0] < 80
+        };
+        let right = (0..320).rev().find(|&x| green(x)).expect("the label is in the frame") as f32 / 320.0;
+        assert!(right > 0.9 && right < 0.99, "{right}");
+        // Between the control and the label, the line: red.
+        let mid = [(from[0] + right - 0.15) / 2.0, from[1]];
+        let m = pixel(&out, mid);
+        assert!(m[0] > 200 && m[1] < 80, "{m:?} at {mid:?}");
     }
 }

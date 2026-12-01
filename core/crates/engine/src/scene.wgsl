@@ -36,6 +36,9 @@ struct Globals {
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
     laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
     laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop
+    highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
+    highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
+    highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -800,6 +803,41 @@ fn pointer_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
     return c;
 }
 
+// Controls picked out on the screen: an outline just round each, the rest of the screen dimmed
+// for a spotlight. Drawn on the screen itself, so it's in perspective and moves with the device.
+// `aa` is one pixel in screen heights.
+fn highlight_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
+    var c = base;
+    let aspect = g.bg_params.z;
+    // The spotlight: dim what's outside every lit control (the darkest dim wins).
+    var shade = 0.0;
+    for (var i = 0u; i < 2u; i++) {
+        let fx = g.highlight_fx[i];
+        if (fx.x <= 0.001) { continue; }
+        let rc = g.highlight[i];
+        let half = rc.zw * 0.5 * vec2<f32>(aspect, 1.0) + vec2<f32>(fx.z);
+        let p = d * vec2<f32>(aspect, 1.0) - (rc.xy + rc.zw * 0.5) * vec2<f32>(aspect, 1.0);
+        let dist = sd_round_rect(p, half, min(fx.w + fx.z, min(half.x, half.y)));
+        shade = max(shade, fx.y * fx.x * smoothstep(-aa, 0.02, dist));
+    }
+    c *= 1.0 - shade;
+    for (var i = 0u; i < 2u; i++) {
+        let fx = g.highlight_fx[i];
+        if (fx.x <= 0.001) { continue; }
+        let rc = g.highlight[i];
+        let col = g.highlight_color[i];
+        let half = rc.zw * 0.5 * vec2<f32>(aspect, 1.0) + vec2<f32>(fx.z);
+        let p = d * vec2<f32>(aspect, 1.0) - (rc.xy + rc.zw * 0.5) * vec2<f32>(aspect, 1.0);
+        let dist = sd_round_rect(p, half, min(fx.w + fx.z, min(half.x, half.y)));
+        // A line `col.w` wide lying just outside the room round the control, with a soft glow.
+        let w = max(col.w, aa);
+        let line = 1.0 - smoothstep(w * 0.5 - aa, w * 0.5 + aa, abs(dist - w * 0.5));
+        let glow = exp(-max(dist - w, 0.0) / max(w * 1.5, aa)) * step(0.0, dist) * 0.25;
+        c = mix(c, col.rgb, clamp(line + glow * (1.0 - line), 0.0, 1.0) * fx.x * select(1.0, 0.0, col.w <= 0.0));
+    }
+    return c;
+}
+
 fn screen_color(in: VOut) -> vec3<f32> {
     let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
     // The video has no mipmaps, so when the screen is drawn smaller than the video (most
@@ -819,6 +857,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
     c = censor_layer(d, c);
     c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     c = pointer_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
+    c = highlight_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     if (g.refl.z > 0.5) { return c; }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
