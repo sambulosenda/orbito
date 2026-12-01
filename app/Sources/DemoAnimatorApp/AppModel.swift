@@ -245,6 +245,8 @@ final class AppModel {
     @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
     /// The director's last move, as it made it (see `hasUntouchedDirectorMove`).
     @ObservationIgnored var lastDirected: CameraShot?
+    /// Make It for Me's sheet is up.
+    var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
     /// Steps made on the app's own initiative (Polish Whole Video, fitting text to a new shape),

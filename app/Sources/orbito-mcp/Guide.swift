@@ -40,10 +40,15 @@ let guideSections: [(title: String, body: String)] = [
     """),
     ("How to make it", """
     "Make a video" means all of these, in order. A first pass is the start, never the finish.
+    `make_video` with a destination (reels, appStore, website, launch, walkthrough) does them in
+    one call and one undo step: the best stretch, a template, a headline, the music, the camera on
+    each control tapped, Polish, review and every export shape. Use it for a strong first version,
+    look at it, then refine with the steps below.
 
     1. **Gather.** `orbito_status`; `open_project` for a recording (it opens with Orbito's first
-       pass done: long pauses shortened, zooms on the taps, the device leaving at the end).
-       `describe_project` lists what's there with ids, and the taps' times.
+       pass done: long pauses shortened, the director's shots on each control tapped, an ending
+       held on the result). `describe_project` lists what's there with ids, the taps' times
+       and what each tap was on (`tapped`: its words and area).
        `render_contact_sheet` shows the whole recording at a glance. Look at what happens and
        when before you decide anything.
     2. **Direct.** Pitch yourself two or three concepts (a fast tour, one feature in depth, a

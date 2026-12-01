@@ -407,6 +407,11 @@ extension AppModel {
                         zooms[i] = max(1, (pushes[i] == 3 ? base[i] : zooms[i]) * 0.92)
                         pushes[i] = 4
                         changed = true
+                    } else if turns[i] > 4 {
+                        // As wide as it goes and still at the edge (a wide screen, turned, its near
+                        // side grown past the frame): it turns less.
+                        turns[i] *= 0.6
+                        changed = true
                     }
                 }
             }

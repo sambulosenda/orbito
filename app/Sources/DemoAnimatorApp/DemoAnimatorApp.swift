@@ -224,6 +224,9 @@ struct ProjectCommands: Commands {
                     Divider()
                     AnimationItems(model: model)
                     Divider()
+                    Button("Make It for Me…") { model.showMakeVideo = true }
+                        .keyboardShortcut("m", modifiers: [.command, .shift])
+                        .disabled(!model.canPolish)
                     Button("Polish Whole Video") { model.switchMode(to: .edit); model.polishWholeVideo() }
                         .disabled(!model.canPolish)
                     Button("Direct the Whole Video") { model.switchMode(to: .edit); model.directCamera() }

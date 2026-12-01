@@ -11,6 +11,7 @@ extension AgentBridge {
         case "edit_audio": return try await editAudio(args, agent: agent)
         case "edit_captions": return try await editCaptions(args, agent: agent)
         case "polish": return try await polish(args, agent: agent)
+        case "make": return try await make(args, agent: agent)
         case "save": return try await save(args)
         case "export": return try await export(args)
         default: return nil
@@ -308,6 +309,37 @@ extension AgentBridge {
         return describe(model).merging([
             "did": model.directedSummary ?? "Nothing needed changing.",
             "left_to_check": left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
+        ]) { $1 }
+    }
+
+    /// Make It for Me: the finished video for a destination, as one undo step, exported in each
+    /// shape it takes.
+    private func make(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+        let model = try window(args, change: true)
+        guard let raw = args["destination"] as? String, let destination = Destination(rawValue: raw) else {
+            throw Refusal("BAD_REQUEST", "destination is one of \(Destination.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+        guard !model.detectingTaps, !model.polishing else { throw Refusal("BUSY", "Orbito is still looking at the recording (or polishing): try again in a moment.") }
+        var music: URL?
+        if let path = args["music"] as? String, !path.isEmpty {
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No file at \(path) (an absolute path is needed).") }
+            music = URL(fileURLWithPath: path)
+        }
+        var folder: URL?
+        if let path = args["folder"] as? String, !path.isEmpty {
+            guard path.hasPrefix("/") else { throw Refusal("BAD_REQUEST", "folder is an absolute path.") }
+            folder = URL(fileURLWithPath: path, isDirectory: true)
+        }
+        var made = MadeVideo()
+        _ = try await model.agentStep("Make It for Me", agent: agent, group: group(args)) {
+            made = try await model.makeVideo(for: destination, headline: args["headline"] as? String,
+                                             appName: args["app_name"] as? String, music: music, folder: folder)
+        }
+        return describe(model).merging([
+            "did": made.summary,
+            "exported": made.files.map(\.path),
+            "notes": made.notes,
+            "left_to_check": made.left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
         ]) { $1 }
     }
 

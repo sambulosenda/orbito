@@ -262,6 +262,24 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "make_video",
+        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook; on an opening card for a launch or a wide recording), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "destination": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"], "description": "reels: 9:16, about 15 s. appStore: both App Store preview sizes, 15-30 s. website: 16:9 hero, about 12 s. launch: 16:9 and 1:1, about 20 s, with cards naming the app. walkthrough: 16:9, the whole recording."],
+                "headline": ["type": "string", "description": "The headline: a few words on what the app does (describe_project's tapped words help). Omit for none."],
+                "app_name": ["type": "string", "description": "The app's name, for a launch's opening and closing cards (the headline goes under it)."],
+                "music": ["type": "string", "description": "Absolute path of a music file to add and cut to."],
+                "folder": ["type": "string", "description": "Absolute path of the folder to export into (default: the project's folder, or Movies/Orbito)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
+            ],
+            "required": ["project", "destination"]
+        ]
+    ],
+    [
         "name": "polish_project",
         "description": "Run Orbito's Polish Whole Video on a project open in it, as one undo step named for you: it cuts where nothing happens, directs the camera onto the taps, gives the ending time to land, moves titles off the device and makes them readable, fixes cuts through a gesture, a device at the edge or turned away, too many typefaces, and lines the video up with the music's beat. It never rewords anything. Returns what it did and what's left to check (by hand, or with the editing tools).",
         "inputSchema": [
@@ -917,6 +935,10 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             var a: [String: Any] = ["project": name, "steps": (args["steps"] as? NSNumber)?.intValue ?? 1]
             if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
+
+        case "make_video":
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+            return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
 
         case "edit_title", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }

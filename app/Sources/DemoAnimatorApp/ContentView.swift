@@ -88,8 +88,10 @@ struct ContentView: View {
                     HStack(spacing: 8) {
                         // (A Label in a toolbar shows only its icon.)
                         Image(systemName: "sparkles").foregroundStyle(.secondary).accessibilityHidden(true)
+                        // Narrow enough that Make It for Me and Export stay in the toolbar.
                         Text(done).font(.callout).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: 260, alignment: .leading)
                             .help(done)
                         if let issues = model.polishIssues {
                             if !issues.isEmpty { ReviewIssuesButton(issues: issues) }
@@ -144,6 +146,18 @@ struct ContentView: View {
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
                 if model.mode != .share && model.input != nil {
+                    Button {
+                        model.showMakeVideo = true
+                    } label: {
+                        Label("Make It for Me", systemImage: "wand.and.sparkles")
+                            .labelStyle(.titleAndIcon)
+                    }
+                    .disabled(!model.canPolish)
+                    .help("A finished video for where it's going: the best part, styled, directed, polished and exported (⇧⌘M)")
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                if model.mode != .share && model.input != nil {
                 Button {
                     model.switchMode(to: .share)
                 } label: {
@@ -158,6 +172,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $model.showExport) {
             ExportSheet().environment(model)
+        }
+        .sheet(isPresented: $model.showMakeVideo) {
+            MakeVideoSheet().environment(model)
         }
         .task {
             // Once per window: this task starts again whenever the window's content is rebuilt.

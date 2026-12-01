@@ -1,0 +1,304 @@
+import AnimatorKit
+import SwiftUI
+
+/// Where a video is going, and what that asks of it: the shapes to export, how long it should
+/// be, and the template that suits it.
+enum Destination: String, CaseIterable, Identifiable {
+    case reels, appStore, website, launch, walkthrough
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .reels: return "Reels, TikTok and Shorts"
+        case .appStore: return "App Store preview"
+        case .website: return "A website's hero"
+        case .launch: return "A launch post"
+        case .walkthrough: return "A walkthrough"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .reels: return "9:16, about 15 s, the point in the first second"
+        case .appStore: return "Both App Store sizes, 15–30 s"
+        case .website: return "16:9, about 12 s, made to loop"
+        case .launch: return "16:9 and 1:1, about 20 s, opening and closing on your app's name"
+        case .walkthrough: return "16:9, the whole recording, every step shown"
+        }
+    }
+
+    var shapes: [OutputAspect] {
+        switch self {
+        case .reels: return [.portrait]
+        case .appStore: return [.appStore886, .appStore1080]
+        case .website, .walkthrough: return [.landscape]
+        case .launch: return [.landscape, .square]
+        }
+    }
+
+    /// How long the video may be, and the length aimed at when the recording is longer.
+    var length: (range: ClosedRange<Double>, aim: Double)? {
+        switch self {
+        case .reels: return (10...20, 15)
+        case .appStore: return (15...30, 24)
+        case .website: return (8...15, 12)
+        case .launch: return (15...30, 20)
+        case .walkthrough: return nil
+        }
+    }
+
+    /// The template that suits it, with a headline or without (a template made for a headline
+    /// would leave its space empty).
+    func template(headline: Bool) -> String {
+        switch self {
+        case .reels, .appStore: return headline ? "Vertical" : "Showcase"
+        case .website, .walkthrough: return headline ? "Headline" : "Showcase"
+        case .launch: return headline ? "Headline" : "Launch"
+        }
+    }
+}
+
+/// What Make It for Me did, and what's still worth a look.
+@MainActor struct MadeVideo {
+    var did: [String] = []
+    /// What Polish did, in its own words (a sentence of its own).
+    var polished: String?
+    /// All of it, in sentences.
+    var summary: String {
+        [did.isEmpty ? nil : AppModel.sentence(did) + ".", polished.map { "Then Polish: " + $0.prefix(1).lowercased() + $0.dropFirst() + "." }]
+            .compactMap { $0 }.joined(separator: " ")
+    }
+    var files: [URL] = []
+    var left: [ReviewIssue] = []
+    var notes: [String] = []
+}
+
+extension AppModel {
+    /// The recording is wider than tall (a Mac window, a website): beside it in a wide frame
+    /// there's no room for words.
+    var recordingIsWide: Bool { preview.videoSize.width > preview.videoSize.height * 1.1 }
+
+    /// The stretch of the video, `length` long, where the most happens (taps, screens changing),
+    /// starting a moment before the first of them and leaving room for the ending; in seconds of
+    /// the video. nil when the video isn't longer than that.
+    func bestStretch(length: Double) -> (from: Double, to: Double)? {
+        let t0 = preview.trimStart, content = outputLength
+        guard content > length + 0.5 else { return nil }
+        var events = editedTouches.tracks.map { $0.begin - t0 }
+        events += activities.compactMap { editedTime(ofSource: $0.start).map { $0 - t0 } }
+        var best = (from: 0.0, score: -1)
+        for k in 0...Int(((content - length) / 0.25).rounded(.down)) {
+            let from = Double(k) * 0.25
+            // What happens with room for the hook before it and the ending after it.
+            let score = events.filter { $0 >= from + 0.4 && $0 <= from + length - 2.0 }.count
+            if score > best.score { best = (from, score) }
+        }
+        return (best.from, best.from + length)
+    }
+
+    /// Make It for Me: a finished video for `destination`, exported in each shape it needs (the
+    /// caller makes it one undo step). `headline`: the words, nil or empty for none. `appName`
+    /// names the cards of a launch.
+    func makeVideo(for destination: Destination, headline: String?, appName: String?, music: URL?, folder: URL?,
+                   progress: @escaping (String) -> Void = { _ in }) async throws -> MadeVideo {
+        guard input != nil else { throw AgentBridge.Refusal("NO_VIDEO", "Open a recording first.") }
+        var made = MadeVideo()
+
+        // The length: the stretch where the most happens, as an edit (so the ending can hold).
+        if let length = destination.length, canEdit, !isLocked(.video) {
+            if let stretch = bestStretch(length: length.aim) {
+                progress("Choosing the best \(Int(length.aim)) s")
+                let t0 = preview.trimStart
+                var e = workingEdits
+                if t0 + stretch.to < e.duration - 0.05 { e.cut(from: t0 + stretch.to, to: e.duration) }
+                if stretch.from > 0.05 { e.cut(from: t0, to: t0 + stretch.from) }
+                await applyEdits(e)
+                preview.setTrim(start: preview.trimStart, end: preview.duration)
+                made.did.append("kept the \(Self.seconds(stretch.to - stretch.from)) where the most happens")
+            } else if outputLength < length.range.lowerBound {
+                made.notes.append("The recording is \(Self.seconds(outputLength)) long; for \(destination.title), \(Int(length.range.lowerBound))–\(Int(length.range.upperBound)) s works best.")
+            }
+        }
+
+        // The words: only what was typed (words read off the screen make poor headlines). Beside or
+        // over the device; on the opening card for a launch, and for a wide recording in a wide
+        // frame, which leaves no room for them beside it.
+        let words = headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape)
+        let template = Template.all.first { $0.name == destination.template(headline: !words.isEmpty && !onCard) }
+        if let template { made.did.append("used the \(template.name) template") }
+        if !words.isEmpty { made.did.append("titled it “\(words)”\(onCard ? " on its opening card" : "")") }
+        if destination == .launch, name.isEmpty { made.notes.append("Give your app's name for the closing card (and the opening one).") }
+
+        // The music, if any: added, its beat found, for Polish to cut to.
+        if let music {
+            progress("Adding the music")
+            var clip = AudioClip(url: music, lane: .music, start: 0)
+            clip.volume = 0.8; clip.fadeIn = 0.5; clip.fadeOut = 1.5; clip.loop = true; clip.duck = true
+            audio.clips.append(clip)
+            loadAudioInfo(music)
+            for _ in 0..<40 where beatGrids[music] == nil { try await Task.sleep(for: .milliseconds(250)) }
+            made.did.append(beatGrids[music] == nil ? "added the music (it has no steady beat to cut to)" : "added the music")
+        }
+
+        // Each shape laid out, polished, reviewed and exported for itself; the main shape last, so
+        // the project is left in it.
+        let place = folder ?? workingFolder
+        let several = destination.shapes.count > 1
+        let standIns = Set([Title().text, Template.secondLine])
+        for shape in destination.shapes.reversed() {
+            let label = shape.rawValue.replacingOccurrences(of: ":", with: "x")
+            progress("Styling \(label)")
+            if aspect != shape { aspect = shape }
+            if let template { apply(template, cardName: nil) }
+            // A template made for 9:16 serves the App Store's sizes too.
+            if aspect != shape { aspect = shape }
+            if let template, template.headline, !words.isEmpty, let i = titles.firstIndex(where: { !$0.isPicture }) {
+                titles[i].text = words
+                // Over the device in a tall frame, the headline is the hook: up for the first
+                // seconds, then the camera is free to close in on what's tapped.
+                if template.aspect != nil {
+                    titles[i].start = 0.4
+                    titles[i].duration = min(3.1, max(1, outputLength - 1.5))
+                }
+            }
+            titles.removeAll { standIns.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            (selectedTitle, editingTitle) = (nil, nil)
+            if onCard, !(name.isEmpty && words.isEmpty) {
+                cards.name = name.isEmpty ? words : name
+                cards.tagline = name.isEmpty ? "" : words
+                cards.intro = true
+                cards.outro = destination == .launch && !name.isEmpty
+            }
+
+            // Then everything Polish does: the director's shots on each control tapped, the ending,
+            // readable titles, the beat.
+            progress("Polishing \(label)")
+            if await polishNow(), shape == destination.shapes.first, let summary = directedSummary { made.polished = summary }
+            made.left += await fullReview(exportShapes: [shape]).map { issue in
+                var i = issue
+                if several { i.message = "In \(label): " + i.message }
+                return i
+            }
+
+            progress("Exporting \(label)")
+            let file = "\(fileName) – \(destination.title)\(several ? " \(label)" : "").mp4"
+            let url = place.appendingPathComponent(file)
+            do {
+                _ = try await agentExport(to: url) { o in
+                    o.aspect = shape
+                    o.preset = .hd1080
+                    if o.codec == .prores4444 { o.codec = .hevc }
+                    // App Store Connect takes H.264 at 30 fps only.
+                    if shape.isAppStore { o.codec = .h264; o.fps = 30; o.tenBit = false }
+                }
+                made.files.insert(url, at: 0)
+            } catch AgentExportRefusal.previewLength(let s) {
+                made.notes.append(String(format: "Not exported in \(label): an App Store preview is 15–30 s, and this is %.1f s.", s))
+            }
+        }
+        if several { made.did.append("fitted and polished it for each of \(destination.shapes.map { $0.rawValue }.joined(separator: ", "))") }
+        return made
+    }
+}
+
+/// The sheet Insert › Make It for Me… shows.
+struct MakeVideoSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var destination = Destination.reels
+    @State private var headline = ""
+    @State private var appName = ""
+    @State private var music: URL?
+    @State private var working: String?
+    @State private var made: MadeVideo?
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Make It for Me").font(.title2.weight(.semibold))
+            Text("Choose where the video is going. Orbito picks the best part of the recording, styles and directs it, fits it to your music, polishes it and exports every size it needs. One Undo takes it all back.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let made {
+                result(made)
+            } else {
+                form
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Where it's going", selection: $destination) {
+                ForEach(Destination.allCases) { d in
+                    VStack(alignment: .leading) {
+                        Text(d.title)
+                        Text(d.detail).font(.caption).foregroundStyle(.secondary)
+                    }.tag(d)
+                }
+            }
+            .pickerStyle(.radioGroup)
+            TextField("Headline (optional)", text: $headline, prompt: Text("A few words on what it does"))
+            if destination == .launch {
+                TextField("Your app's name, for the cards", text: $appName)
+            }
+            HStack {
+                Button(music == nil ? "Add Music…" : music!.lastPathComponent) { chooseMusic() }
+                if music != nil { Button("Remove") { music = nil }.buttonStyle(.borderless) }
+            }
+            if let failure { Text(failure).foregroundStyle(.red).font(.callout) }
+            HStack {
+                if let working { ProgressView().controlSize(.small); Text(working + "…").foregroundStyle(.secondary) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
+                Button("Make Video") { make() }.keyboardShortcut(.defaultAction).disabled(working != nil)
+            }
+        }
+    }
+
+    private func result(_ made: MadeVideo) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(made.summary).fixedSize(horizontal: false, vertical: true)
+            ForEach(made.notes, id: \.self) { Text($0).foregroundStyle(.orange).font(.callout) }
+            if !made.left.isEmpty {
+                Text("Still worth a look: " + made.left.prefix(3).map(\.message).joined(separator: " ")).font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(made.files, id: \.self) { Text($0.lastPathComponent).font(.callout.monospaced()) }
+            HStack {
+                Spacer()
+                if let first = made.files.first {
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(made.files.isEmpty ? [first] : made.files) }
+                }
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func chooseMusic() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.audio, .movie]
+        panel.message = "Choose music for the video"
+        if panel.runModal() == .OK { music = panel.url }
+    }
+
+    private func make() {
+        failure = nil
+        working = "Starting"
+        Task {
+            let step = model.beginOneStep()
+            do {
+                let result = try await model.makeVideo(for: destination, headline: headline, appName: appName.isEmpty ? nil : appName,
+                                                       music: music, folder: nil) { working = $0 }
+                if let change = model.endOneStep(from: step) { model.autoSteps.append((change.from, change.to, "Make It for Me")) }
+                made = result
+            } catch {
+                _ = model.endOneStep(from: step)
+                failure = "\(error)"
+            }
+            working = nil
+        }
+    }
+}
