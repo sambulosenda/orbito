@@ -96,3 +96,23 @@ final class RippleTests: XCTestCase {
         XCTAssertEqual(old.moved(1.0, to: new), 1.0, accuracy: 1e-6, "the first play stays")
     }
 }
+
+final class FreezeAtTheEndTests: XCTestCase {
+    /// A freeze on the recording's very last moment (the playhead at the end) exports: its one
+    /// frame comes from inside the recording, not past its end.
+    func testAFreezeOnTheLastFrameExports() async throws {
+        let folder = try scratchFolder(self)
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try await writeVideo(width: 600, height: 1300, seconds: 1, to: clip)
+        var edits = EditList(duration: 1)
+        edits.freeze(at: 1.0, seconds: 0.5)
+        XCTAssertEqual(edits.segments.last?.freeze, true)
+        var options = ExportOptions()
+        options.preset = .hd1080
+        options.motion = .static
+        options.edits = edits
+        let out = folder.appendingPathComponent("frozen.mp4")
+        let stats = try await Exporter().export(input: clip, output: out, options: options)
+        XCTAssertGreaterThan(stats.frames, 40)
+    }
+}

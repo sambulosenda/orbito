@@ -308,8 +308,10 @@ public struct EditList: Equatable, Sendable, Codable {
         let comp = AVMutableComposition()
         guard let video = try await asset.loadTracks(withMediaType: .video).first else { throw ExportError.noVideoTrack }
         let audio = try await asset.loadTracks(withMediaType: .audio).first
-        let (transform, fps) = try await video.load(.preferredTransform, .nominalFrameRate)
+        let (transform, fps, range) = try await video.load(.preferredTransform, .nominalFrameRate, .timeRange)
         let frame = 1.0 / Double(fps > 1 ? fps : 30)
+        // The last moment a frame can be held from: one frame before the video track ends.
+        let lastHold = max(range.start.seconds, range.end.seconds - frame)
         guard let cv = comp.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) else {
             throw ExportError.reader("cannot build the edited video")
         }
@@ -321,7 +323,10 @@ public struct EditList: Equatable, Sendable, Codable {
             let out = s.duration
             guard out > 0.001 else { continue }
             if s.freeze {
-                let src = CMTimeRange(start: time(s.sourceStart), duration: time(frame))
+                // Its one frame from inside the recording: a freeze on the very end (the playhead
+                // at the last moment) would otherwise reach past the track, an empty stretch that
+                // plays as no picture at all.
+                let src = CMTimeRange(start: time(min(s.sourceStart, lastHold)), duration: time(frame))
                 try cv.insertTimeRange(src, of: video, at: time(at))
                 cv.scaleTimeRange(CMTimeRange(start: time(at), duration: time(frame)), toDuration: time(out))
                 ca?.insertEmptyTimeRange(CMTimeRange(start: time(at), duration: time(out)))
