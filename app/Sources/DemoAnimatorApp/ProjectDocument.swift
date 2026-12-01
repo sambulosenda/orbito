@@ -100,8 +100,10 @@ final class ProjectDocument: NSDocument {
             if !AppModel.harness, let source = readURL ?? fileURL, inheritsReceived || ProjectPackage.isQuarantined(source) {
                 receivedFrom = source
             }
-            if !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
-                openFailed()
+            Task { @MainActor in
+                if await !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
+                    openFailed()
+                }
             }
         } else if let media {
             self.media = nil

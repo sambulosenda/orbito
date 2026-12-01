@@ -106,7 +106,7 @@ extension AppModel {
     func openProject(_ url: URL) {
         do {
             let file = try ProjectFile.read(from: url)
-            _ = present(file, from: url, savedIn: url.deletingLastPathComponent(), named: url.deletingPathExtension().lastPathComponent)
+            Task { _ = await present(file, from: url, savedIn: url.deletingLastPathComponent(), named: url.deletingPathExtension().lastPathComponent) }
         } catch {
             let alert = NSAlert()
             alert.messageText = "Couldn't open “\(url.deletingPathExtension().lastPathComponent)”"
@@ -119,7 +119,7 @@ extension AppModel {
     /// saved, brought back from autosave), `dir` the folder its relative paths start from, and
     /// `unsaved` that what's in `file` isn't in a file of its own yet. False when a recording it
     /// uses couldn't be found and nobody pointed it out.
-    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false) -> Bool {
+    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false) async -> Bool {
         var file = file
         file.follow(FileAccess.regain(file.bookmarks))
         // A recording that isn't where the project says (moved, renamed, or, in the
@@ -133,10 +133,12 @@ extension AppModel {
                 try findExtraTracks(of: &file, savedIn: dir)
                 footage = found
             } catch ProjectError.missingVideo(let path) {
-                guard let found = locate(path, for: name) else { return false }
+                documentLog.info("asking where \(path, privacy: .public) is (\(self.document?.windowControllers.first?.window?.isVisible == true ? "sheet" : "alert", privacy: .public))")
+                guard let found = await locate(path, for: name) else { return false }
                 file.follow([path: found])
                 located = true
             } catch {
+                documentLog.error("can't show \(name, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 return false
             }
         }
@@ -146,8 +148,12 @@ extension AppModel {
         return true
     }
 
-    /// Asks where a project's recording is now. Nil when the answer is to give up.
-    private func locate(_ path: String, for project: String) -> URL? {
+    /// Asks where a project's recording is now. Nil when the answer is to give up. As a sheet on
+    /// the project's window: an app-wide modal here, while macOS is still bringing back last
+    /// time's windows, held up everything else (the agent bridge among it) and could crash on
+    /// the app becoming active under it.
+    private func locate(_ path: String, for project: String) async -> URL? {
+        let window = document?.windowControllers.first?.window.flatMap { $0.isVisible ? $0 : nil }
         let name = URL(fileURLWithPath: path).lastPathComponent
         let alert = NSAlert()
         alert.messageText = "Where is “\(name)”?"
@@ -156,13 +162,15 @@ extension AppModel {
             : "“\(project)” uses this recording, and it isn't at \(path) any more. Show where it is now to open the project."
         alert.addButton(withTitle: "Locate…")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let answer = if let window { await alert.beginSheetModal(for: window) } else { alert.runModal() }
+        guard answer == .alertFirstButtonReturn else { return nil }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.movie, .image]
         panel.message = "Choose “\(name)”, or the recording that replaces it"
         panel.prompt = "Use"
         panel.directoryURL = URL(fileURLWithPath: path).deletingLastPathComponent()
-        return panel.runModal() == .OK ? panel.url : nil
+        let chosen = if let window { await panel.beginSheetModal(for: window) } else { panel.runModal() }
+        return chosen == .OK ? panel.url : nil
     }
 
     /// The recordings a project uses, found where it says they are or, failing that, where
