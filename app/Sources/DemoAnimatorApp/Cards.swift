@@ -251,6 +251,10 @@ private struct CardLook: View {
                         .help("An app icon (rounded like one) or a logo or wordmark with a see-through background")
                 }
             }
+            LabeledContent("Font") {
+                FontPicker(family: $model.cards.font)
+            }
+            .onChange(of: model.cards.font) { if let k = model.cardInView { model.showCard(k) } }
             InspectorPicker("Layout", selection: $model.cards.layout) {
                 ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }

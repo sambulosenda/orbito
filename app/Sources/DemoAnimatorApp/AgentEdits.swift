@@ -273,6 +273,35 @@ extension AgentBridge {
                 model.backgroundMode = mode
             }
         }
+        // The user's brand kit, with any brand_* given for this video (and kept, with save_brand).
+        if args["apply_brand"] as? Bool == true || args["save_brand"] as? Bool == true {
+            var kit = model.brandKit
+            if let name = args["brand_name"] as? String { kit.name = name }
+            if let path = args["brand_logo"] as? String {
+                if path.isEmpty { kit.logo = nil } else {
+                    guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No logo at \(path).") }
+                    kit.logo = URL(fileURLWithPath: path)
+                }
+            }
+            if let c = args["brand_color"] as? String { kit.primary = try Self.rgb(c) }
+            if let c = args["brand_accent"] as? String { kit.accent = try Self.rgb(c) }
+            if let f = args["brand_font"] as? String { kit.font = f }
+            if let on = args["brand_logo_in_corner"] as? Bool { kit.logoInCorner = on }
+            guard !kit.isEmpty else {
+                throw Refusal("NOTHING_TO_DO", "There's no brand kit yet: give brand_name, brand_logo, brand_color, brand_accent or brand_font (save_brand keeps them).")
+            }
+            if args["save_brand"] as? Bool == true {
+                // The logo kept with Orbito's own files, as the app keeps one chosen there.
+                if let logo = kit.logo, logo != model.brandKit.logo { kit.logo = AppModel.keepBrandLogo(logo) ?? logo }
+                model.brandKit = kit
+            }
+            if args["apply_brand"] as? Bool == true {
+                try unlocked(model, .titles)
+                let length = max(0.5, model.preview.trimEnd - model.preview.trimStart)
+                parts.append("Brand Kit")
+                changes.append { model.brandedSettings = kit.apply(to: model.brandedSettings, length: length, frame: model.brandFrame) }
+            }
+        }
         // A face cam: the presenter's video in a corner bubble, its sound as a voice.
         if ["face_cam", "face_cam_corner", "face_cam_size", "face_cam_shape"].contains(where: { args[$0] != nil }) {
             var adding: (track: DeviceTrack, voice: AudioClip?)?
@@ -450,6 +479,14 @@ extension AgentBridge {
 
     static func number(_ value: Any?) -> Double? {
         (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+    }
+
+    static func brandKit(_ k: BrandKit) -> [String: Any] {
+        let hex = { (c: Rgb) in String(format: "#%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded())) }
+        var d: [String: Any] = ["name": k.name, "color": hex(k.primary), "accent": hex(k.accentColor), "font": k.font,
+                                "logo_in_corner": k.logoInCorner]
+        if let logo = k.logo { d["logo"] = logo.path }
+        return d
     }
 
     static func rgb(_ hex: String) throws -> Rgb {

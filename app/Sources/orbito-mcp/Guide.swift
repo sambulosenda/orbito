@@ -406,6 +406,13 @@ let guideSections: [(title: String, body: String)] = [
     height (`face_cam_size`) reads as a person without competing with the app. It runs from the
     video's start for as long as its video. Callouts' labels and Front titles don't avoid it, so
     keep them on the other side.
+
+    **The user's brand** (orbito_status `brand_kit`; set_style `apply_brand`): when they have a
+    kit, put every video they make in it before you polish: their font on every word, their
+    colours on the background and cards, their accent on callouts, taps and caption highlights,
+    their logo on the cards (and in the corner if they want it). Polish after: a light primary can
+    leave white words hard to read, and Polish fixes that. Pass `brand_*` to try a variant on one
+    video; `save_brand` changes their kit for every project, so only when they ask.
     """),
     ("Words", """
     Every word on screen that isn't spoken is a title (`edit_title`); spoken words are captions

@@ -194,9 +194,12 @@ final class AgentBridge {
         let info = Bundle.main.infoDictionary ?? [:]
         let windows = models.map(describe)
         let open = models.filter { $0.input != nil }
+        let kit = AppWide.shared.presets.brand ?? BrandKit()
         return [
             "app": ["name": "Orbito", "version": info["CFBundleShortVersionString"] ?? "", "build": info["CFBundleVersion"] ?? ""],
             "windows": windows,
+            // The user's brand kit (set_style apply_brand puts a video in it); null: none set up.
+            "brand_kit": kit.isEmpty ? NSNull() : Self.brandKit(kit),
             "note": open.count == 1 ? "project \"live\" is \(title(open[0]))"
                 : open.isEmpty ? "No window has a recording open: open_project opens one."
                 : "Several windows are open: name one as its project (\"live:<id>\").",

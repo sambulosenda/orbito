@@ -645,6 +645,7 @@ struct CanvasPage: View {
         BackgroundSection(preview: preview)
         CardsSection()
         CaptionsCanvasSection()
+        BrandKitSection()
     }
 
     private var aspect: Binding<OutputAspect> {

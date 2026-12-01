@@ -134,7 +134,9 @@ extension AppModel {
         // over the device; on the opening card for a launch, and for a wide recording in a wide
         // frame, which leaves no room for them beside it.
         let words = headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        // The name typed, or else your brand kit's.
+        let typed = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = typed.isEmpty ? brandKit.name.trimmingCharacters(in: .whitespacesAndNewlines) : typed
         let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape)
         let template = Template.all.first { $0.name == destination.template(headline: !words.isEmpty && !onCard) }
         if let template { made.did.append("used the \(template.name) template") }
@@ -195,6 +197,12 @@ extension AppModel {
                 cards.tagline = name.isEmpty ? "" : words
                 cards.intro = true
                 cards.outro = destination == .launch && !name.isEmpty
+            }
+
+            // In your brand, when you've set one up (before Polish, which keeps its words readable).
+            if !brandKit.isEmpty {
+                brandedSettings = brandKit.apply(to: brandedSettings, length: outputLength, frame: brandFrame)
+                if shape == destination.shapes.first { made.did.append("put it in your brand") }
             }
 
             // Then everything Polish does: the director's shots on each control tapped, the ending,

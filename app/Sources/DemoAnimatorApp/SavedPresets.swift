@@ -93,6 +93,8 @@ extension Style {
 struct PresetLibrary: Codable {
     var looks: [SavedLook] = []
     var motions: [SavedMotion] = []
+    /// Your brand kit (nil: none set up).
+    var brand: BrandKit? = nil
 
     /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests).
     static var url: URL {
