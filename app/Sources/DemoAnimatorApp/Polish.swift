@@ -59,6 +59,7 @@ extension AppModel {
 
     private static let polishTitle = "Polishing the video"
 
+
     private func polish() async {
         guard let footage else { return }
         activity = (Self.polishTitle, nil)
@@ -69,6 +70,9 @@ extension AppModel {
 
         let step = beginOneStep()
         var did: [String] = []
+        // Titles moved off the device, and where in `did` that's said: said only of those the
+        // review at the end doesn't still find on it (another shape, or a later step, can put one back).
+        var clearedOff = Set<UUID>(), clearedAt = 0
 
         // Dead air goes first: everything after it is placed on the shorter video.
         if canEdit, !isLocked(.video) {
@@ -198,7 +202,7 @@ extension AppModel {
                 if fix.lengthened > 0 { did.append("gave \(Self.count(fix.lengthened, "title")) time to be read") }
                 if fix.enlarged > 0 { did.append("made \(Self.count(fix.enlarged, "title")) larger") }
                 if fix.moved > 0 { did.append("moved \(Self.count(fix.moved, "title")) clear of the edges") }
-                if fix.cleared > 0 { did.append("moved \(Self.count(fix.cleared, "title")) off the device") }
+                if fix.cleared > 0 { (clearedOff, clearedAt) = (fix.clearedTitles, did.count) }
                 if fix.retimed > 0 { did.append("kept \(Self.count(fix.retimed, "title")) from overlapping") }
             }
         }
@@ -266,6 +270,12 @@ extension AppModel {
         let made = endOneStep(from: step)
         if let made { autoSteps.append((made.from, made.to, "Polish Whole Video")) }
         let left = await fullReview()
+        let stillOn = Set(left.compactMap { issue -> UUID? in
+            if issue.kind == .titleOnDevice, case .title(let id) = issue.target { return id }
+            return nil
+        })
+        let off = clearedOff.subtracting(stillOn).count
+        if off > 0 { did.insert("moved \(Self.count(off, "title")) off the device", at: min(clearedAt, did.count)) }
         let text = made != nil ? Self.sentence(did) : "Nothing needed fixing"
         showDirectedSummary(text, for: left.isEmpty ? 12 : nil, undoable: made != nil,
                             undoHelp: "Put the video back as it was before it was polished")

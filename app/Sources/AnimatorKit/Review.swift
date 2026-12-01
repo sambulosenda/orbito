@@ -549,6 +549,8 @@ extension Review {
         public var moved = 0
         /// Titles moved off the device.
         public var cleared = 0
+        /// Which ones.
+        public var clearedTitles: Set<UUID> = []
         /// Titles that now leave as the next one in their place arrives.
         public var retimed = 0
         public var changed: Int { lengthened + enlarged + moved + cleared + retimed }
@@ -636,6 +638,7 @@ extension Review {
         fix.titles = ts
         fix.moved = moved.subtracting(cleared).count
         fix.cleared = cleared.count
+        fix.clearedTitles = cleared
         fix.enlarged = enlarged.count
         fix.lengthened = lengthened.count
         fix.retimed = retimed.subtracting(lengthened).union(separated).count
@@ -678,7 +681,10 @@ extension Review {
         guard onDevice(t, aspect: aspect, content: content, device: device) else { return (!fits, false) }
         if let spot = clearSpot(t, near: before, aspect: aspect, content: content, device: device, others: others) {
             t = spot
-            return (!fits, true)
+            // Off the device only if it was on it: one moved in from the edge (out from under a
+            // social app's band, say) that would have landed on it was moved clear of the edges.
+            let was = onDevice(before, aspect: aspect, content: content, device: device)
+            return (!was, was)
         }
         if !onDevice(before, aspect: aspect, content: content, device: device) {
             t = before

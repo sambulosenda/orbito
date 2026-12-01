@@ -279,7 +279,10 @@ final class ReviewTests: XCTestCase {
         XCTAssertNotEqual(free.y, t.y)
         let d = device(screen(topThrough: free))
         let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: d)
-        XCTAssertEqual(fix.cleared, 1)
+        // Moved out from under the band, it was never on the device: moved clear of the edges
+        // (placed clear of the device too), not "moved off the device".
+        XCTAssertEqual(fix.moved, 1)
+        XCTAssertEqual(fix.cleared, 0)
         let b = Review.bounds(fix.titles[0], aspect: .portrait)
         XCTAssertGreaterThanOrEqual(b.minY, Review.socialBands.top)
         XCTAssertGreaterThanOrEqual(fix.titles[0].size, Review.titleFloor)
@@ -290,6 +293,17 @@ final class ReviewTests: XCTestCase {
         // With room above the device as it is, it moves as it would without one.
         let low = CGRect(x: 0.2, y: Review.bounds(free, aspect: .portrait).maxY + 0.05, width: 0.6, height: 0.5)
         XCTAssertEqual(Review.fixTitles([t], aspect: .portrait, content: 12, device: device(low)).titles[0], free)
+    }
+
+    /// A title that is on the device is moved off it, and counted as that.
+    func testATitleOnTheDeviceIsCountedAsMovedOffIt() {
+        let t = title("Plan the week", at: 1, for: 4, y: 0.3)
+        let d = device(screen(topThrough: t))
+        let fix = Review.fixTitles([t], aspect: .portrait, content: 12, device: d)
+        XCTAssertEqual(fix.cleared, 1)
+        XCTAssertEqual(fix.clearedTitles, [t.id])
+        XCTAssertEqual(fix.moved, 0)
+        XCTAssertFalse(Review.onDevice(fix.titles[0], aspect: .portrait, content: 12, device: d))
     }
 
     /// With nowhere clear of the device, a title isn't moved onto it: it stays, and is listed.
