@@ -364,10 +364,12 @@ let guideSections: [(title: String, body: String)] = [
       what a feature does.
     - **Spotlight:** the device on the left under a low, hard light, a headline on the right:
       dramatic.
-    - **Midnight:** the device centred on a dark stage with a floor reflection. Premium, quiet.
-    - **Vertical:** 9:16 for Reels, Shorts and TikTok: a big headline over the device.
-    - **Launch:** opens and closes on a card with the app's name, the app on a bright background
-      between.
+    - **Midnight:** the device centred on a dark stage with a floor reflection, orbs drifting up
+      behind it. Premium, quiet.
+    - **Vertical:** 9:16 for Reels, Shorts and TikTok: a big headline over the device, on a
+      drifting aurora.
+    - **Launch:** opens and closes on a card with the app's name, the app on a bright, drifting
+      background between.
 
     A template's headline starts as stand-in words ("Your headline"): replace them
     (edit_title op set), or delete the title. Orbito asks the user before exporting stand-ins.
@@ -379,6 +381,16 @@ let guideSections: [(title: String, body: String)] = [
     shadow), Mirror (a dark stage with a glossy floor), Mockup (flat and matte, like a 2D mock-up).
 
     **Motion presets** (set_style motion): `list_presets` lists all 39, with what each does.
+
+    **The background** can move and have depth (set_style):
+    - `background_motion`: aurora (soft fields of its colours drifting; on colour and gradient
+      backgrounds), sweep (a band of light now and then), orbs (out-of-focus orbs floating up).
+      It loops over the whole video, so a looping hero has no seam. Keep it calm
+      (`background_speed` 0.6-1): it sits behind the device, it isn't the subject.
+    - `parallax` (0-1, new projects 0.6): the background shifts as the camera turns, pans and
+      pushes in, as a distant backdrop would, so camera moves read as depth. Leave it on with
+      camera moves; at 0 a turning camera makes the backdrop look pasted on.
+    - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
     """),
     ("Words", """
     Every word on screen that isn't spoken is a title (`edit_title`); spoken words are captions
