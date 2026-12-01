@@ -282,7 +282,17 @@ fn flat_body(d: &PhoneDims) -> Mesh {
 /// Screen surface, just above the glass. UV (0,0) is the top-left of the video frame.
 pub fn phone_screen(d: &PhoneDims) -> Mesh {
     let sh = d.screen_half();
-    let ring: Vec<Vec2> = outline(sh.x, sh.y, d.screen_corner_r(), 24).into_iter().map(|(p, _)| p).collect();
+    let r = d.screen_corner_r();
+    let mut ring: Vec<Vec2> = outline(sh.x, sh.y, r, 24).into_iter().map(|(p, _)| p).collect();
+    if d.model == DeviceSize::Laptop {
+        // A MacBook's display is rounded at the top only: its bottom corners run square into
+        // the chin.
+        for p in &mut ring {
+            if p.y <= -(sh.y - r) + 1e-6 {
+                *p = Vec2::new(sh.x.copysign(p.x), -sh.y);
+            }
+        }
+    }
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
     push_fan(
         &mut mesh,

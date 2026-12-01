@@ -12,6 +12,9 @@ glam = { version = "0.30", features = ["bytemuck"] }
 pollster = "0.4"
 thiserror = "2"
 gltf = { version = "1", default-features = false, features = ["utils", "names"] }
+# A laptop's key legends, set in the system's SF Pro: its outlines, filled.
+ttf-parser = "0.25"
+lyon_tessellation = "1"
 
 [dev-dependencies]
 png = "0.17"

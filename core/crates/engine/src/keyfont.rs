@@ -2,7 +2,154 @@
 //! keyboard prints, each as polylines on a grid where capitals stand 6 high (lowercase 4, with
 //! descenders to -2), drawn as thin strokes on the key tops (see `laptop.rs`).
 
+use lyon_tessellation::geom::point;
+use lyon_tessellation::path::Path;
+use lyon_tessellation::{BuffersBuilder, FillOptions, FillRule, FillTessellator, FillVertex, VertexBuffers};
+use std::sync::OnceLock;
+
 pub type Stroke = &'static [(f32, f32)];
+
+/// A font file's bytes, which face of it to use, and the weight to set (a variable font).
+struct Font {
+    data: Vec<u8>,
+    index: u32,
+    weight: Option<f32>,
+}
+
+impl Font {
+    fn face(&self) -> Option<ttf_parser::Face<'_>> {
+        let mut face = ttf_parser::Face::parse(&self.data, self.index).ok()?;
+        if let Some(w) = self.weight {
+            face.set_variation(ttf_parser::Tag::from_bytes(b"wght"), w);
+        }
+        Some(face)
+    }
+
+    /// Whether its outlines can be read here (macOS 26's own SF Pro keeps them in a table this
+    /// reader doesn't know, leaving its glyf table empty).
+    fn draws(&self) -> bool {
+        struct Count(usize);
+        impl ttf_parser::OutlineBuilder for Count {
+            fn move_to(&mut self, _: f32, _: f32) { self.0 += 1 }
+            fn line_to(&mut self, _: f32, _: f32) { self.0 += 1 }
+            fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) { self.0 += 1 }
+            fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) { self.0 += 1 }
+            fn close(&mut self) {}
+        }
+        let Some(face) = self.face() else { return false };
+        let mut n = Count(0);
+        face.glyph_index('A').and_then(|id| face.outline_glyph(id, &mut n)).is_some() && n.0 > 0
+    }
+}
+
+/// The face the keys are set in, then the one for what it lacks (⌘ ⌥ ⌃), read once: SF Pro
+/// (Apple prints its keys in it) where its outlines can be read, else Helvetica Neue Medium (on
+/// every Mac); Apple Symbols after. Empty on a system with none, where the stroke font stands in.
+fn fonts() -> &'static [Font] {
+    static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
+    FONTS.get_or_init(|| {
+        let read = |p: &str| std::fs::read(p).ok();
+        let home = std::env::var("HOME").unwrap_or_default();
+        let mut text = [
+            "/Library/Fonts/SF-Pro-Text-Medium.otf".to_string(),
+            format!("{home}/Library/Fonts/SF-Pro-Text-Medium.otf"),
+        ]
+        .iter()
+        .filter_map(|p| read(p).map(|data| Font { data, index: 0, weight: None }))
+        .chain(read("/System/Library/Fonts/SFNS.ttf").map(|data| Font { data, index: 0, weight: Some(510.0) }))
+        .find(Font::draws);
+        if text.is_none() {
+            if let Some(data) = read("/System/Library/Fonts/HelveticaNeue.ttc") {
+                let n = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
+                let index = (0..n).find(|&i| {
+                    ttf_parser::Face::parse(&data, i).ok().is_some_and(|f| {
+                        f.names().into_iter().any(|nm| {
+                            nm.name_id == ttf_parser::name_id::POST_SCRIPT_NAME
+                                && String::from_utf8_lossy(nm.name).replace('\0', "") == "HelveticaNeue-Medium"
+                        })
+                    })
+                });
+                text = index.map(|index| Font { data, index, weight: None }).filter(Font::draws);
+            }
+        }
+        text.into_iter()
+            .chain(read("/System/Library/Fonts/Apple Symbols.ttf").map(|data| Font { data, index: 0, weight: None }))
+            .collect()
+    })
+}
+
+/// Collects a glyph's outline as a path, scaled and moved along the line.
+struct Outline {
+    b: lyon_tessellation::path::path::Builder,
+    open: bool,
+    scale: f32,
+    x: f32,
+}
+
+impl Outline {
+    fn at(&self, x: f32, y: f32) -> lyon_tessellation::math::Point {
+        point(self.x + x * self.scale, y * self.scale)
+    }
+}
+
+impl ttf_parser::OutlineBuilder for Outline {
+    fn move_to(&mut self, x: f32, y: f32) {
+        if self.open {
+            self.b.end(true);
+        }
+        let p = self.at(x, y);
+        self.b.begin(p);
+        self.open = true;
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.at(x, y);
+        self.b.line_to(p);
+    }
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        let (c, p) = (self.at(x1, y1), self.at(x, y));
+        self.b.quadratic_bezier_to(c, p);
+    }
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        let (c1, c2, p) = (self.at(x1, y1), self.at(x2, y2), self.at(x, y));
+        self.b.cubic_bezier_to(c1, c2, p);
+    }
+    fn close(&mut self) {
+        if self.open {
+            self.b.end(true);
+            self.open = false;
+        }
+    }
+}
+
+/// A line of text set in SF Pro, filled: its triangles' corners (capitals 1 tall, from x = 0 on
+/// the baseline), their indices, and its width. None without the fonts, or for a character
+/// neither has (the stroke font sets it then).
+pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
+    let faces: Vec<ttf_parser::Face> = fonts().iter().filter_map(Font::face).collect();
+    let main = faces.first()?;
+    let main_em = main.units_per_em() as f32;
+    let cap = main.capital_height().map(|c| c as f32).filter(|c| *c > 0.0).unwrap_or(main_em * 0.7);
+    let mut outline = Outline { b: Path::builder(), open: false, scale: 1.0, x: 0.0 };
+    for c in text.chars() {
+        let (face, id) = faces.iter().find_map(|f| f.glyph_index(c).map(|id| (f, id)))?;
+        // Every face at the same em size, capitals 1 tall.
+        outline.scale = main_em / face.units_per_em() as f32 / cap;
+        face.outline_glyph(id, &mut outline);
+        if outline.open {
+            outline.b.end(true);
+            outline.open = false;
+        }
+        outline.x += face.glyph_hor_advance(id).unwrap_or(0) as f32 * outline.scale;
+    }
+    let width = outline.x;
+    let path = outline.b.build();
+    let mut geom: VertexBuffers<[f32; 2], u32> = VertexBuffers::new();
+    FillTessellator::new()
+        .tessellate_path(&path, &FillOptions::tolerance(0.01).with_fill_rule(FillRule::NonZero),
+                         &mut BuffersBuilder::new(&mut geom, |v: FillVertex| v.position().to_array()))
+        .ok()?;
+    Some((geom.vertices, geom.indices, width))
+}
 
 /// The strokes of `c` and its width on the grid (0 for one this font doesn't have).
 pub fn glyph(c: char) -> (&'static [Stroke], f32) {
@@ -114,6 +261,21 @@ pub fn glyph(c: char) -> (&'static [Stroke], f32) {
         '◀' => (&[&[(0., 2.75), (2.5, 4.25), (2.5, 1.25), (0., 2.75)]], 2.5),
         '▶' => (&[&[(2.5, 2.75), (0., 4.25), (0., 1.25), (2.5, 2.75)]], 2.5),
         '○' => (&[&[(2., 6.), (3.2, 5.6), (4., 4.6), (4., 3.4), (3.2, 2.4), (2., 2.), (0.8, 2.4), (0., 3.4), (0., 4.6), (0.8, 5.6), (2., 6.)]], 4.),
+        // The function row's icons and the fn key's globe (private-use code points).
+        '\u{E001}' => (&[&[(2.80, 3.00), (2.69, 3.40), (2.40, 3.69), (2.00, 3.80), (1.60, 3.69), (1.31, 3.40), (1.20, 3.00), (1.31, 2.60), (1.60, 2.31), (2.00, 2.20), (2.40, 2.31), (2.69, 2.60), (2.80, 3.00)], &[(3.25, 3.00), (3.75, 3.00)], &[(2.88, 3.88), (3.24, 4.24)], &[(2.00, 4.25), (2.00, 4.75)], &[(1.12, 3.88), (0.76, 4.24)], &[(0.75, 3.00), (0.25, 3.00)], &[(1.12, 2.12), (0.76, 1.76)], &[(2.00, 1.75), (2.00, 1.25)], &[(2.88, 2.12), (3.24, 1.76)]], 4.0),
+        '\u{E002}' => (&[&[(3.00, 3.00), (2.87, 3.50), (2.50, 3.87), (2.00, 4.00), (1.50, 3.87), (1.13, 3.50), (1.00, 3.00), (1.13, 2.50), (1.50, 2.13), (2.00, 2.00), (2.50, 2.13), (2.87, 2.50), (3.00, 3.00)], &[(3.50, 3.00), (4.40, 3.00)], &[(3.06, 4.06), (3.70, 4.70)], &[(2.00, 4.50), (2.00, 5.40)], &[(0.94, 4.06), (0.30, 4.70)], &[(0.50, 3.00), (-0.40, 3.00)], &[(0.94, 1.94), (0.30, 1.30)], &[(2.00, 1.50), (2.00, 0.60)], &[(3.06, 1.94), (3.70, 1.30)]], 4.0),
+        '\u{E003}' => (&[&[(0.00, 3.40), (1.70, 3.40), (1.70, 5.00), (0.00, 5.00), (0.00, 3.40)], &[(2.30, 3.40), (4.00, 3.40), (4.00, 5.00), (2.30, 5.00), (2.30, 3.40)], &[(0.60, 1.00), (3.40, 1.00), (3.40, 2.80), (0.60, 2.80), (0.60, 1.00)]], 4.0),
+        '\u{E004}' => (&[&[(3.10, 3.70), (2.96, 4.31), (2.57, 4.79), (2.01, 5.06), (1.39, 5.06), (0.83, 4.79), (0.44, 4.31), (0.30, 3.70), (0.44, 3.09), (0.83, 2.61), (1.39, 2.34), (2.01, 2.34), (2.57, 2.61), (2.96, 3.09), (3.10, 3.70)], &[(2.70, 2.70), (4.00, 1.20)]], 4.0),
+        '\u{E005}' => (&[&[(1.40, 5.00), (1.40, 3.20)], &[(1.40, 3.20), (1.48, 2.90), (1.70, 2.68), (2.00, 2.60), (2.30, 2.68), (2.52, 2.90), (2.60, 3.20)], &[(2.60, 3.20), (2.60, 5.00)], &[(2.60, 5.00), (2.52, 5.30), (2.30, 5.52), (2.00, 5.60), (1.70, 5.52), (1.48, 5.30), (1.40, 5.00)], &[(0.70, 3.30), (0.80, 2.80), (1.08, 2.38), (1.50, 2.10), (2.00, 2.00), (2.50, 2.10), (2.92, 2.38), (3.20, 2.80), (3.30, 3.30)], &[(2.00, 2.00), (2.00, 1.00)], &[(1.20, 1.00), (2.80, 1.00)]], 4.0),
+        '\u{E006}' => (&[&[(2.90, 4.56), (2.40, 4.75), (1.87, 4.79), (1.34, 4.68), (0.88, 4.41), (0.51, 4.01), (0.28, 3.53), (0.20, 3.00), (0.28, 2.47), (0.51, 1.99), (0.88, 1.59), (1.34, 1.32), (1.87, 1.21), (2.40, 1.25), (2.90, 1.44), (2.79, 1.70), (2.41, 1.79), (2.08, 1.99), (1.82, 2.27), (1.66, 2.62), (1.60, 3.00), (1.66, 3.38), (1.82, 3.73), (2.08, 4.01), (2.41, 4.21), (2.79, 4.30), (2.90, 4.56)]], 4.0),
+        '\u{E007}' => (&[&[(2.00, 4.50), (0.00, 3.00), (2.00, 1.50), (2.00, 4.50)], &[(4.00, 4.50), (2.00, 3.00), (4.00, 1.50), (4.00, 4.50)]], 4.0),
+        '\u{E008}' => (&[&[(0.00, 4.50), (1.80, 3.00), (0.00, 1.50), (0.00, 4.50)], &[(2.60, 4.50), (2.60, 1.50)], &[(3.60, 4.50), (3.60, 1.50)]], 3.6),
+        '\u{E009}' => (&[&[(0.00, 4.50), (2.00, 3.00), (0.00, 1.50), (0.00, 4.50)], &[(2.00, 4.50), (4.00, 3.00), (2.00, 1.50), (2.00, 4.50)]], 4.0),
+        '\u{E00A}' => (&[&[(0.00, 2.30), (0.90, 2.30), (2.00, 1.30), (2.00, 4.70), (0.90, 3.70), (0.00, 3.70), (0.00, 2.30)], &[(2.80, 2.30), (4.00, 3.70)], &[(2.80, 3.70), (4.00, 2.30)]], 4.0),
+        '\u{E00B}' => (&[&[(0.00, 2.30), (0.90, 2.30), (2.00, 1.30), (2.00, 4.70), (0.90, 3.70), (0.00, 3.70), (0.00, 2.30)], &[(2.77, 2.36), (2.89, 2.55), (2.97, 2.77), (3.00, 3.00), (2.97, 3.23), (2.89, 3.45), (2.77, 3.64)]], 3.2),
+        '\u{E00C}' => (&[&[(0.00, 2.30), (0.90, 2.30), (2.00, 1.30), (2.00, 4.70), (0.90, 3.70), (0.00, 3.70), (0.00, 2.30)], &[(2.77, 2.36), (2.89, 2.55), (2.97, 2.77), (3.00, 3.00), (2.97, 3.23), (2.89, 3.45), (2.77, 3.64)], &[(3.27, 1.73), (3.50, 2.00), (3.66, 2.31), (3.77, 2.65), (3.80, 3.00), (3.77, 3.35), (3.66, 3.69), (3.50, 4.00), (3.27, 4.27)]], 4.0),
+        '\u{E00D}' => (&[&[(4.00, 3.00), (3.85, 3.77), (3.41, 4.41), (2.77, 4.85), (2.00, 5.00), (1.23, 4.85), (0.59, 4.41), (0.15, 3.77), (0.00, 3.00), (0.15, 2.23), (0.59, 1.59), (1.23, 1.15), (2.00, 1.00), (2.77, 1.15), (3.41, 1.59), (3.85, 2.23), (4.00, 3.00)], &[(0.00, 3.00), (4.00, 3.00)], &[(2.00, 5.00), (1.20, 4.60), (1.00, 3.00), (1.20, 1.40), (2.00, 1.00)], &[(2.00, 5.00), (2.80, 4.60), (3.00, 3.00), (2.80, 1.40), (2.00, 1.00)]], 4.0),
+        '\u{E00E}' => (&[&[(0.85, 5.30), (0.68, 5.60), (0.33, 5.60), (0.15, 5.30), (0.32, 5.00), (0.68, 5.00), (0.85, 5.30)]], 1.0),
         _ => (&[], 0.),
     }
 }
@@ -151,4 +313,15 @@ mod tests {
         let (strokes, w) = line("caps lock");
         assert!(!strokes.is_empty() && w > 20.0, "{w}");
     }
+
+    #[test]
+    fn a_font_found_sets_letters_filled() {
+        // On a Mac (Helvetica Neue at least is always there), letters come out as triangles.
+        if fonts().is_empty() {
+            return;
+        }
+        let (corners, indices, width) = filled("Q caps lock").expect("set");
+        assert!(corners.len() > 20 && indices.len() > 30 && width > 3.0, "{} {} {width}", corners.len(), indices.len());
+    }
 }
+

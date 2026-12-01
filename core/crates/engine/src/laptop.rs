@@ -177,8 +177,18 @@ enum Label {
     /// A word, small, at the bottom left (a left-hand modifier) or right.
     Left(&'static str),
     Right(&'static str),
-    /// The function row's: small in the middle.
-    Small(&'static str),
+    /// Touch ID: a ring.
+    TouchId,
+    /// A function key: its icon, and its name small under it.
+    Fkey(char, &'static str),
+    /// A modifier with its symbol: the word at the bottom left and the symbol top right (a
+    /// left-hand key), or mirrored (a right-hand one).
+    LeftMod(char, &'static str),
+    RightMod(char, &'static str),
+    /// Caps lock: its light top left, its words bottom left.
+    Caps,
+    /// fn: the globe bottom left, "fn" top right.
+    Globe,
     /// The arrows' cluster (three keys wide).
     Arrows,
 }
@@ -187,29 +197,51 @@ use Label::*;
 
 /// The keyboard's rows, back to front: each key's width in key pitches (a row is 15) and label.
 const ROWS: [&[(f32, Label)]; 6] = [
-    &[(1.55, Left("esc")), (1.04, Small("F1")), (1.04, Small("F2")), (1.04, Small("F3")), (1.04, Small("F4")),
-      (1.04, Small("F5")), (1.04, Small("F6")), (1.04, Small("F7")), (1.04, Small("F8")), (1.04, Small("F9")),
-      (1.04, Small("F10")), (1.04, Small("F11")), (1.04, Small("F12")), (1.0, Small("○"))],
+    &[(1.55, Left("esc")), (1.04, Fkey('\u{E001}', "F1")), (1.04, Fkey('\u{E002}', "F2")), (1.04, Fkey('\u{E003}', "F3")),
+      (1.04, Fkey('\u{E004}', "F4")), (1.04, Fkey('\u{E005}', "F5")), (1.04, Fkey('\u{E006}', "F6")),
+      (1.04, Fkey('\u{E007}', "F7")), (1.04, Fkey('\u{E008}', "F8")), (1.04, Fkey('\u{E009}', "F9")),
+      (1.04, Fkey('\u{E00A}', "F10")), (1.04, Fkey('\u{E00B}', "F11")), (1.04, Fkey('\u{E00C}', "F12")), (1.0, TouchId)],
     &[(1., Pair('~', '`')), (1., Pair('!', '1')), (1., Pair('@', '2')), (1., Pair('#', '3')), (1., Pair('$', '4')),
       (1., Pair('%', '5')), (1., Pair('^', '6')), (1., Pair('&', '7')), (1., Pair('*', '8')), (1., Pair('(', '9')),
       (1., Pair(')', '0')), (1., Pair('_', '-')), (1., Pair('+', '=')), (2., Right("delete"))],
     &[(1.5, Left("tab")), (1., Big('Q')), (1., Big('W')), (1., Big('E')), (1., Big('R')), (1., Big('T')), (1., Big('Y')),
       (1., Big('U')), (1., Big('I')), (1., Big('O')), (1., Big('P')), (1., Pair('{', '[')), (1., Pair('}', ']')),
       (1.5, Pair('|', '\\'))],
-    &[(1.8, Left("caps lock")), (1., Big('A')), (1., Big('S')), (1., Big('D')), (1., Big('F')), (1., Big('G')), (1., Big('H')),
+    &[(1.8, Caps), (1., Big('A')), (1., Big('S')), (1., Big('D')), (1., Big('F')), (1., Big('G')), (1., Big('H')),
       (1., Big('J')), (1., Big('K')), (1., Big('L')), (1., Pair(':', ';')), (1., Pair('"', '\'')), (2.2, Right("return"))],
     &[(2.35, Left("shift")), (1., Big('Z')), (1., Big('X')), (1., Big('C')), (1., Big('V')), (1., Big('B')), (1., Big('N')),
       (1., Big('M')), (1., Pair('<', ',')), (1., Pair('>', '.')), (1., Pair('?', '/')), (2.65, Right("shift"))],
-    &[(1., Left("fn")), (1., Left("control")), (1., Left("option")), (1.25, Left("command")), (5.25, None),
-      (1.25, Right("command")), (1., Right("option")), (3., Arrows)],
+    &[(1., Globe), (1., LeftMod('⌃', "control")), (1., LeftMod('⌥', "option")), (1.25, LeftMod('⌘', "command")), (5.25, None),
+      (1.25, RightMod('⌘', "command")), (1., RightMod('⌥', "option")), (3., Arrows)],
 ];
 
-/// Draws `text` as thin strokes, capitals `cap` tall, its baseline's left end at `at` in the
-/// plane of `xf` (x across, y up the letters, facing +z); returns its width.
+/// Whether `text` is drawn in strokes: an icon (private-use code points) always is, and anything
+/// on a system without SF Pro.
+fn stroked(text: &str) -> bool {
+    text.chars().any(|c| ('\u{E000}'..='\u{F8FF}').contains(&c) || c == '○')
+}
+
+/// Draws `text` set in SF Pro (filled), or else in thin strokes, capitals `cap` tall, its
+/// baseline's left end at `at` in the plane of `xf` (x across, y up the letters, facing +z);
+/// returns its width.
 fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -> f32 {
+    let up = xf.transform_vector3(Vec3::Z);
+    if !stroked(text) {
+        if let Some((corners, indices, width)) = crate::keyfont::filled(text) {
+            let base = mesh.vertices.len() as u32;
+            for c in &corners {
+                let p = at + Vec2::new(c[0], c[1]) * cap;
+                mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(p.x, p.y, 0.0)), up, part));
+            }
+            // Both windings: it reads from above whichever way the outline runs.
+            for t in indices.chunks(3) {
+                mesh.indices.extend_from_slice(&[base + t[0], base + t[1], base + t[2], base + t[0], base + t[2], base + t[1]]);
+            }
+            return width * cap;
+        }
+    }
     let unit = cap / 6.0;
     let w = unit * 0.62;
-    let up = xf.transform_vector3(Vec3::Z);
     let (lines, width) = crate::keyfont::line(text);
     for line in lines {
         for seg in line.windows(2) {
@@ -230,7 +262,39 @@ fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -
 
 /// How wide `text` is set with capitals `cap` tall.
 fn text_width(text: &str, cap: f32) -> f32 {
-    crate::keyfont::line(text).1 * cap / 6.0
+    match (!stroked(text)).then(|| crate::keyfont::filled(text)).flatten() {
+        Some((_, _, width)) => width * cap,
+        Option::None => crate::keyfont::line(text).1 * cap / 6.0,
+    }
+}
+
+/// A filled triangle (an arrow key's) in the plane of `xf`.
+fn triangle(mesh: &mut Mesh, corners: [Vec2; 3], xf: Mat4, part: Part) {
+    let up = xf.transform_vector3(Vec3::Z);
+    let base = mesh.vertices.len() as u32;
+    for p in corners {
+        mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(p.x, p.y, 0.0)), up, part));
+    }
+    mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
+}
+
+/// A thin ring (Touch ID's), `radius` out from `centre` in the plane of `xf`.
+fn ring(mesh: &mut Mesh, centre: Vec2, radius: f32, width: f32, xf: Mat4, part: Part) {
+    let up = xf.transform_vector3(Vec3::Z);
+    let n = 48;
+    let base = mesh.vertices.len() as u32;
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU;
+        let d = Vec2::new(a.cos(), a.sin());
+        for r in [radius - width / 2.0, radius + width / 2.0] {
+            let p = centre + d * r;
+            mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(p.x, p.y, 0.0)), up, part));
+        }
+    }
+    for i in 0..n {
+        let (a, b) = (base + 2 * i, base + 2 * ((i + 1) % n));
+        mesh.indices.extend_from_slice(&[a, b, b + 1, a, b + 1, a + 1, a, b + 1, b, a, a + 1, b + 1]);
+    }
 }
 
 /// The lid with its bezel, chin, camera notch and hinge, and the base with its keyboard,
@@ -270,12 +334,15 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     slab(&mut mesh, Vec2::new(18.0 * MM, 1.6 * MM), 1.5 * MM, 0.0006, 0.0002,
          frame(on_top(0.0, base.depth - 1.4 * MM, 0.0006)), scoop, scoop, scoop);
 
-    // The keyboard well: black, 88% of the width, 12 mm in from the back edge.
+    // The keyboard well: black, 88% of the width, 10 mm in from the back edge; the function row
+    // nearly as tall as the others, as on a MacBook Pro since 2021.
     let width = d.half_w * 2.0 * 0.885;
     let pitch = width / 15.0;
-    let rows_depth = pitch * 5.5;
-    let kb_back = 12.0 * MM;
+    let fn_row = pitch * 0.9;
+    let rows_depth = pitch * 5.0 + fn_row;
+    let kb_back = 10.0 * MM;
     let well: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.85]);
+    let keyboard_from = mesh.vertices.len();
     slab(&mut mesh, Vec2::new(width / 2.0 + 1.5 * MM, rows_depth / 2.0 + 1.5 * MM), 2.5 * MM, 0.0005, 0.0002,
          frame(on_top(0.0, kb_back + rows_depth / 2.0, 0.0005)), well, well, well);
     // The speaker grilles either side of the keyboard: rows of fine holes.
@@ -295,32 +362,35 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
             }
         }
     }
-    // The keys: black, standing a little proud of the well, their edges catching the light, each
-    // with its legend.
-    let key: Part = (MAT_PBR, [0.022, 0.022, 0.025], [0.0, 0.42]);
-    let ink: Part = (MAT_PBR, [0.74, 0.74, 0.76], [0.0, 0.6]);
-    let gap = pitch * 0.12;
-    let key_lift = 0.0032;
+    // The keys: black satin, standing proud of the matte black well, each with its legend.
+    let key: Part = (MAT_PBR, [0.007, 0.007, 0.008], [0.0, 0.46]);
+    let ink: Part = (MAT_PBR, [0.78, 0.78, 0.8], [0.0, 0.65]);
+    let gap = pitch * 0.15;
+    // About a millimetre proud of the well, half of it the cap's own thickness. Its edges are
+    // square: a chamfer this fine would be under a pixel and sparkle along the gaps.
+    let key_half = 0.25 * MM;
+    let key_lift = 0.5 * MM + key_half;
+    let legend_lift = key_lift + key_half + 0.0001;
     let mut from_back = kb_back;
     for (r, row) in ROWS.iter().enumerate() {
-        let row_d = if r == 0 { pitch * 0.5 } else { pitch };
+        let row_d = if r == 0 { fn_row } else { pitch };
         let mut x = -width / 2.0;
         for &(w, label) in row.iter() {
             let span = w * pitch;
             let key_at = |cx: f32, cz: f32, kw: f32, kh: f32, label: Label, mesh: &mut Mesh| {
-                slab(mesh, Vec2::new((kw - gap) / 2.0, (kh - gap) / 2.0), 1.4 * MM, 0.0022, 0.0011, frame(on_top(cx, cz, key_lift)), key, key, key);
-                let top = frame(on_top(cx, cz, key_lift + 0.0023));
+                slab(mesh, Vec2::new((kw - gap) / 2.0, (kh - gap) / 2.0), 1.4 * MM, key_half, 0.00002, frame(on_top(cx, cz, key_lift)), key, key, key);
+                let top = frame(on_top(cx, cz, legend_lift));
                 let (half_w, half_h) = ((kw - gap) / 2.0, (kh - gap) / 2.0);
                 let inset = pitch * 0.1;
                 match label {
                     None | Arrows => {}
                     Big(c) => {
-                        let cap = pitch * 0.23;
+                        let cap = pitch * 0.19;
                         let s = c.to_string();
                         text(mesh, &s, cap, Vec2::new(-text_width(&s, cap) / 2.0, -cap / 2.0), top, ink);
                     }
                     Pair(upper, lower) => {
-                        let cap = pitch * 0.17;
+                        let cap = pitch * 0.145;
                         let (u, l) = (upper.to_string(), lower.to_string());
                         text(mesh, &u, cap, Vec2::new(-text_width(&u, cap) / 2.0, cap * 0.35), top, ink);
                         text(mesh, &l, cap, Vec2::new(-text_width(&l, cap) / 2.0, -cap * 1.25), top, ink);
@@ -329,13 +399,41 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
                         // As large as fits across the key (control and option on their narrow keys
                         // come out smaller, as they're printed).
                         let room = 2.0 * half_w - 1.6 * inset;
-                        let cap = (pitch * 0.2).min(pitch * 0.2 * room / text_width(word, pitch * 0.2).max(1e-4));
+                        let cap = (pitch * 0.17).min(pitch * 0.17 * room / text_width(word, pitch * 0.17).max(1e-4));
                         let x = if let Left(_) = label { -half_w + inset * 0.8 } else { half_w - inset * 0.8 - text_width(word, cap) };
                         text(mesh, word, cap, Vec2::new(x, -half_h + inset), top, ink);
                     }
-                    Small(t) => {
-                        let cap = (kh - gap) * 0.36;
-                        text(mesh, t, cap, Vec2::new(-text_width(t, cap) / 2.0, -cap / 2.0), top, ink);
+                    TouchId => ring(mesh, Vec2::ZERO, (kh - gap) * 0.36, 0.35 * MM, top, ink),
+                    Fkey(icon, name) => {
+                        // The icon over the key's middle, its name small at the bottom.
+                        let (ic, nc) = (pitch * 0.3, pitch * 0.12);
+                        let i = icon.to_string();
+                        text(mesh, &i, ic, Vec2::new(-text_width(&i, ic) / 2.0, -ic * 0.5 + pitch * 0.08), top, ink);
+                        text(mesh, name, nc, Vec2::new(-text_width(name, nc) / 2.0, -half_h + inset * 0.7), top, ink);
+                    }
+                    LeftMod(sym, word) | RightMod(sym, word) => {
+                        let room = 2.0 * half_w - 1.6 * inset;
+                        let cap = (pitch * 0.15).min(pitch * 0.15 * room / text_width(word, pitch * 0.15).max(1e-4));
+                        let s = sym.to_string();
+                        let sc = pitch * 0.18;
+                        let left = matches!(label, LeftMod(..));
+                        let wx = if left { -half_w + inset * 0.8 } else { half_w - inset * 0.8 - text_width(word, cap) };
+                        let sx = if left { half_w - inset * 0.8 - text_width(&s, sc) } else { -half_w + inset * 0.8 };
+                        text(mesh, word, cap, Vec2::new(wx, -half_h + inset), top, ink);
+                        text(mesh, &s, sc, Vec2::new(sx, half_h - inset - sc), top, ink);
+                    }
+                    Caps => {
+                        let cap = pitch * 0.15;
+                        text(mesh, "caps lock", cap, Vec2::new(-half_w + inset * 0.8, -half_h + inset), top, ink);
+                        let dot = "\u{E00E}";
+                        text(mesh, dot, pitch * 0.2, Vec2::new(-half_w + inset * 0.4, half_h - inset - pitch * 0.2), top, ink);
+                    }
+                    Globe => {
+                        let g = "\u{E00D}";
+                        let gc = pitch * 0.25;
+                        text(mesh, g, gc, Vec2::new(-half_w + inset * 0.8, -half_h + inset), top, ink);
+                        let fc = pitch * 0.15;
+                        text(mesh, "fn", fc, Vec2::new(half_w - inset * 0.8 - text_width("fn", fc), half_h - inset - fc), top, ink);
                     }
                 }
             };
@@ -343,12 +441,15 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
                 // Left and right half height at the bottom, up and down stacked between.
                 let (u, h) = (pitch, row_d / 2.0);
                 let front = from_back + row_d * 0.75;
-                for (cx, cz, glyph) in [(x + u * 0.5, front, "◀"), (x + u * 1.5, from_back + row_d * 0.25, "▲"),
-                                        (x + u * 1.5, front, "▼"), (x + u * 2.5, front, "▶")] {
+                // Each a small filled triangle pointing its way (`dir` in the key's plane, y up the
+                // legends).
+                let t = pitch * 0.075;
+                for (cx, cz, dir) in [(x + u * 0.5, front, Vec2::NEG_X), (x + u * 1.5, from_back + row_d * 0.25, Vec2::Y),
+                                      (x + u * 1.5, front, Vec2::NEG_Y), (x + u * 2.5, front, Vec2::X)] {
                     key_at(cx, cz, u, h, None, &mut mesh);
-                    let cap = h * 0.55;
-                    text(&mut mesh, glyph, cap, Vec2::new(-text_width(glyph, cap) / 2.0, -cap * 0.45),
-                         frame(on_top(cx, cz, key_lift + 0.0023)), ink);
+                    let side = Vec2::new(-dir.y, dir.x);
+                    triangle(&mut mesh, [dir * t, -dir * t * 0.7 + side * t, -dir * t * 0.7 - side * t],
+                             frame(on_top(cx, cz, legend_lift)), ink);
                 }
             } else {
                 key_at(x + span / 2.0, from_back + row_d / 2.0, span, row_d, label, &mut mesh);
@@ -357,13 +458,37 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         }
         from_back += row_d;
     }
+    // Sunk into the deck under the lid, the keyboard sees less of the studio than the open
+    // aluminium: the well and the gaps between keys darkest, the keys a little less, the
+    // legends least (the shader's baked contact shadow).
+    for v in &mut mesh.vertices[keyboard_from..] {
+        v.uv[0] = if v.color == well.1 { 0.92 } else if v.color == key.1 { 0.6 } else if v.color == ink.1 { 0.1 } else { 0.0 };
+    }
     // The trackpad: wide and deep, a shade darker and smoother than the deck, near the front.
     // (Glass over the sensor: a satin finish, not a mirror, so it reads as one even tone.)
-    let pad: Part = (MAT_PBR, [alu[0] * 0.86, alu[1] * 0.86, alu[2] * 0.88], [0.35, 0.45]);
-    let (pad_w, pad_d) = (d.half_w * 2.0 * 0.45, base.depth * 0.42);
-    let pad_from_back = base.depth - 12.0 * MM - pad_d / 2.0;
-    slab(&mut mesh, Vec2::new(pad_w / 2.0, pad_d / 2.0), 4.0 * MM, 0.0006, 0.0003,
-         frame(on_top(0.0, pad_from_back.max(kb_back + rows_depth + pad_d / 2.0 + 6.0 * MM), 0.0006)), pad, pad, pad);
+    let pad: Part = (MAT_PBR, [alu[0] * 0.72, alu[1] * 0.72, alu[2] * 0.74], [0.3, 0.5]);
+    let (pad_w, pad_d) = (d.half_w * 2.0 * 0.45, base.depth * 0.38);
+    let pad_at = (base.depth - 12.0 * MM - pad_d / 2.0).max(kb_back + rows_depth + pad_d / 2.0 + 6.0 * MM);
+    slab(&mut mesh, Vec2::new(pad_w / 2.0, pad_d / 2.0), 4.0 * MM, 0.0006, 0.0003, frame(on_top(0.0, pad_at, 0.0006)), pad, pad, pad);
+    // The hairline gap round its edge.
+    let seam: Part = (MAT_PBR, [alu[0] * 0.4, alu[1] * 0.4, alu[2] * 0.42], [0.3, 0.6]);
+    slab(&mut mesh, Vec2::new(pad_w / 2.0 + 0.35 * MM, pad_d / 2.0 + 0.35 * MM), 4.35 * MM, 0.0004, 0.0002,
+         frame(on_top(0.0, pad_at, 0.0004)), seam, seam, seam);
+    // The ports along the base's sides, as on a 14-inch MacBook Pro: MagSafe, two Thunderbolt and
+    // the headphone jack on the left; HDMI, Thunderbolt and the SD slot on the right. Each is
+    // (mm from the back, length, height, corner radius).
+    let port: Part = (MAT_PBR, [0.008, 0.008, 0.009], [0.0, 0.6]);
+    let left = [(28.0, 17.0, 2.6, 1.3), (47.0, 8.4, 2.6, 1.3), (60.0, 8.4, 2.6, 1.3), (175.0, 3.6, 3.6, 1.8)];
+    let right = [(30.0, 14.0, 4.4, 0.7), (50.0, 8.4, 2.6, 1.3), (168.0, 24.0, 2.0, 0.6)];
+    for (sx, ports) in [(-1.0f32, &left[..]), (1.0, &right[..])] {
+        // Across the side: along the base (outward-facing for either side), up, then out.
+        let out = Vec3::X * sx;
+        let xf = |at: Vec3| Mat4::from_cols((-along * sx).extend(0.0), up.extend(0.0), out.extend(0.0), at.extend(1.0));
+        for &(from_back, len, h, r) in ports {
+            slab(&mut mesh, Vec2::new(len * MM / 2.0, h * MM / 2.0), r * MM, 0.00015, 0.00005,
+                 xf(base.point(sx * (d.half_w + 0.00005), from_back * MM, 0.5)), port, port, port);
+        }
+    }
     mesh
 }
 
