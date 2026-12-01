@@ -480,6 +480,8 @@ struct RecordScreenButton: View {
 struct RecordingSourceItems: View {
     @Environment(AppModel.self) private var model
     let sources: [RecordingSource]
+    /// Mac windows: shortcuts pressed are shown as keycaps (MacWindowRecording.recordsShortcuts).
+    @AppStorage("recordKeyboardShortcuts") private var shortcuts = false
 
     var body: some View {
         let simulators = sources.filter { if case .simulator = $0 { true } else { false } }
@@ -504,6 +506,16 @@ struct RecordingSourceItems: View {
                 Menu("Mac Window") {
                     ForEach(windows) { source in Button(source.name) { model.record(source) } }
                 }
+            }
+            if MacWindowRecorder.allowed {
+                // Seeing keys pressed in another app takes Accessibility: asked for when turned on.
+                Toggle("Show Keyboard Shortcuts", isOn: Binding(get: { shortcuts }, set: { on in
+                    shortcuts = on
+                    if on, !AXIsProcessTrusted() {
+                        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+                    }
+                }))
+                .help("Shows the shortcuts pressed in a recorded Mac window (⌘K, ↩) as keycaps. Never what's typed.")
             }
         }
     }

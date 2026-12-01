@@ -13,10 +13,13 @@ public protocol ScreenRecording: AnyObject, Sendable {
     /// The taps made while recording, when the recording knows them (a Mac window's clicks):
     /// they stand in for looking for touch indicators in the video.
     var recordedTouches: TouchSet? { get }
+    /// The keyboard shortcuts pressed while recording, when the recording knows them (a Mac window's).
+    var recordedKeys: [Keystroke] { get }
 }
 
 public extension ScreenRecording {
     var recordedTouches: TouchSet? { nil }
+    var recordedKeys: [Keystroke] { [] }
 }
 
 extension SimulatorRecording: ScreenRecording {

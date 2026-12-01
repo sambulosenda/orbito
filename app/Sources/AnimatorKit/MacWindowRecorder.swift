@@ -84,6 +84,18 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// The window's height in points, for the pointer's size.
     private var windowHeight: CGFloat = 0
     @MainActor private var pointerTimer: Timer?
+    /// Shortcuts pressed in the recorded app (Keystrokes: never what's typed), when that's on.
+    private var keys: [Keystroke] = []
+    @MainActor private var keyMonitor: Any?
+    /// The recorded window's app, which keys count in only while it's in front.
+    private var ownerPID: pid_t?
+
+    /// Whether shortcuts are recorded (Mac › Record › Show Keyboard Shortcuts); they also need
+    /// Orbito to be allowed to use Accessibility, which seeing keys pressed in another app takes.
+    public static var recordsShortcuts: Bool {
+        get { UserDefaults.standard.bool(forKey: "recordKeyboardShortcuts") }
+        set { UserDefaults.standard.set(newValue, forKey: "recordKeyboardShortcuts") }
+    }
     @MainActor private var bounds: (rect: CGRect, top: CGFloat, at: Double)?
 
     private init(window: MacWindow, url: URL, writer: AVAssetWriter, input: AVAssetWriterInput) {
@@ -158,6 +170,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
             recording.cancel()
             throw error
         }
+        recording.ownerPID = scWindow.owningApplication?.processID
         await recording.watchClicks()
         if let pid = scWindow.owningApplication?.processID {
             await MainActor.run { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
@@ -230,7 +243,27 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         }
         RunLoop.main.add(timer, forMode: .common)
         pointerTimer = timer
+        if Self.recordsShortcuts, AXIsProcessTrusted() {
+            keyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+                self?.noteKey(event)
+            }
+        }
     }
+
+    /// Notes a shortcut pressed in the recorded app (a key held down counts once).
+    @MainActor private func noteKey(_ event: NSEvent) {
+        guard !event.isARepeat, let start = lock.withLock({ first }),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ownerPID else { return }
+        let flags = event.modifierFlags
+        guard let shown = Keystrokes.shortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+                                              command: flags.contains(.command), control: flags.contains(.control),
+                                              option: flags.contains(.option), shift: flags.contains(.shift)) else { return }
+        let t = event.timestamp - start.seconds
+        guard t >= 0 else { return }
+        lock.withLock { keys.append(Keystroke(t: t, keys: shown)) }
+    }
+
+    public var recordedKeys: [Keystroke] { lock.withLock { keys } }
 
     /// Where the window is (it may have moved), in the top-left-origin points the pointer is
     /// measured in, and the main screen's top; looked up at most every quarter second.
@@ -364,6 +397,8 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         monitor = nil
         pointerTimer?.invalidate()
         pointerTimer = nil
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
     }
 
     public func cancel() {

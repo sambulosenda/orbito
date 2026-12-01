@@ -207,6 +207,8 @@ final class AppModel {
     /// The taps a recording made as it went (a Mac window's clicks), by the movie they belong to,
     /// from stopping it until whichever window opens it takes them.
     static var recordedTouches: [URL: TouchSet] = [:]
+    /// The shortcuts a Mac window's recording saw pressed, by its movie, likewise.
+    static var recordedKeys: [URL: [Keystroke]] = [:]
     /// The Simulator or iPhone being recorded.
     private(set) var screenRecording: (any ScreenRecording)? {
         // The menu bar timer and ⌘⇧2 stop it from any app.
@@ -2156,6 +2158,10 @@ final class AppModel {
                 // A Mac window's recording knows its clicks: those are the taps. Anything else is
                 // looked through for touch indicators recorded into it.
                 let recorded = footage.clips.count == 1 ? Self.recordedTouches.removeValue(forKey: footage.clips[0].url) : nil
+                // Its shortcuts, as keycaps (a new recording: its times are the video's).
+                if footage.clips.count == 1, let keys = Self.recordedKeys.removeValue(forKey: footage.clips[0].url) {
+                    titles += Keystrokes.titles(keys)
+                }
                 let found: TouchSet
                 if let recorded {
                     found = recorded
@@ -2404,6 +2410,8 @@ final class AppModel {
                 let url = try await recording.stop()
                 // Read once stopped, so the last click is in.
                 if let touches = recording.recordedTouches { Self.recordedTouches[url] = touches }
+                let keys = recording.recordedKeys
+                if !keys.isEmpty { Self.recordedKeys[url] = keys }
                 open(url)
             } catch {
                 recordingStatus = "\(error)"
