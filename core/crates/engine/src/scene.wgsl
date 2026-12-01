@@ -143,6 +143,18 @@ fn vs_bg(@builtin(vertex_index) i: u32) -> BgOut {
     return o;
 }
 
+// Where the device is in the frame, for the glow behind it: its middle in output uv (y down),
+// raised a little, and its size relative to resting (half a frame tall), 0.6..1.8.
+fn device_glow_centre() -> vec3<f32> {
+    let c = g.view_proj * g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    let t = g.view_proj * g.model * vec4<f32>(0.0, g.phone.y, 0.0, 1.0);
+    if (c.w <= 1e-4 || t.w <= 1e-4) { return vec3<f32>(0.5, 0.42, 1.0); }
+    let cu = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
+    let tu = vec2<f32>(t.x / t.w * 0.5 + 0.5, 0.5 - t.y / t.w * 0.5);
+    let half_h = length((tu - cu) * vec2<f32>(g.shadow.w, 1.0));
+    return vec3<f32>(cu - vec2<f32>(0.0, 0.16 * half_h), clamp(half_h / 0.5, 0.6, 1.8));
+}
+
 @fragment
 fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -181,8 +193,10 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
         c = mix(vec3<f32>(luma), blur, 0.85) * 0.55;
     } else {
         c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uv.y * 0.85 + uv.x * 0.15));
-        // Soft glow behind the phone.
-        let q = (uv - vec2<f32>(0.5, 0.42)) * vec2<f32>(g.shadow.w, 1.0);
+        // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
+        // moving with the camera), a little above its middle and as wide as it is tall.
+        let glow = device_glow_centre();
+        let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
         c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
     }
     // Vignette.
