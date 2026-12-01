@@ -37,6 +37,13 @@ final class RecordingMapTests: XCTestCase {
         XCTAssertEqual(RecordingAnalysis.prominent(image), "A launch film from ten seconds")
     }
 
+    /// A title over a paragraph is the title alone.
+    func testATitleOverAParagraphIsReadAlone() {
+        let image = screen([("General", 44, 300), ("Manage your overall setup and", 34, 360), ("preferences for iPhone, such as", 34, 404),
+                            ("software updates and language.", 34, 448)])
+        XCTAssertEqual(RecordingAnalysis.prominent(image), "General")
+    }
+
     func testFiguresAreNotWords() {
         XCTAssertFalse(RecordingAnalysis.wordy("23.5 km"))
         XCTAssertFalse(RecordingAnalysis.wordy("9:41"))

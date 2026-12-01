@@ -247,6 +247,9 @@ final class AppModel {
     @ObservationIgnored private var firstPassStep: (from: Snapshot, to: Snapshot)?
     /// The director's last move, as it made it (see `hasUntouchedDirectorMove`).
     @ObservationIgnored var lastDirected: CameraShot?
+    /// The storyboard the director's move was made from (apply_board), while that move is in
+    /// place: made again, it's made from these shots (see `applyDirector`).
+    @ObservationIgnored var boardPlan: (shot: UUID, beats: [PlannedBeat])?
     /// Make It for Me's sheet is up.
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.

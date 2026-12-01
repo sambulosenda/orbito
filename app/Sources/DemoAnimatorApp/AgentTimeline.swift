@@ -12,6 +12,7 @@ extension AgentBridge {
         case "edit_captions": return try await editCaptions(args, agent: agent)
         case "polish": return try await polish(args, agent: agent)
         case "make": return try await make(args, agent: agent)
+        case "board": return try await board(args, agent: agent)
         case "save": return try await save(args)
         case "export": return try await export(args)
         default: return nil
@@ -340,6 +341,167 @@ extension AgentBridge {
             "exported": made.files.map(\.path),
             "notes": made.notes,
             "left_to_check": made.left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
+        ]) { $1 }
+    }
+
+    /// A storyboard in one step (apply_board): the shots' stretches of the recording, in order,
+    /// as the cut (at their speeds); each framed as it asks by the director, who moves, turns and
+    /// lands it (on the music's beat) and pulls back where it would hide a title or graze the
+    /// frame's edge; and its words as titles, clear of the device. Everything is resolved before
+    /// anything changes, so a shot it can't frame changes nothing.
+    private func board(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+        let model = try window(args, change: true)
+        try unlocked(model, .video)
+        try unlocked(model, .camera)
+        guard let raw = args["shots"] as? [[String: Any]], (1...40).contains(raw.count) else {
+            throw Refusal("BAD_REQUEST", "shots is a list of 1-40 shots, in the order they play: {from, to, frame, words, speed}.")
+        }
+        let length = model.sourceDuration
+        struct Shot { var from: Double; var to: Double; var speed: Double; var words: String? }
+        var shots: [Shot] = []
+        for (i, s) in raw.enumerated() {
+            guard let from = Self.number(s["from"]), let to = Self.number(s["to"]), from >= 0, to <= length + 0.01, to - from >= 0.3 else {
+                throw Refusal("BAD_REQUEST", String(format: "Shot %d: from and to are seconds of the recording (0 to %.2f), at least 0.3 s apart.", i + 1, length))
+            }
+            let speed = Self.number(s["speed"]) ?? 1
+            guard (0.25...4).contains(speed) else { throw Refusal("BAD_REQUEST", "Shot \(i + 1): speed is 0.25 to 4 (1 is as recorded).") }
+            let words = (s["words"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            shots.append(Shot(from: from, to: min(to, length), speed: speed, words: words?.isEmpty == false ? words : nil))
+        }
+        if shots.contains(where: { $0.words != nil }) { try unlocked(model, .titles) }
+        if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
+
+        // What each shot frames, in recording seconds.
+        var plan: [PlannedBeat] = []
+        var framed: [String] = []
+        for (i, s) in shots.enumerated() {
+            let taps = model.touches.tracks.filter { $0.begin >= s.from && $0.begin < s.to }.sorted { $0.begin < $1.begin }
+            func target(_ tap: TouchTrack) -> TapTarget? {
+                model.tapTargets.first { abs($0.sourceTime - tap.begin) < 0.25 }
+            }
+            let lead = s.from + min(0.4, (s.to - s.from) / 3)
+            // What happens in it, as the director would frame it on its own: each tap (on its
+            // control), else where the screen changes.
+            func happening(first only: Bool) -> [PlannedBeat] {
+                var out: [PlannedBeat] = []
+                for tap in taps where !tap.isDrag || out.isEmpty {
+                    if let last = out.last, tap.begin - last.at < 1.4 { continue }
+                    let p = tap.points.first.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
+                    out.append(PlannedBeat(from: s.from, to: s.to, at: tap.begin, target: tap.isDrag ? nil : target(tap)?.rect, point: p))
+                    if only { break }
+                }
+                if out.isEmpty, let a = model.activities.first(where: { $0.start >= s.from && $0.start < s.to && $0.rect.count == 4 }) {
+                    let r = CGRect(x: CGFloat(a.rect[0]), y: CGFloat(a.rect[1]), width: CGFloat(a.rect[2]), height: CGFloat(a.rect[3]))
+                    out.append(PlannedBeat(from: s.from, to: s.to, at: a.start, target: r.width > 0.15 && r.height > 0.08 ? r : nil,
+                                           point: CGPoint(x: r.midX, y: r.midY)))
+                }
+                return out
+            }
+            let frame = raw[i]["frame"]
+            if let name = frame as? String, name == "wide" {
+                plan.append(PlannedBeat(from: s.from, to: s.to, at: lead, wide: true))
+                framed.append("wide")
+            } else if let name = frame as? String, name == "close" {
+                let found = happening(first: true)
+                plan += found.isEmpty ? [PlannedBeat(from: s.from, to: s.to, at: lead, point: CGPoint(x: 0.5, y: 0.45))] : found
+                framed.append(found.first.flatMap { b in taps.first { $0.begin == b.at }.flatMap(target)?.text.map { "close on “\($0)”" } }
+                              ?? (found.isEmpty ? "close on the middle of the screen" : "close on what happens"))
+            } else if let spec = frame as? [String: Any], let words = spec["control"] as? String {
+                let wanted = words.lowercased()
+                if let tap = taps.first(where: { target($0)?.text?.lowercased().contains(wanted) == true }), let t = target(tap) {
+                    plan.append(PlannedBeat(from: s.from, to: s.to, at: tap.begin, target: t.rect, point: t.point))
+                    framed.append("close on “\(t.text ?? words)”, tapped")
+                } else {
+                    // Not tapped: wherever those words are on screen in the shot (found by the MCP
+                    // server, which reads text accurately: `found`).
+                    let found = (spec["found"] as? [NSNumber]).flatMap { a in
+                        a.count == 4 ? CGRect(x: a[0].doubleValue, y: a[1].doubleValue, width: a[2].doubleValue, height: a[3].doubleValue) : nil
+                    }
+                    guard let r = found else {
+                        let tapped = taps.compactMap { target($0)?.text }
+                        throw Refusal("NOT_FOUND", "Shot \(i + 1): “\(words)” isn't on the screen in that stretch"
+                                      + (tapped.isEmpty ? "." : ". Tapped there: \(tapped.map { "“\($0)”" }.joined(separator: ", ")).")
+                                      + " analyze_recording lists each screen's words.")
+                    }
+                    plan.append(PlannedBeat(from: s.from, to: s.to, at: lead, target: r, point: CGPoint(x: r.midX, y: r.midY)))
+                    framed.append("close on “\(words)”")
+                }
+            } else if let spec = frame as? [String: Any], let a = spec["area"] as? [NSNumber], a.count == 4 {
+                let r = CGRect(x: a[0].doubleValue, y: a[1].doubleValue, width: a[2].doubleValue, height: a[3].doubleValue)
+                guard r.minX >= -0.001, r.minY >= -0.001, r.maxX <= 1.001, r.maxY <= 1.001, r.width >= 0.05, r.height >= 0.03 else {
+                    throw Refusal("BAD_REQUEST", "Shot \(i + 1): area is [x, y, width, height], 0...1 of the screen from its top left.")
+                }
+                let at = taps.first?.begin ?? lead
+                plan.append(PlannedBeat(from: s.from, to: s.to, at: at, target: r, point: CGPoint(x: r.midX, y: r.midY)))
+                framed.append("close on the area")
+            } else if frame == nil || (frame as? String) == "auto" {
+                let found = happening(first: false)
+                plan += found.isEmpty ? [PlannedBeat(from: s.from, to: s.to, at: lead, wide: true)] : found
+                let names = found.compactMap { b in taps.first { $0.begin == b.at }.flatMap(target)?.text }
+                framed.append(found.isEmpty ? "wide (nothing happens to close in on)"
+                              : names.isEmpty ? "close on what happens" : "close on " + names.map { "“\($0)”" }.joined(separator: ", then "))
+            } else {
+                throw Refusal("BAD_REQUEST", "Shot \(i + 1): frame is \"auto\", \"wide\", \"close\", {\"control\": \"words on screen\"} or {\"area\": [x, y, w, h]}.")
+            }
+        }
+
+        // The cut, the words, the camera, then the words placed clear of the device as it now moves.
+        let made = shots
+        let finalPlan = plan
+        // The shots framed close: a title over one goes on a backing, in front of the device, so
+        // it reads over the screen and the close-up needn't pull back to keep it in view.
+        let close = shots.indices.map { i in plan.contains { $0.from == shots[i].from && $0.to == shots[i].to && !$0.wide } }
+        _ = try await model.agentStep("Storyboard", agent: agent, group: group(args)) {
+            var e = model.workingEdits
+            e.segments = made.map { EditSegment(sourceStart: $0.from, sourceEnd: $0.to) }
+            for (i, s) in made.enumerated() where abs(s.speed - 1) > 1e-3 { e.setSpeed(s.speed, segment: i) }
+            await model.applyEdits(e)
+            model.preview.setTrim(start: 0, end: model.preview.duration)
+            let starts = model.workingEdits.starts, segs = model.workingEdits.segments
+            if made.contains(where: { $0.words != nil }) {
+                let style = model.titles.first { !$0.isPicture } ?? Title()
+                var added: [Title] = []
+                for (i, s) in made.enumerated() {
+                    guard let words = s.words, i < starts.count else { continue }
+                    let a = starts[i], b = a + segs[i].duration
+                    // The same words over shots in a row: one title across them.
+                    if i > 0, made[i - 1].words == words, var last = added.popLast() {
+                        last.duration = max(Review.readingTime(words), b - 0.15 - last.start)
+                        if close[i] { last = Review.backed(last); last.depth = .front }
+                        added.append(last)
+                        continue
+                    }
+                    var t = style
+                    t.id = UUID()
+                    t.text = words
+                    t.start = a + 0.15
+                    t.duration = max(Review.readingTime(words), b - a - 0.3)
+                    if close[i] { t = Review.backed(t); t.depth = .front }
+                    added.append(t)
+                }
+                model.titles = model.titles.filter(\.isPicture) + added
+                model.selectedTitle = nil
+                model.editingTitle = nil
+            }
+            model.applyDirector(plan: finalPlan)
+            if !model.isLocked(.titles), !model.offLanes.contains(.titles) {
+                let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
+                model.titles = Review.fixTitles(model.titles, aspect: model.aspect, content: content, device: model.deviceSamples()).titles
+            }
+        }
+        let left = await model.fullReview()
+        let starts = model.workingEdits.starts, segs = model.workingEdits.segments
+        let list: [[String: Any]] = shots.indices.map { i in
+            var d: [String: Any] = ["shot": i + 1, "framed": framed[i]]
+            if i < starts.count { d["start"] = starts[i] - model.preview.trimStart; d["end"] = starts[i] + segs[i].duration - model.preview.trimStart }
+            if let w = shots[i].words { d["words"] = w }
+            return d
+        }
+        return describe(model).merging([
+            "shots": list,
+            "clips": clips(model),
+            "left_to_check": left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
+            "note": "The camera is the director's, made from your board, and is made again from it when the shape or template changes. polish_project keeps it, holds the ending, lines it up with the music and makes the titles readable; it also cuts stretches inside your shots where nothing happens.",
         ]) { $1 }
     }
 

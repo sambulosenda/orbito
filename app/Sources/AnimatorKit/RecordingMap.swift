@@ -151,7 +151,7 @@ public enum RecordingAnalysis {
     private static func quoted(_ s: String) -> String { s == "a new screen" ? s : "“\(s)”" }
 
     /// Frames of the recording at `times` (seconds), about 1100 px on their long side.
-    static func frames(_ media: MediaInput, at times: [Double]) async -> [CGImage?] {
+    public static func frames(_ media: MediaInput, at times: [Double]) async -> [CGImage?] {
         switch media.kind {
         case .still(let image):
             return times.map { _ in image }
@@ -175,11 +175,7 @@ public enum RecordingAnalysis {
     /// A screen's heading (the largest words in its top third, past the status bar and not a
     /// clock) and its other most prominent words, in reading order.
     static func heading(_ image: CGImage) -> (title: String?, words: [String]) {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return (nil, []) }
-        let lines: [(rect: CGRect, text: String)] = (request.results ?? []).compactMap { o in
+        let lines: [(rect: CGRect, text: String)] = ScreenText.read(image).compactMap { o in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces),
                   s.count >= 2, s.rangeOfCharacter(from: .letters) != nil else { return nil }
             let b = o.boundingBox
@@ -190,12 +186,12 @@ public enum RecordingAnalysis {
         let candidates = lines.filter { line in
             line.rect.minY < 0.35 && (!tall || line.rect.minY > 0.045) && wordy(line.text)
         }
-        let top = candidates.max { ($0.rect.height, -$0.rect.minY) < ($1.rect.height, -$1.rect.minY) }
+        let top = candidates.max { (size($0), -$0.rect.minY) < (size($1), -$1.rect.minY) }
         let block = top.map { joined($0, in: lines) }
         let title = block.map { (rect: $0.rect, text: $0.text) }
         let used = Set(block?.parts ?? [])
         let others = lines.filter { !used.contains($0.text) && (!tall || $0.rect.minY > 0.045) }
-            .sorted { $0.rect.height > $1.rect.height }
+            .sorted { size($0) > size($1) }
             .prefix(6)
             .sorted { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }
         return (title?.text, others.map(\.text))
@@ -212,8 +208,10 @@ public enum RecordingAnalysis {
             grew = false
             for l in lines where !block.contains(where: { $0.text == l.text && $0.rect == l.rect }) {
                 let h = line.rect.height
-                let alike = abs(l.rect.height - h) < 0.2 * h
-                let near = l.rect.minY < box.maxY + 0.6 * h && l.rect.maxY > box.minY - 0.6 * h
+                let alike = abs(size(l) - size(line)) < 0.2 * size(line)
+                // (Lines read tight to their letters: a heading's next line starts up to about a
+                // line's height below.)
+                let near = l.rect.minY < box.maxY + 0.9 * h && l.rect.maxY > box.minY - 0.9 * h
                 let over = l.rect.minX < box.maxX && l.rect.maxX > box.minX
                 if alike, near, over {
                     block.append(l)
@@ -222,8 +220,16 @@ public enum RecordingAnalysis {
                 }
             }
         }
+        // A heading is one to three lines: more, and it has run into the text under it.
+        guard block.count <= 3 else { return (line.rect, line.text, [line.text]) }
         let ordered = block.sorted { ($0.rect.minY, $0.rect.minX) < ($1.rect.minY, $1.rect.minX) }
         return (box, ordered.map(\.text).joined(separator: " "), ordered.map(\.text))
+    }
+
+    /// How big a line's letters are: its box's height, less what letters hanging below the line
+    /// (g, p, y) add to it, so "General" and "preferences for" set the same size measure the same.
+    static func size(_ line: (rect: CGRect, text: String)) -> CGFloat {
+        line.rect.height / (line.text.contains(where: { "gjpqy,;".contains($0) }) ? 1.28 : 1)
     }
 
     /// Mostly letters: a heading rather than a figure, a time or a symbol.
@@ -234,19 +240,15 @@ public enum RecordingAnalysis {
 
     /// The largest words anywhere on a frame (where a scroll comes to rest: the section it reaches).
     static func prominent(_ image: CGImage) -> String? {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else { return nil }
         let tall = image.height > image.width
-        let lines = (request.results ?? []).compactMap { o -> (rect: CGRect, text: String)? in
+        let lines = ScreenText.read(image).compactMap { o -> (rect: CGRect, text: String)? in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), s.count >= 3, wordy(s),
                   !tall || 1 - o.boundingBox.maxY > 0.045 else { return nil }
             let b = o.boundingBox
             return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), s)
         }
         // The largest (the topmost of those as large: a list's first row).
-        guard let top = lines.max(by: { ($0.rect.height, -$0.rect.minY) < ($1.rect.height, -$1.rect.minY) }) else { return nil }
+        guard let top = lines.max(by: { (size($0), -$0.rect.minY) < (size($1), -$1.rect.minY) }) else { return nil }
         return joined(top, in: lines).text
     }
 }

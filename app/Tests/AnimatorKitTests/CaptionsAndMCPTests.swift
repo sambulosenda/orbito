@@ -207,10 +207,10 @@ final class CaptionsAndMCPTests: XCTestCase {
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
         XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "orbito")
 
-        // Verify tools/list returns all 26 tools.
+        // Verify tools/list returns all 27 tools.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 26)
+        XCTAssertEqual(tools.count, 27)
 
         // Verify create_project wrote a package holding valid v3 project JSON.
         XCTAssertTrue(ProjectPackage.isPackage(projectOut), "create_project writes a package")

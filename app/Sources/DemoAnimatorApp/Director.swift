@@ -1,6 +1,19 @@
 import AnimatorKit
 import AppKit
 
+/// A shot an agent's storyboard asks for (apply_board), for the director to frame: the stretch
+/// of the recording it shows, the moment in it to land on (a tap), and what to frame: `target`
+/// (0...1 of the screen, from its top left) or `point`, close; or the whole device (`wide`).
+/// Recording seconds, so it holds when the cut changes around it.
+struct PlannedBeat: Equatable {
+    var from: Double
+    var to: Double
+    var at: Double
+    var target: CGRect?
+    var point: CGPoint?
+    var wide = false
+}
+
 /// The director: one flowing camera move across the whole video, built from where the taps are.
 /// The camera arrives at each tapped spot just before the tap, drifts toward the next, and
 /// settles back at the end. Without taps it goes to where the screen changes (a recording from
@@ -84,6 +97,25 @@ extension AppModel {
             out = [(0.25, Float(0.22)), (0.5, 0.5), (0.75, 0.78)].map { Beat(t: t0 + len * $0.0, end: t0 + len * $0.0, points: [(0.5, $0.1)]) }
         }
         return out
+    }
+
+    /// A storyboard's shots as the director's beats (and which of them are wide), in the cut as
+    /// it now is: a shot whose recording is no longer in the video is left out.
+    private func plannedBeats(_ plan: [PlannedBeat]) -> (beats: [Beat], wide: Set<Int>) {
+        let t0 = preview.trimStart, t1 = preview.trimEnd
+        var beats: [Beat] = [], wide = Set<Int>()
+        for p in plan {
+            guard let from = editedTime(ofSource: p.from) ?? editedTime(ofSource: p.at),
+                  let at = editedTime(ofSource: p.at) ?? Optional(from) else { continue }
+            let to = editedTime(ofSource: max(p.from, p.to - 0.02)) ?? at
+            let t = min(max(at, t0 + 0.6, from), t1 - 0.8)
+            guard t >= t0 + 0.6, t > (beats.last?.t ?? -.infinity) + 0.3 else { continue }
+            let point = p.point.map { (x: Float($0.x), y: Float($0.y)) }
+                ?? p.target.map { (x: Float($0.midX), y: Float($0.midY)) } ?? (x: Float(0.5), y: Float(0.45))
+            if p.wide { wide.insert(beats.count) }
+            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target))
+        }
+        return (beats, wide)
     }
 
     /// How close the director goes: about twice as close in a wide frame, where the phone is a
@@ -170,10 +202,13 @@ extension AppModel {
     }
 
     /// The directed move, in place of the camera moves, without an undo step of its own (Polish
-    /// Whole Video makes it part of its own). False if there's nothing to direct.
+    /// Whole Video makes it part of its own). False if there's nothing to direct. `plan`: an
+    /// agent's storyboard to frame; without one, a storyboard's move still in place is made again
+    /// from its own shots (another shape, a template, Polish), and anything else from the taps.
     @discardableResult
-    func applyDirector() -> Bool {
-        let beats = directorBeats(spacing: 1.4)
+    func applyDirector(plan given: [PlannedBeat]? = nil) -> Bool {
+        let plan = given ?? boardPlan.flatMap { b in shots.contains { $0.id == b.shot } ? b.beats : nil }
+        let (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
         guard !beats.isEmpty else { return false }
         // Measured without the moves it replaces.
         shots.removeAll { !$0.isDevice }
@@ -215,6 +250,8 @@ extension AppModel {
             let z = max(1, min(close, fitW, fitH))
             return z < 1.25 ? 1 : z
         }
+        // The storyboard's wide shots: the whole device, from a new angle.
+        for i in wide { zooms[i] = 1 }
         // Where each beat's spot is in the frame, as the device stands (moves aside: no camera
         // moves now): the camera aims there, wherever the layout puts the device (to one side
         // beside a headline, say), not at the middle of the frame. Pan is in device heights.
@@ -382,7 +419,10 @@ extension AppModel {
             let turnedFrom = shown.filter { away[$0.id] != nil }.map { $0.start...($0.start + $0.duration) }
             var changed = false
             for (i, b) in beats.enumerated() {
-                let from = max(start, b.t - t0 - 0.35 - 0.6), to = b.end - t0 + 0.6 + 0.6
+                // From the move into this framing to where the next one lands (not past it: what
+                // goes wrong in the next shot is the next shot's to put right).
+                let next = i + 1 < beats.count ? beats[i + 1].t - t0 - 0.45 : .infinity
+                let from = max(start, b.t - t0 - 0.35 - 0.6), to = max(b.t - t0, min(b.end - t0 + 0.6 + 0.6, next))
                 func hits(_ r: [ClosedRange<Double>]) -> Bool { r.contains { $0.upperBound >= from && $0.lowerBound <= to } }
                 if !flipped[i], hits(turnedFrom) {
                     sides[i] = -sides[i]
@@ -392,6 +432,14 @@ extension AppModel {
                 if hits(edgeOn), turns[i] > 4 {
                     turns[i] *= 0.6
                     changed = true
+                }
+                // A storyboard's wide shot stays wide: at the edge, it turns less.
+                if wide.contains(i) {
+                    if hits(grazing), turns[i] > 4 {
+                        turns[i] *= 0.6
+                        changed = true
+                    }
+                    continue
                 }
                 if hits(hidden), zooms[i] > 1 {
                     zooms[i] = max(1, zooms[i] * 0.92)
@@ -421,6 +469,7 @@ extension AppModel {
         shots = others + [shot]
         selectedShot = shot.id
         lastDirected = shot
+        boardPlan = plan.map { (shot.id, $0) }
         return true
     }
 }

@@ -59,9 +59,12 @@ let guideSections: [(title: String, body: String)] = [
        don't paste a label). Then write a board: each shot with its time
        range, the stretch of the recording it shows (recording seconds), the framing and camera
        move, the words on screen, and the beat it lands on. Pick the tempo (section 5).
-    3. **Cut.** `edit_timeline` op keep takes the stretches of the recording you want, in order:
-       a whole rough cut in one step. Then speed up waits, freeze a frame worth reading, slip a
-       clip to show a better moment, roll a cut onto a beat.
+    3. **Build the board.** `apply_board` takes the board's shots and builds them in one step:
+       each shot's stretch of the recording (in order, at its speed) as the cut, its framing by
+       Orbito's director (auto, close, wide, a control by its words, or an area), and its words
+       as a title (on a backing over a close-up). It refuses a shot it can't frame and changes
+       nothing then. Then refine with `edit_timeline`: speed up waits, freeze a frame worth
+       reading, slip a clip to show a better moment, roll a cut onto a beat.
     4. **Shape and look.** `set_style`: a template (section 9) sets the look, motion, placement
        and ending together; then a look, a motion preset, the shape.
     5. **Camera, words, sound.** `edit_camera` (or op direct for Orbito's director), `edit_title`,

@@ -263,6 +263,30 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "apply_board",
+        "description": "Your storyboard, built in one call and one undo step, on a project open in Orbito: the shots' stretches of the recording in order become the cut (each at its speed); each shot is framed as you say by Orbito's director, who moves, turns and lands the camera (on the music's beat), cuts on the action and pulls back where it would hide a title or graze the frame's edge; and each shot's words become a title, placed clear of the device. Plan it from analyze_recording's map (its moments, and the controls tapped). Returns each shot as it plays and how it was framed, the clips, and what's left to check. Run polish_project after: it keeps your framing.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "shots": ["type": "array", "description": "The shots, in the order they play (1-40).", "items": [
+                    "type": "object",
+                    "properties": [
+                        "from": ["type": "number", "description": "Where the shot starts in the recording, in seconds of the recording."],
+                        "to": ["type": "number", "description": "Where it ends in the recording (at least 0.3 s after from)."],
+                        "frame": ["description": "What the camera frames: \"auto\" (default: each tap in the shot, on its control, else what changes), \"close\" (the first thing that happens, close), \"wide\" (the whole device), {\"control\": \"General\"} (those words on screen, tapped or not), or {\"area\": [x, y, w, h]} (0...1 of the screen from its top left)."],
+                        "words": ["type": "string", "description": "A title over this shot (the same words on shots in a row are one title across them). Any shot with words replaces the project's titles (pictures stay)."],
+                        "speed": ["type": "number", "description": "0.25-4, 1 as recorded."],
+                    ],
+                    "required": ["from", "to"],
+                ]],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
+            ],
+            "required": ["project", "shots"]
+        ]
+    ],
+    [
         "name": "make_video",
         "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook; on an opening card for a launch or a wide recording), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
         "inputSchema": [
@@ -981,6 +1005,30 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             if let r = args["expected_revision"] as? NSNumber { a["expected_revision"] = r }
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
 
+        case "apply_board":
+            guard let name = args["project"] as? String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+            // Words named on screen ({"control": …}) are found here, where text is read accurately
+            // (see textWarmup), as an area beside them; Orbito prefers the tap on those words.
+            var a = args
+            if var shots = args["shots"] as? [[String: Any]],
+               shots.contains(where: { ($0["frame"] as? [String: Any])?["control"] is String }) {
+                await readyToReadText()
+                let media = try await MediaInput.load(try liveProject(name).footage)
+                for i in shots.indices {
+                    guard var spec = shots[i]["frame"] as? [String: Any], let words = spec["control"] as? String, spec["area"] == nil,
+                          let from = (shots[i]["from"] as? NSNumber)?.doubleValue, let to = (shots[i]["to"] as? NSNumber)?.doubleValue,
+                          to > from else { continue }
+                    let lead = from + min(0.4, (to - from) / 3), mid = (from + to) / 2
+                    let frames = await RecordingAnalysis.frames(media, at: [lead + 0.3, mid, max(mid, to - 0.3)])
+                    if let r = frames.compactMap({ $0.flatMap { TapTargets.find(words, in: $0) } }).first {
+                        spec["found"] = [r.minX, r.minY, r.width, r.height].map(Double.init)
+                        shots[i]["frame"] = spec
+                    }
+                }
+                a["shots"] = shots
+            }
+            return toolResult(try AgentLink.call("board", args: a, agent: agentName, timeout: 600))
+
         case "make_video":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
@@ -1033,6 +1081,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             ])
 
         case "analyze_recording":
+            await readyToReadText()
             // A video, or a project's recording (with the taps it knows: a Mac window's clicks).
             let footage: Footage
             var known: TouchSet?
@@ -1475,6 +1524,41 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
 // MARK: - Main JSON-RPC Stdio Loop
 
 logErr("started (\(serverName) \(serverVersion))")
+
+// Accurate text reading (analyze_recording, apply_board's words on screen), loaded in a process
+// of its own while the agent gets going: the first time a build reads, macOS takes most of a
+// minute and then fails in that process for good (an e5rt error; the next process reads fine).
+if CommandLine.arguments.contains("--warm-text") {
+    exit(ScreenText.warmUp() ? 0 : 2)
+}
+/// Whether accurate reading works: nil until the child has found out (in under a second, or
+/// most of a minute the first time a build reads), then its answer.
+nonisolated(unsafe) var textWorks: Bool?
+ScreenText.allowed = false
+let textWarmup = Task.detached { () -> Void in
+    guard let me = Bundle.main.executableURL else { textWorks = false; return }
+    let child = Process()
+    child.executableURL = me
+    child.arguments = ["--warm-text"]
+    child.standardOutput = FileHandle.nullDevice
+    child.standardError = FileHandle.nullDevice
+    guard (try? child.run()) != nil else { textWorks = false; return }
+    let start = Date()
+    while child.isRunning, Date().timeIntervalSince(start) < 120 { try? await Task.sleep(for: .milliseconds(200)) }
+    if child.isRunning { child.terminate() }
+    textWorks = !child.isRunning && child.terminationStatus == 0
+}
+
+/// Before reading screens: waits a moment for the warm-up, then reads accurately if it found
+/// that works, and quickly otherwise (for now: a later call reads accurately once it does).
+func readyToReadText() async {
+    let start = Date()
+    while textWorks == nil, !waitedForText, Date().timeIntervalSince(start) < 10 { try? await Task.sleep(for: .milliseconds(100)) }
+    waitedForText = true
+    ScreenText.allowed = textWorks == true
+}
+/// The first call has waited for the warm-up: later ones don't (they read quickly until it's done).
+nonisolated(unsafe) var waitedForText = false
 
 while let line = readLine(strippingNewline: true) {
     let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)

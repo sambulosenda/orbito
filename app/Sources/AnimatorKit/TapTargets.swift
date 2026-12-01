@@ -1,4 +1,7 @@
 import CoreGraphics
+import CoreText
+import Foundation
+import os
 import Vision
 
 /// What was tapped: the control under the finger (its words, and the box round them and the
@@ -24,6 +27,26 @@ public struct TapTarget: Sendable, Equatable, Codable {
 }
 
 public enum TapTargets {
+    /// Where `words` are on `image` (the line that has them, case and accents aside; the biggest
+    /// such line), padded as a tapped control is: what a storyboard frames when it names words on
+    /// screen rather than a tap. nil when they aren't there.
+    public static func find(_ words: String, in image: CGImage) -> CGRect? {
+        let wanted = words.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !wanted.isEmpty else { return nil }
+        let hits = ScreenText.read(image).compactMap { o -> CGRect? in
+            guard let s = o.topCandidates(1).first?.string,
+                  s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(wanted) else { return nil }
+            let b = o.boundingBox
+            return CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+        }
+        guard let line = hits.max(by: { $0.height < $1.height }) else { return nil }
+        let wide = CGFloat(image.width) / CGFloat(max(1, image.height))
+        let padded = line.insetBy(dx: -0.04 / wide, dy: -max(0.012, line.height * 0.8))
+        let r = padded.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        return r.isNull || r.isEmpty ? nil : r
+    }
+
     /// The control at `point` (0...1, top left) in `image`, from the words on screen: the line of
     /// text nearest the finger, with the rest of its row (a value or a second label beside it)
     /// and the finger itself, a little padded. nil when no words are near (an icon, a photo).
@@ -63,3 +86,67 @@ public enum TapTargets {
         return (rect, row.map(\.text).joined(separator: " "))
     }
 }
+
+/// The words on a picture, read on this Mac: accurately (what a headline is written from), and
+/// where that reads nothing or fails, quickly instead. macOS's accurate reading can fail for a
+/// while (an e5rt error from the Neural Engine, after most of a minute, every time; seen on
+/// macOS 27.3 beta, in any program): once it has, a process reads quickly from then on.
+public enum ScreenText {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var allowedNow = true
+    nonisolated(unsafe) private static var failedHere = false
+    /// Whether accurate reading may be tried now (the host's say: not while a warm-up is still
+    /// finding out whether it works, nor once it found it doesn't).
+    public static var allowed: Bool {
+        get { lock.withLock { allowedNow } }
+        set { lock.withLock { allowedNow = newValue } }
+    }
+    /// Whether text is read accurately: allowed, and it hasn't failed in this process.
+    static var accurate: Bool {
+        lock.withLock { allowedNow && !failedHere }
+    }
+
+    /// Reads a word accurately, once: true when that worked. Run in a process of its own, it
+    /// loads accurate reading for the next, or finds it failing without costing this one.
+    @discardableResult
+    public static func warmUp() -> Bool {
+        // A word to read: on a blank picture the recognizer may never be loaded.
+        guard let ctx = CGContext(data: nil, width: 320, height: 80, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 320, height: 80))
+        ctx.setFillColor(gray: 0, alpha: 1)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: "Orbito", attributes: [
+            kCTFontAttributeName as NSAttributedString.Key: CTFontCreateWithName("Helvetica" as CFString, 40, nil),
+        ]))
+        ctx.textPosition = CGPoint(x: 20, y: 24)
+        CTLineDraw(line, ctx)
+        guard let image = ctx.makeImage() else { return false }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        do {
+            try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+            return !(request.results ?? []).isEmpty
+        } catch {
+            return false
+        }
+    }
+
+    static func read(_ image: CGImage) -> [VNRecognizedTextObservation] {
+        for level in accurate ? [VNRequestTextRecognitionLevel.accurate, .fast] : [.fast] {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = level
+            request.usesLanguageCorrection = level == .accurate
+            do {
+                try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+                if let found = request.results, !found.isEmpty { return found }
+            } catch {
+                textLog.error("reading text (\(level == .accurate ? "accurate" : "fast", privacy: .public)) failed: \(error.localizedDescription, privacy: .public)")
+                if level == .accurate { lock.withLock { failedHere = true } }
+            }
+        }
+        return []
+    }
+}
+
+private let textLog = Logger(subsystem: "com.sambulosenda.orbito", category: "text")
