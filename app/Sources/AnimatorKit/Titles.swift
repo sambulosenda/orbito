@@ -238,8 +238,17 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var url = ""
     /// The family their words are set in (as a title's `font`).
     public var font = "SF Pro"
+    /// Their words' size, times the usual.
+    public var textScale: Float = 1
+    public static let textScales: ClosedRange<Float> = 0.7...1.6
 
     public init() {}
+
+    /// A card's words' size from its usual `base`: times `textScale`, and larger in a tall frame,
+    /// where a size measured on the frame's narrow side reads small.
+    func textSize(_ base: Float, _ frame: CGSize) -> Float {
+        base * min(max(textScale, Self.textScales.lowerBound), Self.textScales.upperBound) * (frame.height > frame.width * 1.2 ? 1.2 : 1)
+    }
 
     /// A title for a card's words, in the cards' font.
     func words() -> Title {
@@ -266,12 +275,12 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
             && a.layout == b.layout && a.textAnim == b.textAnim && a.logoAnim == b.logoAnim
             && a.introStyle == b.introStyle && a.outroStyle == b.outroStyle && a.background == b.background
             && a.features == b.features && a.statValue == b.statValue && a.statLabel == b.statLabel && a.url == b.url
-            && a.font == b.font
+            && a.font == b.font && a.textScale == b.textScale
     }
 
     private enum CodingKeys: String, CodingKey {
         case intro, outro, name, tagline, outroName, outroTagline, logo, duration, outroDuration, top, bottom, layout, textAnim, logoAnim
-        case introStyle, outroStyle, background, features, statValue, statLabel, url, font
+        case introStyle, outroStyle, background, features, statValue, statLabel, url, font, textScale
     }
 
     public init(from d: Decoder) throws {
@@ -300,6 +309,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         statLabel = try c.decodeIfPresent(String.self, forKey: .statLabel) ?? ""
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
         font = try c.decodeIfPresent(String.self, forKey: .font) ?? "SF Pro"
+        textScale = try c.decodeIfPresent(Float.self, forKey: .textScale) ?? 1
     }
 
     public func encode(to e: Encoder) throws {
@@ -326,6 +336,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         if !statLabel.isEmpty { try c.encode(statLabel, forKey: .statLabel) }
         if !url.isEmpty { try c.encode(url, forKey: .url) }
         if font != "SF Pro" { try c.encode(font, forKey: .font) }
+        if textScale != 1 { try c.encode(textScale, forKey: .textScale) }
     }
 
     private static func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -571,12 +582,12 @@ public enum TitleRenderer {
 
         var name = c.words()
         name.text = words.name
-        name.size = beside ? 0.075 : 0.085
+        name.size = c.textSize(beside ? 0.075 : 0.085, frame)
         name.color = ink
         name.shadow = false
         var tag = c.words()
         tag.text = words.line
-        tag.size = beside ? 0.038 : 0.042
+        tag.size = c.textSize(beside ? 0.038 : 0.042, frame)
         tag.weight = .medium
         tag.color = ink
         tag.shadow = false
@@ -650,11 +661,11 @@ public enum TitleRenderer {
         let heading = c.words(kind).name.trimmingCharacters(in: .whitespacesAndNewlines)
         var head = c.words()
         head.text = heading
-        head.size = 0.09
+        head.size = c.textSize(0.09, frame)
         head.color = ink
         head.shadow = false
         var item = c.words()
-        item.size = 0.052
+        item.size = c.textSize(0.052, frame)
         item.weight = .semibold
         item.color = ink
         item.shadow = false
@@ -728,13 +739,13 @@ public enum TitleRenderer {
                             leave: (TextAnim, Double)) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
         var number = c.words()
-        number.size = 0.17
+        number.size = c.textSize(0.17, frame)
         number.weight = .heavy
         number.color = ink
         number.shadow = false
         var label = c.words()
         label.text = c.statLabel
-        label.size = 0.045
+        label.size = c.textSize(0.045, frame)
         label.weight = .medium
         label.color = ink
         label.shadow = false
@@ -776,12 +787,12 @@ public enum TitleRenderer {
         let logo = c.logo.flatMap { logoPicture($0, side: Int(frame.height * 0.18)) }
         var name = c.words()
         name.text = words.name
-        name.size = 0.1
+        name.size = c.textSize(0.1, frame)
         name.color = ink
         name.shadow = false
         var pill = c.words()
         pill.text = words.line.trimmingCharacters(in: .whitespaces).isEmpty ? "Download on the App Store" : words.line
-        pill.size = 0.046
+        pill.size = c.textSize(0.046, frame)
         pill.weight = .semibold
         // The button inverts the card: dark on a light card, light on a dark one.
         pill.color = dark ? Rgb(r: 0.07, g: 0.07, b: 0.09) : Rgb(r: 1, g: 1, b: 1)
@@ -790,7 +801,7 @@ public enum TitleRenderer {
         pill.shadow = false
         var url = c.words()
         url.text = c.url
-        url.size = 0.036
+        url.size = c.textSize(0.036, frame)
         url.weight = .medium
         url.color = ink
         url.shadow = false

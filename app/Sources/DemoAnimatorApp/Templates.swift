@@ -15,7 +15,9 @@ struct Template: Identifiable {
     let look: String
     let motion: MotionPreset
     /// Where the device rests in a wide frame. A tall frame has no room beside the device, so
-    /// there it sits low with the headline above (centred when there's no headline).
+    /// there it sits low with the headline above (centred when there's no headline). Beside a
+    /// headline, a wide device (a laptop, or a window floating alone) takes half the frame,
+    /// turned toward the words (see `style`).
     let wide: Placement
     let headline: Bool
     /// A smaller second line under the headline.
@@ -38,13 +40,15 @@ struct Template: Identifiable {
     /// The stand-in words a template's second line starts with.
     static let secondLine = "A second line about it"
 
+    // The templates with a headline open on the device already in the frame (tilt-pop): the
+    // first frame is the thumbnail feeds autoplay from, and an empty one reads as nothing there.
     static let all: [Template] = [
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and an ending held on the result. Nothing but the app.",
                  look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: nil),
         Template(name: "Headline", summary: "The device on the right, turned toward a headline on the left.",
-                 look: "Studio", motion: .slideIn, wide: .right, headline: true, exit: nil),
+                 look: "Studio", motion: .tiltPop, wide: .right, headline: true, exit: nil),
         Template(name: "Feature", summary: "The device on the left, with a headline and a second line on the right to say what it does.",
-                 look: "Studio", motion: .riseUp, wide: .left, headline: true, subtitle: true, exit: nil),
+                 look: "Studio", motion: .tiltPop, wide: .left, headline: true, subtitle: true, exit: nil),
         Template(name: "Spotlight", summary: "The device on the left under a low, hard light, with a headline on the right.",
                  look: "Dramatic", motion: .riseUp, wide: .left, headline: true, exit: nil),
         // Smaller in 16:9: the reflection lifts the device, and floating, it would reach the top.
@@ -52,7 +56,7 @@ struct Template: Identifiable {
                  look: "Mirror", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8,
                  background: .orbs, grain: 0.25),
         Template(name: "Vertical", summary: "A 9:16 video for Reels, Shorts and TikTok: a big headline over the device, on a drifting background.",
-                 look: "Studio", motion: .riseUp, wide: .center, headline: true, exit: nil, aspect: .portrait,
+                 look: "Studio", motion: .tiltPop, wide: .center, headline: true, exit: nil, aspect: .portrait,
                  background: .aurora),
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright, drifting background between.",
                  look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true,
@@ -73,8 +77,13 @@ struct Template: Identifiable {
         return wide.pose.0 > 0 ? (0.27, 0.5) : (0.73, 0.5)
     }
 
-    /// The device style the template leaves, from the project's.
-    func style(from base: Style, aspect: OutputAspect) -> Style {
+    /// A wide device beside a headline in a wide frame: how far across, its size, its turn
+    /// toward the words. Half the frame, so a two-line headline has the other half.
+    static let besideWide: (x: Float, scale: Float, yaw: Float) = (0.15, 0.64, 12)
+
+    /// The device style the template leaves, from the project's. `wideDevice`: the device is
+    /// wider than tall (a laptop, or a window recording floating alone).
+    func style(from base: Style, aspect: OutputAspect, wideDevice: Bool = false) -> Style {
         var s = builtInLook?.style(from: base) ?? base
         let placement = placement(for: aspect)
         let resting = AppModel.restingScale(for: aspect)
@@ -83,6 +92,11 @@ struct Template: Identifiable {
         // in a tall frame so the words have room above.
         if placement.scale == nil {
             s.deviceScale = aspect == .landscape ? wideScale ?? resting : headline ? (subtitle ? 0.6 : 0.64) : resting
+        }
+        // Moved the phone's way, a wide device would fill the words' half and run off the frame.
+        if wideDevice, aspect == .landscape, headline, placement == .left || placement == .right {
+            let side: Float = placement == .right ? 1 : -1
+            (s.deviceX, s.deviceScale, s.deviceYawDeg) = (side * Self.besideWide.x, Self.besideWide.scale, -side * Self.besideWide.yaw)
         }
         // The whole look: a template without motion leaves the background still.
         s.bgMotion = background
@@ -94,8 +108,10 @@ struct Template: Identifiable {
     /// The titles the template leaves: the project's, with its first as the headline (and its
     /// second as the second line), placed and sized, keeping their words. New ones are added
     /// where the project has none. `length` is the video's, in seconds.
-    func titles(from existing: [Title], aspect: OutputAspect, length: Double) -> [Title] {
+    func titles(from existing: [Title], aspect: OutputAspect, length: Double, wideDevice: Bool = false) -> [Title] {
         guard headline else { return existing }
+        // Beside a wide device the words have half the frame: larger, on two lines, from the edge.
+        let besideWide = wideDevice && aspect == .landscape
         // The headline is words: pictures stay as they are, drawn under them.
         let pictures = existing.filter(\.isPicture)
         var out = existing.filter { !$0.isPicture }
@@ -129,7 +145,45 @@ struct Template: Identifiable {
             if added, second.duration > 0.5 { (second.start, second.duration) = (second.start + 0.25, second.duration - 0.25) }
             if out.count > 1 { out[1] = second } else { out.append(second) }
         }
+        if besideWide { out = Self.besideWideDevice(out, subtitle: subtitle, deviceOnRight: wide.pose.0 > 0) }
         return pictures + out
+    }
+
+    /// The headline (and second line) beside a wide device: the headline larger and on two
+    /// lines, the pair stacked about the frame's middle, each from the edge on the words' side
+    /// (8% in), the device having the other half.
+    static func besideWideDevice(_ titles: [Title], subtitle: Bool, deviceOnRight: Bool) -> [Title] {
+        guard !titles.isEmpty else { return titles }
+        var out = titles
+        let frame = CGSize(width: 1920, height: 1080)
+        out[0].size *= 1.2
+        out[0].text = twoLines(out[0].text)
+        let gap: Float = 0.03
+        let heights = out.prefix(subtitle ? 2 : 1).map { Float(TitleRenderer.box($0, frame: frame).height) }
+        var y = 0.5 - (heights.reduce(0, +) + gap * Float(heights.count - 1)) / 2
+        for i in heights.indices {
+            let w = Float(TitleRenderer.box(out[i], frame: frame).width)
+            out[i].x = deviceOnRight ? 0.08 + w / 2 : 0.92 - w / 2
+            out[i].y = y + heights[i] / 2
+            y += heights[i] + gap
+        }
+        return out
+    }
+
+    /// `text` on two lines of about the same length, broken between words; as it is when it's
+    /// already on more than one line or is one word.
+    static func twoLines(_ text: String) -> String {
+        guard !text.contains("\n") else { return text }
+        let words = text.split(separator: " ")
+        guard words.count > 1 else { return text }
+        let total = text.count
+        var best = 1, bestDiff = Int.max
+        for i in 1..<words.count {
+            let first = words[..<i].joined(separator: " ").count
+            let diff = abs(first - (total - first - 1))
+            if diff < bestDiff { (best, bestDiff) = (i, diff) }
+        }
+        return words[..<best].joined(separator: " ") + "\n" + words[best...].joined(separator: " ")
     }
 
     /// The camera and device moves the template leaves: with a headline, only the device's.
@@ -139,6 +193,12 @@ struct Template: Identifiable {
 }
 
 extension AppModel {
+    /// The device is wider than tall: a laptop, or a landscape recording floating alone.
+    var deviceIsWide: Bool {
+        style.deviceSize == .laptop && !style.screenOnly
+            || style.screenOnly && preview.videoSize.width > preview.videoSize.height
+    }
+
     /// Applies a template in one undo step. It keeps the recording and its cuts, and the words of
     /// titles that are already there. A template with a headline removes the camera's moves.
     /// `cardName` is the app's name for a template with cards, when the cards don't have one yet;
@@ -151,12 +211,13 @@ extension AppModel {
         if let shape = template.aspect { aspect = shape }
         if let look = template.builtInLook { apply(look) }
         motion = template.motion
-        style = template.style(from: style, aspect: aspect)
+        style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
         shots = template.shots(from: shots)
 
         if template.headline {
             let new = titles.isEmpty
-            titles = template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart)
+            titles = template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
+                                     wideDevice: deviceIsWide)
             // New words are a placeholder: put the cursor in them, so they get replaced.
             selectedTitle = titles.first?.id
             if new { editingTitle = titles.first?.id }

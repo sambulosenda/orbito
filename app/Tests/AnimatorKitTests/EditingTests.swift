@@ -80,3 +80,19 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(e.duration, length, accuracy: 1e-9)
     }
 }
+
+final class RippleTests: XCTestCase {
+    /// A video that plays its first 1.5 s again at the end (to loop): freezing a frame in that
+    /// last clip keeps what's after the freeze at the end, not back at the start where the same
+    /// recording moment first plays.
+    func testAFreezeInARepeatedStretchKeepsTimesAtTheirOwnPlay() {
+        var old = EditList(duration: 10)
+        old.segments = [EditSegment(sourceStart: 0, sourceEnd: 8), EditSegment(sourceStart: 0, sourceEnd: 1.5)]
+        var new = old
+        new.freeze(at: 9.0, seconds: 1)
+        // The end of the video (9.5) is in the split-off half of the last clip.
+        XCTAssertEqual(old.moved(9.4, to: new), 10.4, accuracy: 1e-6, "after the freeze, still at the end")
+        XCTAssertEqual(old.moved(8.5, to: new), 8.5, accuracy: 1e-6, "before the freeze, where it was")
+        XCTAssertEqual(old.moved(1.0, to: new), 1.0, accuracy: 1e-6, "the first play stays")
+    }
+}

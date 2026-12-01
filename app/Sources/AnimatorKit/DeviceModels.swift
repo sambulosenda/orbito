@@ -92,6 +92,14 @@ extension DeviceSize {
         return aspect >= 1.45 && aspect <= 1.95
     }
 
+    /// A whole display (a Mac's or a monitor's, so a laptop's screen can show it) rather than a
+    /// window: at least 1200 wide, at a display's shape (16:10, 16:9, or a MacBook's ~1.54).
+    public static func isWholeScreen(pixels: CGSize) -> Bool {
+        guard pixels.width >= 1200, pixels.height > 0 else { return false }
+        let aspect = pixels.width / pixels.height
+        return [1.6, 16.0 / 9, 1.539, 1.547].contains { abs(aspect - $0) < 0.012 }
+    }
+
     public static func matching(pixels: CGSize) -> DeviceSize {
         let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
         let tall = short > 0 && Double(long) / Double(short) >= 1.9

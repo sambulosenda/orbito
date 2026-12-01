@@ -604,5 +604,23 @@ final class ReviewTests: XCTestCase {
         // Already in place in 16:9: nothing to do.
         XCTAssertFalse(Review.fitToShape(titles: [t], captions: captions(.bottom), aspect: .landscape).changed)
     }
+
+    /// A headline beside the device, its words replaced by longer ones that run to the frame's
+    /// edge on one line, goes onto two lines and moves in only as far as it must, rather than sliding across the frame.
+    func testAHeadlineTooNearTheEdgeGoesOnTwoLinesInPlace() {
+        var t = Title()
+        t.text = "Demo videos in minutes"
+        (t.size, t.x, t.y, t.align, t.depth) = (0.102, 0.19, 0.5, .left, .back)
+        var placed = t
+        _ = Review.place(&placed, aspect: .landscape)
+        XCTAssertEqual(placed.text, "Demo videos\nin minutes")
+        XCTAssertEqual(placed.size, t.size)
+        XCTAssertEqual(placed.y, t.y, accuracy: 0.001)
+        // In from the edge only as far as it must: its far edge short of the frame's middle,
+        // where one line slid in would cross into the device's half.
+        let b = Review.bounds(placed, aspect: .landscape)
+        XCTAssertGreaterThanOrEqual(b.minX, Review.safeArea(.landscape).minX - 0.002)
+        XCTAssertLessThan(b.maxX, 0.42)
+    }
 }
 

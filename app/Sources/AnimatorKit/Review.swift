@@ -668,10 +668,16 @@ extension Review {
         if !fits {
             // A margin past the line, so it reads as placed rather than pushed against it.
             let area = safe.insetBy(dx: 0, dy: 0.008)
-            // Too wide: on two lines first, at its size, before anything smaller.
-            if b.width > area.width, let two = wrapped(t), bounds(two, aspect: aspect).width < b.width {
-                t = two
-                b = bounds(t, aspect: aspect)
+            // Too wide: on two lines first, at its size, before anything smaller. A headline (three
+            // words or more) that has to move in from a side goes on two lines too, so it moves
+            // less and keeps to its side, rather than sliding across what's beside it.
+            if let two = wrapped(t) {
+                let tb = bounds(two, aspect: aspect)
+                let sideways = b.minX < area.minX - tol || b.maxX > area.maxX + tol
+                if tb.width < b.width && (b.width > area.width || sideways && t.text.split(separator: " ").count >= 3) {
+                    t = two
+                    b = tb
+                }
             }
             for _ in 0..<4 where (b.width > area.width || b.height > area.height) && t.size > titleFloor {
                 let scale = min(area.width / b.width, area.height / b.height) * 0.98
@@ -724,32 +730,39 @@ extension Review {
             c.text = candidate.text
             shapes.append(c)
         }
-        for size in sizes { for shape in shapes {
-            var c = shape
-            c.size = size
-            let b = bounds(c, aspect: aspect)
-            guard b.width <= area.width, b.height <= area.height else { continue }
-            // Every centre that keeps it in the area, nearest first.
-            let step: CGFloat = 0.01
-            var spots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = []
-            for x in stride(from: area.minX + b.width / 2, through: area.maxX - b.width / 2, by: step) {
-                for y in stride(from: area.minY + b.height / 2, through: area.maxY - b.height / 2, by: step) {
-                    let dx = (x - CGFloat(near.x)) * f.width, dy = (y - CGFloat(near.y)) * f.height
-                    spots.append((x, y, dx * dx + dy * dy))
+        // At each size, the shape whose clear spot is nearest: a headline that can stay beside the
+        // device on two lines does, rather than moving across the frame on one.
+        for size in sizes {
+            var best: (title: Title, d: CGFloat)?
+            for shape in shapes {
+                var c = shape
+                c.size = size
+                let b = bounds(c, aspect: aspect)
+                guard b.width <= area.width, b.height <= area.height else { continue }
+                // Every centre that keeps it in the area, nearest first.
+                let step: CGFloat = 0.01
+                var spots: [(x: CGFloat, y: CGFloat, d: CGFloat)] = []
+                for x in stride(from: area.minX + b.width / 2, through: area.maxX - b.width / 2, by: step) {
+                    for y in stride(from: area.minY + b.height / 2, through: area.maxY - b.height / 2, by: step) {
+                        let dx = (x - CGFloat(near.x)) * f.width, dy = (y - CGFloat(near.y)) * f.height
+                        spots.append((x, y, dx * dx + dy * dy))
+                    }
+                }
+                spots.sort { $0.d < $1.d }
+                for s in spots where best.map({ s.d < $0.d }) ?? true {
+                    let moved = b.offsetBy(dx: s.x - CGFloat(c.x), dy: s.y - CGFloat(c.y))
+                    // Off the device altogether (as one behind it would need to be), not moved onto
+                    // the app it's showing.
+                    guard !together.contains(where: { $0.intersects(moved) }),
+                          !onDevice(moved, behind: true, shown: shown) else { continue }
+                    c.x = Float(s.x)
+                    c.y = Float(s.y)
+                    best = (c, s.d)
+                    break
                 }
             }
-            spots.sort { $0.d < $1.d }
-            for s in spots {
-                let moved = b.offsetBy(dx: s.x - CGFloat(c.x), dy: s.y - CGFloat(c.y))
-                // Off the device altogether (as one behind it would need to be), not moved onto
-                // the app it's showing.
-                guard !together.contains(where: { $0.intersects(moved) }),
-                      !onDevice(moved, behind: true, shown: shown) else { continue }
-                c.x = Float(s.x)
-                c.y = Float(s.y)
-                return c
-            }
-        } }
+            if let best { return best.title }
+        }
         return nil
     }
 

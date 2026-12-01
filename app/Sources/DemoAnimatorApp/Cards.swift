@@ -255,6 +255,8 @@ private struct CardLook: View {
                 FontPicker(family: $model.cards.font)
             }
             .onChange(of: model.cards.font) { if let k = model.cardInView { model.showCard(k) } }
+            ValueSlider("Text Size", value: $model.cards.textScale, in: CardSettings.textScales, format: .percent, default: 1)
+                .onChange(of: model.cards.textScale) { if let k = model.cardInView { model.showCard(k) } }
             InspectorPicker("Layout", selection: $model.cards.layout) {
                 ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }

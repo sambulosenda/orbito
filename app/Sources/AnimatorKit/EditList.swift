@@ -85,6 +85,39 @@ public struct EditList: Equatable, Sendable, Codable {
         return nil
     }
 
+    /// Every edited time `source` plays at (a recording moment can play more than once).
+    public func editedTimes(ofSource source: Double) -> [Double] {
+        zip(segments, starts).compactMap { s, start in
+            guard !s.freeze, source >= s.sourceStart - 1e-6, source < s.sourceEnd else { return nil }
+            return start + (source - s.sourceStart) / s.speed
+        }
+    }
+
+    /// Where the edited time `t` of this list plays in `new`, the same footage after an edit:
+    /// the same place in the same clip (or the clip split from it), else the same recording
+    /// moment where it plays nearest to where it was. Footage that's gone goes to where the next
+    /// surviving clip now starts.
+    public func moved(_ t: Double, to new: EditList) -> Double {
+        guard let i = segmentIndex(at: t) else { return t }
+        let oldStarts = starts, newStarts = new.starts
+        let seg = segments[i]
+        if let j = new.segments.firstIndex(where: { $0.id == seg.id }) {
+            let n = new.segments[j]
+            if seg.freeze || n.freeze { return newStarts[j] + min(t - oldStarts[i], n.duration) }
+            let src = sourceTime(at: t)
+            if src >= n.sourceStart - 1e-6 && src <= n.sourceEnd + 1e-6 {
+                return newStarts[j] + (src - n.sourceStart) / n.speed
+            }
+        }
+        // (A moment the recording plays twice, its first seconds again at the end say, stays at
+        // the play it was at: the nearest, not the first.)
+        if let e = new.editedTimes(ofSource: sourceTime(at: t)).min(by: { abs($0 - t) < abs($1 - t) }) { return e }
+        for k in (i + 1)..<segments.count {
+            if let j = new.segments.firstIndex(where: { $0.id == segments[k].id }) { return newStarts[j] }
+        }
+        return new.duration
+    }
+
     // MARK: Edits (all at edited times)
 
     /// Splits the segment under `t` in two. Returns false at an existing cut or inside a freeze.

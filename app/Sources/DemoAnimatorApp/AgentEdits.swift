@@ -371,7 +371,7 @@ extension AgentBridge {
         }
         // The intro and outro cards: the app's name, a line under it, its icon.
         let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo",
-                        "intro_style", "outro_style", "card_background", "features", "stat_value", "stat_label", "url"]
+                        "intro_style", "outro_style", "card_background", "features", "stat_value", "stat_label", "url", "card_text_size"]
         if cardKeys.contains(where: { args[$0] != nil }) {
             var logo: URL?
             if let path = args["logo"] as? String, !path.isEmpty {
@@ -398,6 +398,9 @@ extension AgentBridge {
                 if let v = args["stat_value"] as? String { model.cards.statValue = v }
                 if let v = args["stat_label"] as? String { model.cards.statLabel = v }
                 if let v = args["url"] as? String { model.cards.url = v }
+                if let v = Self.number(args["card_text_size"]) {
+                    model.cards.textScale = Float(min(max(v, Double(CardSettings.textScales.lowerBound)), Double(CardSettings.textScales.upperBound)))
+                }
             }
         }
         if let name = args["device"] as? String {

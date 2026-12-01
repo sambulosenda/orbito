@@ -365,7 +365,7 @@ final class AppModel {
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            preview.setStyle(template.style(from: style, aspect: aspect))
+            preview.setStyle(template.style(from: style, aspect: aspect, wideDevice: deviceIsWide))
             let choice: BackgroundChoice
             switch (template.builtInLook?.background, template.builtInLook?.colors) {
             case (.solid, let c?): choice = .solid(c.0)
@@ -374,7 +374,8 @@ final class AppModel {
             }
             Task { await preview.setBackground(choice) }
             preview.setMotion(template.motion)
-            preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart), cards: cards)
+            preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
+                                              wideDevice: deviceIsWide), cards: cards)
             preview.setCameraShots(template.shots(from: liveShots))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
@@ -1497,11 +1498,15 @@ final class AppModel {
             // A new recording starts on the phone it was made on (before history, so it's the
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
-            // A computer's screen (a Mac app, a website) plays on a laptop; a window recorded in
-            // Orbito at a shape no screen has, as the screen alone; a phone or tablet, on its device.
-            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize)
-            if computer { style.deviceSize = .laptop }
-            style.screenOnly = !computer && Self.recordedTouches[url] != nil
+            // A whole computer screen (a Mac app full screen, a website) plays on a laptop; a
+            // window (one recorded in Orbito, or one at a size no display has) floats as itself,
+            // which reads larger and truer than a window shown as a laptop's whole screen; a
+            // phone or tablet plays on its device.
+            let size = preview.videoSize
+            let window = Self.recordedTouches[url] != nil
+                || (DeviceSize.isComputerScreen(pixels: size) && !DeviceSize.isWholeScreen(pixels: size))
+            if DeviceSize.isComputerScreen(pixels: size) { style.deviceSize = .laptop }
+            style.screenOnly = window
             documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }
@@ -1867,26 +1872,9 @@ final class AppModel {
     func ripple(from old: EditList, to new: EditList) {
         guard old != new else { return }
         let t0 = preview.trimStart
-        let oldStarts = old.starts, newStarts = new.starts
         func map(_ out: Double) -> Double {
-            let t = t0 + out
-            guard let i = old.segmentIndex(at: t) else { return out }
-            let seg = old.segments[i]
-            // The same clip (also a freeze, or a clip that only changed speed): same place in it.
-            if let j = new.segments.firstIndex(where: { $0.id == seg.id }) {
-                let n = new.segments[j]
-                if seg.freeze || n.freeze { return newStarts[j] + min(t - oldStarts[i], n.duration) - t0 }
-                let src = old.sourceTime(at: t)
-                if src >= n.sourceStart - 1e-6 && src <= n.sourceEnd + 1e-6 {
-                    return newStarts[j] + (src - n.sourceStart) / n.speed - t0
-                }
-            }
-            if let e = new.editedTime(ofSource: old.sourceTime(at: t)) { return e - t0 }
-            // Its footage is gone: go to where the next surviving clip now starts.
-            for k in (i + 1)..<old.segments.count {
-                if let j = new.segments.firstIndex(where: { $0.id == old.segments[k].id }) { return newStarts[j] - t0 }
-            }
-            return max(0, new.duration - t0)
+            guard old.segmentIndex(at: t0 + out) != nil else { return out }
+            return max(0, old.moved(t0 + out, to: new) - t0)
         }
         for i in titles.indices {
             let a = max(0, map(titles[i].start)), b = map(titles[i].start + titles[i].duration)

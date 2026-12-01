@@ -90,4 +90,14 @@ final class StyleCodingTests: XCTestCase {
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "blue", "orange"])
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }
     }
+
+    /// A whole display plays on a laptop; a window (at a size no display has) floats as itself.
+    func testAWholeScreenIsToldFromAWindow() {
+        for (w, h) in [(1440, 900), (2880, 1800), (3024, 1964), (3456, 2234), (1920, 1080), (2560, 1600), (1470, 956)] {
+            XCTAssertTrue(DeviceSize.isWholeScreen(pixels: CGSize(width: w, height: h)), "\(w)x\(h) is a display")
+        }
+        for (w, h) in [(800, 532), (1200, 700), (1300, 800), (1206, 2622)] {
+            XCTAssertFalse(DeviceSize.isWholeScreen(pixels: CGSize(width: w, height: h)), "\(w)x\(h) is a window")
+        }
+    }
 }

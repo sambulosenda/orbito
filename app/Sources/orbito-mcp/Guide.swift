@@ -174,7 +174,10 @@ let guideSections: [(title: String, body: String)] = [
       vertical video, and the right side: nothing that matters goes there.
     - **One or two typefaces,** used the same way throughout.
     - **The ending lands.** At least 1.5 s on the result after the last thing happens, the device
-      leaving, or an outro card. A video that stops on an action feels cut off.
+      leaving, or an outro card. A video that stops on an action feels cut off. The strongest
+      endings show the product with its name: hold on the app with the headline beside or above
+      it, or an outro card with the logo beside the name (`layout` logo-left) and the name big
+      (`card_text_size` 1.2-1.4); a card with only small words reads as an afterthought.
     - **Sound that serves it.** Music under the picture, never over a voice; cuts on the beat.
     - **Captions when someone speaks,** since many people watch without sound.
     """),
@@ -335,8 +338,10 @@ let guideSections: [(title: String, body: String)] = [
       a 3D device in a studio: the device model and size, its finish and placement, the light,
       the background, a reflection. `set_style` changes the look; Orbito picks the device from
       the recording's size: the iPhone or Android phone it was made on, a tablet, or for a Mac
-      app or a website a laptop, its keyboard in front (`set_style` device: screen shows the
-      recording alone, laptop, or a phone).
+      app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
+      recorded with Orbito's window recorder, or at a size no display has) floating as itself
+      (`set_style` device: screen shows the recording alone, laptop, or a phone). Keep a window
+      floating: inside a laptop it plays as the laptop's whole screen and reads small.
     - **The timeline:** the clips (cut from the recording), then titles, captions, camera moves,
       music, voice and sound effects, each on its own row. The in and out points trim the whole.
     - **Cards:** an intro card before the video and an outro card after it, with the app's name,
@@ -419,10 +424,15 @@ let guideSections: [(title: String, body: String)] = [
     (`edit_captions`).
 
     - **Headlines:** 2-6 words, saying what the viewer gets ("Plan your week in seconds"), not
-      what the app is called. Size about 0.075 of the frame's shorter side; bold or heavy.
+      what the app is called. Big: 0.09-0.11 of the frame's shorter side, heavy, on two lines of
+      two or three words ("Hit every\ntarget") so it can be large without running into the
+      device. A small headline above a shrunken device is the weakest layout there is.
     - **A second line** (smaller, about 0.045) when the headline needs one; never a paragraph.
     - **Place:** x, y are the title's centre as fractions of the frame from the top left.
-      Beside the device in 16:9 (the side it faces), above it in 9:16 (below the top 10%).
+      Beside the device in 16:9 (the side it faces), above it in 9:16 (below the top 10%). In
+      16:9 the Headline and Feature templates do this for you, for a phone and also for a wide
+      device (a laptop or a floating window): device in one half, turned toward the words, the
+      headline on two lines in the other. Prefer them to a headline centred above the device.
     - **Layer:** `front` stays put on top while the camera moves; `back` sits behind the device
       (the device can hide it: keep the camera off it while it shows); `3d` is in the scene and
       moves with the camera.
