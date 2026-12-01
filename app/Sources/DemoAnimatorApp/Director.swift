@@ -83,7 +83,9 @@ extension AppModel {
         }
         if out.isEmpty {
             for a in activities.sorted(by: { $0.start < $1.start }) where a.rect.count == 4 {
-                guard let t = editedTime(ofSource: a.start) else { continue }
+                // A scroll is framed once it settles, on the section it brings up: closing in as
+                // it starts holds a framing the page then slides through, cutting its words off.
+                guard let t = editedTime(ofSource: a.kind == .scroll ? a.end + 0.2 : a.start) else { continue }
                 // The part of the screen that changed, framed whole (but never a sliver).
                 let r = CGRect(x: CGFloat(a.rect[0]), y: CGFloat(a.rect[1]), width: CGFloat(a.rect[2]), height: CGFloat(a.rect[3]))
                 add(t, end: t, [(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2)],
@@ -139,7 +141,9 @@ extension AppModel {
         // Matte's camera makes it. The director's checks keep titles in view and the device's
         // edges cropped on purpose.
         let edgeToEdge = 0.92 / max(width, 0.05)
-        let close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : min(2.1, edgeToEdge)
+        // A wide screen (a laptop's, a window, a website) is half a wide frame already: edge to
+        // edge is hardly a close-up. Past it, so a section of the page fills the frame and reads.
+        let close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : screenWide > 1 ? min(3, edgeToEdge * 1.8) : min(2.1, edgeToEdge)
         return (Float(max(1.25, close)), (Float(width), Float(height)))
     }
 
@@ -273,7 +277,10 @@ extension AppModel {
         // Less when the layout already turns the device (toward a headline beside it): the two
         // add up, and a screen turned much past 40 degrees can't be read.
         let ownTurn = abs(style.deviceYawDeg)
-        let turnScale = max(0.35, 1 - ownTurn / 40)
+        // And a wide screen (a page, a window) turned as far as a phone loses its far side and
+        // crops its near edge in a close-up: nearer face-on, as a reader holds a page.
+        let wideScreen = preview.videoSize.width > preview.videoSize.height
+        let turnScale = max(0.35, 1 - ownTurn / 40) * (wideScreen ? 0.5 : 1)
         var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
         let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] }
         // On the music's beat, when there's music with one: each shot lands on the beat nearest

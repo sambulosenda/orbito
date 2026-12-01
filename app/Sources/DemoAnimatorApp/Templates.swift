@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// A template with a headline is a composed shot: the device and the words share the frame, so
 /// it takes the camera's zooms out (a zoom brings the device to the middle, over the words).
-/// They come back as suggestions on the timeline.
+/// They come back as suggestions on the timeline. In a video of 7 s or more the headline holds
+/// the opening and the ending, and the director closes in on what happens between them.
 struct Template: Identifiable {
     let name: String
     let summary: String
@@ -117,9 +118,12 @@ struct Template: Identifiable {
         var out = existing.filter { !$0.isPicture }
         let at = headlinePosition(for: aspect)
         let wideFrame = aspect == .landscape
-        // On screen for the whole video, clear of the entrance and the exit.
-        let start = min(0.8, max(0, length - 2))
-        let duration = max(1, length - start - 0.9)
+        // Over the opening and again over the ending, the camera free between them to close in on
+        // what happens (a headline the camera pushed in on would be hidden or cropped). A short
+        // video, with no room for close-ups between, keeps it throughout.
+        let long = length >= 7
+        let start = min(long ? 0.4 : 0.8, max(0, length - 2))
+        let duration = long ? min(3.2, max(2.4, length * 0.3)) : max(1, length - start - 0.9)
         func placed(_ title: Title, y: Float, size: Float) -> Title {
             var t = title
             (t.x, t.y, t.size) = (at.x, y, size)
@@ -146,6 +150,16 @@ struct Template: Identifiable {
             if out.count > 1 { out[1] = second } else { out.append(second) }
         }
         if besideWide { out = Self.besideWideDevice(out, subtitle: subtitle, deviceOnRight: wide.pose.0 > 0) }
+        if long {
+            // The headline again over the ending hold (in place of one an earlier template left).
+            let used = subtitle ? 2 : 1
+            out = Array(out.prefix(used)) + out.dropFirst(used).filter { $0.text != out[0].text }
+            var again = out[0]
+            again.id = UUID()
+            again.start = max(out[0].start + out[0].duration + 1.5, length - 2.4)
+            again.duration = length - again.start - 0.1
+            if again.duration >= 1.2 { out.append(again) }
+        }
         return pictures + out
     }
 
