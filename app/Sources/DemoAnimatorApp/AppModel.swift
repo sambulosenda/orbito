@@ -137,6 +137,8 @@ final class AppModel {
         didSet {
             preview.setStyle(style)
             refreshThumbnails()
+            // The title names the device.
+            if style.deviceSize != oldValue.deviceSize || style.screenOnly != oldValue.screenOnly { updateSummary() }
         }
     }
     /// "0:15.00 · 1206×2622", set once the video has loaded.
@@ -2841,7 +2843,9 @@ final class AppModel {
         let s = preview.videoSize
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
-        let devices = extraTracks.isEmpty ? (style.screenOnly ? "Screen" : preview.deviceName) : "\(extraTracks.count + 1) Devices"
+        // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
+        let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : preview.deviceName
+        let devices = extraTracks.isEmpty ? device : "\(extraTracks.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
         // Set only when it changes: a device drag rebuilds it on every step.
