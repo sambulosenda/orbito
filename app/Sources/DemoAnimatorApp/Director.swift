@@ -275,10 +275,17 @@ extension AppModel {
         let frameSize = self.aspect.size(.hd1080)
         let frameWide = Float(frameSize.width) / Float(max(1, frameSize.height))
         let deviceTall = max(0.05, onScreen.h / screenH)
-        let aims: [(x: Float, y: Float)] = beats.map { b in
-            let c = b.focus
-            if let f = preview.framePoint(at: b.t - t0, x: c.x, y: c.y), f.x.isFinite, f.y.isFinite {
-                return ((Float(f.x) - 0.5) * frameWide / deviceTall, (Float(f.y) - 0.5) / deviceTall)
+        // The layout moves the device aside by shifting the whole picture (`deviceX`, `deviceY`:
+        // fractions of the frame), and that shift stays through a keyframed close-up while the
+        // zoom magnifies everything round the aim: aiming at the spot's place in the frame, shift
+        // and all, put it off centre by the shift times (zoom - 1), more the closer the shot (a
+        // window beside a headline: close-ups on its clicks landed on its edge and the background).
+        let aims: [(x: Float, y: Float)] = beats.indices.map { i in
+            let c = beats[i].focus
+            if let f = preview.framePoint(at: beats[i].t - t0, x: c.x, y: c.y), f.x.isFinite, f.y.isFinite {
+                let held = 1 - 1 / max(1, zooms[i])
+                let x = Float(f.x) - 0.5 - style.deviceX * held, y = Float(f.y) - 0.5 - style.deviceY * held
+                return (x * frameWide / deviceTall, y / deviceTall)
             }
             return ((c.x - 0.5) * screenH * aspect, (c.y - 0.5) * screenH)
         }
