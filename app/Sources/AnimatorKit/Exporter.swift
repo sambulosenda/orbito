@@ -491,7 +491,9 @@ public final class Exporter: @unchecked Sendable {
             renderer.setCensors(regions: options.censors)
             renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
                                          posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
-            renderer.setPrimaryVisibleEnd(end: options.primaryVisibleEnd.map { $0 - origin })
+            let shown = CardTiming.deviceShown(cards: options.cards, timing: timing, end: options.primaryVisibleEnd.map { $0 - origin })
+            renderer.setPrimaryVisibleStart(start: shown.start)
+            renderer.setPrimaryVisibleEnd(end: shown.end)
             renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
             if !extraMedia.isEmpty {
                 renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style) })

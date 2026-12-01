@@ -170,6 +170,8 @@ extension AppModel {
         }
         cards.intro = template.cards && !cards.name.isEmpty
         cards.outro = template.cards && !cards.name.isEmpty
+        // A template whose background moves puts its cards on it.
+        if template.cards { cards.background = template.background == .none ? .colours : .scene }
         if directed, applyDirector() { selectedShot = nil }
     }
 }

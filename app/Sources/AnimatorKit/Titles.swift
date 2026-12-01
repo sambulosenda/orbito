@@ -170,6 +170,35 @@ public enum CardKind: String, CaseIterable, Sendable, Codable {
     public var title: String { self == .intro ? "Intro Card" : "Outro Card" }
 }
 
+/// What a card shows.
+public enum CardStyle: String, CaseIterable, Sendable, Codable {
+    /// The app's name and a line under it, with its logo.
+    case title
+    /// A heading and up to four lines, each ticked in turn: what the app does.
+    case features
+    /// A big number counting up to its value, and what it counts ("10×", "faster exports").
+    case stat
+    /// The logo and name, a button-like pill with what to do next, and a web address.
+    case endCard
+
+    public var name: String {
+        switch self {
+        case .title: return "Title"
+        case .features: return "Feature List"
+        case .stat: return "Stat"
+        case .endCard: return "End Card"
+        }
+    }
+}
+
+/// What's behind a card: its own colours, or the scene's background (moving, when it moves),
+/// the device kept out of the frame while the card is up.
+public enum CardBackground: String, CaseIterable, Sendable, Codable {
+    case colours, scene
+
+    public var name: String { self == .colours ? "Colours" : "Scene" }
+}
+
 /// Intro and outro cards: a full-frame background with an optional logo, a name and a line under
 /// it. The intro plays before the video and the outro after it, so neither hides any of the
 /// recording (see `CardTiming`).
@@ -195,8 +224,27 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var textAnim: TextAnim = .rise
     /// How the logo arrives.
     public var logoAnim: TextAnim = .pop
+    /// What each card shows (see `CardStyle`).
+    public var introStyle: CardStyle = .title
+    public var outroStyle: CardStyle = .title
+    /// What's behind the cards.
+    public var background: CardBackground = .colours
+    /// A feature list's lines (four at most are shown).
+    public var features: [String] = []
+    /// A stat card's number, as it reads ("10×", "2,500+", "99.9%"), and what it counts.
+    public var statValue = ""
+    public var statLabel = ""
+    /// An end card's web address, under its call to action.
+    public var url = ""
 
     public init() {}
+
+    public func style(_ kind: CardKind) -> CardStyle { kind == .intro ? introStyle : outroStyle }
+
+    /// A feature list's lines, blank ones left out, four at most.
+    public var featureLines: [String] {
+        Array(features.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(4))
+    }
 
     /// Lengths the cards can have (seconds).
     public static let lengths: ClosedRange<Double> = 1.5...6
@@ -207,10 +255,13 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
             && a.duration == b.duration && a.outroDuration == b.outroDuration
             && a.colors?.top == b.colors?.top && a.colors?.bottom == b.colors?.bottom
             && a.layout == b.layout && a.textAnim == b.textAnim && a.logoAnim == b.logoAnim
+            && a.introStyle == b.introStyle && a.outroStyle == b.outroStyle && a.background == b.background
+            && a.features == b.features && a.statValue == b.statValue && a.statLabel == b.statLabel && a.url == b.url
     }
 
     private enum CodingKeys: String, CodingKey {
         case intro, outro, name, tagline, outroName, outroTagline, logo, duration, outroDuration, top, bottom, layout, textAnim, logoAnim
+        case introStyle, outroStyle, background, features, statValue, statLabel, url
     }
 
     public init(from d: Decoder) throws {
@@ -231,6 +282,13 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         layout = try c.decodeIfPresent(CardLayout.self, forKey: .layout) ?? .logoTop
         textAnim = try c.decodeIfPresent(TextAnim.self, forKey: .textAnim) ?? .rise
         logoAnim = try c.decodeIfPresent(TextAnim.self, forKey: .logoAnim) ?? .pop
+        introStyle = try c.decodeIfPresent(CardStyle.self, forKey: .introStyle) ?? .title
+        outroStyle = try c.decodeIfPresent(CardStyle.self, forKey: .outroStyle) ?? .title
+        background = try c.decodeIfPresent(CardBackground.self, forKey: .background) ?? .colours
+        features = try c.decodeIfPresent([String].self, forKey: .features) ?? []
+        statValue = try c.decodeIfPresent(String.self, forKey: .statValue) ?? ""
+        statLabel = try c.decodeIfPresent(String.self, forKey: .statLabel) ?? ""
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
     }
 
     public func encode(to e: Encoder) throws {
@@ -249,6 +307,13 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         try c.encode(layout, forKey: .layout)
         try c.encode(textAnim, forKey: .textAnim)
         try c.encode(logoAnim, forKey: .logoAnim)
+        if introStyle != .title { try c.encode(introStyle, forKey: .introStyle) }
+        if outroStyle != .title { try c.encode(outroStyle, forKey: .outroStyle) }
+        if background != .colours { try c.encode(background, forKey: .background) }
+        if !features.isEmpty { try c.encode(features, forKey: .features) }
+        if !statValue.isEmpty { try c.encode(statValue, forKey: .statValue) }
+        if !statLabel.isEmpty { try c.encode(statLabel, forKey: .statLabel) }
+        if !url.isEmpty { try c.encode(url, forKey: .url) }
     }
 
     private static func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -266,8 +331,16 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public func shows(_ kind: CardKind) -> Bool {
         guard kind == .intro ? intro : outro else { return false }
         let w = words(kind)
-        return logo != nil && layout != .textOnly || !Self.blank(w.name) || !Self.blank(w.line)
+        switch style(kind) {
+        case .title: return logo != nil && layout != .textOnly || !Self.blank(w.name) || !Self.blank(w.line)
+        case .features: return !featureLines.isEmpty
+        case .stat: return !Self.blank(statValue)
+        case .endCard: return logo != nil || !Self.blank(w.name) || !Self.blank(w.line)
+        }
     }
+
+    /// Whether `kind` shows the scene's own background (and keeps the device out of it).
+    public func onScene(_ kind: CardKind) -> Bool { background == .scene && shows(kind) }
 
     public func isOn(_ kind: CardKind) -> Bool { kind == .intro ? intro : outro }
     public func length(_ kind: CardKind) -> Double { kind == .intro ? duration : outroDuration }
@@ -316,6 +389,16 @@ public struct CardTiming: Equatable, Sendable {
     /// Where the outro starts to arrive.
     public var outroStart: Double { contentEnd - outroIn }
     public var hasCards: Bool { intro > 0 || outro > 0 }
+
+    /// When the main device is in the frame (output seconds): a card on the scene's own background
+    /// keeps it out while it's up, from the first frame until the video starts as the intro
+    /// leaves, and once the video has ended under the outro. `end` is when it leaves anyway (a
+    /// device track taking over), nil for never.
+    public static func deviceShown(cards: CardSettings, timing: CardTiming, end: Double?) -> (start: Double?, end: Double?) {
+        let start = cards.onScene(.intro) ? timing.lead : nil
+        let cardEnd = cards.onScene(.outro) ? timing.contentEnd : nil
+        return (start, [end, cardEnd].compactMap { $0 }.min())
+    }
 
     /// A moment where the card stands complete: the intro just before it starts to leave, the
     /// outro's last frame.
@@ -448,18 +531,28 @@ public enum TitleRenderer {
         let fadeIn: (TextAnim, Double) = entering ? (.fade, CardTiming.outroOverlap) : (.none, 0)
         let leave: (TextAnim, Double) = entering ? (.none, 0) : (.fade, CardTiming.introOverlap)
         let aspect = frame.width / frame.height
-        // Background: a vertical gradient picture stretched to the frame.
+        // Background: a vertical gradient picture stretched to the frame (on the scene's own
+        // background, none: the scene shows through).
         let bgH = 128, bgW = max(1, Int((CGFloat(bgH) * aspect).rounded()))
-        if let bg = gradientPicture(width: bgW, height: bgH, top: colors.0, bottom: colors.1) {
+        if c.background == .colours, let bg = gradientPicture(width: bgW, height: bgH, top: colors.0, bottom: colors.1) {
             out.append(OverlayLayer(rgba: bg, width: UInt32(bgW), height: UInt32(bgH), x: 0.5, y: 0.5, size: 1.0,
                                     start: start, end: end, animIn: fadeIn.0, animOut: leave.0,
                                     durIn: fadeIn.1, durOut: leave.1, depth: .front, pieces: [], rotationDeg: 0))
         }
         let dark = luminance(colors.0) * 0.5 + luminance(colors.1) * 0.5 < 0.55
         let ink = dark ? Rgb(r: 1, g: 1, b: 1) : Rgb(r: 0.07, g: 0.07, b: 0.09)
+        let lead = entering ? 0.25 : 0.1
+        switch c.style(kind) {
+        case .title: break
+        case .features:
+            return out + featureContent(c, kind, ink: ink, frame: frame, start: start + lead, end: end, leave: leave)
+        case .stat:
+            return out + statContent(c, ink: ink, frame: frame, start: start + lead, end: end, leave: leave)
+        case .endCard:
+            return out + endContent(c, kind, ink: ink, dark: dark, frame: frame, start: start + lead, end: end, leave: leave)
+        }
         let hasTag = !words.line.trimmingCharacters(in: .whitespaces).isEmpty
         let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
-        let lead = entering ? 0.25 : 0.1
         let beside = c.layout == .logoLeft || c.layout == .logoRight
         let logoSide = Int(frame.height * (beside ? 0.15 : 0.17))
         let logo = c.layout == .textOnly ? nil : c.logo.flatMap { logoPicture($0, side: logoSide) }
@@ -532,6 +625,195 @@ public enum TitleRenderer {
             out += textLayers(tag, frame: frame, x: Float(tagC.x), y: Float(tagC.y), start: textLead + 0.15, end: end,
                               animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front,
                               maxWidth: maxText, opacity: 0.8)
+        }
+        return out
+    }
+
+    /// A feature list: the card's name as a heading, then its lines, each with a tick, arriving
+    /// in turn, in one column centred in the frame.
+    static func featureContent(_ c: CardSettings, _ kind: CardKind, ink: Rgb, frame: CGSize, start: Double, end: Double,
+                               leave: (TextAnim, Double)) -> [OverlayLayer] {
+        var out: [OverlayLayer] = []
+        let lines = c.featureLines
+        let heading = c.words(kind).name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var head = Title()
+        head.text = heading
+        head.size = 0.09
+        head.color = ink
+        head.shadow = false
+        var item = Title()
+        item.size = 0.052
+        item.weight = .semibold
+        item.color = ink
+        item.shadow = false
+        item.align = .left
+        let maxText = frame.width * 0.7
+        let headBox = heading.isEmpty ? .zero : box(head, frame: frame, maxWidth: maxText)
+        let boxes = lines.map { line -> CGSize in
+            var t = item
+            t.text = line
+            return box(t, frame: frame, maxWidth: maxText)
+        }
+        let rowH = (boxes.map(\.height).max() ?? 0) * 1.55
+        let tickH = (boxes.map(\.height).max() ?? 0) * 0.78
+        let tickW = tickH * frame.height / frame.width
+        let gapX: CGFloat = 0.014
+        let blockW = tickW + gapX + (boxes.map(\.width).max() ?? 0)
+        let total = headBox.height + (heading.isEmpty ? 0 : 0.045) + rowH * CGFloat(lines.count)
+        var y = 0.5 - total / 2
+        if !heading.isEmpty {
+            out += textLayers(head, frame: frame, x: 0.5, y: Float(y + headBox.height / 2), start: start, end: end,
+                              animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front, maxWidth: maxText)
+            y += headBox.height + 0.045
+        }
+        let left = 0.5 - blockW / 2
+        let tick = tickPicture(side: max(8, Int(tickH * frame.height)))
+        for (i, line) in lines.enumerated() {
+            let at = start + (heading.isEmpty ? 0.1 : 0.45) + Double(i) * 0.32
+            let rowY = y + rowH * CGFloat(i) + rowH / 2
+            if let tick {
+                out.append(OverlayLayer(rgba: tick.data, width: UInt32(tick.side), height: UInt32(tick.side),
+                                        x: Float(left + tickW / 2), y: Float(rowY), size: Float(tickH),
+                                        start: at, end: end, animIn: .pop, animOut: leave.0, durIn: 0.45, durOut: leave.1,
+                                        depth: .front, pieces: [], rotationDeg: 0))
+            }
+            var t = item
+            t.text = line
+            out += textLayers(t, frame: frame, x: Float(left + tickW + gapX + boxes[i].width / 2), y: Float(rowY),
+                              start: at + 0.08, end: end, animIn: .rise, animOut: leave.0, durIn: 0.5, durOut: leave.1,
+                              depth: .front, maxWidth: maxText)
+        }
+        return out
+    }
+
+    /// A tick in a green disc, `side` pixels, premultiplied RGBA.
+    static func tickPicture(side: Int) -> (data: Data, side: Int)? {
+        var data = Data(count: side * side * 4)
+        let ok = data.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            let s = CGFloat(side)
+            ctx.setFillColor(CGColor(srgbRed: 0.2, green: 0.78, blue: 0.35, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: 0, y: 0, width: s, height: s))
+            ctx.setStrokeColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+            ctx.setLineWidth(s * 0.11)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            // y up in the context.
+            ctx.move(to: CGPoint(x: s * 0.28, y: s * 0.52))
+            ctx.addLine(to: CGPoint(x: s * 0.44, y: s * 0.36))
+            ctx.addLine(to: CGPoint(x: s * 0.73, y: s * 0.66))
+            ctx.strokePath()
+            return true
+        }
+        return ok ? (data, side) : nil
+    }
+
+    /// A stat: its number counting up to its value (eased, so it slows as it lands), and what it
+    /// counts under it; the logo above when there is one.
+    static func statContent(_ c: CardSettings, ink: Rgb, frame: CGSize, start: Double, end: Double,
+                            leave: (TextAnim, Double)) -> [OverlayLayer] {
+        var out: [OverlayLayer] = []
+        var number = Title()
+        number.size = 0.17
+        number.weight = .heavy
+        number.color = ink
+        number.shadow = false
+        var label = Title()
+        label.text = c.statLabel
+        label.size = 0.045
+        label.weight = .medium
+        label.color = ink
+        label.shadow = false
+        let maxText = frame.width * 0.85
+        number.text = c.statValue
+        let numBox = box(number, frame: frame, maxWidth: maxText)
+        let hasLabel = !c.statLabel.trimmingCharacters(in: .whitespaces).isEmpty
+        let labelBox = hasLabel ? box(label, frame: frame, maxWidth: maxText) : .zero
+        let total = numBox.height + (hasLabel ? 0.01 + labelBox.height : 0)
+        let numY = 0.5 - total / 2 + numBox.height / 2
+        // Counting up: a picture for each step, each up until the next, the last held.
+        let steps = StatCount(c.statValue).frames(count: 14)
+        let count = 1.0
+        for (k, text) in steps.enumerated() {
+            var t = number
+            t.text = text
+            let last = k == steps.count - 1
+            let from = start + count * (1 - pow(1 - Double(k) / Double(steps.count), 1.0 / 3))
+            let to = last ? end : start + count * (1 - pow(1 - Double(k + 1) / Double(steps.count), 1.0 / 3))
+            guard to > from else { continue }
+            out += textLayers(t, frame: frame, x: 0.5, y: Float(numY), start: from, end: to,
+                              animIn: k == 0 ? .fade : .none, animOut: last ? leave.0 : .none,
+                              durIn: k == 0 ? 0.15 : 0, durOut: last ? leave.1 : 0, depth: .front, maxWidth: maxText)
+        }
+        if hasLabel {
+            out += textLayers(label, frame: frame, x: 0.5, y: Float(numY + numBox.height / 2 + 0.01 + labelBox.height / 2),
+                              start: start + 0.5, end: end, animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1,
+                              depth: .front, maxWidth: maxText, opacity: 0.85)
+        }
+        return out
+    }
+
+    /// An end card: the logo, the name, what to do next on a button-like pill, and a web address
+    /// under it, arriving in turn.
+    static func endContent(_ c: CardSettings, _ kind: CardKind, ink: Rgb, dark: Bool, frame: CGSize, start: Double, end: Double,
+                           leave: (TextAnim, Double)) -> [OverlayLayer] {
+        var out: [OverlayLayer] = []
+        let words = c.words(kind)
+        let logo = c.logo.flatMap { logoPicture($0, side: Int(frame.height * 0.18)) }
+        var name = Title()
+        name.text = words.name
+        name.size = 0.1
+        name.color = ink
+        name.shadow = false
+        var pill = Title()
+        pill.text = words.line.trimmingCharacters(in: .whitespaces).isEmpty ? "Download on the App Store" : words.line
+        pill.size = 0.046
+        pill.weight = .semibold
+        // The button inverts the card: dark on a light card, light on a dark one.
+        pill.color = dark ? Rgb(r: 0.07, g: 0.07, b: 0.09) : Rgb(r: 1, g: 1, b: 1)
+        pill.background = .pill
+        pill.backgroundColor = dark ? Rgb(r: 1, g: 1, b: 1) : Rgb(r: 0.07, g: 0.07, b: 0.09)
+        pill.shadow = false
+        var url = Title()
+        url.text = c.url
+        url.size = 0.036
+        url.weight = .medium
+        url.color = ink
+        url.shadow = false
+        let maxText = frame.width * 0.85
+        let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasURL = !c.url.trimmingCharacters(in: .whitespaces).isEmpty
+        let logoH = logo.map { CGFloat($0.height) / frame.height } ?? 0
+        let nameBox = hasName ? box(name, frame: frame, maxWidth: maxText) : .zero
+        let pillBox = box(pill, frame: frame, maxWidth: maxText)
+        let urlBox = hasURL ? box(url, frame: frame, maxWidth: maxText) : .zero
+        let parts: [CGFloat] = [logoH, nameBox.height, pillBox.height, urlBox.height]
+        let gaps: CGFloat = 0.022 * CGFloat(parts.filter { $0 > 0 }.count - 1)
+        var y = 0.5 - (parts.reduce(0, +) + gaps) / 2
+        var at = start
+        if let logo {
+            out.append(OverlayLayer(rgba: logo.data, width: UInt32(logo.width), height: UInt32(logo.height),
+                                    x: 0.5, y: Float(y + logoH / 2), size: Float(logoH), start: at, end: end,
+                                    animIn: c.logoAnim.wholeEquivalent, animOut: leave.0, durIn: 0.5, durOut: leave.1,
+                                    depth: .front, pieces: [], rotationDeg: 0))
+            y += logoH + 0.022
+            at += 0.2
+        }
+        if hasName {
+            out += textLayers(name, frame: frame, x: 0.5, y: Float(y + nameBox.height / 2), start: at, end: end,
+                              animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front, maxWidth: maxText)
+            y += nameBox.height + 0.022
+            at += 0.25
+        }
+        out += textLayers(pill, frame: frame, x: 0.5, y: Float(y + pillBox.height / 2), start: at, end: end,
+                          animIn: .pop, animOut: leave.0, durIn: 0.5, durOut: leave.1, depth: .front, maxWidth: maxText)
+        y += pillBox.height + 0.022
+        if hasURL {
+            out += textLayers(url, frame: frame, x: 0.5, y: Float(y + urlBox.height / 2), start: at + 0.2, end: end,
+                              animIn: .fade, animOut: leave.0, durIn: 0.5, durOut: leave.1, depth: .front,
+                              maxWidth: maxText, opacity: 0.7)
         }
         return out
     }
@@ -856,5 +1138,56 @@ public enum TitleRenderer {
         }
         guard drawn else { return false }
         return [(0, 0), (n - 1, 0), (0, n - 1), (n - 1, n - 1)].contains { x, y in px[(y * n + x) * 4 + 3] < 200 }
+    }
+}
+
+/// A stat's number, as typed ("10×", "2,500+", "$1.2M", "99.9%"): what's before and after it,
+/// the number and how it's written (decimals, thousands separators), so it can count up to it.
+public struct StatCount: Equatable, Sendable {
+    public let prefix: String
+    public let value: Double?
+    public let decimals: Int
+    public let grouped: Bool
+    public let suffix: String
+
+    public init(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The first run of digits (with separators and a point) is the number.
+        guard let first = t.firstIndex(where: \.isNumber) else {
+            (prefix, value, decimals, grouped, suffix) = (t, nil, 0, false, "")
+            return
+        }
+        var end = first
+        while end < t.endIndex, t[end].isNumber || t[end] == "," || t[end] == "." { end = t.index(after: end) }
+        var digits = String(t[first..<end])
+        while let last = digits.last, last == "," || last == "." { digits.removeLast(); end = t.index(before: end) }
+        prefix = String(t[..<first])
+        suffix = String(t[end...])
+        grouped = digits.contains(",")
+        let plain = digits.replacingOccurrences(of: ",", with: "")
+        decimals = plain.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0
+        value = Double(plain)
+    }
+
+    /// The number at `fraction` of the way up, written as the value is.
+    public func text(at fraction: Double) -> String {
+        guard let value else { return prefix }
+        let n = value * min(1, max(0, fraction))
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.usesGroupingSeparator = grouped
+        f.groupingSeparator = ","
+        f.decimalSeparator = "."
+        f.minimumFractionDigits = decimals
+        f.maximumFractionDigits = decimals
+        return prefix + (f.string(from: NSNumber(value: n)) ?? String(n)) + suffix
+    }
+
+    /// `count` steps from zero up to the value, the last the value as typed (no number: just it).
+    public func frames(count: Int) -> [String] {
+        guard value != nil, count > 1 else { return [prefix + suffix].filter { !$0.isEmpty } }
+        let out = (0..<count).map { text(at: Double($0) / Double(count - 1)) }
+        // Neighbours that read the same (a small number counting) are one step.
+        return out.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
     }
 }

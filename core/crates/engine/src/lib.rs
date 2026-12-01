@@ -689,6 +689,9 @@ pub struct Engine {
     primary_placement: PrimaryPlacement,
     /// Optional end time after which the primary device is hidden (for sequential device handoffs).
     primary_visible_end: Option<f64>,
+    /// When the main device first shows (output seconds): an intro card on the scene's own
+    /// background keeps it out of the frame until the card leaves.
+    primary_visible_start: Option<f64>,
     /// Additional 3D devices composited in the same scene.
     extra_devices: Vec<GpuExtraDevice>,
 }
@@ -1365,6 +1368,7 @@ impl Engine {
             rotation_markers: Vec::new(),
             primary_placement: PrimaryPlacement::default(),
             primary_visible_end: None,
+            primary_visible_start: None,
             extra_devices: Vec::new(),
         }
     }
@@ -1633,6 +1637,12 @@ impl Engine {
     }
 
     /// Hides the primary device after `end` seconds (None: always visible).
+    /// Keeps the main device (and its shadow and reflection) out of the frame until output time
+    /// `start`; None shows it from the first frame.
+    pub fn set_primary_visible_start(&mut self, start: Option<f64>) {
+        self.primary_visible_start = start.filter(|s| s.is_finite());
+    }
+
     pub fn set_primary_visible_end(&mut self, end: Option<f64>) {
         self.primary_visible_end = end;
     }
@@ -2004,7 +2014,8 @@ impl Engine {
     }
 
     fn primary_visible(&self, t: f64) -> bool {
-        self.primary_visible_end.map_or(true, |end| t <= end + 1e-4)
+        self.primary_visible_start.map_or(true, |start| t >= start - 1e-4)
+            && self.primary_visible_end.map_or(true, |end| t <= end + 1e-4)
     }
 
     /// Computes primary device globals, the shared group transform (for linked secondary devices),

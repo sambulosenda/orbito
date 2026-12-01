@@ -413,8 +413,13 @@ public final class PreviewController {
 
     public func setTitles(_ titles: [Title], cards: CardSettings) {
         let oldTiming = cardTiming
+        let oldCards = self.cards
         self.titles = titles
         self.cards = cards
+        // A card on the scene's background keeps the device out of the frame while it's up.
+        if cards.onScene(.intro) != oldCards.onScene(.intro) || cards.onScene(.outro) != oldCards.onScene(.outro) {
+            pushPrimaryVisibleEnd()
+        }
         if cardTiming != oldTiming {
             // The video moved in the output, or the output got longer or shorter: everything
             // timed from the video's start moves with it, and the playhead stays in range.
@@ -671,7 +676,9 @@ public final class PreviewController {
     }
 
     private func pushPrimaryVisibleEnd() {
-        renderer?.setPrimaryVisibleEnd(end: primaryVisibleEnd.map { $0 - origin })
+        let shown = CardTiming.deviceShown(cards: cards, timing: cardTiming, end: primaryVisibleEnd.map { $0 - origin })
+        renderer?.setPrimaryVisibleStart(start: shown.start)
+        renderer?.setPrimaryVisibleEnd(end: shown.end)
     }
 
     private func pushExtraDevices() {

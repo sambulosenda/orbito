@@ -291,7 +291,8 @@ extension AgentBridge {
             }
         }
         // The intro and outro cards: the app's name, a line under it, its icon.
-        let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo"]
+        let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo",
+                        "intro_style", "outro_style", "card_background", "features", "stat_value", "stat_label", "url"]
         if cardKeys.contains(where: { args[$0] != nil }) {
             var logo: URL?
             if let path = args["logo"] as? String, !path.isEmpty {
@@ -311,6 +312,13 @@ extension AgentBridge {
                 if let name = args["outro_name"] as? String { model.cards.outroName = name }
                 if let line = args["outro_tagline"] as? String { model.cards.outroTagline = line }
                 if let logo { model.cards.logo = logo }
+                if let s = (args["intro_style"] as? String).flatMap(Self.cardStyle) { model.cards.introStyle = s }
+                if let s = (args["outro_style"] as? String).flatMap(Self.cardStyle) { model.cards.outroStyle = s }
+                if let b = (args["card_background"] as? String).flatMap(CardBackground.init(rawValue:)) { model.cards.background = b }
+                if let lines = args["features"] as? [String] { model.cards.features = Array(lines.prefix(4)) }
+                if let v = args["stat_value"] as? String { model.cards.statValue = v }
+                if let v = args["stat_label"] as? String { model.cards.statLabel = v }
+                if let v = args["url"] as? String { model.cards.url = v }
             }
         }
         if let name = args["device"] as? String {
@@ -383,6 +391,11 @@ extension AgentBridge {
             }
             return id
         }
+    }
+
+    /// A card style by its agent name: title, features, stat or end_card.
+    static func cardStyle(_ name: String) -> CardStyle? {
+        ["title": .title, "features": .features, "stat": .stat, "end_card": .endCard, "endCard": .endCard][name]
     }
 
     static func number(_ value: Any?) -> Double? {

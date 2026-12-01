@@ -382,6 +382,13 @@ let guideSections: [(title: String, body: String)] = [
 
     **Motion presets** (set_style motion): `list_presets` lists all 39, with what each does.
 
+    **Cards** (set_style) open and close the video. Besides a title (the name and a line), a
+    card can be a feature list (`features`, ticked in turn under the name), a stat (`stat_value`
+    counting up, `stat_label` under it: a strong hook for an intro) or an end card (logo, name,
+    the line on a button, `url`: the outro's natural shape). `card_background` scene puts them on
+    the scene's own background, moving when it moves, with the device out of the frame while a
+    card is up: with an aurora or orbs, the whole video reads as one piece.
+
     **The background** can move and have depth (set_style):
     - `background_motion`: aurora (soft fields of its colours drifting; on colour and gradient
       backgrounds), sweep (a band of light now and then), orbs (out-of-focus orbs floating up).

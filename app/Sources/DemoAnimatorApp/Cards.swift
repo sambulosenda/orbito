@@ -81,7 +81,9 @@ struct CardInspector: View {
 
     var body: some View {
         InspectorSection(kind.title, id: "card.\(kind.rawValue)") {
+            CardStylePicker(kind: kind)
             CardWords(kind: kind)
+            CardContent(kind: kind)
         }
         InspectorGroupHeader("Both Cards")
         InspectorSection("Look", id: "card.look") {
@@ -99,6 +101,60 @@ private struct CardSwitch: View {
         Toggle(kind.title, isOn: Binding(get: { model.cards.isOn(kind) }, set: { model.setCard(kind, on: $0) }))
             .help(kind == .intro ? "A card with your app's name before the video. The video starts as it leaves."
                                  : "A closing card after the video, with what to do next. It arrives over the video's last moment.")
+    }
+}
+
+/// What a card shows: its name and line, a feature list, a stat, or an end card.
+private struct CardStylePicker: View {
+    @Environment(AppModel.self) private var model
+    let kind: CardKind
+
+    var body: some View {
+        InspectorPicker("Shows", selection: Binding(get: { model.cards.style(kind) }, set: { style in
+            if kind == .intro { model.cards.introStyle = style } else { model.cards.outroStyle = style }
+            model.showCard(kind)
+        })) {
+            ForEach(CardStyle.allCases, id: \.self) { Text($0.name).tag($0) }
+        }
+        .help("Title: the name and a line. Feature List: a heading and up to four lines, ticked in turn. Stat: a number counting up and what it counts. End Card: the logo, the name, what to do next on a button and a web address.")
+    }
+}
+
+/// The words a feature list, a stat or an end card has besides the name and line.
+private struct CardContent: View {
+    @Environment(AppModel.self) private var model
+    let kind: CardKind
+
+    var body: some View {
+        @Bindable var model = model
+        switch model.cards.style(kind) {
+        case .title: EmptyView()
+        case .features:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(0..<4, id: \.self) { i in
+                    TextField("Feature \(i + 1)", text: Binding(
+                        get: { i < model.cards.features.count ? model.cards.features[i] : "" },
+                        set: { v in
+                            while model.cards.features.count <= i { model.cards.features.append("") }
+                            model.cards.features[i] = v
+                            while model.cards.features.last?.isEmpty == true { model.cards.features.removeLast() }
+                            model.showCard(kind)
+                        }), prompt: Text(i == 0 ? "What it does, in a few words" : "Another (optional)"))
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Feature \(i + 1)")
+                }
+            }
+        case .stat:
+            TextField("Number", text: $model.cards.statValue, prompt: Text("10×, 2,500+, 99.9%"))
+                .textFieldStyle(.roundedBorder)
+                .help("The number it counts up to, as it should read")
+            TextField("What it counts", text: $model.cards.statLabel, prompt: Text("faster than by hand"))
+                .textFieldStyle(.roundedBorder)
+        case .endCard:
+            TextField("Web address", text: $model.cards.url, prompt: Text("yourapp.com (optional)"))
+                .textFieldStyle(.roundedBorder)
+                .help("Shown under the call to action")
+        }
     }
 }
 
@@ -121,7 +177,9 @@ private struct CardWords: View {
         @Bindable var model = model
         let cards = model.cards
         VStack(alignment: .leading, spacing: 10) {
-            if kind == .intro {
+            if cards.style(kind) == .stat {
+                // A stat shows its number and what it counts, not the name.
+            } else if kind == .intro {
                 TextField("Name", text: $model.cards.name, prompt: Text("App name"))
                     .textFieldStyle(.roundedBorder)
                     .focused($focused, equals: .name)
@@ -144,7 +202,9 @@ private struct CardWords: View {
                     .accessibilityLabel("Outro call to action")
             }
             if !cards.shows(kind) {
-                Label("Type a name or choose a logo to show the \(kind.shortTitle.lowercased()).", systemImage: "exclamationmark.circle")
+                Label(cards.style(kind) == .features ? "Type a feature to show the \(kind.shortTitle.lowercased())."
+                      : cards.style(kind) == .stat ? "Type a number to show the \(kind.shortTitle.lowercased())."
+                      : "Type a name or choose a logo to show the \(kind.shortTitle.lowercased()).", systemImage: "exclamationmark.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -195,12 +255,17 @@ private struct CardLook: View {
                 ForEach(CardLayout.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .help("Where the logo sits next to the name")
-            InspectorPicker("Background", selection: customColours) {
-                Text("Video’s Colours").tag(false)
-                Text("Custom").tag(true)
+            InspectorSegmented("Behind", selection: $model.cards.background,
+                               items: CardBackground.allCases.map { SegmentItem($0, $0.name) })
+                .help("The cards' own colours, or the scene's background (moving, when it moves) with the device out of the frame while a card is up")
+            if model.cards.background == .colours {
+                InspectorPicker("Background", selection: customColours) {
+                    Text("Video’s Colours").tag(false)
+                    Text("Custom").tag(true)
+                }
+                .help("The cards' gradient: the background's colours, or your own")
             }
-            .help("The cards' gradient: the background's colours, or your own")
-            if let colours = model.cards.colors {
+            if model.cards.background == .colours, let colours = model.cards.colors {
                 InspectorColorRow("Top", selection: Binding(get: { model.color(colours.top) },
                                                            set: { model.cards.colors?.top = model.rgbColor($0) }))
                 InspectorColorRow("Bottom", selection: Binding(get: { model.color(colours.bottom) },

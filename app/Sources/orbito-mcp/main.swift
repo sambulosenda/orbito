@@ -223,7 +223,14 @@ let toolDefinitions: [[String: Any]] = [
                 "tagline": ["type": "string", "description": "The line under the name."],
                 "outro_name": ["type": "string"],
                 "outro_tagline": ["type": "string", "description": "The outro's call to action, e.g. \"Download on the App Store\"."],
-                "logo": ["type": "string", "description": "Absolute path to the app's icon or logo for the cards."]
+                "logo": ["type": "string", "description": "Absolute path to the app's icon or logo for the cards."],
+                "intro_style": ["type": "string", "enum": ["title", "features", "stat", "end_card"], "description": "What the intro shows: title (name and line), features (card_name as a heading and up to four `features`, ticked in turn), stat (`stat_value` counting up, `stat_label` under it: a hook), end_card (logo, name, the line on a button, `url`)."],
+                "outro_style": ["type": "string", "enum": ["title", "features", "stat", "end_card"], "description": "What the outro shows (end_card suits it: what to do next on a button, and the web address)."],
+                "card_background": ["type": "string", "enum": ["colours", "scene"], "description": "The cards' own gradient, or the scene's background (moving, with background_motion), the device out of the frame while a card is up."],
+                "features": ["type": "array", "items": ["type": "string"], "description": "A feature list card's lines (four at most, a few words each)."],
+                "stat_value": ["type": "string", "description": "A stat card's number as it should read: \"10×\", \"2,500+\", \"99.9%\". It counts up from zero."],
+                "stat_label": ["type": "string", "description": "What the number counts: \"faster than by hand\"."],
+                "url": ["type": "string", "description": "An end card's web address, under its call to action."]
             ],
             "required": ["project"]
         ]

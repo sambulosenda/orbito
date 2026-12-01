@@ -1204,6 +1204,12 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_visible_end(end);
     }
 
+    /// Keeps the main device out of the frame until output time `start` (an intro card on the
+    /// scene's own background); None shows it from the first frame.
+    pub fn set_primary_visible_start(&self, start: Option<f64>) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_visible_start(start);
+    }
+
     /// Replaces the additional 3D devices composited into the scene.
     pub fn set_extra_devices(&self, devices: Vec<DeviceLayerConfig>) {
         let configs = devices
