@@ -263,7 +263,7 @@ private struct CardLook: View {
             .help("Where the logo sits next to the name")
             InspectorSegmented("Behind", selection: $model.cards.background,
                                items: CardBackground.allCases.map { SegmentItem($0, $0.name) })
-                .help("The cards' own colours, or the scene's background (moving, when it moves) with the device out of the frame while a card is up")
+                .help("The cards' own colours; the scene's background (moving, when it moves) with the device out of the frame while a card is up; or, for the outro, the app itself: the device eases low and holds the last screen under the card's words")
             if model.cards.background == .colours {
                 InspectorPicker("Background", selection: customColours) {
                     Text("Video’s Colours").tag(false)

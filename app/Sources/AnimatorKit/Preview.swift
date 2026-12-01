@@ -384,7 +384,13 @@ public final class PreviewController {
             shots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
         }
         renderer?.setCameraMoves(moves: moves(false))
-        renderer?.setDeviceMoves(moves: moves(true))
+        // An outro over the app lowers the device under its words.
+        let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX).map { s -> CameraMove in
+            var s = s
+            s.start += lead
+            return s.move
+        }
+        renderer?.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
     }
 
     private func pushTransitions() {
@@ -420,6 +426,7 @@ public final class PreviewController {
         if cards.onScene(.intro) != oldCards.onScene(.intro) || cards.onScene(.outro) != oldCards.onScene(.outro) {
             pushPrimaryVisibleEnd()
         }
+        if cards.background != oldCards.background || cards.outro != oldCards.outro { pushShots() }
         if cardTiming != oldTiming {
             // The video moved in the output, or the output got longer or shorter: everything
             // timed from the video's start moves with it, and the playhead stays in range.
@@ -472,7 +479,7 @@ public final class PreviewController {
                                                                       screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
                                                                       screenAspect: CGFloat(media?.displayAspect ?? 0.46) * screen[2] / screen[3]))
         // Last, so they cover the titles and captions under them.
-        layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette)
+        layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette, deviceSide: style.deviceX)
         renderer.setOverlays(layers: layers)
     }
 
@@ -831,9 +838,15 @@ public final class PreviewController {
             || newStyle.rippleColor != style.rippleColor
             || newStyle.rippleAutoColor != style.rippleAutoColor
             || newStyle.hideIndicators != style.hideIndicators
+        // An outro over the app places its words by where the device rests.
+        let sideChanged = cards.background == .product && cards.outro && newStyle.deviceX != style.deviceX
         style = newStyle
         renderer?.setStyle(style: rendered(newStyle))
         if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
+        if sideChanged {
+            pushOverlays()
+            pushShots()
+        }
         renderCurrent()
     }
 

@@ -177,7 +177,10 @@ let guideSections: [(title: String, body: String)] = [
       leaving, or an outro card. A video that stops on an action feels cut off. The strongest
       endings show the product with its name: hold on the app with the headline beside or above
       it, or an outro card with the logo beside the name (`layout` logo-left) and the name big
-      (`card_text_size` 1.2-1.4); a card with only small words reads as an afterthought.
+      (`card_text_size` 1.2-1.4); a card with only small words reads as an afterthought. Best:
+      `card_background` product, the outro over the app itself (the device eases low and holds
+      the last screen, the logo, name and line above it), so the video ends on the product with
+      its name.
     - **Sound that serves it.** Music under the picture, never over a voice; cuts on the beat.
     - **Captions when someone speaks,** since many people watch without sound.
     """),

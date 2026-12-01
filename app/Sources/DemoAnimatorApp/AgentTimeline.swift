@@ -479,6 +479,15 @@ extension AgentBridge {
                     if close[i] { t = Review.backed(t); t.depth = .front }
                     added.append(t)
                 }
+                // With the device to one side of a wide frame, the words go on the other side (as a
+                // template puts its headline), not centred above it.
+                let side = model.style.deviceX
+                if model.aspect == .landscape, abs(side) > 0.05 {
+                    added = added.map { t in
+                        guard t.background == .none else { return t } // on a backing, over a close-up
+                        return Template.beside(t, deviceOnRight: side > 0, wide: model.deviceIsWide)
+                    }
+                }
                 model.titles = model.titles.filter(\.isPicture) + added
                 model.selectedTitle = nil
                 model.editingTitle = nil

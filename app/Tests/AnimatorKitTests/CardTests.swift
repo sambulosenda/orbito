@@ -69,4 +69,41 @@ final class CardTests: XCTestCase {
         let seconds = try await AVURLAsset(url: output).load(.duration).seconds
         XCTAssertEqual(seconds, options.cards.timing(content: 2).total, accuracy: 0.05)
     }
+
+    /// An outro over the app keeps the device (it isn't taken out of the frame), lowers it under
+    /// the words in a tall frame, and in a wide frame with the device to one side puts the words
+    /// on the free side and leaves the device where it is.
+    func testAnOutroOverTheAppKeepsTheDeviceAndPutsTheWordsClearOfIt() throws {
+        let folder = try scratchFolder(self)
+        let logo = folder.appendingPathComponent("logo.png")
+        try writePNG(testImage(width: 256, height: 256), to: logo)
+        var c = cards()
+        c.intro = false
+        c.outro = true
+        c.logo = logo
+        c.background = .product
+        let timing = c.timing(content: 8)
+        XCTAssertFalse(c.onScene(.outro), "the device stays")
+        XCTAssertNil(CardTiming.deviceShown(cards: c, timing: timing, end: nil).end)
+
+        let tall = CGSize(width: 1080, height: 1920)
+        let move = try XCTUnwrap(c.productEnding(timing: timing, tall: true))
+        XCTAssertTrue(move.isDevice)
+        XCTAssertEqual(move.start + timing.lead, timing.outroStart, accuracy: 1e-6)
+        XCTAssertGreaterThan(move.keys.last?.panY ?? 0, 0.2, "eased low")
+        let words = TitleRenderer.cardLayers(c, frame: tall, timing: timing, palette: nil)
+        XCTAssertFalse(words.isEmpty)
+        XCTAssertLessThan(words.map { $0.y + $0.size / 2 }.max() ?? 1, 0.45, "the lockup in the upper part of the frame")
+        XCTAssertGreaterThanOrEqual(words.map { $0.y - $0.size / 2 }.min() ?? 0, Float(Review.socialBands.top), "below Reels' top band")
+
+        let wide = CGSize(width: 1920, height: 1080)
+        XCTAssertNil(c.productEnding(timing: timing, tall: false, deviceSide: 0.15), "beside: the device stays put")
+        let beside = TitleRenderer.cardLayers(c, frame: wide, timing: timing, palette: nil, deviceSide: 0.15)
+        XCTAssertLessThan(beside.map(\.x).max() ?? 1, 0.5, "on the free (left) side")
+        XCTAssertNotNil(c.productEnding(timing: timing, tall: false, deviceSide: 0), "centred: lowered under the words")
+
+        var other = c
+        other.background = .colours
+        XCTAssertNil(other.productEnding(timing: timing, tall: true))
+    }
 }

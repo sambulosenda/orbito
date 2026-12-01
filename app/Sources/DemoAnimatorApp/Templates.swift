@@ -163,6 +163,23 @@ struct Template: Identifiable {
         return pictures + out
     }
 
+    /// A headline beside the device in a wide frame, on the side away from it, lined up on its
+    /// left, in the frame's middle: for a wide device larger and on two lines, from the edge (8%
+    /// in), as `besideWideDevice` sets a template's; for a phone, at the template's spot.
+    static func beside(_ title: Title, deviceOnRight: Bool, wide: Bool) -> Title {
+        var t = title
+        (t.align, t.y) = (.left, 0.5)
+        guard wide else {
+            t.x = deviceOnRight ? 0.27 : 0.73
+            return t
+        }
+        t.size = max(t.size, 0.102)
+        t.text = twoLines(t.text)
+        let w = Float(TitleRenderer.box(t, frame: CGSize(width: 1920, height: 1080)).width)
+        t.x = deviceOnRight ? 0.08 + w / 2 : 0.92 - w / 2
+        return t
+    }
+
     /// The headline (and second line) beside a wide device: the headline larger and on two
     /// lines, the pair stacked about the frame's middle, each from the edge on the words' side
     /// (8% in), the device having the other half.

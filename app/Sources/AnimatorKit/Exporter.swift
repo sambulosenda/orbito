@@ -480,7 +480,13 @@ public final class Exporter: @unchecked Sendable {
                 options.cameraShots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
             }
             renderer.setCameraMoves(moves: moves(false))
-            renderer.setDeviceMoves(moves: moves(true))
+            // An outro over the app lowers the device under its words.
+            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX).map { s -> CameraMove in
+                var s = s
+                s.start += lead
+                return s.move
+            }
+            renderer.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
             var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds, lead: lead) ?? []
             if var handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
                                                                  trimStart: start, trimEnd: start + seconds) {
@@ -513,7 +519,7 @@ public final class Exporter: @unchecked Sendable {
                                                                           screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
                                                                           screenAspect: CGFloat(media.displayAspect) * screen[2] / screen[3]))
             // The cards cover the titles and captions under them; the mark goes over everything.
-            layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette)
+            layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette, deviceSide: options.style.deviceX)
             if options.watermark {
                 layers += Watermark.layers(frame: frame, length: timing.total, social: !options.aspect.isAppStore)
             }

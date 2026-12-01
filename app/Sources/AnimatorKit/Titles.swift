@@ -194,9 +194,17 @@ public enum CardStyle: String, CaseIterable, Sendable, Codable {
 /// What's behind a card: its own colours, or the scene's background (moving, when it moves),
 /// the device kept out of the frame while the card is up.
 public enum CardBackground: String, CaseIterable, Sendable, Codable {
-    case colours, scene
+    /// The cards' own gradient; the scene's background with the device out of the frame; or (the
+    /// outro) the app itself: the device stays, eased low, the card's words above it.
+    case colours, scene, product
 
-    public var name: String { self == .colours ? "Colours" : "Scene" }
+    public var name: String {
+        switch self {
+        case .colours: return "Colours"
+        case .scene: return "Scene"
+        case .product: return "The App"
+        }
+    }
 }
 
 /// Intro and outro cards: a full-frame background with an optional logo, a name and a line under
@@ -363,7 +371,34 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     }
 
     /// Whether `kind` shows the scene's own background (and keeps the device out of it).
-    public func onScene(_ kind: CardKind) -> Bool { background == .scene && shows(kind) }
+    /// The card hides the device while it's up: on the scene's background, and an intro "over the
+    /// app" too (the device makes its entrance as the video starts).
+    public func onScene(_ kind: CardKind) -> Bool {
+        (background == .scene || background == .product && kind == .intro) && shows(kind)
+    }
+
+    /// The outro over the app: as it arrives the device eases low and a little nearer and holds
+    /// there on the recording's last frame, under the card's words. A device move from the outro's
+    /// start to the end, in video seconds; nil for any other ending.
+    /// `deviceSide`: where the device rests across the frame (`Style.deviceX`); beside it in a
+    /// wide frame the words take the free side and the device stays where it is.
+    public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0) -> CameraShot? {
+        guard background == .product, shows(.outro), timing.outro > 0 else { return nil }
+        guard tall || abs(deviceSide) < 0.05 else { return nil }
+        var s = CameraShot(kind: .keyframes, start: timing.outroStart - timing.lead, duration: max(0.5, timing.total - timing.outroStart))
+        s.target = .device
+        let rest = CameraKeyframe(at: 0)
+        var low = CameraKeyframe(at: min(1, 0.9 / s.duration))
+        low.panY = tall ? Self.productDrop.tall : Self.productDrop.wide
+        low.zoom = 1.08
+        var held = low
+        held.at = 1
+        s.keys = [rest, low, held]
+        return s
+    }
+
+    /// How far the device drops under an outro over the app, in device heights.
+    public static let productDrop: (tall: Float, wide: Float) = (0.34, 0.3)
 
     public func isOn(_ kind: CardKind) -> Bool { kind == .intro ? intro : outro }
     public func length(_ kind: CardKind) -> Double { kind == .intro ? duration : outroDuration }
@@ -532,14 +567,16 @@ public enum TitleRenderer {
     }
 
     /// The cards alone, at the times `timing` gives them.
-    public static func cardLayers(_ cards: CardSettings, frame: CGSize, timing: CardTiming, palette: (Rgb, Rgb)?) -> [OverlayLayer] {
+    public static func cardLayers(_ cards: CardSettings, frame: CGSize, timing: CardTiming, palette: (Rgb, Rgb)?,
+                                  deviceSide: Float = 0) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
         let colors = cards.colors ?? palette ?? (Rgb(r: 0.36, g: 0.42, b: 0.98), Rgb(r: 0.09, g: 0.07, b: 0.25))
         if timing.intro > 0 {
             out += card(cards, .intro, colors: colors, frame: frame, start: 0, end: timing.intro, entering: false)
         }
         if timing.outro > 0 {
-            out += card(cards, .outro, colors: colors, frame: frame, start: timing.outroStart, end: timing.total, entering: true)
+            out += card(cards, .outro, colors: colors, frame: frame, start: timing.outroStart, end: timing.total, entering: true,
+                        deviceSide: deviceSide)
         }
         return out
     }
@@ -548,7 +585,34 @@ public enum TitleRenderer {
     /// The logo and text are arranged by `c.layout`: logo above the text, beside it (text
     /// aligned to the logo), or text alone.
     static func card(_ c: CardSettings, _ kind: CardKind, colors: (Rgb, Rgb), frame: CGSize, start: Double, end: Double,
-                     entering: Bool) -> [OverlayLayer] {
+                     entering: Bool, deviceSide: Float = 0) -> [OverlayLayer] {
+        let layers = cardLayout(c, kind, colors: colors, frame: frame, start: start, end: end, entering: entering)
+        guard c.background == .product, kind == .outro, !layers.isEmpty else { return layers }
+        let tall = frame.height > frame.width * 1.2
+        let half = { (l: OverlayLayer) -> Float in l.size * Float(l.width) / Float(max(1, l.height)) * Float(frame.height / frame.width) / 2 }
+        var dx: Float = 0, dy: Float
+        if !tall, abs(deviceSide) >= 0.05 {
+            // Beside the device in a wide frame: the words take the free side, 8% in from the
+            // frame's edge, in its middle; the device stays where it is.
+            let left = layers.map { $0.x - half($0) }.min() ?? 0.5, right = layers.map { $0.x + half($0) }.max() ?? 0.5
+            let top = layers.map { $0.y - $0.size / 2 }.min() ?? 0.5, bottom = layers.map { $0.y + $0.size / 2 }.max() ?? 0.5
+            dx = deviceSide > 0 ? 0.08 - left : 0.92 - right
+            dy = 0.5 - (top + bottom) / 2
+        } else {
+            // Over the app: the words go to the top of the frame (below a tall frame's top band,
+            // where Reels and TikTok draw), the device easing low under them (`productEnding`).
+            let top = layers.map { $0.y - $0.size / 2 }.min() ?? 0.5
+            dy = (tall ? Float(Review.socialBands.top) + 0.03 : 0.08) - top
+        }
+        return layers.map { l in
+            var l = l
+            (l.x, l.y) = (l.x + dx, l.y + dy)
+            return l
+        }
+    }
+
+    static func cardLayout(_ c: CardSettings, _ kind: CardKind, colors: (Rgb, Rgb), frame: CGSize, start: Double, end: Double,
+                           entering: Bool) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
         let words = c.words(kind)
         let fadeIn: (TextAnim, Double) = entering ? (.fade, CardTiming.outroOverlap) : (.none, 0)
@@ -576,9 +640,12 @@ public enum TitleRenderer {
         }
         let hasTag = !words.line.trimmingCharacters(in: .whitespaces).isEmpty
         let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
-        let beside = c.layout == .logoLeft || c.layout == .logoRight
+        // An outro over the app is a lockup: the logo the height of the name, beside it on one
+        // row, the line under them (a tall stack would reach down onto the device).
+        let lockup = kind == .outro && c.background == .product && c.layout != .textOnly && c.logo != nil && hasName
+        let beside = !lockup && (c.layout == .logoLeft || c.layout == .logoRight)
         let logoSide = Int(frame.height * (beside ? 0.15 : 0.17))
-        let logo = c.layout == .textOnly ? nil : c.logo.flatMap { logoPicture($0, side: logoSide) }
+        var logo = c.layout == .textOnly ? nil : c.logo.flatMap { logoPicture($0, side: logoSide) }
 
         var name = c.words()
         name.text = words.name
@@ -599,7 +666,17 @@ public enum TitleRenderer {
         let gap: CGFloat = 0.012
         let textH = nameBox.height + (hasTag ? gap + tagBox.height : 0)
         var nameC = CGPoint(x: 0.5, y: 0.5), tagC = CGPoint(x: 0.5, y: 0.5), logoC = CGPoint(x: 0.5, y: 0.5)
-        if let logo, beside {
+        if lockup { logo = c.logo.flatMap { logoPicture($0, side: max(8, Int(nameBox.height * frame.height * 1.05))) } }
+        if lockup, let logo {
+            let logoW = CGFloat(logo.width) / frame.width, logoH = CGFloat(logo.height) / frame.height
+            let spacing: CGFloat = 0.018 * frame.height / frame.width
+            let rowW = logoW + spacing + nameBox.width, rowH = max(logoH, nameBox.height)
+            let left = 0.5 - rowW / 2
+            let rowY = 0.5 - (rowH + (hasTag ? gap + tagBox.height : 0)) / 2 + rowH / 2
+            logoC = CGPoint(x: left + logoW / 2, y: rowY)
+            nameC = CGPoint(x: left + logoW + spacing + nameBox.width / 2, y: rowY)
+            tagC = CGPoint(x: 0.5, y: rowY + rowH / 2 + gap + tagBox.height / 2)
+        } else if let logo, beside {
             // Logo and text side by side, centred together; text lines up with the logo's side.
             let logoW = CGFloat(logo.width) / frame.width
             let textW = max(nameBox.width, tagBox.width)
