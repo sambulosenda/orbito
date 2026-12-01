@@ -433,6 +433,8 @@ let guideSections: [(title: String, body: String)] = [
       16:9 the Headline and Feature templates do this for you, for a phone and also for a wide
       device (a laptop or a floating window): device in one half, turned toward the words, the
       headline on two lines in the other. Prefer them to a headline centred above the device.
+      In a video of 7 s or more a template's headline is two titles, over the opening and again
+      over the ending, so the camera can close in between: change the words in both.
     - **Layer:** `front` stays put on top while the camera moves; `back` sits behind the device
       (the device can hide it: keep the camera off it while it shows); `3d` is in the scene and
       moves with the camera.
