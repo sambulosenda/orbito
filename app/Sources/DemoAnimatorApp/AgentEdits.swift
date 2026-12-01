@@ -273,6 +273,19 @@ extension AgentBridge {
                 model.backgroundMode = mode
             }
         }
+        // A glow of light round the device.
+        if args["glow"] != nil || args["glow_color"] != nil {
+            let strength = Self.number(args["glow"]).map { Float(min(max($0, 0), 1)) }
+            let colour = try (args["glow_color"] as? String).map(Self.rgb)
+            parts.append("Glow")
+            changes.append {
+                if let strength { model.style.glow = strength }
+                if let colour {
+                    model.style.glowColor = colour
+                    if strength == nil, model.style.glow == 0 { model.style.glow = 0.6 }
+                }
+            }
+        }
         // The user's brand kit, with any brand_* given for this video (and kept, with save_brand).
         if args["apply_brand"] as? Bool == true || args["save_brand"] as? Bool == true {
             var kit = model.brandKit

@@ -218,6 +218,8 @@ let toolDefinitions: [[String: Any]] = [
                 "face_cam_corner": ["type": "string", "enum": ["bottom_right", "bottom_left", "top_right", "top_left"], "description": "Its corner: the one farthest from the device and the titles."],
                 "face_cam_size": ["type": "number", "description": "Its diameter, 0.12-0.5 of the frame's height (0.28 by default)."],
                 "face_cam_shape": ["type": "string", "enum": ["circle", "rounded"]],
+                "glow": ["type": "number", "description": "0-1: a soft glow of light round the device, behind it, hugging its outline wherever it goes (0 off). On a dark background, 0.5-0.8 in the app's own accent colour lifts the device off the stage."],
+                "glow_color": ["type": "string", "description": "The glow's colour, #RRGGBB: the app's accent (from analyze_recording's palette, or its brand)."],
                 "apply_brand": ["type": "boolean", "description": "Put the video in the user's brand kit (orbito_status shows it): words in its font, cards and background in its colours with its logo, callouts, taps and highlighted caption words in its accent. brand_* given here override the kit for this video."],
                 "save_brand": ["type": "boolean", "description": "Keep the brand_* given as the user's brand kit, for every project. Only when the user asks to set up or change their brand."],
                 "brand_name": ["type": "string"],

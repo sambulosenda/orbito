@@ -188,6 +188,10 @@ pub struct Style {
     /// colour. A bright tint on a dark background reads as a glow.
     pub shadow_tinted: bool,
     pub shadow_tint: [f32; 3],
+    /// A soft glow of light round the device, behind it (0 none .. 1 strong), in `glow_color`
+    /// (sRGB): a halo hugging its outline wherever it is, apart from the light and the shadow.
+    pub glow: f32,
+    pub glow_color: [f32; 3],
     /// The scene's camera, on top of the motion and the timeline's camera moves: orbit around
     /// the device (degrees), look aside (device heights, x right, y down), distance (a multiple)
     /// and lens (a multiple of the usual focal length: longer flattens, shorter widens).
@@ -309,6 +313,8 @@ impl Default for Style {
             shadow_distance: 1.0,
             shadow_tinted: false,
             shadow_tint: [0.0, 0.0, 0.0],
+            glow: 0.0,
+            glow_color: [1.0, 0.62, 0.25],
             camera_yaw_deg: 0.0,
             camera_pitch_deg: 0.0,
             camera_pan_x: 0.0,
@@ -431,6 +437,8 @@ struct Globals {
     clay: [f32; 4],
     /// shadow: linear tint, 1 when tinted
     shadow_tint: [f32; 4],
+    /// the glow round the device: linear colour, strength
+    device_glow: [f32; 4],
     /// shadow: 1 on the floor (else a wall), floor y, unused x2
     shadow_geo: [f32; 4],
     /// the pointer drawn on a Mac recording: tip x, y (display coordinates), height (screen heights), alpha
@@ -2297,6 +2305,10 @@ impl Engine {
                 let c = lin4(st.shadow_tint);
                 [c[0], c[1], c[2], if st.shadow_tinted { 1.0 } else { 0.0 }]
             },
+            device_glow: {
+                let c = lin4(st.glow_color);
+                [c[0], c[1], c[2], st.glow.clamp(0.0, 1.0)]
+            },
             shadow_geo: [
                 // A laptop stands on the floor, its shadow under its base.
                 if st.shadow_below || self.dims.base.is_some() { 1.0 } else { 0.0 },
@@ -3608,6 +3620,32 @@ mod multi_device_tests {
         let end = strip(&engine.render_to_rgba(10.0, &input));
         assert!(diff(&start, &later) > 6, "it moves: {}", diff(&start, &later));
         assert!(diff(&start, &end) <= 2, "it loops: {}", diff(&start, &end));
+    }
+
+    /// The glow lights the background just outside the device's edge in its colour, and fades
+    /// before the frame's edge.
+    #[test]
+    fn the_glow_hugs_the_device() {
+        let render = |glow: f32| {
+            let mut cfg = EngineConfig::new(320, 180, 0.46);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.bg_top = [0.05, 0.05, 0.06];
+            cfg.bg_bottom = [0.02, 0.02, 0.03];
+            cfg.style.shadow_opacity = 0.0;
+            cfg.style.glow = glow;
+            cfg.style.glow_color = [1.0, 0.5, 0.1];
+            let engine = Engine::new(cfg).ok()?;
+            let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+            Some(engine.render_to_rgba(4.0, &grey.create_view(&Default::default())))
+        };
+        let (Some(off), Some(on)) = (render(0.0), render(1.0)) else { return };
+        let red = |rgba: &[u8], x: usize, y: usize| rgba[(y * 320 + x) * 4] as i32;
+        // The phone stands in the middle, about a quarter of the frame wide: just right of it,
+        // and far off at the frame's left edge.
+        let near = (0..320).rev().find(|&x| (red(&off, x, 90) - red(&off, 319, 90)).abs() > 25).map_or(200, |x| x + 4);
+        assert!(red(&on, near, 90) > red(&off, near, 90) + 20, "lit beside the device: {} vs {}", red(&on, near, 90), red(&off, near, 90));
+        assert!((red(&on, 2, 90) - red(&off, 2, 90)).abs() <= 3, "not at the frame's edge");
     }
 
     /// With parallax, turning the camera slides the background; without, it doesn't.

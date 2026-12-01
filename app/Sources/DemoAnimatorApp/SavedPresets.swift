@@ -86,6 +86,8 @@ extension Style {
         bgParallax = o.bgParallax
         clay = o.clay
         clayColor = o.clayColor
+        glow = o.glow
+        glowColor = o.glowColor
     }
 }
 

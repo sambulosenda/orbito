@@ -32,6 +32,7 @@ struct Globals {
     bg_video: vec4<f32>,     // blur radius (frame heights), dim 0..1, unused x2
     clay: vec4<f32>,         // linear colour, 1 = clay mode
     shadow_tint: vec4<f32>,  // linear colour, 1 = tinted
+    device_glow: vec4<f32>,  // the glow round the device: linear colour, strength
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
     laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
@@ -172,6 +173,31 @@ fn device_glow_centre() -> vec3<f32> {
     return vec3<f32>(cu - vec2<f32>(0.0, 0.16 * half_h), clamp(half_h / 0.5, 0.6, 1.8));
 }
 
+// The glow round the device at `uv`: a soft band of light hugging its outline as drawn (its
+// rounded body, projected, so it turns and moves with it), strongest at the edge.
+fn device_halo(uv: vec2<f32>) -> f32 {
+    let c = g.view_proj * g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    let r = g.view_proj * g.model * vec4<f32>(g.phone.x, 0.0, 0.0, 1.0);
+    let t = g.view_proj * g.model * vec4<f32>(0.0, g.phone.y, 0.0, 1.0);
+    if (c.w <= 1e-4 || r.w <= 1e-4 || t.w <= 1e-4) { return 0.0; }
+    let asp = vec2<f32>(g.shadow.w, 1.0);
+    let cu = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5) * asp;
+    let ru = vec2<f32>(r.x / r.w * 0.5 + 0.5, 0.5 - r.y / r.w * 0.5) * asp - cu;
+    let tu = vec2<f32>(t.x / t.w * 0.5 + 0.5, 0.5 - t.y / t.w * 0.5) * asp - cu;
+    // The point in the device's own axes (its half width and height as drawn).
+    let p = uv * asp - cu;
+    let det = ru.x * tu.y - ru.y * tu.x;
+    if (abs(det) < 1e-6) { return 0.0; }
+    let a = (p.x * tu.y - p.y * tu.x) / det;
+    let b = (ru.x * p.y - ru.y * p.x) / det;
+    let hx = length(ru);
+    let hy = length(tu);
+    let d = sd_round_rect(vec2<f32>(a * hx, b * hy), vec2<f32>(hx, hy), 0.18 * min(hx, hy));
+    // About an eighth of the device's height out from its edge, fading softly.
+    let w = 0.13 * max(hy, hx);
+    return exp(-max(d, 0.0) / max(w, 1e-4)) * (1.0 - smoothstep(0.0, 6.0 * w, d));
+}
+
 // A colour turned about the grey axis by `a` radians (a hue shift that keeps its lightness).
 fn hue_turn(c: vec3<f32>, a: f32) -> vec3<f32> {
     let k = vec3<f32>(0.57735027);
@@ -296,6 +322,10 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
         let glow = device_glow_centre();
         let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
         c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+    }
+    // The glow round the device, over the background and under it.
+    if (g.device_glow.w > 0.0) {
+        c += g.device_glow.rgb * device_halo(uv) * g.device_glow.w;
     }
     // Motion: the aurora over colours (pictures and video have their own); the sweep and the
     // orbs over anything.

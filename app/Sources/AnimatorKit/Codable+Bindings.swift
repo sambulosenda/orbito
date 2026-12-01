@@ -135,7 +135,7 @@ extension Style: Codable {
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
-             shadowBelow, shadowDistance, shadowTinted, shadowTint,
+             shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens
     }
     public init(from d: Decoder) throws {
@@ -204,6 +204,8 @@ extension Style: Codable {
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
         s.shadowTint = try c.decodeIfPresent(Rgb.self, forKey: .shadowTint) ?? s.shadowTint
+        s.glow = min(max(try c.decodeIfPresent(Float.self, forKey: .glow) ?? 0, 0), 1)
+        s.glowColor = try c.decodeIfPresent(Rgb.self, forKey: .glowColor) ?? s.glowColor
         s.cameraYawDeg = try bounded(.cameraYawDeg, -80...80, s.cameraYawDeg)
         s.cameraPitchDeg = try bounded(.cameraPitchDeg, -60...60, s.cameraPitchDeg)
         s.cameraPanX = try bounded(.cameraPanX, -1...1, s.cameraPanX)
@@ -278,6 +280,10 @@ extension Style: Codable {
         // Only what differs from the default, so files from before read the same.
         if shadowBelow { try c.encode(shadowBelow, forKey: .shadowBelow) }
         if shadowDistance != 1 { try c.encode(shadowDistance, forKey: .shadowDistance) }
+        if glow > 0 {
+            try c.encode(glow, forKey: .glow)
+            try c.encode(glowColor, forKey: .glowColor)
+        }
         if shadowTinted {
             try c.encode(shadowTinted, forKey: .shadowTinted)
             try c.encode(shadowTint, forKey: .shadowTint)

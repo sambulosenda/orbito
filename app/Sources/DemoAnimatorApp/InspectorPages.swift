@@ -949,6 +949,25 @@ struct DeviceShadowSection: View {
             }
             ShadowTintRow()
         }
+        DeviceGlowSection()
+    }
+}
+
+/// A soft glow of light round the device, behind it, hugging its outline wherever it goes:
+/// on a dark background, in the app's own colour, it lifts the device off the stage.
+struct DeviceGlowSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Glow", id: "deviceGlow", isOn: Binding(
+            get: { model.style.glow > 0 },
+            set: { model.style.glow = $0 ? 0.6 : 0 })) {
+            ValueSlider("Strength", value: $model.style.glow, in: 0...1, format: .percent, default: 0.6)
+            InspectorColorRow("Colour", spoken: "Glow colour", selection: Binding(
+                get: { model.color(model.style.glowColor) }, set: { model.style.glowColor = model.rgbColor($0) }))
+        }
+        .help("A soft glow of light round the device, behind it. On a dark background, in the app's own colour, it lifts the device off the stage.")
     }
 }
 

@@ -76,7 +76,7 @@ extension BrandKit {
     /// `s` in this brand, for a video `length` seconds long:
     /// - words (titles, cards, captions) in its font; a gradient title falls to the accent;
     /// - the cards on its colours, with its logo, and its name where they have none;
-    /// - callouts, taps, highlighted caption words and a face cam's ring in the accent;
+    /// - callouts, taps, highlighted caption words, a face cam's ring and the device's glow in the accent;
     /// - the background its gradient, unless it's a picture or a video someone chose;
     /// - its logo in the corner, if it wants one (replacing one an earlier apply put there).
     /// With the `frame` (pixels), a title lined up on its left or right keeps that edge where it
@@ -107,6 +107,7 @@ extension BrandKit {
         for i in s.callouts.indices { s.callouts[i].color = accent }
         s.style.rippleColor = accent
         s.style.rippleAutoColor = false
+        s.style.glowColor = accent
         for i in s.extraTracks.indices where s.extraTracks[i].isFaceCam { s.extraTracks[i].face?.ring = accent }
 
         if s.background != .image && s.background != .video {

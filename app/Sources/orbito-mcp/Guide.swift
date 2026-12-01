@@ -407,6 +407,11 @@ let guideSections: [(title: String, body: String)] = [
       camera moves; at 0 a turning camera makes the backdrop look pasted on.
     - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
 
+    **A glow round the device** (set_style `glow` 0.5-0.8, `glow_color` the app's accent): a soft
+    halo of light behind the device that hugs it through every move. On a dark background it's the
+    difference between a device placed on a backdrop and one lit on a stage; on a light one, leave
+    it off.
+
     **A face cam** (set_style `face_cam`: a video of the presenter): a bubble in a corner over
     everything, the cards too, unmoved by the camera; its sound goes on the Voice row, so the
     presenter is heard, and music set to duck dips under it as under any voice-over. Put it

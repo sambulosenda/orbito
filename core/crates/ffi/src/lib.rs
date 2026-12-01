@@ -118,6 +118,9 @@ pub struct Style {
     pub shadow_distance: f32,
     pub shadow_tinted: bool,
     pub shadow_tint: Rgb,
+    /// A soft glow of light round the device, behind it (0 none .. 1 strong), in `glow_color`.
+    pub glow: f32,
+    pub glow_color: Rgb,
     /// The scene camera: orbit (degrees), look aside (device heights), distance and lens
     /// (multiples of the usual).
     pub camera_yaw_deg: f32,
@@ -707,6 +710,8 @@ impl From<Style> for engine::Style {
             shadow_distance: s.shadow_distance,
             shadow_tinted: s.shadow_tinted,
             shadow_tint: [s.shadow_tint.r, s.shadow_tint.g, s.shadow_tint.b],
+            glow: if s.glow.is_finite() { s.glow } else { 0.0 },
+            glow_color: [s.glow_color.r, s.glow_color.g, s.glow_color.b],
             camera_yaw_deg: s.camera_yaw_deg,
             camera_pitch_deg: s.camera_pitch_deg,
             camera_pan_x: s.camera_pan_x,
@@ -1008,6 +1013,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 shadow_distance: d.shadow_distance,
                 shadow_tinted: d.shadow_tinted,
                 shadow_tint: Rgb { r: d.shadow_tint[0], g: d.shadow_tint[1], b: d.shadow_tint[2] },
+                glow: d.glow,
+                glow_color: Rgb { r: d.glow_color[0], g: d.glow_color[1], b: d.glow_color[2] },
                 camera_yaw_deg: d.camera_yaw_deg,
                 camera_pitch_deg: d.camera_pitch_deg,
                 camera_pan_x: d.camera_pan_x,
