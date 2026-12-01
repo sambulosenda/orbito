@@ -118,26 +118,55 @@ fn vertex(pos: Vec3, normal: Vec3, part: Part) -> Vertex {
 /// (+z) `front`, the back `back`, the sides `side`.
 #[allow(clippy::too_many_arguments)]
 fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32, xf: Mat4, front: Part, back: Part, side: Part) {
-    let r = corner_r.min(half.x).min(half.y).max(edge_r + 1e-4);
+    let plain = Finish { edges: (edge_r, edge_r), front_edge: Option::None, side_shade: &|_| 0.0, front_shade: &|_| 0.0, back_shade: 0.0 };
+    shell(mesh, half, corner_r, half_depth, xf, (front, back, side), &plain);
+}
+
+/// How a slab is finished: the radii of its back and front edges, a part of its own for the
+/// front edge (a polished one that catches a line of light), and how much light each surface
+/// loses (the shader's baked contact shadow): the sides by height (0 at the back face, 1 at the
+/// front), the front face by where on it (its local x and y), the back face throughout.
+struct Finish<'a> {
+    edges: (f32, f32),
+    front_edge: Option<Part>,
+    side_shade: &'a dyn Fn(f32) -> f32,
+    front_shade: &'a dyn Fn(Vec2) -> f32,
+    back_shade: f32,
+}
+
+/// A slab (see [`slab`]) finished as `finish` says; `parts` are its front, back and sides.
+fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, parts: (Part, Part, Part), finish: &Finish) {
+    let (front, back, side) = parts;
+    let (eb, ef) = (finish.edges.0.min(half_depth * 0.95), finish.edges.1.min(half_depth * 0.95));
+    let r = corner_r.min(half.x).min(half.y).max(eb.max(ef) + 1e-4);
     let ring = outline(half.x, half.y, r, if r > 0.02 { 10 } else { 4 });
-    let e = edge_r.min(half_depth * 0.95);
-    let steps = if e > 0.004 { 4 } else { 1 };
-    let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new();
-    for k in 0..=steps {
-        let phi = -std::f32::consts::FRAC_PI_2 + k as f32 / steps as f32 * std::f32::consts::FRAC_PI_2;
-        profile.push((e - e * phi.cos(), -half_depth + e + e * phi.sin(), phi.cos(), phi.sin()));
+    let steps = |e: f32| if e > 0.004 { 4 } else { 1 };
+    // Rows round the edge, back face to front: (inset, z, the normal's outward and z parts, part).
+    let mut profile: Vec<(f32, f32, f32, f32, Part)> = Vec::new();
+    let sb = steps(eb);
+    for k in 0..=sb {
+        let phi = -std::f32::consts::FRAC_PI_2 + k as f32 / sb as f32 * std::f32::consts::FRAC_PI_2;
+        profile.push((eb - eb * phi.cos(), -half_depth + eb + eb * phi.sin(), phi.cos(), phi.sin(), side));
     }
-    for k in 0..=steps {
-        let phi = k as f32 / steps as f32 * std::f32::consts::FRAC_PI_2;
-        profile.push((e - e * phi.cos(), half_depth - e + e * phi.sin(), phi.cos(), phi.sin()));
+    if finish.front_edge.is_some() {
+        // The flat side ends where the polished edge begins: a seam, not a blend between them.
+        profile.push((0.0, half_depth - ef, 1.0, 0.0, side));
+    }
+    let sf = steps(ef);
+    for k in 0..=sf {
+        let phi = k as f32 / sf as f32 * std::f32::consts::FRAC_PI_2;
+        profile.push((ef - ef * phi.cos(), half_depth - ef + ef * phi.sin(), phi.cos(), phi.sin(), finish.front_edge.unwrap_or(side)));
     }
     let base = mesh.vertices.len() as u32;
     let n = ring.len() as u32;
-    for (inset, z, nxy, nz) in &profile {
+    for (inset, z, nxy, nz, part) in &profile {
+        let shade = (finish.side_shade)((z + half_depth) / (2.0 * half_depth));
         for (p, nrm) in &ring {
             let pos = *p - *nrm * *inset;
-            mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(pos.x, pos.y, *z)),
-                                      xf.transform_vector3(Vec3::new(nrm.x * nxy, nrm.y * nxy, *nz)), side));
+            let mut v = vertex(xf.transform_point3(Vec3::new(pos.x, pos.y, *z)),
+                               xf.transform_vector3(Vec3::new(nrm.x * nxy, nrm.y * nxy, *nz)), *part);
+            v.uv[0] = shade;
+            mesh.vertices.push(v);
         }
     }
     for j in 0..profile.len() as u32 - 1 {
@@ -147,12 +176,16 @@ fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32
             mesh.indices.extend_from_slice(&[a, b, b + n, a, b + n, a + n]);
         }
     }
-    let cap: Vec<Vec2> = ring.iter().map(|(p, nrm)| *p - *nrm * e).collect();
-    for (z, normal, part, flip) in [(half_depth, Vec3::Z, front, false), (-half_depth, -Vec3::Z, back, true)] {
+    let back_shade = |_: Vec2| finish.back_shade;
+    let faces: [(f32, f32, Vec3, Part, bool, &dyn Fn(Vec2) -> f32); 2] =
+        [(half_depth, ef, Vec3::Z, front, false, finish.front_shade), (-half_depth, eb, -Vec3::Z, back, true, &back_shade)];
+    for (z, inset, normal, part, flip, shade) in faces {
+        let cap: Vec<Vec2> = ring.iter().map(|(p, nrm)| *p - *nrm * inset).collect();
         let c = mesh.vertices.len() as u32;
-        mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(0.0, 0.0, z)), xf.transform_vector3(normal), part));
-        for p in &cap {
-            mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(p.x, p.y, z)), xf.transform_vector3(normal), part));
+        for p in std::iter::once(Vec2::ZERO).chain(cap.iter().copied()) {
+            let mut v = vertex(xf.transform_point3(Vec3::new(p.x, p.y, z)), xf.transform_vector3(normal), part);
+            v.uv[0] = shade(p);
+            mesh.vertices.push(v);
         }
         let m = cap.len() as u32;
         for i in 0..m {
@@ -305,12 +338,17 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let aluminium: Part = (MAT_PBR, alu, alu_pbr);
     let glass: Part = (MAT_GLASS, [0.0; 3], [0.0; 2]);
     let black: Part = (MAT_PBR, [0.012, 0.012, 0.014], [0.0, 0.32]);
+    // The edges are polished where the blasted faces meet: each catches a fine line of light.
+    let polished: Part = (MAT_PBR, alu, [1.0, 0.14]);
 
     // The lid, reaching below the screen's bezel by the chin, its front black glass.
     let lid_bottom = -d.half_h - CHIN;
     let lid_half = Vec2::new(d.half_w, (d.half_h - lid_bottom) / 2.0);
     let lid_mid = (d.half_h + lid_bottom) / 2.0;
-    slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, aluminium, aluminium);
+    // Its rim round the glass is polished.
+    let rim = Finish { edges: (d.edge_r, 0.6 * MM), front_edge: Some(polished), side_shade: &|_| 0.0, front_shade: &|_| 0.0, back_shade: 0.0 };
+    shell(&mut mesh, lid_half, d.corner_r, d.half_depth, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)),
+          (glass, aluminium, aluminium), &rim);
     // The notch: a black tab hanging into the top of the screen, over the picture.
     let notch_z = d.screen_z + 0.0006;
     slab(&mut mesh, NOTCH / 2.0, 1.2 * MM, 0.0004, 0.0001,
@@ -324,15 +362,36 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let frame = |at: Vec3| Mat4::from_cols(Vec3::X.extend(0.0), (-along).extend(0.0), up.extend(0.0), at.extend(1.0));
     let on_top = |x: f32, from_back: f32, lift: f32| base.point(x, from_back, 0.0) + up * lift;
     let half_t = base.thickness / 2.0;
-    slab(&mut mesh, Vec2::new(d.half_w, base.depth / 2.0), 9.0 * MM, half_t, 2.0 * MM,
-         frame(base.point(0.0, base.depth / 2.0, 0.5)), aluminium, aluminium, aluminium);
+    // A tight polished edge round its top and a rounder one under it, as a MacBook Pro's. Its
+    // sides darken toward the floor, which they face more than the studio, and its underside is
+    // darker still; the deck dims toward the hinge, where the lid hides half the studio from it.
+    let depth = base.depth;
+    let finish = Finish {
+        edges: (3.6 * MM, 0.7 * MM),
+        front_edge: Some(polished),
+        // Bright just under the polished edge, near black where it rolls under toward the floor.
+        side_shade: &|t| 0.95 * (1.0 - t).powf(1.1),
+        front_shade: &|p| 0.22 * (p.y / depth + 0.5).clamp(0.0, 1.0),
+        back_shade: 0.9,
+    };
+    shell(&mut mesh, Vec2::new(d.half_w, depth / 2.0), 9.0 * MM, half_t, frame(base.point(0.0, depth / 2.0, 0.5)),
+          (aluminium, aluminium, aluminium), &finish);
     // The hinge: a dark bar along the lid's foot, behind the chin.
     slab(&mut mesh, Vec2::new(d.half_w * 0.84, 3.0 * MM), 2.5 * MM, d.half_depth * 1.3, 1.2 * MM,
          Mat4::from_translation(Vec3::new(0.0, lid_bottom + 1.5 * MM, -0.5 * MM)), black, black, black);
-    // The thumb scoop: a shallow dark dip in the middle of the front edge.
+    // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
+    // face from the top and into the deck behind it, its inside in shadow.
     let scoop: Part = (MAT_PBR, [alu[0] * 0.55, alu[1] * 0.55, alu[2] * 0.56], [1.0, 0.35]);
     slab(&mut mesh, Vec2::new(18.0 * MM, 1.6 * MM), 1.5 * MM, 0.0006, 0.0002,
          frame(on_top(0.0, base.depth - 1.4 * MM, 0.0006)), scoop, scoop, scoop);
+    let face = |at: Vec3| Mat4::from_cols(Vec3::X.extend(0.0), up.extend(0.0), along.extend(0.0), at.extend(1.0));
+    // From the front: the cut's curved inside, in aluminium a shade down, its lip polished.
+    let notch = 2.4 * MM;
+    let inside: Part = (MAT_PBR, [alu[0] * 0.8, alu[1] * 0.8, alu[2] * 0.81], alu_pbr);
+    slab(&mut mesh, Vec2::new(17.4 * MM, notch / 2.0 + 0.2 * MM), 1.4 * MM, 0.0002, 0.00005,
+         face(base.point(0.0, base.depth + 0.0002, (notch / 2.0 + 0.2 * MM) / base.thickness)), polished, polished, polished);
+    slab(&mut mesh, Vec2::new(17.0 * MM, notch / 2.0), 1.2 * MM, 0.0002, 0.00005,
+         face(base.point(0.0, base.depth + 0.0008, notch / 2.0 / base.thickness)), inside, inside, inside);
 
     // The keyboard well: black, 88% of the width, 10 mm in from the back edge; the function row
     // nearly as tall as the others, as on a MacBook Pro since 2021.
