@@ -6,6 +6,7 @@
 pub mod camera;
 pub mod envmap;
 mod hardware;
+mod keyfont;
 pub mod laptop;
 mod logo;
 pub mod mesh;

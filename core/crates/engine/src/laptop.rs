@@ -166,87 +166,71 @@ fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32
     }
 }
 
-/// The keyboard's rows, back to front, as key widths in key pitches (a row is 15 wide); a
-/// negative width is the arrow keys' cluster.
-const ROWS: [&[f32]; 6] = [
-    // Esc, F1-F12, Touch ID (half height).
-    &[1.55, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.04, 1.0],
-    &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0],
-    &[1.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5],
-    &[1.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.2],
-    &[2.35, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.65],
-    // fn, control, option, command, space, command, option, then the arrows.
-    &[1.0, 1.0, 1.0, 1.25, 5.25, 1.25, 1.0, -3.0],
-];
-
-/// The letters printed on the keys, row by row (blank: a key without one drawn).
-const LEGENDS: [&str; 6] = ["", " 1234567890   ", " QWERTYUIOP   ", " ASDFGHJKL   ", " ZXCVBNM    ", ""];
-
-/// A small stroke font for the legends: each character as polylines on a grid 4 wide and 6 high.
-fn glyph(c: char) -> &'static [&'static [(f32, f32)]] {
-    const O: &[(f32, f32)] = &[(1., 0.), (0., 1.), (0., 5.), (1., 6.), (3., 6.), (4., 5.), (4., 1.), (3., 0.), (1., 0.)];
-    const P: &[(f32, f32)] = &[(0., 0.), (0., 6.), (3., 6.), (4., 5.), (4., 4.), (3., 3.), (0., 3.)];
-    match c {
-        'A' => &[&[(0., 0.), (2., 6.), (4., 0.)], &[(1., 3.), (3., 3.)]],
-        'B' => &[&[(0., 0.), (0., 6.), (3., 6.), (4., 5.), (4., 4.), (3., 3.), (0., 3.)], &[(3., 3.), (4., 2.), (4., 1.), (3., 0.), (0., 0.)]],
-        'C' => &[&[(4., 5.), (3., 6.), (1., 6.), (0., 5.), (0., 1.), (1., 0.), (3., 0.), (4., 1.)]],
-        'D' => &[&[(0., 0.), (0., 6.), (2., 6.), (4., 4.), (4., 2.), (2., 0.), (0., 0.)]],
-        'E' => &[&[(4., 6.), (0., 6.), (0., 0.), (4., 0.)], &[(0., 3.), (3., 3.)]],
-        'F' => &[&[(4., 6.), (0., 6.), (0., 0.)], &[(0., 3.), (3., 3.)]],
-        'G' => &[&[(4., 5.), (3., 6.), (1., 6.), (0., 5.), (0., 1.), (1., 0.), (3., 0.), (4., 1.), (4., 3.), (2., 3.)]],
-        'H' => &[&[(0., 0.), (0., 6.)], &[(4., 0.), (4., 6.)], &[(0., 3.), (4., 3.)]],
-        'I' => &[&[(1., 6.), (3., 6.)], &[(2., 6.), (2., 0.)], &[(1., 0.), (3., 0.)]],
-        'J' => &[&[(4., 6.), (4., 1.), (3., 0.), (1., 0.), (0., 1.)]],
-        'K' => &[&[(0., 0.), (0., 6.)], &[(4., 6.), (0., 2.)], &[(1., 3.), (4., 0.)]],
-        'L' => &[&[(0., 6.), (0., 0.), (4., 0.)]],
-        'M' => &[&[(0., 0.), (0., 6.), (2., 3.), (4., 6.), (4., 0.)]],
-        'N' => &[&[(0., 0.), (0., 6.), (4., 0.), (4., 6.)]],
-        'O' | '0' => &[O],
-        'P' => &[P],
-        'Q' => &[O, &[(2., 2.), (4., 0.)]],
-        'R' => &[P, &[(2., 3.), (4., 0.)]],
-        'S' => &[&[(4., 5.), (3., 6.), (1., 6.), (0., 5.), (0., 4.), (1., 3.), (3., 3.), (4., 2.), (4., 1.), (3., 0.), (1., 0.), (0., 1.)]],
-        'T' => &[&[(0., 6.), (4., 6.)], &[(2., 6.), (2., 0.)]],
-        'U' => &[&[(0., 6.), (0., 1.), (1., 0.), (3., 0.), (4., 1.), (4., 6.)]],
-        'V' => &[&[(0., 6.), (2., 0.), (4., 6.)]],
-        'W' => &[&[(0., 6.), (1., 0.), (2., 3.), (3., 0.), (4., 6.)]],
-        'X' => &[&[(0., 0.), (4., 6.)], &[(0., 6.), (4., 0.)]],
-        'Y' => &[&[(0., 6.), (2., 3.), (4., 6.)], &[(2., 3.), (2., 0.)]],
-        'Z' => &[&[(0., 6.), (4., 6.), (0., 0.), (4., 0.)]],
-        '1' => &[&[(1., 5.), (2., 6.), (2., 0.)], &[(1., 0.), (3., 0.)]],
-        '2' => &[&[(0., 5.), (1., 6.), (3., 6.), (4., 5.), (4., 4.), (0., 0.), (4., 0.)]],
-        '3' => &[&[(0., 5.), (1., 6.), (3., 6.), (4., 5.), (4., 4.), (3., 3.), (2., 3.)], &[(3., 3.), (4., 2.), (4., 1.), (3., 0.), (1., 0.), (0., 1.)]],
-        '4' => &[&[(3., 0.), (3., 6.), (0., 2.), (4., 2.)]],
-        '5' => &[&[(4., 6.), (0., 6.), (0., 3.), (3., 3.), (4., 2.), (4., 1.), (3., 0.), (1., 0.), (0., 1.)]],
-        '6' => &[&[(3., 6.), (1., 6.), (0., 5.), (0., 1.), (1., 0.), (3., 0.), (4., 1.), (4., 2.), (3., 3.), (0., 3.)]],
-        '7' => &[&[(0., 6.), (4., 6.), (1., 0.)]],
-        '8' => &[&[(1., 3.), (0., 4.), (0., 5.), (1., 6.), (3., 6.), (4., 5.), (4., 4.), (3., 3.), (1., 3.), (0., 2.), (0., 1.), (1., 0.), (3., 0.), (4., 1.), (4., 2.), (3., 3.)]],
-        '9' => &[&[(4., 3.), (1., 3.), (0., 4.), (0., 5.), (1., 6.), (3., 6.), (4., 5.), (4., 1.), (3., 0.), (1., 0.)]],
-        _ => &[],
-    }
+/// What's printed on a key.
+#[derive(Clone, Copy)]
+enum Label {
+    None,
+    /// A letter, large in the middle.
+    Big(char),
+    /// A shifted character over its own (a digit, a punctuation mark).
+    Pair(char, char),
+    /// A word, small, at the bottom left (a left-hand modifier) or right.
+    Left(&'static str),
+    Right(&'static str),
+    /// The function row's: small in the middle.
+    Small(&'static str),
+    /// The arrows' cluster (three keys wide).
+    Arrows,
 }
 
-/// Draws `c` as thin strokes `height` tall, centred at the origin of `xf`'s plane (x across, y up
-/// the glyph, facing +z).
-fn legend(mesh: &mut Mesh, c: char, height: f32, xf: Mat4, part: Part) {
-    let unit = height / 6.0;
-    let w = unit * 0.55;
+use Label::*;
+
+/// The keyboard's rows, back to front: each key's width in key pitches (a row is 15) and label.
+const ROWS: [&[(f32, Label)]; 6] = [
+    &[(1.55, Left("esc")), (1.04, Small("F1")), (1.04, Small("F2")), (1.04, Small("F3")), (1.04, Small("F4")),
+      (1.04, Small("F5")), (1.04, Small("F6")), (1.04, Small("F7")), (1.04, Small("F8")), (1.04, Small("F9")),
+      (1.04, Small("F10")), (1.04, Small("F11")), (1.04, Small("F12")), (1.0, Small("○"))],
+    &[(1., Pair('~', '`')), (1., Pair('!', '1')), (1., Pair('@', '2')), (1., Pair('#', '3')), (1., Pair('$', '4')),
+      (1., Pair('%', '5')), (1., Pair('^', '6')), (1., Pair('&', '7')), (1., Pair('*', '8')), (1., Pair('(', '9')),
+      (1., Pair(')', '0')), (1., Pair('_', '-')), (1., Pair('+', '=')), (2., Right("delete"))],
+    &[(1.5, Left("tab")), (1., Big('Q')), (1., Big('W')), (1., Big('E')), (1., Big('R')), (1., Big('T')), (1., Big('Y')),
+      (1., Big('U')), (1., Big('I')), (1., Big('O')), (1., Big('P')), (1., Pair('{', '[')), (1., Pair('}', ']')),
+      (1.5, Pair('|', '\\'))],
+    &[(1.8, Left("caps lock")), (1., Big('A')), (1., Big('S')), (1., Big('D')), (1., Big('F')), (1., Big('G')), (1., Big('H')),
+      (1., Big('J')), (1., Big('K')), (1., Big('L')), (1., Pair(':', ';')), (1., Pair('"', '\'')), (2.2, Right("return"))],
+    &[(2.35, Left("shift")), (1., Big('Z')), (1., Big('X')), (1., Big('C')), (1., Big('V')), (1., Big('B')), (1., Big('N')),
+      (1., Big('M')), (1., Pair('<', ',')), (1., Pair('>', '.')), (1., Pair('?', '/')), (2.65, Right("shift"))],
+    &[(1., Left("fn")), (1., Left("control")), (1., Left("option")), (1.25, Left("command")), (5.25, None),
+      (1.25, Right("command")), (1., Right("option")), (3., Arrows)],
+];
+
+/// Draws `text` as thin strokes, capitals `cap` tall, its baseline's left end at `at` in the
+/// plane of `xf` (x across, y up the letters, facing +z); returns its width.
+fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -> f32 {
+    let unit = cap / 6.0;
+    let w = unit * 0.62;
     let up = xf.transform_vector3(Vec3::Z);
-    for line in glyph(c) {
+    let (lines, width) = crate::keyfont::line(text);
+    for line in lines {
         for seg in line.windows(2) {
-            let a = Vec2::new((seg[0].0 - 2.0) * unit, (seg[0].1 - 3.0) * unit);
-            let b = Vec2::new((seg[1].0 - 2.0) * unit, (seg[1].1 - 3.0) * unit);
-            let d = (b - a).normalize_or_zero() * (w / 2.0);
+            let a = at + Vec2::new(seg[0].0, seg[0].1) * unit;
+            let b = at + Vec2::new(seg[1].0, seg[1].1) * unit;
+            let d = (b - a).normalize_or(Vec2::X) * (w / 2.0);
             let n = Vec2::new(-d.y, d.x);
-            let corners = [a - d - n, b + d - n, b + d + n, a - d + n];
             let base = mesh.vertices.len() as u32;
-            for p in corners {
+            for p in [a - d - n, b + d - n, b + d + n, a - d + n] {
                 mesh.vertices.push(vertex(xf.transform_point3(Vec3::new(p.x, p.y, 0.0)), up, part));
             }
             // Both windings: it reads from above whichever way the stroke runs.
             mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3, base, base + 2, base + 1, base, base + 3, base + 2]);
         }
     }
+    width * unit
+}
+
+/// How wide `text` is set with capitals `cap` tall.
+fn text_width(text: &str, cap: f32) -> f32 {
+    crate::keyfont::line(text).1 * cap / 6.0
 }
 
 /// The lid with its bezel, chin, camera notch and hinge, and the base with its keyboard,
@@ -291,52 +275,91 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let pitch = width / 15.0;
     let rows_depth = pitch * 5.5;
     let kb_back = 12.0 * MM;
-    let well: Part = (MAT_PBR, [0.006, 0.006, 0.007], [0.0, 0.7]);
+    let well: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.85]);
     slab(&mut mesh, Vec2::new(width / 2.0 + 1.5 * MM, rows_depth / 2.0 + 1.5 * MM), 2.5 * MM, 0.0005, 0.0002,
          frame(on_top(0.0, kb_back + rows_depth / 2.0, 0.0005)), well, well, well);
-    // The speaker grilles: dark strips either side of the keyboard.
-    let grille: Part = (MAT_PBR, [alu[0] * 0.3, alu[1] * 0.3, alu[2] * 0.32], [0.4, 0.7]);
+    // The speaker grilles either side of the keyboard: rows of fine holes.
+    let hole: Part = (MAT_PBR, [0.02, 0.02, 0.022], [0.0, 0.8]);
     let side = (d.half_w + width / 2.0 + 1.5 * MM) / 2.0;
-    for sx in [-1.0, 1.0] {
-        slab(&mut mesh, Vec2::new(((d.half_w - width / 2.0) * 0.34).max(0.004), rows_depth / 2.0), 1.0 * MM, 0.0004, 0.0001,
-             frame(on_top(sx * side, kb_back + rows_depth / 2.0, 0.0004)), grille, grille, grille);
+    let strip = ((d.half_w - width / 2.0) * 0.36).max(0.004);
+    let step = 1.35 * MM;
+    let (cols, rows) = (((strip * 2.0) / step) as i32, (rows_depth / step) as i32);
+    for sx in [-1.0f32, 1.0] {
+        for i in 0..cols.max(1) {
+            for j in 0..rows.max(1) {
+                // Every other row set half a step across, as such holes are drilled.
+                let x = sx * side - strip + step * (i as f32 + 0.5 + if j % 2 == 0 { 0.0 } else { 0.5 });
+                if (x - sx * side).abs() > strip { continue; }
+                let z = kb_back + step * (j as f32 + 0.5);
+                slab(&mut mesh, Vec2::splat(0.32 * MM), 0.3 * MM, 0.0002, 0.00005, frame(on_top(x, z, 0.0003)), hole, hole, hole);
+            }
+        }
     }
-    // The keys, black on the black well.
-    let key: Part = (MAT_PBR, [0.009, 0.009, 0.01], [0.0, 0.62]);
-    let ink: Part = (MAT_PBR, [0.7, 0.7, 0.72], [0.0, 0.6]);
-    let gap = pitch * 0.13;
+    // The keys: black, standing a little proud of the well, their edges catching the light, each
+    // with its legend.
+    let key: Part = (MAT_PBR, [0.022, 0.022, 0.025], [0.0, 0.42]);
+    let ink: Part = (MAT_PBR, [0.74, 0.74, 0.76], [0.0, 0.6]);
+    let gap = pitch * 0.12;
+    let key_lift = 0.0032;
     let mut from_back = kb_back;
     for (r, row) in ROWS.iter().enumerate() {
         let row_d = if r == 0 { pitch * 0.5 } else { pitch };
         let mut x = -width / 2.0;
-        let put = |cx: f32, cz: f32, w: f32, h: f32, mesh: &mut Mesh| {
-            let at = on_top(cx, cz, 0.0025);
-            slab(mesh, Vec2::new((w - gap) / 2.0, (h - gap) / 2.0), 1.6 * MM, 0.0018, 0.0007, frame(at), key, key, key);
-        };
-        let letters: Vec<char> = LEGENDS[r].chars().collect();
-        for (k, &w) in row.iter().enumerate() {
-            if w < 0.0 {
-                // The arrows: left and right half height at the bottom, up and down stacked between.
+        for &(w, label) in row.iter() {
+            let span = w * pitch;
+            let key_at = |cx: f32, cz: f32, kw: f32, kh: f32, label: Label, mesh: &mut Mesh| {
+                slab(mesh, Vec2::new((kw - gap) / 2.0, (kh - gap) / 2.0), 1.4 * MM, 0.0022, 0.0011, frame(on_top(cx, cz, key_lift)), key, key, key);
+                let top = frame(on_top(cx, cz, key_lift + 0.0023));
+                let (half_w, half_h) = ((kw - gap) / 2.0, (kh - gap) / 2.0);
+                let inset = pitch * 0.1;
+                match label {
+                    None | Arrows => {}
+                    Big(c) => {
+                        let cap = pitch * 0.23;
+                        let s = c.to_string();
+                        text(mesh, &s, cap, Vec2::new(-text_width(&s, cap) / 2.0, -cap / 2.0), top, ink);
+                    }
+                    Pair(upper, lower) => {
+                        let cap = pitch * 0.17;
+                        let (u, l) = (upper.to_string(), lower.to_string());
+                        text(mesh, &u, cap, Vec2::new(-text_width(&u, cap) / 2.0, cap * 0.35), top, ink);
+                        text(mesh, &l, cap, Vec2::new(-text_width(&l, cap) / 2.0, -cap * 1.25), top, ink);
+                    }
+                    Left(word) | Right(word) => {
+                        // As large as fits across the key (control and option on their narrow keys
+                        // come out smaller, as they're printed).
+                        let room = 2.0 * half_w - 1.6 * inset;
+                        let cap = (pitch * 0.2).min(pitch * 0.2 * room / text_width(word, pitch * 0.2).max(1e-4));
+                        let x = if let Left(_) = label { -half_w + inset * 0.8 } else { half_w - inset * 0.8 - text_width(word, cap) };
+                        text(mesh, word, cap, Vec2::new(x, -half_h + inset), top, ink);
+                    }
+                    Small(t) => {
+                        let cap = (kh - gap) * 0.36;
+                        text(mesh, t, cap, Vec2::new(-text_width(t, cap) / 2.0, -cap / 2.0), top, ink);
+                    }
+                }
+            };
+            if let Arrows = label {
+                // Left and right half height at the bottom, up and down stacked between.
                 let (u, h) = (pitch, row_d / 2.0);
                 let front = from_back + row_d * 0.75;
-                put(x + u * 0.5, front, u, h, &mut mesh);
-                put(x + u * 1.5, from_back + row_d * 0.25, u, h, &mut mesh);
-                put(x + u * 1.5, front, u, h, &mut mesh);
-                put(x + u * 2.5, front, u, h, &mut mesh);
-                x += u * 3.0;
-                continue;
-            }
-            let span = w * pitch;
-            put(x + span / 2.0, from_back + row_d / 2.0, span, row_d, &mut mesh);
-            if let Some(&c) = letters.get(k) {
-                legend(&mut mesh, c, pitch * 0.27, frame(on_top(x + span / 2.0, from_back + row_d / 2.0, 0.0044)), ink);
+                for (cx, cz, glyph) in [(x + u * 0.5, front, "◀"), (x + u * 1.5, from_back + row_d * 0.25, "▲"),
+                                        (x + u * 1.5, front, "▼"), (x + u * 2.5, front, "▶")] {
+                    key_at(cx, cz, u, h, None, &mut mesh);
+                    let cap = h * 0.55;
+                    text(&mut mesh, glyph, cap, Vec2::new(-text_width(glyph, cap) / 2.0, -cap * 0.45),
+                         frame(on_top(cx, cz, key_lift + 0.0023)), ink);
+                }
+            } else {
+                key_at(x + span / 2.0, from_back + row_d / 2.0, span, row_d, label, &mut mesh);
             }
             x += span;
         }
         from_back += row_d;
     }
     // The trackpad: wide and deep, a shade darker and smoother than the deck, near the front.
-    let pad: Part = (MAT_PBR, [alu[0] * 0.9, alu[1] * 0.9, alu[2] * 0.91], [1.0, 0.18]);
+    // (Glass over the sensor: a satin finish, not a mirror, so it reads as one even tone.)
+    let pad: Part = (MAT_PBR, [alu[0] * 0.86, alu[1] * 0.86, alu[2] * 0.88], [0.35, 0.45]);
     let (pad_w, pad_d) = (d.half_w * 2.0 * 0.45, base.depth * 0.42);
     let pad_from_back = base.depth - 12.0 * MM - pad_d / 2.0;
     slab(&mut mesh, Vec2::new(pad_w / 2.0, pad_d / 2.0), 4.0 * MM, 0.0006, 0.0003,
