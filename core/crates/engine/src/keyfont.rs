@@ -42,9 +42,10 @@ impl Font {
     }
 }
 
-/// The face the keys are set in, then the one for what it lacks (⌘ ⌥ ⌃), read once: SF Pro
-/// (Apple prints its keys in it) where its outlines can be read, else Helvetica Neue Medium (on
-/// every Mac); Apple Symbols after. Empty on a system with none, where the stroke font stands in.
+/// Where Core Text can't give SF (see `system`): the face the keys are set in, then the one for
+/// what it lacks (⌘ ⌥ ⌃), read once from font files: SF Pro where its outlines can be read, else
+/// Helvetica Neue Medium; Apple Symbols after. Empty on a system with none, where the stroke font
+/// stands in.
 fn fonts() -> &'static [Font] {
     static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
     FONTS.get_or_init(|| {
@@ -125,6 +126,14 @@ impl ttf_parser::OutlineBuilder for Outline {
 /// the baseline), their indices, and its width. None without the fonts, or for a character
 /// neither has (the stroke font sets it then).
 pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
+    // On a Mac, SF itself, as the system draws it: every Mac has it, whatever form its outlines
+    // are kept in, so the keys look the same on every Mac.
+    #[cfg(target_os = "macos")]
+    if let Some(sf) = system::font() {
+        if let Some(outline) = sf.set(text) {
+            return tessellate(outline);
+        }
+    }
     let faces: Vec<ttf_parser::Face> = fonts().iter().filter_map(Font::face).collect();
     let main = faces.first()?;
     let main_em = main.units_per_em() as f32;
@@ -141,6 +150,11 @@ pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
         }
         outline.x += face.glyph_hor_advance(id).unwrap_or(0) as f32 * outline.scale;
     }
+    tessellate(outline)
+}
+
+/// The filled triangles of a line's outline, and its width.
+fn tessellate(outline: Outline) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
     let width = outline.x;
     let path = outline.b.build();
     let mut geom: VertexBuffers<[f32; 2], u32> = VertexBuffers::new();
@@ -149,6 +163,136 @@ pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
                          &mut BuffersBuilder::new(&mut geom, |v: FillVertex| v.position().to_array()))
         .ok()?;
     Some((geom.vertices, geom.indices, width))
+}
+
+/// SF as the system has it, through Core Text: its Medium weight at a small size (where it takes
+/// SF Pro Text's shapes, as printed keys do).
+#[cfg(target_os = "macos")]
+mod system {
+    use super::Outline;
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+    use ttf_parser::OutlineBuilder;
+
+    type Ref = *const c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    struct CGPathElement {
+        kind: i32,
+        points: *const CGPoint,
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFTypeDictionaryKeyCallBacks: c_void;
+        static kCFTypeDictionaryValueCallBacks: c_void;
+        fn CFDictionaryCreate(alloc: Ref, keys: *const Ref, values: *const Ref, n: isize, kc: *const c_void, vc: *const c_void) -> Ref;
+        fn CFNumberCreate(alloc: Ref, kind: isize, value: *const c_void) -> Ref;
+        fn CFRelease(r: Ref);
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPathApply(path: Ref, info: *mut c_void, f: extern "C" fn(*mut c_void, *const CGPathElement));
+    }
+
+    #[link(name = "CoreText", kind = "framework")]
+    unsafe extern "C" {
+        static kCTFontVariationAttribute: Ref;
+        fn CTFontCreateUIFontForLanguage(kind: u32, size: f64, language: Ref) -> Ref;
+        fn CTFontDescriptorCreateWithAttributes(attributes: Ref) -> Ref;
+        fn CTFontCreateCopyWithAttributes(font: Ref, size: f64, matrix: *const c_void, descriptor: Ref) -> Ref;
+        fn CTFontGetGlyphsForCharacters(font: Ref, chars: *const u16, glyphs: *mut u16, n: isize) -> bool;
+        fn CTFontCreatePathForGlyph(font: Ref, glyph: u16, matrix: *const c_void) -> Ref;
+        fn CTFontGetAdvancesForGlyphs(font: Ref, orientation: u32, glyphs: *const u16, advances: *mut CGPoint, n: isize) -> f64;
+        fn CTFontGetCapHeight(font: Ref) -> f64;
+    }
+
+    /// The system font at its Medium weight (a Core Text font, immutable and safe to share).
+    pub struct SystemFont(Ref);
+    unsafe impl Send for SystemFont {}
+    unsafe impl Sync for SystemFont {}
+
+    /// Made once; None where Core Text has no system font.
+    pub fn font() -> Option<&'static SystemFont> {
+        static FONT: OnceLock<Option<SystemFont>> = OnceLock::new();
+        FONT.get_or_init(|| unsafe {
+            const SYSTEM: u32 = 2; // kCTFontUIFontSystem
+            const SINT32: isize = 3; // kCFNumberSInt32Type
+            let base = CTFontCreateUIFontForLanguage(SYSTEM, 12.0, std::ptr::null());
+            if base.is_null() {
+                return None;
+            }
+            // Its weight axis at 510, the Medium printed keys use.
+            let (tag, weight) = (i32::from_be_bytes(*b"wght"), 510i32);
+            let key = CFNumberCreate(std::ptr::null(), SINT32, &tag as *const i32 as *const c_void);
+            let value = CFNumberCreate(std::ptr::null(), SINT32, &weight as *const i32 as *const c_void);
+            let axes = CFDictionaryCreate(std::ptr::null(), &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            let attribute = kCTFontVariationAttribute;
+            let attributes = CFDictionaryCreate(std::ptr::null(), &attribute, &axes, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            let descriptor = CTFontDescriptorCreateWithAttributes(attributes);
+            let font = CTFontCreateCopyWithAttributes(base, 12.0, std::ptr::null(), descriptor);
+            for r in [key, value, axes, attributes, descriptor, base] {
+                if !r.is_null() {
+                    CFRelease(r);
+                }
+            }
+            (!font.is_null() && CTFontGetCapHeight(font) > 0.0).then_some(SystemFont(font))
+        })
+        .as_ref()
+    }
+
+    extern "C" fn element(info: *mut c_void, e: *const CGPathElement) {
+        let (o, e) = unsafe { (&mut *(info as *mut Outline), &*e) };
+        let p = |i: usize| unsafe { *e.points.add(i) };
+        match e.kind {
+            0 => { let a = p(0); o.move_to(a.x as f32, a.y as f32) }
+            1 => { let a = p(0); o.line_to(a.x as f32, a.y as f32) }
+            2 => { let (c, a) = (p(0), p(1)); o.quad_to(c.x as f32, c.y as f32, a.x as f32, a.y as f32) }
+            3 => {
+                let (c1, c2, a) = (p(0), p(1), p(2));
+                o.curve_to(c1.x as f32, c1.y as f32, c2.x as f32, c2.y as f32, a.x as f32, a.y as f32)
+            }
+            _ => o.close(),
+        }
+    }
+
+    impl SystemFont {
+        /// `text`'s outline, capitals 1 tall, from x = 0 on the baseline; None if a character
+        /// isn't in it.
+        pub fn set(&self, text: &str) -> Option<Outline> {
+            let scale = unsafe { 1.0 / CTFontGetCapHeight(self.0) } as f32;
+            let mut outline = Outline { b: lyon_tessellation::path::Path::builder(), open: false, scale, x: 0.0 };
+            for c in text.chars() {
+                let mut units = [0u16; 2];
+                let units = c.encode_utf16(&mut units);
+                let mut glyphs = [0u16; 2];
+                let glyph = unsafe {
+                    CTFontGetGlyphsForCharacters(self.0, units.as_ptr(), glyphs.as_mut_ptr(), units.len() as isize).then_some(glyphs[0])
+                }?;
+                let mut advance = CGPoint::default();
+                unsafe {
+                    CTFontGetAdvancesForGlyphs(self.0, 1, &glyph, &mut advance, 1);
+                    // A space has no outline.
+                    let path = CTFontCreatePathForGlyph(self.0, glyph, std::ptr::null());
+                    if !path.is_null() {
+                        CGPathApply(path, &mut outline as *mut Outline as *mut c_void, element);
+                        CFRelease(path);
+                    }
+                }
+                outline.close();
+                outline.x += advance.x as f32 * scale;
+            }
+            Some(outline)
+        }
+    }
 }
 
 /// The strokes of `c` and its width on the grid (0 for one this font doesn't have).
@@ -312,6 +456,21 @@ mod tests {
         }
         let (strokes, w) = line("caps lock");
         assert!(!strokes.is_empty() && w > 20.0, "{w}");
+    }
+
+    /// Core Text gives SF (and its ⌘ ⌥ ⌃ ⇧) on every Mac, capitals one tall.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sf_comes_from_the_system_on_a_mac() {
+        let sf = system::font().expect("the system font");
+        for text in ["H", "⌘", "⌥", "⌃", "⇧", "caps lock", "esc"] {
+            assert!(sf.set(text).is_some(), "{text}");
+        }
+        let (corners, _, width) = filled("H").expect("set");
+        let top = corners.iter().map(|c| c[1]).fold(f32::MIN, f32::max);
+        let bottom = corners.iter().map(|c| c[1]).fold(f32::MAX, f32::min);
+        assert!((top - 1.0).abs() < 0.02 && bottom.abs() < 0.02, "an H from the baseline to 1: {bottom}..{top}");
+        assert!(width > 0.6 && width < 1.2, "{width}");
     }
 
     #[test]

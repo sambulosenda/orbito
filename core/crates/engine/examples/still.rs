@@ -74,10 +74,11 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: the Android phone.
+    // SIZE=max: the larger phone. SIZE=android: the Android phone. SIZE=laptop: the laptop.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
+        Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
         _ => {}
     }
     // COLOR=silver|black|blue|orange: the procedural phone's colour.

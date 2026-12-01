@@ -30,6 +30,7 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("IOSurface"),
                 .linkedFramework("CoreGraphics"),
+                .linkedFramework("CoreText"),
                 .linkedFramework("Foundation"),
             ]
         ),
