@@ -298,6 +298,10 @@ let guideSections: [(title: String, body: String)] = [
     - `titleLowContrast`: Polish gives it a backing. Or a darker or lighter `color`.
     - `captionsSmall`, `captionsCovered`, `captionsNearEdge`: Polish enlarges and moves them. Or
       another `edit_captions` style.
+    - `calloutAfterTap`, `calloutBrief`: Polish ends the callout just after its tap, or starts it
+      earlier. Or `edit_callout` time and duration.
+    - `calloutOverTitle`, `calloutOnDevice`: Polish moves the label to the first side where it
+      covers no title and has room beside the device. Or `edit_callout` side, or move the title.
 
     After any fix: review_project again, and look at the moment with render_frame. A clean review
     is the floor, not the finish.
@@ -403,7 +407,8 @@ let guideSections: [(title: String, body: String)] = [
       round it on the device's screen, its name on a label beside the device, and a line between,
       all pinned to the control as the device turns and the camera moves. Use one where the viewer
       must see *what* is pressed (a setting, a menu item, a small button); a headline says *why*.
-      - `label_taps` puts one on every tap's control, named from its words: the fastest way to
+      - `make_video` points out what's tapped itself (every step of a walkthrough, two or three
+        in shorter videos); `label_taps` puts one on every tap's control, named from its words: the fastest way to
         make a walkthrough readable. Then trim it: two or three callouts on the taps that matter
         beat one on every tap (`delete` the rest).
       - Each leads up to its tap (1.5-2.5 s, enough to read) and leaves just after it, when the
