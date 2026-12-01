@@ -270,7 +270,13 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
             o.blur += p.blur;
         }
     }
-    for m in moves.iter().filter(|m| m.kind != MoveKind::Keyframes) {
+    // Close-ups in a row (each starting within `CHAIN_GAP` of the last one's end) are one move:
+    // the camera stays in, travelling from area to area, rather than easing back out to wide
+    // and in again between them. Further apart, it returns to wide in between, a breather.
+    if let Some((k, rect)) = chained_area(moves, t) {
+        o.area = Some((k, rect));
+    }
+    for m in moves.iter().filter(|m| m.kind != MoveKind::Keyframes && m.kind != MoveKind::ZoomToArea) {
         if t < m.start - 0.01 || t > m.end + 1.5 || m.end <= m.start {
             continue;
         }
@@ -301,6 +307,52 @@ pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
         }
     }
     o
+}
+
+/// Seconds between one close-up's end and the next one's start within which they're one chain.
+const CHAIN_GAP: f64 = 1.0;
+/// How long the framing takes to travel from one close-up's area to the next in a chain.
+const CHAIN_TRAVEL: f64 = 0.6;
+
+/// The screen area the camera frames at `t` and how far it's in (0..1), from the zoom-to-area
+/// moves: each chain of close-ups eases in at its first start and out at its last end, and in
+/// between travels from area to area around each hand-over.
+fn chained_area(moves: &[CameraMove], t: f64) -> Option<(f32, [f32; 4])> {
+    let mut zooms: Vec<&CameraMove> = moves.iter().filter(|m| m.kind == MoveKind::ZoomToArea && m.end > m.start).collect();
+    zooms.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut best: Option<(f32, [f32; 4])> = None;
+    let mut i = 0;
+    while i < zooms.len() {
+        let mut j = i;
+        while j + 1 < zooms.len() && zooms[j + 1].start <= zooms[j].end + CHAIN_GAP {
+            j += 1;
+        }
+        let chain = &zooms[i..=j];
+        let (start, end) = (chain[0].start, chain.iter().map(|z| z.end).fold(f64::MIN, f64::max));
+        i = j + 1;
+        if t < start - 0.01 || t > end + 1.5 {
+            continue;
+        }
+        let k = envelope(t, start, end) as f32;
+        if k <= 1e-4 {
+            continue;
+        }
+        // The area: the current close-up's, moving to the next's over CHAIN_TRAVEL seconds
+        // centred on the hand-over (midway between one's end and the next's start).
+        let mut rect = chain[0].rect;
+        for w in chain.windows(2) {
+            let hand = (w[0].end.min(w[1].start) + w[1].start) / 2.0;
+            let u = smooth((t - (hand - CHAIN_TRAVEL / 2.0)) / CHAIN_TRAVEL) as f32;
+            if u <= 0.0 {
+                break;
+            }
+            rect = std::array::from_fn(|c| rect[c] + (w[1].rect[c] - rect[c]) * u);
+        }
+        if best.is_none_or(|(w, _)| k > w) {
+            best = Some((k, rect));
+        }
+    }
+    best
 }
 
 /// A device pose sample for `fit_keys`: turn, tilt, roll (radians, as a device move reads them),
@@ -660,5 +712,27 @@ mod tests {
         assert!(early < 0.0 && late > 0.0, "{early} {late}");
         let (w, r) = offset_at(&[mv(MoveKind::ZoomToArea)], 4.0).area.unwrap();
         assert!(w > 0.9 && r == [0.1, 0.1, 0.4, 0.3]);
+    }
+
+    /// Close-ups in a row stay in, travelling from one area to the next; far apart, the camera
+    /// goes back to wide between them.
+    #[test]
+    fn close_ups_in_a_row_travel_rather_than_pulling_back() {
+        let zoom = |start: f64, end: f64, rect: [f32; 4]| CameraMove { start, end, rect, ..mv(MoveKind::ZoomToArea) };
+        let (a, b) = ([0.1, 0.1, 0.3, 0.2], [0.6, 0.6, 0.3, 0.2]);
+        let row = [zoom(2.0, 4.0, a), zoom(4.4, 6.5, b)];
+        for t in [4.0, 4.1, 4.2, 4.3, 4.45] {
+            let k = offset_at(&row, t).area.map_or(0.0, |(k, _)| k);
+            assert!(k > 0.98, "still in at {t}: {k}");
+        }
+        let at = |t: f64| offset_at(&row, t).area.expect("framing").1;
+        assert!((at(3.5)[0] - a[0]).abs() < 1e-3, "on the first area");
+        assert!((at(5.5)[0] - b[0]).abs() < 1e-3, "on the second area");
+        let mid = at(4.2)[0];
+        assert!(mid > a[0] + 0.05 && mid < b[0] - 0.05, "travelling between them: {mid}");
+
+        let apart = [zoom(2.0, 4.0, a), zoom(7.0, 9.0, b)];
+        let k = offset_at(&apart, 5.6).area.map_or(0.0, |(k, _)| k);
+        assert!(k < 0.05, "back to wide between far-apart close-ups: {k}");
     }
 }
