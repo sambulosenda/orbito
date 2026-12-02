@@ -559,7 +559,8 @@ final class AppModel {
     @ObservationIgnored private var exportStopRequested = false
     /// Progress of the job underway, 0...1.
     private(set) var exportJobProgress: Double = 0
-    /// The finished (or failed) export's popover in the toolbar.
+    /// The finished (or failed) export's popover in the toolbar (not opened in Share, whose
+    /// panel shows the result).
     var showExportResult = false
     var isExporting: Bool { if case .running = exportState { return true }; return false }
     @ObservationIgnored private var exporter: Exporter?
@@ -3206,11 +3207,11 @@ final class AppModel {
                         message = "Saved \(exportedFiles.count) of \(jobs.count). \(names) didn't export: \(first.reason)"
                     }
                     exportState = .failed(message)
-                    showExportResult = true
+                    showExportResult = mode != .share
                     ExportNotifier.failed(message)
                 } else {
                     exportState = .done(jobs[0].url, seconds: Date().timeIntervalSince(started))
-                    showExportResult = true
+                    showExportResult = mode != .share
                     ExportNotifier.finished(files: exportedFiles)
                 }
             } catch {

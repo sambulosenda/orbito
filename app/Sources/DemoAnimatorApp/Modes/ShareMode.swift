@@ -47,6 +47,12 @@ private struct DestinationPanel: View {
 
     private var selected: [ExportPresetSpec] { ExportPresetSpec.all.filter { model.batchPresets.contains($0.id) } }
     private var folder: URL { model.exportFolder ?? model.defaultExportURL().deletingLastPathComponent() }
+    private var showsSettings: Bool {
+        switch model.exportState {
+        case .idle, .failed: true
+        case .running, .done: false
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -73,16 +79,26 @@ private struct DestinationPanel: View {
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("Save to") {
-                    Button {
-                        model.chooseExportFolder()
-                    } label: {
-                        Label(folder.lastPathComponent, systemImage: "folder")
-                            .lineLimit(1).truncationMode(.middle)
+                // Where and how long, for the export to come: once it runs or is saved, the
+                // footer says what's happening to it instead.
+                if showsSettings {
+                    Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 10) {
+                        GridRow {
+                            Text("Save to").foregroundStyle(.secondary)
+                            Button {
+                                model.chooseExportFolder()
+                            } label: {
+                                Label(folder.lastPathComponent, systemImage: "folder")
+                                    .lineLimit(1).truncationMode(.middle)
+                            }
+                            .help(folder.path(percentEncoded: false))
+                        }
+                        GridRow {
+                            Text("Length").foregroundStyle(.secondary)
+                            Text(formatTime(model.preview.outputLength)).monospacedDigit()
+                        }
                     }
-                    .disabled(model.isExporting)
                 }
-                LabeledContent("Length", value: formatTime(model.preview.outputLength))
                 if case .idle = model.exportState { WatermarkNotice() }
                 footer
             }
@@ -112,19 +128,9 @@ private struct DestinationPanel: View {
                 }
                 .controlSize(.large)
             }
-        case .done:
-            VStack(alignment: .leading, spacing: 10) {
-                Label(model.exportedFiles.count == 1 ? "Saved 1 file" : "Saved \(model.exportedFiles.count) files",
-                      systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                HStack {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(model.exportedFiles) }
-                    Spacer()
-                    Button("Done") { model.resetExport() }
-                        .buttonStyle(.borderedProminent)
-                }
+        case .done(_, let seconds):
+            ExportedFiles(files: model.exportedFiles, seconds: seconds, previewHeight: 170)
                 .controlSize(.large)
-            }
         case .failed(let message):
             VStack(alignment: .leading, spacing: 10) {
                 Label(message, systemImage: "exclamationmark.triangle.fill")

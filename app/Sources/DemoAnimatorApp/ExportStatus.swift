@@ -79,7 +79,7 @@ struct ExportResultView: View {
         VStack(alignment: .leading, spacing: 12) {
             switch model.exportState {
             case .done(_, let seconds):
-                done(seconds: seconds)
+                ExportedFiles(files: model.exportedFiles, seconds: seconds)
             case .failed(let message):
                 failed(message)
             default:
@@ -88,51 +88,6 @@ struct ExportResultView: View {
         }
         .padding(16)
         .frame(width: 340)
-    }
-
-    @ViewBuilder
-    private func done(seconds: Double) -> some View {
-        let files = model.exportedFiles
-        if let first = files.first {
-            FilePreview(url: first)
-                .frame(height: 190)
-                .frame(maxWidth: .infinity)
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .onDrag { NSItemProvider(contentsOf: first) ?? NSItemProvider() }
-                .help("Drag the file into Finder, Mail or Messages")
-                .accessibilityLabel("Preview of \(first.lastPathComponent)")
-        }
-        Text(files.count > 1
-             ? "Exported \(files.count) files in \(String(format: "%.1f", seconds)) s"
-             : "Exported in \(String(format: "%.1f", seconds)) s")
-            .font(.headline)
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(files, id: \.self) { url in
-                HStack(spacing: 6) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)))
-                        .resizable()
-                        .frame(width: 16, height: 16)
-                        .accessibilityHidden(true)
-                    Text(url.lastPathComponent)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .font(.callout)
-                .contentShape(Rectangle())
-                .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
-                .help("Drag to use this file")
-            }
-        }
-        HStack {
-            ShareLink(items: files) {
-                Label("Share…", systemImage: "square.and.arrow.up")
-            }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
-            Spacer()
-            Button("Done") { model.resetExport() }
-                .keyboardShortcut(.defaultAction)
-        }
     }
 
     @ViewBuilder
@@ -153,6 +108,91 @@ struct ExportResultView: View {
             }
             .keyboardShortcut(.defaultAction)
         }
+    }
+}
+
+/// What an export made, in the toolbar's popover and in Share's panel: a preview playing the
+/// file the pointer is on, each file with its size to drag into Mail, Messages or a browser (or
+/// double-click to open), then Share and Show in Finder.
+struct ExportedFiles: View {
+    @Environment(AppModel.self) private var model
+    let files: [URL]
+    let seconds: Double
+    var previewHeight: CGFloat = 190
+    /// The file the pointer last rested on (nil: the first).
+    @State private var hovered: URL?
+
+    var body: some View {
+        let shown = hovered.flatMap { files.contains($0) ? $0 : nil } ?? files.first
+        VStack(alignment: .leading, spacing: 12) {
+            if let shown {
+                FilePreview(url: shown)
+                    .id(shown)
+                    .frame(height: previewHeight)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .onDrag { NSItemProvider(contentsOf: shown) ?? NSItemProvider() }
+                    .help("Drag the file into Mail, Messages or a browser")
+                    .accessibilityLabel("Preview of \(shown.lastPathComponent)")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Text(files.count == 1 ? "Exported" : "Exported \(files.count) files")
+                }
+                .font(.headline)
+                if let folder = files.first?.deletingLastPathComponent() {
+                    Text("In \(folder.lastPathComponent) · took \(String(format: "%.1f", seconds)) s")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .help(folder.path(percentEncoded: false))
+                }
+            }
+            VStack(spacing: 2) {
+                ForEach(files, id: \.self) { url in
+                    row(url, previewed: files.count > 1 && url == shown)
+                }
+            }
+            HStack {
+                ShareLink(items: files) {
+                    Label("Share…", systemImage: "square.and.arrow.up")
+                }
+                .help("AirDrop, Messages, Mail and more")
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files) }
+                Spacer()
+                Button("Done") { model.resetExport() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    private func row(_ url: URL, previewed: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false)))
+                .resizable()
+                .frame(width: 16, height: 16)
+                .accessibilityHidden(true)
+            Text(url.lastPathComponent)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let bytes = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(previewed ? Color.primary.opacity(0.08) : .clear))
+        .contentShape(Rectangle())
+        .onHover { if $0 { hovered = url } }
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
+        .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+        .help("Drag into Mail, Messages or a browser; double-click to open")
     }
 }
 

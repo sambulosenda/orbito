@@ -123,7 +123,8 @@ struct ContentView: View {
             // it; the inspector at the edge. The format is the inspector's Canvas › Aspect Ratio
             // (in Style and Edit).
             ToolbarItem(placement: .primaryAction) {
-                ExportStatusItem()
+                // In Share its panel shows the progress and the files.
+                if model.mode != .share { ExportStatusItem() }
             }
             // Import and Make It for Me share one glass; Record, a menu of what can be recorded,
             // gets its own, which shows it live: a green dot when a device is ready, then the
