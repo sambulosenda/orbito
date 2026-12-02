@@ -1887,11 +1887,7 @@ final class AppModel {
             callouts[i].start = a
             callouts[i].duration = b - a > 0.3 ? b - a : callouts[i].duration
         }
-        for i in shots.indices {
-            let a = max(0, map(shots[i].start)), b = map(shots[i].start + shots[i].duration)
-            shots[i].start = a
-            shots[i].duration = b - a > 0.8 ? b - a : shots[i].duration
-        }
+        shots = shots.map { $0.rippled(map) }
         for i in audio.clips.indices where audio.clips[i].lane != .music || audio.clips[i].start > 0.01 {
             audio.clips[i].start = max(0, map(audio.clips[i].start))
         }

@@ -28,6 +28,8 @@ extension AppModel {
         /// What's to be shown, 0...1 of the screen (the control tapped, or the part that changed),
         /// when it's known: framed whole, around its middle.
         var target: CGRect?
+        /// Where its clip starts (edited time), when it opens one: a storyboard's shot.
+        var cut: Double?
         /// Where the shot centres: the target's middle, else the middle of the points.
         var focus: (x: Float, y: Float) {
             target.map { (Float($0.midX), Float($0.midY)) } ?? center
@@ -106,16 +108,22 @@ extension AppModel {
     private func plannedBeats(_ plan: [PlannedBeat]) -> (beats: [Beat], wide: Set<Int>) {
         let t0 = preview.trimStart, t1 = preview.trimEnd
         var beats: [Beat] = [], wide = Set<Int>()
+        // Each shot where it plays: footage a board uses twice (the opening again at the end) is
+        // framed at the play after the shot before, not back at its first.
+        let e = workingEdits
+        var last = -Double.infinity
         for p in plan {
-            guard let from = editedTime(ofSource: p.from) ?? editedTime(ofSource: p.at),
-                  let at = editedTime(ofSource: p.at) ?? Optional(from) else { continue }
-            let to = editedTime(ofSource: max(p.from, p.to - 0.02)) ?? at
+            guard let at = e.editedTime(ofSource: p.at, from: last) ?? e.editedTime(ofSource: p.from, from: last) else { continue }
+            last = at
+            let from = e.editedTimes(ofSource: p.from).last { $0 <= at + 1e-6 } ?? at
+            let to = e.editedTime(ofSource: max(p.from, p.to - 0.02), from: at) ?? at
             let t = min(max(at, t0 + 0.6, from), t1 - 0.8)
             guard t >= t0 + 0.6, t > (beats.last?.t ?? -.infinity) + 0.3 else { continue }
             let point = p.point.map { (x: Float($0.x), y: Float($0.y)) }
                 ?? p.target.map { (x: Float($0.midX), y: Float($0.midY)) } ?? (x: Float(0.5), y: Float(0.45))
             if p.wide { wide.insert(beats.count) }
-            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target))
+            let opens = e.starts.contains { abs($0 - from) < 1e-3 } && from > t0 + 0.05
+            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target, cut: opens ? from : nil))
         }
         return (beats, wide)
     }
@@ -342,7 +350,11 @@ extension AppModel {
                 // framing changing on the tap itself, as an editor would cut, instead of a move.
                 let jump = zooms[i] >= 1.35 && now.zoom <= 1.1
                 if jump { jumps += 1 }
-                if jump, jumps % 2 == 1, tap - 0.12 > at + 0.3 {
+                if zooms[i] <= 1, now.zoom > 1.1, let c = b.cut.map({ $0 - t0 }), c > at + 0.1, c <= tap + 0.01 {
+                    // Out of a close-up into a wide shot that opens a clip: on the cut, with the
+                    // footage. A move across it would show the new clip's first moments close.
+                    cut(to: shot, at: c, takes: 1.0 / 60)
+                } else if jump, jumps % 2 == 1, tap - 0.12 > at + 0.3 {
                     cut(to: shot, at: tap - 0.12, takes: 1.0 / 60)
                 } else {
                     let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
@@ -351,7 +363,9 @@ extension AppModel {
                 // A punch inside a held close-up: a quarter closer in a fifth of a second, fast out,
                 // then holding there. On the first bar line while it holds; without music, on the
                 // last tap (the payoff) itself.
-                let holdEnd = min(end - 1.2, b.end - t0 + 0.6)
+                // Up to the next clip's cut where a wide shot opens it (see above).
+                let cutAhead = i + 1 < beats.count && zooms[i + 1] <= 1 ? beats[i + 1].cut.map { $0 - t0 - 0.15 } : nil
+                let holdEnd = min(end - 1.2, b.end - t0 + 0.6, cutAhead ?? .infinity)
                 if zooms[i] > 1 {
                     let punchAt = barLines.isEmpty
                         ? (i == beats.count - 1 ? tap : nil)
@@ -367,7 +381,7 @@ extension AppModel {
                     }
                 }
                 // Held through what happens, then on.
-                let held = min(end - 1.2, b.end - t0 + 0.6)
+                let held = min(end - 1.2, b.end - t0 + 0.6, cutAhead ?? .infinity)
                 if held > at + 0.2 {
                     var drift = now
                     drift.yaw += now.yaw >= 0 ? 3 : -3

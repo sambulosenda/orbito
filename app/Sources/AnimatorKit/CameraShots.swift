@@ -272,3 +272,27 @@ public extension CameraShot {
         return shot
     }
 }
+
+public extension CameraShot {
+    /// The move after an edit to the footage under it, `map` taking a video time to where that
+    /// moment now plays: its start and end follow their footage, and so does each of a custom
+    /// move's keyframes, rather than stretching with the move (a freeze near the end would slide
+    /// every framing after a cut past it). Keyframes brought onto one time (their footage cut)
+    /// keep the last framing there. A move squeezed under 0.8 s keeps its length.
+    func rippled(_ map: (Double) -> Double) -> CameraShot {
+        var out = self
+        let a = max(0, map(start)), b = map(start + duration)
+        out.start = a
+        out.duration = b - a > 0.8 ? b - a : duration
+        guard kind == .keyframes, !keys.isEmpty, b - a > 0.8 else { return out }
+        var moved: [CameraKeyframe] = []
+        for k in keys {
+            var k = k
+            k.at = min(1, max(0, (map(start + k.at * duration) - a) / out.duration))
+            if let last = moved.last, k.at - last.at < 1e-5 { moved[moved.count - 1] = k } else { moved.append(k) }
+        }
+        moved.sort { $0.at < $1.at }
+        out.keys = moved
+        return out
+    }
+}

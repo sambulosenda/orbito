@@ -94,6 +94,18 @@ final class RippleTests: XCTestCase {
         XCTAssertEqual(old.moved(9.4, to: new), 10.4, accuracy: 1e-6, "after the freeze, still at the end")
         XCTAssertEqual(old.moved(8.5, to: new), 8.5, accuracy: 1e-6, "before the freeze, where it was")
         XCTAssertEqual(old.moved(1.0, to: new), 1.0, accuracy: 1e-6, "the first play stays")
+        // The video's very end (the director's whole-video move ends there) stays the end.
+        XCTAssertEqual(old.moved(9.5, to: new), 10.5, accuracy: 1e-6, "the end, still the end")
+    }
+
+    /// A board that ends on its opening footage frames that last shot where it plays.
+    func testALaterUseOfFootageIsFoundAfterTheShotBefore() {
+        var e = EditList(duration: 10)
+        e.segments = [EditSegment(sourceStart: 0, sourceEnd: 8), EditSegment(sourceStart: 0, sourceEnd: 1.5)]
+        XCTAssertEqual(e.editedTime(ofSource: 0.4, from: 6) ?? -1, 8.4, accuracy: 1e-6)
+        XCTAssertEqual(e.editedTime(ofSource: 0.4, from: 0) ?? -1, 0.4, accuracy: 1e-6)
+        XCTAssertEqual(e.editedTime(ofSource: 5, from: 9) ?? -1, 5, accuracy: 1e-6, "no later play: its first")
+        XCTAssertNil(e.editedTime(ofSource: 9, from: 0), "not in the video")
     }
 }
 
@@ -114,5 +126,25 @@ final class FreezeAtTheEndTests: XCTestCase {
         let out = folder.appendingPathComponent("frozen.mp4")
         let stats = try await Exporter().export(input: clip, output: out, options: options)
         XCTAssertGreaterThan(stats.frames, 40)
+    }
+}
+
+final class RippledMoveTests: XCTestCase {
+    /// A freeze near the end of a whole-video move: the framings before it stay where they were,
+    /// those after it move on by the freeze, none stretch.
+    func testAMovesKeyframesFollowTheirFootage() {
+        var old = EditList(duration: 12.5)
+        old.segments = [EditSegment(sourceStart: 0, sourceEnd: 10), EditSegment(sourceStart: 0, sourceEnd: 2.5)]
+        var new = old
+        new.freeze(at: 11.9, seconds: 1)
+        var move = CameraShot(kind: .keyframes, start: 0, duration: 12.5)
+        move.keys = [0, 9.85, 10.0, 12.0, 12.5].map { CameraKeyframe(at: $0 / 12.5) }
+        let after = move.rippled { old.moved($0, to: new) }
+        XCTAssertEqual(after.duration, 13.5, accuracy: 1e-6)
+        let times = after.keys.map { $0.at * after.duration }
+        XCTAssertEqual(times[1], 9.85, accuracy: 1e-6, "before the freeze: where it was")
+        XCTAssertEqual(times[2], 10.0, accuracy: 1e-6, "the cut into the last clip: still on it")
+        XCTAssertEqual(times[3], 13.0, accuracy: 1e-6, "after the freeze: a second on")
+        XCTAssertEqual(times[4], 13.5, accuracy: 1e-6)
     }
 }
