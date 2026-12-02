@@ -260,6 +260,8 @@ final class AppModel {
     /// The storyboard the director's move was made from (apply_board), while that move is in
     /// place: made again, it's made from these shots (see `applyDirector`).
     @ObservationIgnored var boardPlan: (shot: UUID, beats: [PlannedBeat])?
+    /// Whether the look a new window took (`takeLook`) was made for a computer's screen.
+    @ObservationIgnored var lookFromComputer: Bool?
     /// Make It for Me's sheet is up.
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
@@ -1508,6 +1510,15 @@ final class AppModel {
                 || (DeviceSize.isComputerScreen(pixels: size) && !DeviceSize.isWholeScreen(pixels: size))
             if DeviceSize.isComputerScreen(pixels: size) { style.deviceSize = .laptop }
             style.screenOnly = window
+            // The look taken from the window in front was made for another kind of recording (a
+            // phone's, and this a website): its shape and where the device stood don't suit this
+            // one (a 16:9 page opened in 9:16), so those start afresh; the look stays.
+            if let was = lookFromComputer, was != DeviceSize.isComputerScreen(pixels: size) {
+                aspect = .landscape
+                Placement.center.apply(to: &style, resting: Self.restingScale(for: .landscape))
+                style.deviceScale = Self.restingScale(for: .landscape)
+            }
+            lookFromComputer = nil
             documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }
@@ -1518,8 +1529,10 @@ final class AppModel {
     }
 
     /// A new window starts with the look, motion and format of `other` (the window that was in
-    /// front), as a second recording opened in one window always did.
+    /// front), as a second recording opened in one window always did. `lookFromComputer`: what
+    /// `other` played (a computer's screen or a phone's), until this window's recording loads.
     func takeLook(from other: AppModel) {
+        lookFromComputer = other.input == nil ? nil : DeviceSize.isComputerScreen(pixels: other.preview.videoSize)
         motion = other.motion
         aspect = other.aspect
         backgroundMode = other.backgroundMode
