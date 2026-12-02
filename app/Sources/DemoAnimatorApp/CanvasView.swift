@@ -415,6 +415,8 @@ struct EmptyCanvas: View {
 /// when there are several, and a way to stop while it records. With none it says what to do.
 struct RecordScreenButton: View {
     @Environment(AppModel.self) private var model
+    /// In the toolbar: "Record" and "Stop", the device named in the help.
+    var compact = false
 
     var body: some View {
         let sources = model.recordingSources
@@ -428,7 +430,7 @@ struct RecordScreenButton: View {
                         if let from = model.recordingStarted {
                             Text(from, style: .timer).monospacedDigit()
                         }
-                        Text("Stop and Open")
+                        Text(compact ? "Stop" : "Stop and Open")
                     }
                 }
                 .keyboardShortcut(".", modifiers: .command)
@@ -460,7 +462,7 @@ struct RecordScreenButton: View {
                         } else {
                             Image(systemName: "record.circle")
                         }
-                        Text(sources.first.map { "Record \($0.kind)" } ?? "Record")
+                        Text(compact ? "Record" : sources.first.map { "Record \($0.kind)" } ?? "Record")
                     }
                 }
                 .disabled(sources.isEmpty)

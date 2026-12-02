@@ -44,50 +44,12 @@ struct LivePreviewBadge: View {
     }
 }
 
-/// The output format, as a toolbar menu: one control in the toolbar, like Preview's zoom or
-/// Keynote's slide size. Choosing reshapes the canvas.
-struct FormatMenu: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+/// The output formats, as the inspector's Canvas › Aspect Ratio lists them.
+enum OutputFormats {
     static let video: [(OutputAspect, String)] = [
         (.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"), (.square, "1:1 Square"),
     ]
     static let appStore: [(OutputAspect, String)] = [
         (.appStore886, "App Preview 886×1920"), (.appStore1080, "App Preview 1080×1920"),
     ]
-
-    static func symbol(_ a: OutputAspect) -> String {
-        switch a {
-        case .landscape: return "rectangle"
-        case .square: return "square"
-        default: return "rectangle.portrait"
-        }
-    }
-
-    private var shortName: String { model.aspect.isAppStore ? "App Store" : model.aspect.rawValue }
-
-    var body: some View {
-        Menu {
-            Picker("Video", selection: binding) {
-                ForEach(Self.video, id: \.0) { Label($0.1, systemImage: Self.symbol($0.0)).tag($0.0) }
-            }
-            .pickerStyle(.inline)
-            Picker("App Store", selection: binding) {
-                ForEach(Self.appStore, id: \.0) { Label($0.1, systemImage: Self.symbol($0.0)).tag($0.0) }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            Label(shortName, systemImage: Self.symbol(model.aspect))
-                .labelStyle(.titleAndIcon)
-        }
-        .help("Format of the video (the canvas reshapes to match)")
-        .accessibilityLabel("Format, \(shortName)")
-    }
-
-    private var binding: Binding<OutputAspect> {
-        Binding(get: { model.aspect }, set: { a in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
-        })
-    }
 }

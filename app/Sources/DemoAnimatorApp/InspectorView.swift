@@ -637,9 +637,9 @@ struct CanvasPage: View {
     var body: some View {
         InspectorSection("Canvas") {
             InspectorPicker("Aspect Ratio", selection: aspect) {
-                ForEach(FormatMenu.video, id: \.0) { Text($0.1).tag($0.0) }
+                ForEach(OutputFormats.video, id: \.0) { Text($0.1).tag($0.0) }
                 Divider()
-                ForEach(FormatMenu.appStore, id: \.0) { Text($0.1).tag($0.0) }
+                ForEach(OutputFormats.appStore, id: \.0) { Text($0.1).tag($0.0) }
             }
         }
         BackgroundSection(preview: preview)

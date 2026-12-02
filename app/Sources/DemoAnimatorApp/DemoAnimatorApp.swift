@@ -120,6 +120,12 @@ struct ProjectCommands: Commands {
             Button("Insert Clip at Playhead…") { model?.chooseClipsToInsert() }
                 .keyboardShortcut("o", modifiers: [.command, .shift, .option])
                 .disabled(!open)
+            Menu("Add Audio") {
+                Button("Music…") { model?.addAudio(lane: .music) }
+                Button("Voice-over…") { model?.addAudio(lane: .voice) }
+                Button("Sound…") { model?.addAudio(lane: .effects) }
+            }
+            .disabled(!open)
         }
         // The document's own commands, as in every Mac app that keeps documents: changes are
         // saved as you go (autosave), Save marks a version, and Revert To goes back to one.

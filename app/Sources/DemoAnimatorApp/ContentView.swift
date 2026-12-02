@@ -61,8 +61,6 @@ struct ContentView: View {
                 HStack(spacing: 12) {
                 // The start screen shows only what can be done there: no modes until there's a video.
                 if model.input != nil { ModeSwitcher() }
-                // A recording started with a project open is stopped from here.
-                if model.screenRecording != nil, model.input != nil { RecordScreenButton() }
                 if let a = model.activity {
                     HStack(spacing: 8) {
                         if let p = a.progress {
@@ -121,30 +119,19 @@ struct ContentView: View {
                 }
                 }
             }
-            ToolbarItem(placement: .primaryAction) {
-                if model.input != nil { ImportMenu() }
-            }
-            // Each control on its own glass, with the system's gap between them: without the
-            // spacers the toolbar packs them edge to edge.
-            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-            ToolbarItem(placement: .primaryAction) {
-                if model.input != nil && model.mode != .share { FormatMenu() }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                if model.input != nil && model.mode == .edit {
-                    Button {
-                        model.showInspector.toggle()
-                    } label: {
-                        Label(model.showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
-                    }
-                    .help("Show or hide the Edit inspector: crop, privacy scan, taps, audio and keyframes (⌥⌘I)")
-                }
-            }
+            // In the order of the work: get the footage in (Record, Import), have it made, export
+            // it; the inspector at the edge. The format is the inspector's Canvas › Aspect Ratio
+            // (in Style and Edit).
             ToolbarItem(placement: .primaryAction) {
                 ExportStatusItem()
             }
-            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
-            ToolbarItem(placement: .primaryAction) {
+            // Import and Make It for Me share one glass; Record, a menu of what can be recorded,
+            // gets its own, which shows it live: a green dot when a device is ready, then the
+            // timer and Stop where it was pressed. A spacer starts the next glass.
+            ToolbarItemGroup(placement: .primaryAction) {
+                // (The App Store's copy can't record: see the start screen.)
+                if model.input != nil && !FileAccess.sandboxed { RecordScreenButton(compact: true) }
+                if model.input != nil { ImportButton() }
                 if model.mode != .share && model.input != nil {
                     Button {
                         model.showMakeVideo = true
@@ -156,6 +143,7 @@ struct ContentView: View {
                     .help("A finished video for where it's going: the best part, styled, directed, polished and exported (⇧⌘M)")
                 }
             }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
                 if model.mode != .share && model.input != nil {
                 Button {
@@ -165,8 +153,18 @@ struct ContentView: View {
                         .labelStyle(.titleAndIcon)
                 }
                 .modifier(ProminentToolbarButton())
-                .tint(.accentColor)
                 .help("Choose where it's going and export (⌘E)")
+                }
+            }
+            if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
+            ToolbarItem(placement: .primaryAction) {
+                if model.input != nil && model.mode == .edit {
+                    Button {
+                        model.showInspector.toggle()
+                    } label: {
+                        Label(model.showInspector ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.trailing")
+                    }
+                    .help("Show or hide the inspector (⌥⌘I)")
                 }
             }
         }
@@ -233,21 +231,14 @@ struct StyleChip: View {
     }
 }
 
-/// Import in the toolbar: clips and audio into the open project, from any tab.
-struct ImportMenu: View {
+/// Import in the toolbar: one click, any mix of files, each sorted to where it goes (see
+/// `importFiles`). The particular adds (device track, insert at playhead, voice-over) are in
+/// the File menu, the Insert menu and the timeline.
+struct ImportButton: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Menu {
-            Button("Import Media…  (⌘I)") { model.importMedia() }
-            Divider()
-            Button("Add Device Track…") { model.chooseDeviceTrack() }
-            Button("Picture on the Video…") { model.switchMode(to: .edit); model.addPicture() }
-            Button("Add Clip at End…") { model.switchMode(to: .edit); model.chooseClipsToAdd() }
-            Button("Insert Clip at Playhead…") { model.switchMode(to: .edit); model.chooseClipsToInsert() }
-            Divider()
-            Button("Music…") { model.addAudio(lane: .music) }
-            Button("Voice-over…") { model.addAudio(lane: .voice) }
-            Button("Sound…") { model.addAudio(lane: .effects) }
+        Button {
+            model.importMedia()
         } label: {
             Label("Import", systemImage: "square.and.arrow.down")
                 .labelStyle(.titleAndIcon)
