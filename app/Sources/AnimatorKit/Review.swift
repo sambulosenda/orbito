@@ -139,6 +139,7 @@ public struct ReviewIssue: Identifiable, Equatable, Sendable {
         case titleBrief, titleSmall, titleOffFrame, titleCovered, titleNearEdge, titleOnDevice, titlesOverlap, titleLowContrast
         case captionsSmall, captionsCovered, captionsNearEdge
         case calloutBrief, calloutAfterTap, calloutOverTitle, calloutOnDevice
+        case closeUpEmpty
     }
 
     public enum Target: Hashable, Sendable {
@@ -1239,6 +1240,21 @@ struct LumaGrid {
             for px in max(0, cx - 1)...min(width - 1, cx + 1) {
                 let i = (py * width + px) * 4
                 sum += Review.luminance(Rgb(r: Float(rgba[i]) / 255, g: Float(rgba[i + 1]) / 255, b: Float(rgba[i + 2]) / 255))
+                n += 1
+            }
+        }
+        return n > 0 ? sum / Double(n) : 0
+    }
+
+    /// At (x, y), as the eye sees it (gamma-encoded luma, 0...1): even steps in dark and light
+    /// alike, for finding edges.
+    func brightness(x: Float, y: Float) -> Double {
+        let cx = min(width - 1, max(0, Int(x * Float(width)))), cy = min(height - 1, max(0, Int(y * Float(height))))
+        var sum = 0.0, n = 0
+        for py in max(0, cy - 1)...min(height - 1, cy + 1) {
+            for px in max(0, cx - 1)...min(width - 1, cx + 1) {
+                let i = (py * width + px) * 4
+                sum += (0.299 * Double(rgba[i]) + 0.587 * Double(rgba[i + 1]) + 0.114 * Double(rgba[i + 2])) / 255
                 n += 1
             }
         }

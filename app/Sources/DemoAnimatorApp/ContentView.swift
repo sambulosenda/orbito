@@ -341,6 +341,7 @@ struct ReviewIssuesButton: View {
         case .calloutAfterTap: return "hand.tap"
         case .calloutOverTitle: return "square.on.square"
         case .calloutOnDevice: return "iphone.gen3"
+        case .closeUpEmpty: return "viewfinder"
         }
     }
 }

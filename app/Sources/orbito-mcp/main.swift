@@ -819,7 +819,14 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
             try? scene.screenPoint(at: t, x: x, y: y, aspect: f.aspect)
         }
     }
-    let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) }
+    // Close-ups on an empty part of the screen: read from the recording too.
+    var empty: [ReviewIssue] = []
+    let views = Review.closeUpViews(input.device[f.aspect] ?? [])
+    if !views.isEmpty {
+        let frames = await scene.recordingFrames(at: views.map { t0 + $0.time })
+        empty = Review.emptyCloseUps(views, frames: frames, taps: input.taps, shots: f.liveShots, aspect: f.aspect)
+    }
+    let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) } + empty
     return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
 }
 

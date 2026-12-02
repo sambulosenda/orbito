@@ -391,6 +391,7 @@ extension AppModel {
         let low = await lowContrastTitles()
         let issues = reviewIssues(exportShapes: exportShapes)
             + titles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: aspect) }
+            + (await emptyCloseUps())
         return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
     }
 
@@ -431,6 +432,17 @@ extension AppModel {
         return Review.lowContrastTitles(probes, frames: frames, aspect: aspect) { t, x, y in
             preview.screenPoint(at: t, x: x, y: y).map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
         }
+    }
+
+    /// Close-ups that show an empty part of the screen (a flat box, a blank canvas), read from
+    /// the recording at each moment the camera is in close.
+    func emptyCloseUps() async -> [ReviewIssue] {
+        let t0 = preview.trimStart
+        let views = Review.closeUpViews(deviceSamples())
+        guard !views.isEmpty else { return [] }
+        let frames = await preview.videoFrames(at: views.map { t0 + $0.time })
+        let taps = editedTouches.tracks.map { $0.begin - t0 }
+        return Review.emptyCloseUps(views, frames: frames, taps: taps, shots: shots, aspect: aspect)
     }
 
     /// Goes to where an issue is, and selects what it's about.

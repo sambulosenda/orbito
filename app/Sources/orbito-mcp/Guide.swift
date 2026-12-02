@@ -308,6 +308,10 @@ let guideSections: [(title: String, body: String)] = [
       earlier. Or `edit_callout` time and duration.
     - `calloutOverTitle`, `calloutOnDevice`: Polish moves the label to the first side where it
       covers no title and has room beside the device. Or `edit_callout` side, or move the title.
+    - `closeUpEmpty`: a close-up shows an empty part of the screen (a flat box, a blank canvas)
+      for over half a second. Polish leaves it to you: frame what has content (`apply_board`
+      another area or control), start the shot later when a scroll brings the content in, or
+      frame it wide.
 
     After any fix: review_project again, and look at the moment with render_frame. A clean review
     is the floor, not the finish.
