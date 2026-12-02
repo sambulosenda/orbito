@@ -88,6 +88,17 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(Review.ending(i)!.shortfall, 0)
     }
 
+    /// An outro over the app holds the last screen under its words: its time is the hold. One on
+    /// its own background covers the result, so the video still needs one before it.
+    func testAnOutroOverTheAppIsTheEndingsHold() throws {
+        var i = ReviewInput(aspect: .landscape, timing: CardTiming(content: 12, outro: 2.5))
+        i.taps = [11.5]
+        XCTAssertEqual(Review.ending(i)!.shortfall, Review.finalHold + 0.1, accuracy: 1e-9)
+        i.outroOverApp = true
+        XCTAssertEqual(Review.ending(i)!.shortfall, max(0, Review.finalHold + 0.1 - (2.5 - CardTiming.outroOverlap)), accuracy: 1e-9)
+        XCTAssertEqual(Review.ending(i)!.shortfall, 0)
+    }
+
     /// A pause the video ends on, then the last frame held after it: one still stretch, so the
     /// hold counts toward the ending (it had looked like the screen changed where the hold began).
     func testAHeldLastFrameAfterAPauseCountsAsOneStill() throws {

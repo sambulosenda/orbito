@@ -774,6 +774,7 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     let off = f.off
     let t0 = f.trimStart, content = f.content
     var input = ReviewInput(aspect: f.aspect, timing: f.cards.timing(content: content))
+    input.outroOverApp = f.cards.background == .product && input.timing.outro > 0
     input.otherAspects = otherShapes
     input.titles = f.liveTitles
     input.callouts = f.liveCallouts

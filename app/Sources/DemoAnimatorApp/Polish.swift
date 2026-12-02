@@ -337,6 +337,7 @@ extension AppModel {
         let t0 = preview.trimStart, t1 = preview.trimEnd
         let content = max(0.1, t1 - t0)
         var i = ReviewInput(aspect: aspect, timing: preview.cardTiming)
+        i.outroOverApp = cards.background == .product && preview.cardTiming.outro > 0
         // The other shapes are checked only when the video is exported in several.
         if let exportShapes {
             i.otherAspects = exportShapes

@@ -89,6 +89,9 @@ public struct ReviewInput: Sendable {
     public var entrance = true
     /// The device leaves at the end.
     public var exit = false
+    /// The outro plays over the app, the device holding its last screen under the words: the
+    /// card's time is the ending's hold.
+    public var outroOverApp = false
     /// The end of the video is its out point, so footage can be added there (a held last frame).
     public var endIsOpen = true
     /// Where the device sits through the video, in each shape it's known for. A shape without
@@ -348,7 +351,8 @@ extension Review {
         }
         guard let change = last.max() else { return nil }
         let need = finalHold + (input.exit ? exitLength : 0)
-        return (change, max(0, need - (end - change)))
+        let card = input.outroOverApp ? max(0, input.timing.outro - CardTiming.outroOverlap) : 0
+        return (change, max(0, need - (end - change) - card))
     }
 }
 
