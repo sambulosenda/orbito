@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Server for App Demo Videos on Mac — Claude Code &amp; Cursor | Orbito</title>
+<meta name="description" content="Let Claude Code, Claude Desktop, Cursor, ChatGPT, or VS Code turn screen recordings into 3D app demo videos locally on your Mac with Orbito's built-in MCP server.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orbito">
+<meta property="og:url" content="https://orbitostudio.app/mcp-video-agent">
+<meta property="og:title" content="MCP Server for App Demo Videos on Mac — Orbito">
+<meta property="og:description" content="Connect Claude Code, Cursor, or Claude Desktop to Orbito's local MCP server to detect taps, blur private details, write captions, inspect frames, and render 3D app demos.">
+<meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="MCP Server for App Demo Videos — Orbito">
+<meta name="twitter:description" content="Built-in local MCP server for Claude Code, Cursor, ChatGPT, and VS Code. Turn screen recordings into 3D app demos on your Mac.">
+<meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<link rel="canonical" href="https://orbitostudio.app/mcp-video-agent">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="/favicon.png">
+<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Orbito", "item": "https://orbitostudio.app/" },
+        { "@type": "ListItem", "position": 2, "name": "MCP Video Agent", "item": "https://orbitostudio.app/mcp-video-agent" }
+      ]
+    },
+    {
+      "@type": "SoftwareApplication",
+      "name": "Orbito MCP Server",
+      "url": "https://orbitostudio.app/mcp-video-agent",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS 14 or later (Apple silicon)",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="top">
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <nav aria-label="Site">
+      <a href="/">Home</a>
+      <a href="/app-store-preview-video">App Store Previews</a>
+      <a href="/ios-simulator-demo-video">iOS Simulator</a>
+      <a href="/#price">Pricing</a>
+      <a href="/support">Support</a>
+    </nav>
+    <div class="end"><a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a></div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="lp-hero" aria-labelledby="lp-h1">
+    <div class="wrap">
+      <nav class="lp-crumb" aria-label="Breadcrumb">
+        <a href="/">Orbito</a>
+        <span aria-hidden="true">/</span>
+        <span>MCP video agent</span>
+      </nav>
+      <div class="lp-hero-grid">
+        <div class="lp-hero-copy">
+          <h1 id="lp-h1">Let your coding agent build and render app demos.</h1>
+          <p class="hero-lede">Orbito ships with a local Model Context Protocol (MCP) server inside the Mac app. Connect Claude Code, Claude Desktop, Cursor, ChatGPT, or VS Code to inspect recordings, detect taps and private info, preview frames, and render videos—100% locally on your Mac.</p>
+          <div class="lp-hero-cta">
+            <a class="btn-primary btn-hero" href="/start?dl" data-get>
+              <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+              </svg>
+              <span>Download free for Mac</span>
+            </a>
+            <p class="hero-meta">Bundled inside Orbito.app<span aria-hidden="true"> · </span>No cloud API keys<span aria-hidden="true"> · </span>Runs locally on Apple silicon</p>
+          </div>
+        </div>
+        <div class="terminal">
+          <div class="term-bar" aria-hidden="true">
+            <span class="dot dot-red"></span>
+            <span class="dot dot-yellow"></span>
+            <span class="dot dot-green"></span>
+          </div>
+          <div class="term-body">
+            <p class="term-comment"># Install in Claude Code</p>
+            <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpInstall">claude mcp add orbito -- "/Applications/Orbito.app/Contents/MacOS/orbito-mcp"</code></p>
+            <div class="term-foot">
+              <p>One-click install for Claude Desktop &amp; Cursor in Orbito › Settings.</p>
+              <button class="btn-copy" type="button" data-copy="mcpInstall">Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="workflow-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="workflow-h">What a single prompt turns into.</h2>
+        <p>Ask your agent to make an App Store preview, a feature clip for X, or a project you finish by hand in Orbito's UI. Your agent can visually inspect rendered frames before exporting.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>1. Inspect &amp; analyse</h3>
+          <p>Your agent calls <code>inspect_media</code> and <code>analyze_recording</code> to measure resolution, find taps, spot dead pauses, and flag private info like emails or notifications.</p>
+        </article>
+        <article class="lp-card">
+          <h3>2. Compose &amp; review frames</h3>
+          <p>It picks a motion and look with <code>list_presets</code>, generates local captions via <code>generate_captions</code>, checks App Store rules with <code>review_project</code>, and inspects frames via <code>render_contact_sheet</code>.</p>
+        </article>
+        <article class="lp-card">
+          <h3>3. Render or hand off</h3>
+          <p>Export straight to MP4, HEVC, ProRes 4444, or GIF with <code>render_demo</code>—or call <code>open_in_orbito</code> to hand you an editable project in the Mac window.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec lp-sec-surface" aria-labelledby="tools-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="tools-h">All eleven MCP tools included in Orbito.</h2>
+        <p>Everything runs through the bundled <code>orbito-mcp</code> binary on your Mac—no uploads, no tokens spent on remote video servers.</p>
+      </div>
+      <div class="lp-tools-grid">
+        <div class="lp-tool"><code>inspect_media</code><span>Reads dimensions, frame rate, codec, duration, and audio tracks of any recording or image.</span></div>
+        <div class="lp-tool"><code>analyze_recording</code><span>Detects tap locations, long pauses, and private on-screen details automatically on-device.</span></div>
+        <div class="lp-tool"><code>generate_captions</code><span>Transcribes speech locally on your Mac into timed caption tracks.</span></div>
+        <div class="lp-tool"><code>list_presets</code><span>Lists available templates, 39 spring motions, lighting looks, and export aspect ratios.</span></div>
+        <div class="lp-tool"><code>list_simulators</code><span>Finds running Xcode iOS Simulators available to record or inspect.</span></div>
+        <div class="lp-tool"><code>create_project</code><span>Builds a full editable Orbito project with motions, titles, blurs, and camera moves.</span></div>
+        <div class="lp-tool"><code>open_in_orbito</code><span>Opens the generated project directly in the Orbito Mac app for final tweaks.</span></div>
+        <div class="lp-tool"><code>review_project</code><span>Runs Orbito's own checks, including App Store Connect duration and resolution rules.</span></div>
+        <div class="lp-tool"><code>render_frame</code><span>Renders any exact timestamp as an image so the agent can visually verify framing and text.</span></div>
+        <div class="lp-tool"><code>render_contact_sheet</code><span>Renders a multi-frame grid across the timeline for quick visual QA in one call.</span></div>
+        <div class="lp-tool"><code>render_demo</code><span>Exports the finished video in 16:9, 1:1, 4:5, 9:16, App Store sizes, GIF, or ProRes 4444.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="clients-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="clients-h">Works with your existing AI coding tools.</h2>
+        <p>Open <strong>Orbito › Settings › AI &amp; MCP Server</strong> for one-click setup in Claude Desktop or Cursor, or point any MCP client at <code>/Applications/Orbito.app/Contents/MacOS/orbito-mcp</code>.</p>
+      </div>
+      <div class="lp-related">
+        <a href="/app-store-preview-video">App Store preview videos</a>
+        <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
+        <a href="/alternatives/rotato">Rotato alternative</a>
+        <a href="/alternatives/matte">Matte alternative</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="closer-band">
+  <div class="wrap closer-body">
+    <img class="closer-icon" src="/media/icon.png" width="120" height="120" alt="" loading="lazy">
+    <h2>Ship a feature.<br>Let your agent cut the demo.</h2>
+    <div class="closer-cta">
+      <a class="btn-primary btn-closer" href="/start?dl" data-get>
+        <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
+          <path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+        <span>Download free for Mac</span>
+      </a>
+      <p class="closer-sub">Free to use. $49 once to remove the mark. macOS 14+ on Apple silicon.</p>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="closer-foot">
+      <div class="foot-brand-group">
+        <a class="brand brand-sm brand-ink" href="/" aria-label="Orbito, home">
+          <img src="/media/icon-60.png" width="26" height="26" alt="" loading="lazy">
+          <span>Orbito</span>
+        </a>
+        <span class="foot-copy">© 2026</span>
+      </div>
+      <nav class="foot-links" aria-label="More">
+        <a href="/whats-new">What's new</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+        <a href="https://polar.sh/screencraft/portal">Manage your licence</a>
+      </nav>
+    </div>
+  </div>
+</footer>
+
+<script src="/main.js" defer></script>
+</body>
+</html>

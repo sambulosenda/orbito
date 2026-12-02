@@ -66,18 +66,33 @@ def body(markdown):
 
 for name, title in PAGES.items():
     content = body((ROOT / "docs/site" / f"{name}.md").read_text())
+    desc = html.escape(DESCRIPTIONS[name])
+    page_title = html.escape(f"Orbito — {title}")
+    page_url = f"https://orbitostudio.app/{name}"
     (ROOT / "site" / f"{name}.html").write_text(f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbito: {title}</title>
-<meta name="description" content="{html.escape(DESCRIPTIONS[name])}">
-<link rel="canonical" href="https://orbitostudio.app/{name}">
+<title>{page_title}</title>
+<meta name="description" content="{desc}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Orbito">
+<meta property="og:url" content="{page_url}">
+<meta property="og:title" content="{page_title}">
+<meta property="og:description" content="{desc}">
+<meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{page_title}">
+<meta name="twitter:description" content="{desc}">
+<meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<link rel="canonical" href="{page_url}">
 <link rel="icon" href="/favicon.png">
+<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/styles.css">
 <meta name="color-scheme" content="light">
-<meta name="theme-color" content="#F7F7FA">
+<meta name="theme-color" content="#FFFFFF">
 {SCRIPTS.get(name, "")}</head>
 <body>
 <header class="top">
