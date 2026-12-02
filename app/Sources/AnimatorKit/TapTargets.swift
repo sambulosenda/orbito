@@ -27,24 +27,48 @@ public struct TapTarget: Sendable, Equatable, Codable {
 }
 
 public enum TapTargets {
-    /// Where `words` are on `image` (the line that has them, case and accents aside; the biggest
-    /// such line), padded as a tapped control is: what a storyboard frames when it names words on
-    /// screen rather than a tap. nil when they aren't there.
+    /// Where `words` are on `image` (the line that has them, case, accents and punctuation aside;
+    /// the biggest such line, or lines together where they wrap), padded as a tapped control is:
+    /// what a storyboard frames when it names words on screen rather than a tap. nil when they
+    /// aren't there.
     public static func find(_ words: String, in image: CGImage) -> CGRect? {
-        let wanted = words.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let wanted = comparable(words)
         guard !wanted.isEmpty else { return nil }
-        let hits = ScreenText.read(image).compactMap { o -> CGRect? in
-            guard let s = o.topCandidates(1).first?.string,
-                  s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil).contains(wanted) else { return nil }
+        let lines: [(rect: CGRect, text: String)] = ScreenText.read(image).compactMap { o in
+            guard let s = o.topCandidates(1).first?.string else { return nil }
             let b = o.boundingBox
-            return CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+            return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), comparable(s))
+        }
+        var hits = lines.filter { $0.text.contains(wanted) }.map(\.rect)
+        if hits.isEmpty {
+            // Words that wrap (a heading set on two or three lines): a line read on with the ones
+            // under it, each just below the last and across from it.
+            for first in lines {
+                var text = first.text, box = first.rect, last = first.rect
+                for _ in 0..<2 {
+                    guard let next = lines.filter({ n in
+                        n.rect.minY > last.midY && n.rect.minY - last.maxY < max(n.rect.height, last.height) * 1.2
+                            && n.rect.minX < last.maxX && n.rect.maxX > last.minX
+                    }).min(by: { $0.rect.minY < $1.rect.minY }) else { break }
+                    text += " " + next.text
+                    box = box.union(next.rect)
+                    last = next.rect
+                    if text.contains(wanted) { hits.append(box); break }
+                }
+            }
         }
         guard let line = hits.max(by: { $0.height < $1.height }) else { return nil }
         let wide = CGFloat(image.width) / CGFloat(max(1, image.height))
-        let padded = line.insetBy(dx: -0.04 / wide, dy: -max(0.012, line.height * 0.8))
+        let padded = line.insetBy(dx: -0.04 / wide, dy: -max(0.012, min(line.height * 0.8, 0.04)))
         let r = padded.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         return r.isNull || r.isEmpty ? nil : r
+    }
+
+    /// Words as they're compared: case, accents and punctuation aside, single spaces.
+    static func comparable(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? String($0) : " " }.joined()
+            .split(separator: " ").joined(separator: " ")
     }
 
     /// The control at `point` (0...1, top left) in `image`, from the words on screen: the line of

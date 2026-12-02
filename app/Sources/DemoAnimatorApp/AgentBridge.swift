@@ -130,10 +130,14 @@ final class AgentBridge {
             }
             return describe(model).merging(["done": done]) { $1 }
         default:
-            let before = models.map(\.revision).reduce(0, +)
+            let before = Dictionary(uniqueKeysWithValues: models.map { (ObjectIdentifier($0), $0.revision) })
             if var result = try await edit(op, args: args, agent: agent) {
-                // Whether it made a step: a change to what's already so makes none.
-                if op != "save", args["op"] as? String != "list" { result["changed"] = models.map(\.revision).reduce(0, +) != before }
+                // Whether it made a step: a change to what's already so makes none. Each window
+                // against itself: one closing meanwhile (a blank one as a project opens) mustn't
+                // cancel out the step made in another, as a sum of them all did.
+                if op != "save", args["op"] as? String != "list" {
+                    result["changed"] = models.contains { m in before[ObjectIdentifier(m)].map { m.revision != $0 } ?? false }
+                }
                 return result
             }
             throw Refusal("UNKNOWN_OP", "Orbito doesn't know “\(op)”. Update Orbito, or the agent server, so both are the same version.")
