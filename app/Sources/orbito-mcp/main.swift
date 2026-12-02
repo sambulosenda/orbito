@@ -344,7 +344,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "make_video",
-        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook; on an opening card for a launch or a wide recording), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
+        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook, big and on two lines; on an opening card for a launch or a wide recording), ends a reel of a phone's recording on an end card over the app (app_name, the headline, an App Store button), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
         "inputSchema": [
             "type": "object",
             "properties": [

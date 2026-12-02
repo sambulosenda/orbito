@@ -774,7 +774,7 @@ extension Review {
     /// The title on two lines, broken at the space nearest its middle, so a headline too wide for
     /// the frame keeps its size; the words stay as they are. nil for a picture, one word, or a
     /// title already on more than one line.
-    static func wrapped(_ t: Title) -> Title? {
+    public static func wrapped(_ t: Title) -> Title? {
         guard !t.isPicture, !t.text.contains("\n") else { return nil }
         let chars = Array(t.text)
         let spaces = chars.indices.filter { chars[$0] == " " }

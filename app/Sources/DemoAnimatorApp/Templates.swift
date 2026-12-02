@@ -142,7 +142,15 @@ struct Template: Identifiable {
         }
         // With a second line the pair is centred on the headline's spot (stacked from it in a tall frame).
         let headlineY = subtitle && wideFrame ? at.y - 0.05 : at.y
-        let first = placed(out.first ?? Title(), y: headlineY, size: 0.085)
+        var first = placed(out.first ?? Title(), y: headlineY, size: 0.085)
+        if !wideFrame {
+            // In a tall frame, big and on two lines (three words or more), its top just under the
+            // band the platforms cover: one line across the frame reads small, and at the spot
+            // above the review would only move it down.
+            if first.text.split(separator: " ").count >= 3, let two = Review.wrapped(first) { first = two }
+            first.size = 0.1
+            first.y += Float(Review.safeArea(aspect).minY + 0.008 - Review.bounds(first, aspect: aspect).minY)
+        }
         if out.isEmpty { out.append(first) } else { out[0] = first }
         if subtitle {
             var second = out.count > 1 ? out[1] : Title()
@@ -152,6 +160,8 @@ struct Template: Identifiable {
                 second.weight = .medium
             }
             second = placed(second, y: headlineY + (wideFrame ? 0.115 : 0.075), size: 0.042)
+            // Stacked under the headline as it is in a tall frame.
+            if !wideFrame { second.y += Float(Review.bounds(first, aspect: aspect).maxY + 0.012 - Review.bounds(second, aspect: aspect).minY) }
             // Arrives just after the headline and leaves with it (placed gives both the same span).
             if added, second.duration > 0.5 { (second.start, second.duration) = (second.start + 0.25, second.duration - 0.25) }
             if out.count > 1 { out[1] = second } else { out.append(second) }

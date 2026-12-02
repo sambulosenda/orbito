@@ -142,6 +142,9 @@ extension AppModel {
         if let template { made.did.append("used the \(template.name) template") }
         if !words.isEmpty { made.did.append("titled it “\(words)”\(onCard ? " on its opening card" : "")") }
         if destination == .launch, name.isEmpty { made.notes.append("Give your app's name for the closing card (and the opening one).") }
+        if destination == .reels, !recordingIsWide {
+            if name.isEmpty { made.notes.append("Give your app's name for an end card.") } else { made.did.append("ended it on \(name)'s end card") }
+        }
 
         // What's tapped, pointed out: a callout on the controls that matter, named from their
         // words (in place of any there were). Polish then keeps their labels off the titles in
@@ -178,11 +181,19 @@ extension AppModel {
             let label = shape.rawValue.replacingOccurrences(of: ":", with: "x")
             progress("Styling \(label)")
             if aspect != shape { aspect = shape }
+            // The words in first, so the template sets them as the headline they are (on two
+            // lines in a tall frame), not as the stand-in it would have placed.
+            if let template, template.headline, !words.isEmpty {
+                if let i = titles.firstIndex(where: { !$0.isPicture }) { titles[i].text = words } else {
+                    var t = Title()
+                    t.text = words
+                    titles.append(t)
+                }
+            }
             if let template { apply(template, cardName: nil) }
             // A template made for 9:16 serves the App Store's sizes too.
             if aspect != shape { aspect = shape }
             if let template, template.headline, !words.isEmpty, let i = titles.firstIndex(where: { !$0.isPicture }) {
-                titles[i].text = words
                 // Over the device in a tall frame, the headline is the hook: up for the first
                 // seconds, then the camera is free to close in on what's tapped.
                 if template.aspect != nil {
@@ -197,6 +208,23 @@ extension AppModel {
                 cards.tagline = name.isEmpty ? "" : words
                 cards.intro = true
                 cards.outro = destination == .launch && !name.isEmpty
+            }
+            // A reel ends on the app: its name (with your brand's logo), the headline and where to
+            // get it, over its last screen. Not for a computer's screen, which the App Store
+            // button wouldn't suit.
+            if destination == .reels, !name.isEmpty, !recordingIsWide {
+                cards.outro = true
+                cards.outroStyle = .endCard
+                cards.background = .product
+                cards.outroName = name
+                cards.outroLine = words
+                cards.outroDuration = 2.5
+                if cards.logo == nil { cards.logo = brandKit.logo }
+                // The card says the headline: not the template's again over the ending as well,
+                // which would cross the card's words as it arrives.
+                if !words.isEmpty, let head = titles.first(where: { !$0.isPicture }) {
+                    titles.removeAll { $0.id != head.id && $0.text == head.text && $0.start > head.start }
+                }
             }
 
             // In your brand, when you've set one up (before Polish, which keeps its words readable).
