@@ -180,7 +180,12 @@ let guideSections: [(title: String, body: String)] = [
       (`card_text_size` 1.2-1.4); a card with only small words reads as an afterthought. Best:
       `card_background` product, the outro over the app itself (the device eases low and holds
       the last screen, the logo, name and line above it), so the video ends on the product with
-      its name.
+      its name. For a launch, a website or an ad, make that outro an end card (`outro_style`
+      end_card): the app's icon beside its name, the headline under them (`outro_line`), what to
+      do next on a button (`outro_tagline`: "Download free", "Try it free") and the web address
+      (`url`). No icon file? Cut one from the recording with `logo_from_recording` (the app's own
+      glyph, a website's logo in its header). On a short video keep the card brief
+      (`outro_length` 2-2.5).
     - **Sound that serves it.** Music under the picture, never over a voice; cuts on the beat.
     - **Captions when someone speaks,** since many people watch without sound.
     """),

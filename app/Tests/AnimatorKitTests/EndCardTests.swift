@@ -1,0 +1,62 @@
+@testable import AnimatorKit
+import XCTest
+
+/// The outro as an end card: the app's icon beside its name over the app, a line, the button.
+final class EndCardTests: XCTestCase {
+    private func cards(logo: URL) -> CardSettings {
+        var c = CardSettings()
+        c.outro = true
+        c.outroStyle = .endCard
+        c.background = .product
+        c.name = "Pace"
+        c.logo = logo
+        c.outroLine = "Every run at a glance"
+        c.outroTagline = "Download on the App Store"
+        return c
+    }
+
+    private func icon() throws -> URL {
+        let url = try scratchFolder(self).appendingPathComponent("icon.png")
+        let ctx = CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.setFillColor(CGColor(red: 1, green: 0.6, blue: 0.2, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        try writePNG(ctx.makeImage()!, to: url)
+        return url
+    }
+
+    func testTheLineIsKept() throws {
+        var c = CardSettings()
+        c.outroLine = "Every run at a glance"
+        let back = try JSONDecoder().decode(CardSettings.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.outroLine, "Every run at a glance")
+        XCTAssertEqual(back, c)
+    }
+
+    /// In a tall frame, over the app: the icon on the name's row, everything above the middle
+    /// (the device eases low under it), the button on one line.
+    func testOverTheAppTheIconSitsBesideTheName() throws {
+        let frame = CGSize(width: 1080, height: 1920)
+        let timing = CardTiming(content: 8, outro: 2.5)
+        let layers = TitleRenderer.cardLayers(cards(logo: try icon()), frame: frame, timing: timing, palette: nil)
+        let logo = try XCTUnwrap(layers.first { $0.width == $0.height && $0.pieces.isEmpty && $0.width < 400 })
+        let name = try XCTUnwrap(layers.first { $0 != logo })
+        XCTAssertEqual(logo.y, name.y, accuracy: 0.02, "one row")
+        XCTAssertLessThan(logo.x, name.x)
+        for l in layers { XCTAssertLessThan(l.y + l.size / 2, 0.5) }
+        // The button is the widest layer and no taller than one line of its text.
+        let pill = try XCTUnwrap(layers.max { $0.width < $1.width })
+        XCTAssertLessThan(pill.size, 0.06)
+    }
+
+    /// Beside a device moved aside in a wide frame: the words keep to the free side.
+    func testBesideTheDeviceTheWordsKeepToTheFreeSide() throws {
+        var c = cards(logo: try icon())
+        c.outroTagline = "Download free for Mac"
+        let frame = CGSize(width: 1920, height: 1080)
+        let layers = TitleRenderer.cardLayers(c, frame: frame, timing: CardTiming(content: 8, outro: 2.5),
+                                              palette: nil, deviceSide: 0.15)
+        let right = layers.map { $0.x + $0.size * Float($0.width) / Float($0.height) * 1080 / 1920 / 2 }.max() ?? 1
+        XCTAssertLessThanOrEqual(right, 0.08 + 0.32 + 0.005)
+    }
+}

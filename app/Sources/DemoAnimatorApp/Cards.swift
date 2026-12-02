@@ -151,6 +151,11 @@ private struct CardContent: View {
             TextField("What it counts", text: $model.cards.statLabel, prompt: Text("faster than by hand"))
                 .textFieldStyle(.roundedBorder)
         case .endCard:
+            if kind == .outro {
+                TextField("Line", text: $model.cards.outroLine, prompt: Text("Over the button (optional)"))
+                    .textFieldStyle(.roundedBorder)
+                    .help("A line between the name and the button: the video's headline, say")
+            }
             TextField("Web address", text: $model.cards.url, prompt: Text("yourapp.com (optional)"))
                 .textFieldStyle(.roundedBorder)
                 .help("Shown under the call to action")

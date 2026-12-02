@@ -244,6 +244,9 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     public var statLabel = ""
     /// An end card's web address, under its call to action.
     public var url = ""
+    /// An end card's line over its button, on the outro (the video's headline, say): the name,
+    /// this line, then what to do next on the button.
+    public var outroLine = ""
     /// The family their words are set in (as a title's `font`).
     public var font = "SF Pro"
     /// Their words' size, times the usual.
@@ -283,12 +286,13 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
             && a.layout == b.layout && a.textAnim == b.textAnim && a.logoAnim == b.logoAnim
             && a.introStyle == b.introStyle && a.outroStyle == b.outroStyle && a.background == b.background
             && a.features == b.features && a.statValue == b.statValue && a.statLabel == b.statLabel && a.url == b.url
+            && a.outroLine == b.outroLine
             && a.font == b.font && a.textScale == b.textScale
     }
 
     private enum CodingKeys: String, CodingKey {
         case intro, outro, name, tagline, outroName, outroTagline, logo, duration, outroDuration, top, bottom, layout, textAnim, logoAnim
-        case introStyle, outroStyle, background, features, statValue, statLabel, url, font, textScale
+        case introStyle, outroStyle, background, features, statValue, statLabel, url, outroLine, font, textScale
     }
 
     public init(from d: Decoder) throws {
@@ -316,6 +320,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         statValue = try c.decodeIfPresent(String.self, forKey: .statValue) ?? ""
         statLabel = try c.decodeIfPresent(String.self, forKey: .statLabel) ?? ""
         url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+        outroLine = try c.decodeIfPresent(String.self, forKey: .outroLine) ?? ""
         font = try c.decodeIfPresent(String.self, forKey: .font) ?? "SF Pro"
         textScale = try c.decodeIfPresent(Float.self, forKey: .textScale) ?? 1
     }
@@ -343,6 +348,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         if !statValue.isEmpty { try c.encode(statValue, forKey: .statValue) }
         if !statLabel.isEmpty { try c.encode(statLabel, forKey: .statLabel) }
         if !url.isEmpty { try c.encode(url, forKey: .url) }
+        if !outroLine.isEmpty { try c.encode(outroLine, forKey: .outroLine) }
         if font != "SF Pro" { try c.encode(font, forKey: .font) }
         if textScale != 1 { try c.encode(textScale, forKey: .textScale) }
     }
@@ -586,15 +592,28 @@ public enum TitleRenderer {
     /// aligned to the logo), or text alone.
     static func card(_ c: CardSettings, _ kind: CardKind, colors: (Rgb, Rgb), frame: CGSize, start: Double, end: Double,
                      entering: Bool, deviceSide: Float = 0) -> [OverlayLayer] {
-        let layers = cardLayout(c, kind, colors: colors, frame: frame, start: start, end: end, entering: entering)
+        var layers = cardLayout(c, kind, colors: colors, frame: frame, start: start, end: end, entering: entering)
         guard c.background == .product, kind == .outro, !layers.isEmpty else { return layers }
         let tall = frame.height > frame.width * 1.2
         let half = { (l: OverlayLayer) -> Float in l.size * Float(l.width) / Float(max(1, l.height)) * Float(frame.height / frame.width) / 2 }
         var dx: Float = 0, dy: Float
         if !tall, abs(deviceSide) >= 0.05 {
             // Beside the device in a wide frame: the words take the free side, 8% in from the
-            // frame's edge, in its middle; the device stays where it is.
-            let left = layers.map { $0.x - half($0) }.min() ?? 0.5, right = layers.map { $0.x + half($0) }.max() ?? 0.5
+            // frame's edge, in its middle; the device stays where it is. Wider than that side
+            // (about a third of the frame with the device moved aside by 0.15), they're made
+            // smaller, so a button doesn't run into the device.
+            var left = layers.map { $0.x - half($0) }.min() ?? 0.5, right = layers.map { $0.x + half($0) }.max() ?? 0.5
+            let room = 0.32 + max(0, abs(deviceSide) - 0.15)
+            if right - left > room {
+                let k = room / (right - left)
+                let cx = (left + right) / 2, cy = Float(0.5)
+                layers = layers.map { l in
+                    var l = l
+                    (l.x, l.y, l.size) = (cx + (l.x - cx) * k, cy + (l.y - cy) * k, l.size * k)
+                    return l
+                }
+                (left, right) = (cx - (cx - left) * k, cx + (right - cx) * k)
+            }
             let top = layers.map { $0.y - $0.size / 2 }.min() ?? 0.5, bottom = layers.map { $0.y + $0.size / 2 }.max() ?? 0.5
             dx = deviceSide > 0 ? 0.08 - left : 0.92 - right
             dy = 0.5 - (top + bottom) / 2
@@ -855,18 +874,24 @@ public enum TitleRenderer {
         return out
     }
 
-    /// An end card: the logo, the name, what to do next on a button-like pill, and a web address
-    /// under it, arriving in turn.
+    /// An end card: the logo, the name, on the outro a line (`outroLine`), what to do next on a
+    /// button-like pill, and a web address under it, arriving in turn. Over the app the logo is
+    /// the name's height, beside it (a tall stack would reach down onto the device).
     static func endContent(_ c: CardSettings, _ kind: CardKind, ink: Rgb, dark: Bool, frame: CGSize, start: Double, end: Double,
                            leave: (TextAnim, Double)) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
         let words = c.words(kind)
-        let logo = c.logo.flatMap { logoPicture($0, side: Int(frame.height * 0.18)) }
         var name = c.words()
         name.text = words.name
         name.size = c.textSize(0.1, frame)
         name.color = ink
         name.shadow = false
+        var line = c.words()
+        line.text = kind == .outro ? c.outroLine.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        line.size = c.textSize(0.05, frame)
+        line.weight = .semibold
+        line.color = ink
+        line.shadow = false
         var pill = c.words()
         pill.text = words.line.trimmingCharacters(in: .whitespaces).isEmpty ? "Download on the App Store" : words.line
         pill.size = c.textSize(0.046, frame)
@@ -883,29 +908,58 @@ public enum TitleRenderer {
         url.color = ink
         url.shadow = false
         let maxText = frame.width * 0.85
+        // The line and the button on one line each, smaller if need be (a button in two lines
+        // reads as a box of text, and a tall frame's stack grows down onto the device).
+        for i in [0, 1] {
+            let w = box(i == 0 ? line : pill, frame: frame, maxWidth: .greatestFiniteMagnitude).width
+            if w > 0.85 { if i == 0 { line.size *= Float(0.85 / w) } else { pill.size *= Float(0.85 / w) } }
+        }
         let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasLine = !line.text.isEmpty
         let hasURL = !c.url.trimmingCharacters(in: .whitespaces).isEmpty
-        let logoH = logo.map { CGFloat($0.height) / frame.height } ?? 0
         let nameBox = hasName ? box(name, frame: frame, maxWidth: maxText) : .zero
+        let lockup = kind == .outro && c.background == .product && hasName && c.logo != nil
+        let logo = c.logo.flatMap { logoPicture($0, side: lockup ? max(8, Int(nameBox.height * frame.height * 1.05)) : Int(frame.height * 0.18)) }
+        let logoW = logo.map { CGFloat($0.width) / frame.width } ?? 0
+        let logoH = logo.map { CGFloat($0.height) / frame.height } ?? 0
+        let lineBox = hasLine ? box(line, frame: frame, maxWidth: maxText) : .zero
         let pillBox = box(pill, frame: frame, maxWidth: maxText)
         let urlBox = hasURL ? box(url, frame: frame, maxWidth: maxText) : .zero
-        let parts: [CGFloat] = [logoH, nameBox.height, pillBox.height, urlBox.height]
+        let nameRow = lockup ? max(logoH, nameBox.height) : nameBox.height
+        let parts: [CGFloat] = [lockup ? 0 : logoH, nameRow, lineBox.height, pillBox.height, urlBox.height]
         let gaps: CGFloat = 0.022 * CGFloat(parts.filter { $0 > 0 }.count - 1)
         var y = 0.5 - (parts.reduce(0, +) + gaps) / 2
         var at = start
-        if let logo {
+        func addLogo(x: CGFloat, y: CGFloat) {
+            guard let logo else { return }
             out.append(OverlayLayer(rgba: logo.data, width: UInt32(logo.width), height: UInt32(logo.height),
-                                    x: 0.5, y: Float(y + logoH / 2), size: Float(logoH), start: at, end: end,
+                                    x: Float(x), y: Float(y), size: Float(logoH), start: at, end: end,
                                     animIn: c.logoAnim.wholeEquivalent, animOut: leave.0, durIn: 0.5, durOut: leave.1,
                                     depth: .front, pieces: [], rotationDeg: 0))
-            y += logoH + 0.022
             at += 0.2
         }
+        if !lockup, logo != nil {
+            addLogo(x: 0.5, y: y + logoH / 2)
+            y += logoH + 0.022
+        }
         if hasName {
-            out += textLayers(name, frame: frame, x: 0.5, y: Float(y + nameBox.height / 2), start: at, end: end,
+            var nameX: CGFloat = 0.5
+            if lockup {
+                let spacing: CGFloat = 0.018 * frame.height / frame.width
+                let left = 0.5 - (logoW + spacing + nameBox.width) / 2
+                addLogo(x: left + logoW / 2, y: y + nameRow / 2)
+                nameX = left + logoW + spacing + nameBox.width / 2
+            }
+            out += textLayers(name, frame: frame, x: Float(nameX), y: Float(y + nameRow / 2), start: at, end: end,
                               animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front, maxWidth: maxText)
-            y += nameBox.height + 0.022
+            y += nameRow + 0.022
             at += 0.25
+        }
+        if hasLine {
+            out += textLayers(line, frame: frame, x: 0.5, y: Float(y + lineBox.height / 2), start: at, end: end,
+                              animIn: c.textAnim, animOut: leave.0, durIn: 0.6, durOut: leave.1, depth: .front, maxWidth: maxText)
+            y += lineBox.height + 0.022
+            at += 0.2
         }
         out += textLayers(pill, frame: frame, x: 0.5, y: Float(y + pillBox.height / 2), start: at, end: end,
                           animIn: .pop, animOut: leave.0, durIn: 0.5, durOut: leave.1, depth: .front, maxWidth: maxText)

@@ -388,12 +388,15 @@ extension AgentBridge {
         }
         // The intro and outro cards: the app's name, a line under it, its icon.
         let cardKeys = ["intro", "outro", "card_name", "tagline", "outro_name", "outro_tagline", "logo",
-                        "intro_style", "outro_style", "card_background", "features", "stat_value", "stat_label", "url", "card_text_size"]
+                        "intro_style", "outro_style", "card_background", "features", "stat_value", "stat_label", "url", "card_text_size",
+                        "outro_line", "intro_length", "outro_length", "logo_from_recording"]
         if cardKeys.contains(where: { args[$0] != nil }) {
             var logo: URL?
             if let path = args["logo"] as? String, !path.isEmpty {
                 guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No picture at \(path).") }
                 logo = URL(fileURLWithPath: path)
+            } else if let spec = args["logo_from_recording"] {
+                logo = try await logoFromRecording(spec, model: model)
             }
             parts.append("Intro & Outro")
             changes.append {
@@ -415,6 +418,10 @@ extension AgentBridge {
                 if let v = args["stat_value"] as? String { model.cards.statValue = v }
                 if let v = args["stat_label"] as? String { model.cards.statLabel = v }
                 if let v = args["url"] as? String { model.cards.url = v }
+                if let v = args["outro_line"] as? String { model.cards.outroLine = v }
+                let lengths = CardSettings.lengths
+                if let v = Self.number(args["intro_length"]) { model.cards.duration = min(max(v, lengths.lowerBound), lengths.upperBound) }
+                if let v = Self.number(args["outro_length"]) { model.cards.outroDuration = min(max(v, lengths.lowerBound), lengths.upperBound) }
                 if let v = Self.number(args["card_text_size"]) {
                     model.cards.textScale = Float(min(max(v, Double(CardSettings.textScales.lowerBound)), Double(CardSettings.textScales.upperBound)))
                 }
@@ -507,6 +514,49 @@ extension AgentBridge {
                                 "logo_in_corner": k.logoInCorner]
         if let logo = k.logo { d["logo"] = logo.path }
         return d
+    }
+
+    /// The app's icon cut from the recording, for the cards when there's no icon file: `spec` is
+    /// [time (video seconds), x, y, w, h], the area 0...1 of the recorded screen (an app's own
+    /// glyph, a website's logo). Its corners are rounded as an app icon's are. A PNG in the
+    /// temporary folder; saving the project copies it into the project.
+    func logoFromRecording(_ spec: Any, model: AppModel) async throws -> URL {
+        let n = (spec as? [Any] ?? []).compactMap(Self.number)
+        guard n.count == 5, n[3] > 0.005, n[4] > 0.005, n[1] >= -0.001, n[2] >= -0.001, n[1] + n[3] <= 1.001, n[2] + n[4] <= 1.001 else {
+            throw Refusal("BAD_REQUEST", "logo_from_recording is [time, x, y, width, height]: video seconds, then the area 0...1 of the recorded screen.")
+        }
+        let time = model.preview.trimStart + max(0, n[0])
+        guard let frame = await model.preview.videoFrames(at: [time], maxSize: 2400).first ?? nil else {
+            throw Refusal("FAILED", "Orbito couldn't read the recording at \(n[0]) s.")
+        }
+        let w = CGFloat(frame.width), h = CGFloat(frame.height)
+        let area = CGRect(x: n[1] * w, y: n[2] * h, width: n[3] * w, height: n[4] * h).integral
+        guard let cut = frame.cropping(to: area), cut.width >= 8, cut.height >= 8 else {
+            throw Refusal("BAD_REQUEST", "That area of the recording is too small for a logo.")
+        }
+        // Up to 512 px on its long side, its corners rounded (22% of the short side).
+        let k = min(1, 512 / CGFloat(max(cut.width, cut.height)))
+        let size = CGSize(width: (CGFloat(cut.width) * k).rounded(), height: (CGFloat(cut.height) * k).rounded())
+        guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw Refusal("FAILED", "Orbito couldn't make the logo.")
+        }
+        let rect = CGRect(origin: .zero, size: size)
+        let r = min(size.width, size.height) * 0.22
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil))
+        ctx.clip()
+        ctx.interpolationQuality = .high
+        ctx.draw(cut, in: rect)
+        guard let icon = ctx.makeImage() else { throw Refusal("FAILED", "Orbito couldn't make the logo.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Orbito Logos", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appendingPathComponent("logo-\(UUID().uuidString.prefix(8)).png")
+        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+            throw Refusal("FAILED", "Orbito couldn't save the logo.")
+        }
+        CGImageDestinationAddImage(dest, icon, nil)
+        guard CGImageDestinationFinalize(dest) else { throw Refusal("FAILED", "Orbito couldn't save the logo.") }
+        return url
     }
 
     static func rgb(_ hex: String) throws -> Rgb {

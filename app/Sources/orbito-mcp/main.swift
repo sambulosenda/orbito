@@ -245,7 +245,11 @@ let toolDefinitions: [[String: Any]] = [
                 "features": ["type": "array", "items": ["type": "string"], "description": "A feature list card's lines (four at most, a few words each)."],
                 "stat_value": ["type": "string", "description": "A stat card's number as it should read: \"10×\", \"2,500+\", \"99.9%\". It counts up from zero."],
                 "stat_label": ["type": "string", "description": "What the number counts: \"faster than by hand\"."],
-                "url": ["type": "string", "description": "An end card's web address, under its call to action."]
+                "url": ["type": "string", "description": "An end card's web address, under its call to action."],
+                "outro_line": ["type": "string", "description": "An outro end card's line between the name and the button (its call to action, outro_tagline): the video's headline, say."],
+                "intro_length": ["type": "number", "description": "How long the intro plays, 1.5-6 s (2.5)."],
+                "outro_length": ["type": "number", "description": "How long the outro plays, 1.5-6 s (3). A short video ends better on 2-2.5."],
+                "logo_from_recording": ["type": "array", "items": ["type": "number"], "description": "The cards' logo cut from the recording when there's no icon file: [time (video seconds), x, y, w, h], the area 0...1 of the recorded screen (the app's own glyph, a website's logo), its corners rounded like an app icon's."]
             ],
             "required": ["project"]
         ]
