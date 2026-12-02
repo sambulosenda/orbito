@@ -432,7 +432,7 @@ extension AgentBridge {
                     throw Refusal("BAD_REQUEST", "Shot \(i + 1): area is [x, y, width, height], 0...1 of the screen from its top left.")
                 }
                 let at = taps.first?.begin ?? lead
-                plan.append(PlannedBeat(from: s.from, to: s.to, at: at, target: r, point: CGPoint(x: r.midX, y: r.midY)))
+                plan.append(PlannedBeat(from: s.from, to: s.to, at: at, target: r, point: CGPoint(x: r.midX, y: r.midY), area: true))
                 framed.append("close on the area")
             } else if frame == nil || (frame as? String) == "auto" {
                 let found = happening(first: false)

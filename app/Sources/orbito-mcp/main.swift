@@ -326,7 +326,7 @@ let toolDefinitions: [[String: Any]] = [
                     "properties": [
                         "from": ["type": "number", "description": "Where the shot starts in the recording, in seconds of the recording."],
                         "to": ["type": "number", "description": "Where it ends in the recording (at least 0.3 s after from)."],
-                        "frame": ["description": "What the camera frames: \"auto\" (default: each tap in the shot, on its control, else what changes), \"close\" (the first thing that happens, close), \"wide\" (the whole device), {\"control\": \"General\"} (those words on screen, tapped or not), or {\"area\": [x, y, w, h]} (0...1 of the screen from its top left)."],
+                        "frame": ["description": "What the camera frames: \"auto\" (default: each tap in the shot, on its control, else what changes), \"close\" (the first thing that happens, close), \"wide\" (the whole device), {\"control\": \"General\"} (those words on screen, tapped or not), or {\"area\": [x, y, w, h]} (0...1 of the screen from its top left; it fills the frame: on a page or a window, half the screen's width or less reads)."],
                         "words": ["type": "string", "description": "A title over this shot (the same words on shots in a row are one title across them). Any shot with words replaces the project's titles (pictures stay)."],
                         "speed": ["type": "number", "description": "0.25-4, 1 as recorded."],
                     ],

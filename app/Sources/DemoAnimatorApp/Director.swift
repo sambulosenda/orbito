@@ -12,6 +12,9 @@ struct PlannedBeat: Equatable {
     var target: CGRect?
     var point: CGPoint?
     var wide = false
+    /// `target` is an area the agent chose: the frame is filled with it, as asked (a control
+    /// found by its words, or tapped, gets room round it).
+    var area = false
 }
 
 /// The director: one flowing camera move across the whole video, built from where the taps are.
@@ -28,6 +31,8 @@ extension AppModel {
         /// What's to be shown, 0...1 of the screen (the control tapped, or the part that changed),
         /// when it's known: framed whole, around its middle.
         var target: CGRect?
+        /// The target is an area the agent chose (PlannedBeat.area).
+        var area = false
         /// Where its clip starts (edited time), when it opens one: a storyboard's shot.
         var cut: Double?
         /// Where the shot centres: the target's middle, else the middle of the points.
@@ -123,7 +128,7 @@ extension AppModel {
                 ?? p.target.map { (x: Float($0.midX), y: Float($0.midY)) } ?? (x: Float(0.5), y: Float(0.45))
             if p.wide { wide.insert(beats.count) }
             let opens = e.starts.contains { abs($0 - from) < 1e-3 } && from > t0 + 0.05
-            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target, cut: opens ? from : nil))
+            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target, area: p.area && !p.wide, cut: opens ? from : nil))
         }
         return (beats, wide)
     }
@@ -259,18 +264,28 @@ extension AppModel {
         // at most 60% of the frame each way (a drag's whole path, or two taps close together); a
         // push of less than a quarter isn't worth making, so such a beat is a new angle instead.
         let wideScreen = preview.videoSize.width > preview.videoSize.height
+        // What a beat frames. On a wide screen (a window, a page) with something small under the
+        // pointer (a dot, a button), with what's round it: at least 40% of the screen across and
+        // 35% down, not a frame of empty canvas.
+        func target(_ b: Beat) -> CGRect? {
+            guard let r = b.target else { return nil }
+            return wideScreen && !b.area ? r.insetBy(dx: -max(0, (0.4 - r.width) / 2), dy: -max(0, (0.35 - r.height) / 2)) : r
+        }
+        // The closest each beat may go: its target filling the frame, whole. Closer, to put the
+        // device's edge well past the frame's, would crop what it frames.
+        let most: [Float] = beats.map { b in
+            guard let r = target(b) else { return .infinity }
+            return min(1 / (Float(r.width) * onScreen.w), 1 / (Float(r.height) * onScreen.h))
+        }
         var zooms = beats.map { b -> Float in
             var fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
             var fitH = b.spread.y > 0.01 ? 0.6 / (b.spread.y * onScreen.h) : .infinity
-            // A known target fills about three quarters of the frame, whole. On a wide screen (a
-            // window, a page) with something small under the pointer (a dot, a button), with what's
-            // round it: at least 40% of the screen across and 35% down, not a frame of empty canvas.
-            if var r = b.target {
-                if wideScreen {
-                    r = r.insetBy(dx: -max(0, (0.4 - r.width) / 2), dy: -max(0, (0.35 - r.height) / 2))
-                }
-                fitW = min(fitW, 0.75 / (Float(r.width) * onScreen.w))
-                fitH = min(fitH, 0.75 / (Float(r.height) * onScreen.h))
+            // A known target fills about three quarters of the frame, whole; an area the agent
+            // chose nearly all of it (what they framed is the shot).
+            if let r = target(b) {
+                let fill: Float = b.area ? 0.9 : 0.75
+                fitW = min(fitW, fill / (Float(r.width) * onScreen.w))
+                fitH = min(fitH, fill / (Float(r.height) * onScreen.h))
             }
             let z = max(1, min(close, fitW, fitH))
             return z < 1.25 ? 1 : z
@@ -306,7 +321,8 @@ extension AppModel {
         // crops its near edge in a close-up: nearer face-on, as a reader holds a page.
         let turnScale = max(0.35, 1 - ownTurn / 40) * (wideScreen ? 0.5 : 1)
         var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
-        let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] }
+        // A page or a window tilted as far reads as text leaning away: half as much.
+        let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] * (wideScreen ? 0.5 : 1) }
         // On the music's beat, when there's music with one: each shot lands on the beat nearest
         // where it would (never after its tap).
         let grid = musicBeats.map { $0 }
@@ -486,13 +502,13 @@ extension AppModel {
                     pushes[i] = 99
                     changed = true
                 } else if hits(grazing) {
-                    if pushes[i] < 3 {
-                        zooms[i] = min(base[i] * 1.5, zooms[i] * 1.12)
+                    if pushes[i] < 3, zooms[i] < most[i] - 0.02 {
+                        zooms[i] = min(base[i] * 1.5, most[i], zooms[i] * 1.12)
                         pushes[i] += 1
                         changed = true
                     } else if zooms[i] > 1 {
                         // Closer didn't do it: back from where it started, until it has room.
-                        zooms[i] = max(1, (pushes[i] == 3 ? base[i] : zooms[i]) * 0.92)
+                        zooms[i] = max(1, (pushes[i] < 4 ? base[i] : zooms[i]) * 0.92)
                         pushes[i] = 4
                         changed = true
                     } else if turns[i] > 4 {

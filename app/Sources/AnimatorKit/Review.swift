@@ -864,11 +864,14 @@ extension Review {
         let b = s.bodyBox
         guard b.width > 0, b.height > 0 else { return false }
         let margin: CGFloat = 0.004
-        // How far past each edge the device reaches, as a part of its size that way.
-        let past = [-b.minX / b.width, (b.maxX - 1) / b.width, -b.minY / b.height, (b.maxY - 1) / b.height]
+        // How far past each edge the device reaches (fractions of the frame): grazing, within a
+        // tenth of its size that way, a device as big as most of the frame at most. Past that a
+        // close-up's crop is plainly on purpose: a laptop's size takes in its base, and a tenth of
+        // a laptop three frames tall had its lid grazing a third of a frame past the edge.
+        let past = [-b.minX, b.maxX - 1, -b.minY, b.maxY - 1]
         let size = [b.width, b.width, b.height, b.height]
         return zip(past, size).contains { over, extent in
-            over < 0.1 && over * extent > -margin
+            over < 0.1 * min(extent, 0.8) && over > -margin
         }
     }
 

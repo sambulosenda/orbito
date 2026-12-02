@@ -194,6 +194,10 @@ let guideSections: [(title: String, body: String)] = [
       screen. Use `area` [x, y, w, h] for a region (a form, a list, a card), or `target_x`,
       `target_y` with `size` around a tap. Start it about 0.3-0.5 s before the tap and hold it
       through the result. `hold` keeps it close until the next move.
+    - **Close-ups on a page or a window** (a website, a Mac app): its words read only when the
+      area is about half the screen's width or less: a section (a headline and its paragraph, a
+      panel), not the whole width, which is a wide shot. An area fills the frame, up to the
+      director's closest (about 3x on a wide recording).
     - **Orbit, push-in, pull-back, sweep** (edit_camera op add, kind ...): whole-scene moves for
       a reveal or an ending. Use them sparingly: one per moment that deserves it.
 
