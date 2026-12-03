@@ -1,6 +1,6 @@
 # Orbito: Support
 
-Orbito turns a screen recording of your app into a demo video on a 3D phone. New to it? [Getting started](/start) covers installing and your first video.
+Orbito turns a screen recording of your iOS, Android, iPad or Mac app into a demo video. New to it? [Getting started](/start) covers installing and your first video.
 
 ## Getting started
 1. Drop a screen recording (MOV or MP4) or a screenshot onto the window, or choose File > Open.
@@ -15,7 +15,7 @@ Orbito turns a screen recording of your app into a demo video on a 3D phone. New
 
 **A project says it can't find its recording.** That happens only to projects last saved by Orbito 1.0. Choose Locate… and point to the recording; the project then keeps a copy of it.
 
-**How do I record my app?** With a Simulator running, click Record in Orbito, use your app, then click Stop and Open. Or, in the Simulator, choose File > Record Screen. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.
+**How do I record my app?** With a Simulator or cabled iPhone/iPad connected, click Record in Orbito, use your app, then click Stop and Open. To capture a Mac app or website, choose Record › This Mac › Mac Window. You can also AirDrop a Screen Recording from Control Centre or drop in any MOV or MP4.
 
 **How do I add my licence?** Paste the key under Licence in Orbito's Settings and click Activate. To move it to another Mac, choose Remove from This Mac first. Your key and receipt are in Polar's [customer portal](https://polar.sh/screencraft/portal).
 

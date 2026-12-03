@@ -1,5 +1,11 @@
 # What's new in Orbito
 
+## 1.1.1, 3 December 2026
+
+- **iPhone 18 Pro & Pro Max**: redesigned procedural device with continuous squircle corners matching real iPhone proportions, a softer contoured unibody side rail, compact Dynamic Island, and a sculpted CNC camera plateau with a six-blade variable-aperture main lens and tetraprism telephoto.
+- **New finishes**: Glacier and Burgundy join Silver and Black, with colour-matched frosted Ceramic Shield back glass.
+- **Cleaner camera & bevel rendering**: geometric specular anti-aliasing removes edge shimmer around lens collars, flash/LiDAR rings, side buttons, and glass seams, with a subtle rim catchlight along the front glass.
+
 ## 1.1, 30 November 2026
 
 - **A window for each project**: open several at once, side by side or as tabs. File › New starts another, and opening a recording while a project is open gives it a window of its own, in the same look.

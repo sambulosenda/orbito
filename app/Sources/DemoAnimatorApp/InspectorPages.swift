@@ -713,6 +713,8 @@ extension DeviceColor {
         switch self {
         case .silver: "Silver"
         case .black: "Black"
+        case .glacier: "Glacier"
+        case .burgundy: "Burgundy"
         case .blue: "Blue"
         case .orange: "Orange"
         }
@@ -720,14 +722,16 @@ extension DeviceColor {
 
     var swatch: Color {
         switch self {
-        case .silver: Color(red: 0.84, green: 0.84, blue: 0.83)
-        case .black: Color(red: 0.2, green: 0.2, blue: 0.22)
+        case .silver: Color(red: 0.85, green: 0.85, blue: 0.86)
+        case .black: Color(red: 0.16, green: 0.16, blue: 0.18)
+        case .glacier: Color(red: 0.72, green: 0.79, blue: 0.86)
+        case .burgundy: Color(red: 0.42, green: 0.15, blue: 0.21)
         case .blue: Color(red: 0.6, green: 0.68, blue: 0.82)
         case .orange: Color(red: 0.93, green: 0.5, blue: 0.24)
         }
     }
 
-    static let all: [DeviceColor] = [.silver, .black, .blue, .orange]
+    static let all: [DeviceColor] = [.silver, .black, .glacier, .burgundy]
 }
 
 /// How a device is drawn: the realistic phone (or a model file), the flat mockup, or the
@@ -847,7 +851,11 @@ struct DeviceFinishSwatches: View {
     var body: some View {
         var items: [SwatchItem<DeviceFinish>] = []
         if hasFrameColours && !flat {
-            items = DeviceColor.all.map { SwatchItem(value: .frame($0), name: $0.title, color: $0.swatch) }
+            var colors = DeviceColor.all
+            if case .frame(let active) = finish.wrappedValue, !colors.contains(active) {
+                colors.append(active)
+            }
+            items = colors.map { SwatchItem(value: .frame($0), name: $0.title, color: $0.swatch) }
         } else {
             items = [SwatchItem(value: .plain, name: hasFrameColours ? "Plain" : "As Modelled", color: Color(white: 0.16))]
         }

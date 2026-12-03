@@ -4,17 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbito — Support</title>
-<meta name="description" content="Getting started with Orbito, answers to common questions, and how to reach support.">
+<meta name="description" content="Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Orbito">
 <meta property="og:url" content="https://orbitostudio.app/support">
 <meta property="og:title" content="Orbito — Support">
-<meta property="og:description" content="Getting started with Orbito, answers to common questions, and how to reach support.">
+<meta property="og:description" content="Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Orbito — Support">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Orbito — Support">
-<meta name="twitter:description" content="Getting started with Orbito, answers to common questions, and how to reach support.">
+<meta name="twitter:description" content="Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="Orbito — Support">
 <link rel="canonical" href="https://orbitostudio.app/support">
 <link rel="icon" href="/favicon.png">
 <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -24,16 +28,47 @@
 <meta name="theme-color" content="#FFFFFF">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/whats-new" data-menu-close>What's new</a>
+      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/support" data-menu-close>Support</a>
+      <a href="/privacy" data-menu-close>Privacy</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl">Download</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
-<main class="wrap doc">
+<main class="wrap doc" id="main">
 <h1>Orbito: Support</h1>
-<p>Orbito turns a screen recording of your app into a demo video on a 3D phone. New to it? <a href="/start">Getting started</a> covers installing and your first video.</p>
+<p>Orbito turns a screen recording of your iOS, Android, iPad or Mac app into a demo video. New to it? <a href="/start">Getting started</a> covers installing and your first video.</p>
 <h2>Getting started</h2>
 <ol>
 <li>Drop a screen recording (MOV or MP4) or a screenshot onto the window, or choose File &gt; Open.</li>
@@ -45,7 +80,7 @@
 <p><strong>Where do exports go?</strong> Beside the recording, unless you choose another folder under "Save to". Recordings made from inside Orbito go to the Orbito folder in Movies.</p>
 <p><strong>Can I move a project, or send it to someone?</strong> Yes. A project keeps a copy of its recordings, pictures and sounds inside it, so it opens wherever it goes. On the same disk the copy takes no extra space.</p>
 <p><strong>A project says it can't find its recording.</strong> That happens only to projects last saved by Orbito 1.0. Choose Locate… and point to the recording; the project then keeps a copy of it.</p>
-<p><strong>How do I record my app?</strong> With a Simulator running, click Record in Orbito, use your app, then click Stop and Open. Or, in the Simulator, choose File &gt; Record Screen. On an iPhone, add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.</p>
+<p><strong>How do I record my app?</strong> With a Simulator or cabled iPhone/iPad connected, click Record in Orbito, use your app, then click Stop and Open. To capture a Mac app or website, choose Record › This Mac › Mac Window. You can also AirDrop a Screen Recording from Control Centre or drop in any MOV or MP4.</p>
 <p><strong>How do I add my licence?</strong> Paste the key under Licence in Orbito's Settings and click Activate. To move it to another Mac, choose Remove from This Mac first. Your key and receipt are in Polar's <a href="https://polar.sh/screencraft/portal">customer portal</a>.</p>
 <p><strong>The app closed unexpectedly. Is my work lost?</strong> No. Orbito saves your projects as you work, even ones you haven't named yet, and brings their windows back the next time you open it. To go back to an earlier state of a saved project, choose File &gt; Revert To.</p>
 <h2>Contact</h2>
@@ -53,8 +88,9 @@
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
   </div>
 </footer>
+<script src="/main.js" defer></script>
 </body>
 </html>

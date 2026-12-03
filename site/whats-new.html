@@ -4,17 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orbito — What&#x27;s new</title>
-<meta name="description" content="What each version of Orbito added, newest first.">
+<meta name="description" content="Release notes for Orbito on Mac: Mac window and cabled iPhone/iPad recording, Polish Whole Video, beat-snapped music, and agent MCP tools.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Orbito">
 <meta property="og:url" content="https://orbitostudio.app/whats-new">
 <meta property="og:title" content="Orbito — What&#x27;s new">
-<meta property="og:description" content="What each version of Orbito added, newest first.">
+<meta property="og:description" content="Release notes for Orbito on Mac: Mac window and cabled iPhone/iPad recording, Polish Whole Video, beat-snapped music, and agent MCP tools.">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Orbito — What&#x27;s new">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Orbito — What&#x27;s new">
-<meta name="twitter:description" content="What each version of Orbito added, newest first.">
+<meta name="twitter:description" content="Release notes for Orbito on Mac: Mac window and cabled iPhone/iPad recording, Polish Whole Video, beat-snapped music, and agent MCP tools.">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="Orbito — What&#x27;s new">
 <link rel="canonical" href="https://orbitostudio.app/whats-new">
 <link rel="icon" href="/favicon.png">
 <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -24,15 +28,52 @@
 <meta name="theme-color" content="#FFFFFF">
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/whats-new" data-menu-close>What's new</a>
+      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/support" data-menu-close>Support</a>
+      <a href="/privacy" data-menu-close>Privacy</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl">Download</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
-<main class="wrap doc">
+<main class="wrap doc" id="main">
 <h1>What's new in Orbito</h1>
+<h2>1.1.1, 3 December 2026</h2>
+<ul>
+<li><strong>iPhone 18 Pro &amp; Pro Max</strong>: redesigned procedural device with continuous squircle corners matching real iPhone proportions, a softer contoured unibody side rail, compact Dynamic Island, and a sculpted CNC camera plateau with a six-blade variable-aperture main lens and tetraprism telephoto.</li>
+<li><strong>New finishes</strong>: Glacier and Burgundy join Silver and Black, with colour-matched frosted Ceramic Shield back glass.</li>
+<li><strong>Cleaner camera &amp; bevel rendering</strong>: geometric specular anti-aliasing removes edge shimmer around lens collars, flash/LiDAR rings, side buttons, and glass seams, with a subtle rim catchlight along the front glass.</li>
+</ul>
 <h2>1.1, 30 November 2026</h2>
 <ul>
 <li><strong>A window for each project</strong>: open several at once, side by side or as tabs. File › New starts another, and opening a recording while a project is open gives it a window of its own, in the same look.</li>
@@ -68,8 +109,9 @@
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
   </div>
 </footer>
+<script src="/main.js" defer></script>
 </body>
 </html>

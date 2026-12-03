@@ -1,8 +1,8 @@
-# Orbito Studio: Privacy Policy
+# Orbito: Privacy Policy
 
-Last updated: 14 November 2026
+Last updated: 3 December 2026
 
-Orbito Studio does not collect, store or share any personal data.
+Orbito does not collect, store or share any personal data.
 
 - **No account.** The app has no sign-in.
 - **Nothing of yours is uploaded.** Your recordings, screenshots, projects and exports stay on your Mac. The Mac App Store version makes no network requests at all.

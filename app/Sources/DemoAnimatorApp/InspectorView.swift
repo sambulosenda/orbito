@@ -1445,7 +1445,7 @@ struct DeviceModelPicker: View {
 
     /// The built-in phones, by the tag the picker uses for them.
     private static let phones: [(tag: String, name: String, size: DeviceSize)] =
-        [("pro", "iPhone 17 Pro", .pro), ("pro-max", "iPhone 17 Pro Max", .proMax), ("android", "Android Phone", .android)]
+        [("pro", "iPhone 18 Pro", .pro), ("pro-max", "iPhone 18 Pro Max", .proMax), ("android", "Android Phone", .android)]
 
     var body: some View {
         @Bindable var model = model

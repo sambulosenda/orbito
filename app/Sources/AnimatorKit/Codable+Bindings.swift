@@ -119,7 +119,7 @@ extension Studio: NamedEnumCodable {
 
 extension DeviceColor: NamedEnumCodable {
     public static var names: [(String, DeviceColor)] {
-        [("silver", .silver), ("black", .black), ("blue", .blue), ("orange", .orange)]
+        [("silver", .silver), ("black", .black), ("glacier", .glacier), ("burgundy", .burgundy), ("blue", .blue), ("orange", .orange)]
     }
 }
 

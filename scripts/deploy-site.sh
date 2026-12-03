@@ -24,7 +24,7 @@ fi
 python3 "$REPO_ROOT/scripts/site-pages.py"
 rm -rf "$STAGE"
 mkdir -p "$STAGE" "$RELEASES"
-rsync -a --exclude img --exclude wrangler.jsonc --exclude worker.js --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
+rsync -a --exclude .DS_Store --exclude img --exclude wrangler.jsonc --exclude worker.js --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
 
 LATEST="$(ls -t "$RELEASES"/Orbito-*.dmg 2>/dev/null | head -1 || true)"
 if [ -n "$LATEST" ]; then

@@ -62,8 +62,8 @@ if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
     cp "$REPO_ROOT/samples/sample.mp4" "$APP/Contents/Resources/Sample.mp4"
 fi
 # The short loop the empty window plays, to show what a recording becomes before one is opened
-# (one of the site's motion clips: 240 KB, silent).
-cp "$REPO_ROOT/site/media/motion-orbit-glide.mp4" "$APP/Contents/Resources/Welcome.mp4"
+# (240 KB, silent).
+cp "$REPO_ROOT/app/Resources/Welcome.mp4" "$APP/Contents/Resources/Welcome.mp4"
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
 # App icon. app/Resources/AppIcon.icon is the layered icon (Icon Composer document) and

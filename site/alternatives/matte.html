@@ -3,18 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Orbito vs Matte — A $49 One-Time Mac App Demo Maker | Orbito</title>
-<meta name="description" content="Comparing Orbito and Matte on Mac. Orbito turns app screen recordings into 3D demo videos offline with automatic tap zooms, an MCP server, and $49 one-time pricing.">
+<title>Orbito vs Matte — $49 One-Time Mac Demo Maker</title>
+<meta name="description" content="Compare Orbito and Matte on Mac. Orbito turns iOS, Android and Mac recordings into demos offline with automatic tap zooms, MCP server and $49 once.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Orbito">
 <meta property="og:url" content="https://orbitostudio.app/alternatives/matte">
 <meta property="og:title" content="Orbito — A $49 One-Time Matte Alternative for Mac">
 <meta property="og:description" content="Native Mac app demo maker with automatic tap zooms, App Store preview validation, built-in MCP server for coding agents, and $49 paid once—no subscription.">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Orbito vs Matte — $49 One-Time Mac Demo Maker">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Orbito — A $49 One-Time Matte Alternative for Mac">
 <meta name="twitter:description" content="Native Apple silicon app demo video maker. Every feature free to try, $49 once for three Macs, 100% offline, with built-in MCP server.">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="Orbito vs Matte — $49 One-Time Mac Demo Maker">
 <link rel="canonical" href="https://orbitostudio.app/alternatives/matte">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#FFFFFF">
@@ -39,7 +43,10 @@
       "url": "https://orbitostudio.app/",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
-      "offers": { "@type": "Offer", "price": "49", "priceCurrency": "USD" }
+      "offers": [
+        { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
+        { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
+      ]
     }
   ]
 }
@@ -48,9 +55,34 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
+      <a href="/ios-simulator-demo-video" data-menu-close>iOS Simulator</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/#price" data-menu-close>Pricing</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
+
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site">
       <a href="/">Home</a>
       <a href="/app-store-preview-video">App Store Previews</a>
@@ -58,7 +90,12 @@
       <a href="/mcp-video-agent">MCP Agent</a>
       <a href="/#price">Pricing</a>
     </nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -171,7 +208,7 @@
 
 <footer class="closer-band">
   <div class="wrap closer-body">
-    <img class="closer-icon" src="/media/icon.png" width="120" height="120" alt="" loading="lazy">
+    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy">
     <h2>One recording.<br>No subscription.</h2>
     <div class="closer-cta">
       <a class="btn-primary btn-closer" href="/start?dl" data-get>
@@ -188,7 +225,7 @@
     <div class="closer-foot">
       <div class="foot-brand-group">
         <a class="brand brand-sm brand-ink" href="/" aria-label="Orbito, home">
-          <img src="/media/icon-60.png" width="26" height="26" alt="" loading="lazy">
+          <img src="/media/icon-60.webp" width="26" height="26" alt="" loading="lazy">
           <span>Orbito</span>
         </a>
         <span class="foot-copy">© 2026</span>

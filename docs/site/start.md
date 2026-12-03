@@ -15,7 +15,8 @@
 
 ## Record your app
 - **In the Simulator**: with a Simulator running, click Record in Orbito, use your app, then click Stop and Open.
-- **On an iPhone**: add Screen Recording to Control Centre, record, then AirDrop the video to your Mac.
+- **On a cabled iPhone or iPad**: plug your device into your Mac and record it directly from Orbito, or AirDrop a Screen Recording from Control Centre.
+- **A Mac window or website**: choose Record › This Mac › Mac Window to record one window with its clicks logged as taps.
 
 ## Remove the mark
 Exports from the free version carry a small "Made with Orbito" mark. [Buy a licence](https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa) for $49, then paste the key under Licence in Orbito's Settings and click Activate.

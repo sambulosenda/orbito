@@ -22,6 +22,8 @@ pub enum DeviceColor {
     Black,
     Blue,
     Orange,
+    Burgundy,
+    Glacier,
 }
 
 /// Which phone the procedural device is. The screen always takes the recording's shape; this
@@ -123,19 +125,21 @@ impl PhoneDims {
         // smaller against a larger body.
         let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
         let half_h = 1.0;
-        // A tablet's bezel is about 8 mm to its 250 mm of height.
-        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if size == DeviceSize::Android { 0.03 * k } else { 0.036 * k };
+        // A tablet's bezel is about 8 mm to its 250 mm of height; iPhone 18 Pro is 71.9 × 150.0 mm.
+        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if size == DeviceSize::Android { 0.03 * k } else { 0.0355 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
-        let corner_r = if tablet { corner_r * if flat { 0.7 } else { 0.95 } } else { corner_r };
-        // A phone is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to its 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if size == DeviceSize::Android { 0.0567 * k } else { 0.058 * k };
+        // Real iPhones keep the same physical corner radius in mm across Pro and Pro Max, so on a
+        // taller body it is `k` times smaller; tablets carry a tighter ratio against their 250 mm height.
+        let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else { corner_r * k };
+        // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to 250.
+        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if size == DeviceSize::Android { 0.0567 * k } else { 0.05833 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.015 * k } else { 0.02 * k },
+            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.018 * k } else { 0.025 * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
@@ -183,6 +187,48 @@ impl PhoneDims {
 /// Tablet screens are close to 4:3 (either orientation); phones are 19.5:9 or so.
 pub fn is_tablet(screen_aspect: f32) -> bool {
     screen_aspect.max(1.0 / screen_aspect) < 1.7
+}
+
+/// Continuous-corner exponent (superellipse) matching modern iPhone / iPad squircle corners:
+/// curvature ramps smoothly from zero at the straight edges (G2 continuity, no circular-arc kink).
+const SQUIRCLE_P: f32 = 2.6;
+/// Tangent distance along each straight edge as a multiple of the equivalent circular radius `r`,
+/// chosen so the 45° corner diagonal matches a circle of radius `r`: (1 - 2^-0.5) / (1 - 2^(-1/p)).
+const SQUIRCLE_EXT: f32 = 1.2515;
+
+/// Distance from a corner along each straight edge where the continuous corner starts curving.
+pub(crate) fn squircle_span(half_w: f32, half_h: f32, r: f32) -> f32 {
+    (r * SQUIRCLE_EXT).min(half_w * 0.99).min(half_h * 0.99)
+}
+
+/// Counter-clockwise continuous rounded-rectangle (squircle) outline: (point, outward normal).
+pub(crate) fn squircle_outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
+    let span = squircle_span(half_w, half_h, r);
+    let alpha = 2.0 / SQUIRCLE_P;
+    let beta = 2.0 - alpha;
+    let anchors = [
+        Vec2::new(half_w - span, half_h - span),
+        Vec2::new(-(half_w - span), half_h - span),
+        Vec2::new(-(half_w - span), -(half_h - span)),
+        Vec2::new(half_w - span, -(half_h - span)),
+    ];
+    let rot = |i: usize, v: Vec2| match i {
+        0 => v,
+        1 => Vec2::new(-v.y, v.x),
+        2 => Vec2::new(-v.x, -v.y),
+        _ => Vec2::new(v.y, -v.x),
+    };
+    let mut out = Vec::with_capacity(4 * (segs + 1));
+    for (i, c) in anchors.iter().enumerate() {
+        for s in 0..=segs {
+            let a = s as f32 / segs as f32 * std::f32::consts::FRAC_PI_2;
+            let (ca, sa) = (a.cos().max(0.0), a.sin().max(0.0));
+            let p = *c + rot(i, Vec2::new(ca.powf(alpha), sa.powf(alpha))) * span;
+            let n = rot(i, Vec2::new(ca.powf(beta), sa.powf(beta))).normalize();
+            out.push((p, n));
+        }
+    }
+    out
 }
 
 /// Counter-clockwise rounded-rectangle outline: (point, outward normal).
@@ -238,8 +284,8 @@ pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.
 fn flat_body(d: &PhoneDims) -> Mesh {
-    let segs = 16;
-    let ring = outline(d.half_w, d.half_h, d.corner_r, segs);
+    let segs = 20;
+    let ring = squircle_outline(d.half_w, d.half_h, d.corner_r, segs);
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
 
     // Edge profile from back to front: back quarter-arc, flat side, front quarter-arc.
@@ -283,7 +329,11 @@ fn flat_body(d: &PhoneDims) -> Mesh {
 pub fn phone_screen(d: &PhoneDims) -> Mesh {
     let sh = d.screen_half();
     let r = d.screen_corner_r();
-    let mut ring: Vec<Vec2> = outline(sh.x, sh.y, r, 24).into_iter().map(|(p, _)| p).collect();
+    let mut ring: Vec<Vec2> = if d.model == DeviceSize::Laptop {
+        outline(sh.x, sh.y, r, 24).into_iter().map(|(p, _)| p).collect()
+    } else {
+        squircle_outline(sh.x, sh.y, r, 28).into_iter().map(|(p, _)| p).collect()
+    };
     if d.model == DeviceSize::Laptop {
         // A MacBook's display is rounded at the top only: its bottom corners run square into
         // the chin.
@@ -321,5 +371,22 @@ mod tests {
         assert!(!phone_body(&d, DeviceColor::Silver, true).indices.is_empty());
         // Square corners still make a valid outline.
         assert!(PhoneDims::bare(1.0, 0.0).corner_r > 0.0);
+    }
+
+    #[test]
+    fn squircle_outline_meets_straight_edges_and_keeps_uniform_bezel() {
+        let d = PhoneDims::for_device(1206.0 / 2622.0, 0.18, false, DeviceSize::Pro);
+        let body = squircle_outline(d.half_w, d.half_h, d.corner_r, 24);
+        let scr = squircle_outline(d.screen.x, d.screen.y, d.screen_corner_r(), 24);
+        // Endpoints align with the straight edges and outward axis normals.
+        assert!((body[0].0.x - d.half_w).abs() < 1e-6);
+        assert!((body[0].1 - Vec2::X).length() < 1e-6);
+        assert!((body[24].0.y - d.half_h).abs() < 1e-6);
+        assert!((body[24].1 - Vec2::Y).length() < 1e-6);
+        // Bezel gap stays uniform around the entire continuous corner.
+        for ((pb, nb), (ps, _)) in body.iter().zip(&scr) {
+            let gap = (*pb - *ps).dot(*nb);
+            assert!((gap - d.screen_inset).abs() < 0.002, "gap {gap} vs inset {}", d.screen_inset);
+        }
     }
 }

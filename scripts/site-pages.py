@@ -11,9 +11,9 @@ PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new", 
 DESCRIPTIONS = {
     "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
                "What the licence and update checks send, and to whom.",
-    "support": "Getting started with Orbito, answers to common questions, and how to reach support.",
-    "whats-new": "What each version of Orbito added, newest first.",
-    "start": "Install Orbito and make your first demo video: open the download, drop in a recording, export.",
+    "support": "Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.",
+    "whats-new": "Release notes for Orbito on Mac: Mac window and cabled iPhone/iPad recording, Polish Whole Video, beat-snapped music, and agent MCP tools.",
+    "start": "Install Orbito on Mac and make your first app demo video: open Orbito.dmg, record or drop in footage, style and export.",
 }
 # The download buttons on the site lead to /start?dl: the page starts the download, then shows what to do next.
 SCRIPTS = {
@@ -82,10 +82,14 @@ for name, title in PAGES.items():
 <meta property="og:title" content="{page_title}">
 <meta property="og:description" content="{desc}">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{page_title}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{page_title}">
 <meta name="twitter:description" content="{desc}">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="{page_title}">
 <link rel="canonical" href="{page_url}">
 <link rel="icon" href="/favicon.png">
 <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
@@ -95,21 +99,53 @@ for name, title in PAGES.items():
 <meta name="theme-color" content="#FFFFFF">
 {SCRIPTS.get(name, "")}</head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/whats-new" data-menu-close>What's new</a>
+      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/support" data-menu-close>Support</a>
+      <a href="/privacy" data-menu-close>Privacy</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl">Download</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
-<main class="wrap doc">
+<main class="wrap doc" id="main">
 {content}
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
   </div>
 </footer>
+<script src="/main.js" defer></script>
 </body>
 </html>
 """)

@@ -3,18 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Turn an iOS Simulator Recording into a 3D App Demo Video | Orbito</title>
-<meta name="description" content="Record a running iOS Simulator from inside Orbito on your Mac. Automatic tap tracking, camera zooms, 3D phone staging, and pause trimming—with zero keyframes.">
+<title>iOS Simulator to 3D App Demo Video on Mac | Orbito</title>
+<meta name="description" content="Record a running Xcode iOS Simulator inside Orbito on Mac. Automatic tap tracking, camera zooms, 3D phone staging and pause trimming—zero keyframes.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Orbito">
 <meta property="og:url" content="https://orbitostudio.app/ios-simulator-demo-video">
-<meta property="og:title" content="Turn an iOS Simulator Recording into a 3D App Demo Video — Orbito">
+<meta property="og:title" content="iOS Simulator to 3D App Demo Video on Mac — Orbito">
 <meta property="og:description" content="Record a running iOS Simulator from inside Orbito. It logs every tap, trims pauses, puts your app on a 3D phone, and exports in every format.">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Orbito — iOS Simulator to 3D App Demo Video on Mac">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="iOS Simulator to 3D App Demo Video on Mac — Orbito">
 <meta name="twitter:description" content="Record the iOS Simulator with built-in tap tracking and turn it into a polished 3D app demo in seconds. Free to use, $49 once.">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="Orbito — iOS Simulator to 3D App Demo Video on Mac">
 <link rel="canonical" href="https://orbitostudio.app/ios-simulator-demo-video">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#FFFFFF">
@@ -39,7 +43,10 @@
       "url": "https://orbitostudio.app/",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      "offers": [
+        { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
+        { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
+      ]
     }
   ]
 }
@@ -48,9 +55,34 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/#price" data-menu-close>Pricing</a>
+      <a href="/support" data-menu-close>Support</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
+
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site">
       <a href="/">Home</a>
       <a href="/app-store-preview-video">App Store Previews</a>
@@ -58,7 +90,12 @@
       <a href="/#price">Pricing</a>
       <a href="/support">Support</a>
     </nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -101,13 +138,13 @@
       <div class="lp-pair-media">
         <figure>
           <div class="lp-pair-phone">
-            <video src="/media/runnel-raw.mp4" poster="/media/runnel-raw.jpg" muted loop playsinline preload="metadata" data-auto aria-label="Plain flat screen recording from an iOS app"></video>
+            <video src="/media/runnel-raw.mp4" poster="/media/runnel-raw.webp" muted loop playsinline preload="metadata" data-auto aria-label="Plain flat screen recording from an iOS app"></video>
           </div>
           <figcaption><b>Raw recording</b>10 seconds straight from the app</figcaption>
         </figure>
         <figure>
           <div class="lp-media-frame">
-            <video src="/media/hero-runnel.mp4" poster="/media/hero-runnel.jpg" muted loop playsinline preload="metadata" data-auto aria-label="The same recording staged on a 3D phone with tap zooms in Orbito"></video>
+            <video src="/media/hero-runnel.mp4" poster="/media/hero-runnel.webp" muted loop playsinline preload="metadata" data-auto aria-label="The same recording staged on a 3D phone with tap zooms in Orbito"></video>
           </div>
           <figcaption><b>Orbito first pass</b>Staged in the app's own colours with automatic tap zooms</figcaption>
         </figure>
@@ -165,8 +202,13 @@
             </tr>
             <tr>
               <td>Physical iPhone or iPad</td>
-              <td>Record with iOS Control Centre Screen Recording and AirDrop the video to your Mac.</td>
+              <td>Plug in over a cable and record directly from Orbito, or AirDrop a Screen Recording from Control Centre.</td>
               <td>Apps using camera, Metal, haptics, or real hardware features not available in Simulator.</td>
+            </tr>
+            <tr>
+              <td>Mac window or website</td>
+              <td>Choose <strong>Record › This Mac › Mac Window</strong> inside Orbito to capture one window with its clicks as taps.</td>
+              <td>macOS apps, web apps, and desktop tools staged as a clean window with rounded corners and shadow.</td>
             </tr>
           </tbody>
         </table>
@@ -183,7 +225,7 @@
 
 <footer class="closer-band">
   <div class="wrap closer-body">
-    <img class="closer-icon" src="/media/icon.png" width="120" height="120" alt="" loading="lazy">
+    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy">
     <h2>Got a Simulator open?<br>Record your first demo now.</h2>
     <div class="closer-cta">
       <a class="btn-primary btn-closer" href="/start?dl" data-get>
@@ -200,7 +242,7 @@
     <div class="closer-foot">
       <div class="foot-brand-group">
         <a class="brand brand-sm brand-ink" href="/" aria-label="Orbito, home">
-          <img src="/media/icon-60.png" width="26" height="26" alt="" loading="lazy">
+          <img src="/media/icon-60.webp" width="26" height="26" alt="" loading="lazy">
           <span>Orbito</span>
         </a>
         <span class="foot-copy">© 2026</span>

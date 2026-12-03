@@ -10,7 +10,9 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use glam::{Mat3, Mat4, Vec2, Vec3};
 
-use crate::mesh::{is_tablet, outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR};
+use crate::mesh::{
+    is_tablet, outline, squircle_outline, squircle_span, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR,
+};
 
 /// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
 #[derive(Clone, Copy)]
@@ -40,19 +42,30 @@ const fn plain(color: [f32; 3], rough: f32) -> Finish {
 const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
 /// Cover glass over a black interior: a faint, sharp reflection (kept as a dark mirror so it
 /// reads black, not grey, under a bright studio).
-const LENS_GLASS: Finish = metal([0.014, 0.014, 0.016], 0.04);
-const LENS_BARREL: Finish = metal([0.018, 0.018, 0.02], 0.3);
+const LENS_GLASS: Finish = metal([0.011, 0.011, 0.013], 0.035);
+const LENS_BARREL: Finish = metal([0.015, 0.015, 0.018], 0.28);
 /// Thin polished ring at the mouth of the barrel.
-const LENS_TRIM: Finish = metal([0.17, 0.17, 0.18], 0.16);
+const LENS_TRIM: Finish = metal([0.16, 0.16, 0.18], 0.14);
+/// Machined inner chamfer under the sapphire seat (dark anodized aluminium).
+const LENS_SEAT: Finish = metal([0.025, 0.025, 0.029], 0.18);
 /// The anti-reflection coating seen at an angle, round the front element.
-const LENS_TINT: Finish = metal([0.04, 0.014, 0.06], 0.12);
-const LENS_STOP: Finish = plain([0.003, 0.003, 0.003], 0.9);
-/// Coated front element: a mirror with a blue-violet cast.
-const LENS_COATING: Finish = metal([0.010, 0.014, 0.045], 0.06);
-const FLASH_DIFFUSER: Finish = plain([0.92, 0.88, 0.74], 0.55);
-const FLASH_RING: Finish = plain([0.70, 0.66, 0.54], 0.5);
-const FLASH_LED: Finish = plain([0.95, 0.78, 0.30], 0.4);
-const SENSOR: Finish = metal([0.012, 0.012, 0.014], 0.06);
+const LENS_TINT: Finish = metal([0.042, 0.015, 0.068], 0.11);
+const LENS_STOP: Finish = plain([0.0025, 0.0025, 0.003], 0.9);
+/// Six-blade mechanical variable-aperture iris (matte polymer-composite with crisp blade bevels).
+const IRIS_BLADE: Finish = Finish { kind: MAT_PBR, color: [0.020, 0.021, 0.025], pbr: [0.34, 0.34], grain: 0.25 };
+const IRIS_EDGE: Finish = metal([0.078, 0.080, 0.092], 0.20);
+/// Coated front element: a deep mirror with a blue-violet cast.
+const LENS_COATING: Finish = metal([0.009, 0.013, 0.048], 0.055);
+/// Stealth front camera glass inside the Dynamic Island (dark obsidian with subtle optical tint).
+const FRONT_CAM_SURROUND: Finish = plain([0.003, 0.003, 0.004], 0.75);
+const FRONT_CAM_GLASS: Finish = metal([0.006, 0.007, 0.011], 0.05);
+const FRONT_CAM_CORE: Finish = metal([0.010, 0.016, 0.052], 0.08);
+const FLASH_DIFFUSER: Finish = plain([0.92, 0.89, 0.78], 0.50);
+const FLASH_RING: Finish = plain([0.70, 0.66, 0.56], 0.46);
+const FLASH_LED: Finish = plain([0.95, 0.80, 0.38], 0.36);
+const FLASH_CORE: Finish = plain([0.98, 0.95, 0.86], 0.30);
+const SENSOR: Finish = metal([0.010, 0.010, 0.013], 0.045);
+const SENSOR_CORE: Finish = metal([0.022, 0.014, 0.028], 0.12);
 const HOLE: Finish = plain([0.004, 0.004, 0.004], 0.8);
 const PORT_TONGUE: Finish = plain([0.10, 0.10, 0.11], 0.5);
 
@@ -75,30 +88,31 @@ struct Palette {
 
 impl Palette {
     fn of(color: DeviceColor) -> Self {
-        // Linear colours: the metal, and the back glass (a touch lighter and cleaner).
+        // Linear colours: bead-blasted aluminium and iPhone 18 Pro's colour-matched frosted back glass.
         let (metal_c, glass_c): ([f32; 3], [f32; 3]) = match color {
-            DeviceColor::Silver => ([0.50, 0.505, 0.52], [0.60, 0.60, 0.595]),
-            DeviceColor::Black => ([0.034, 0.035, 0.038], [0.046, 0.047, 0.05]),
-            DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.062, 0.092, 0.18]),
-            DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.84, 0.34, 0.15]),
+            DeviceColor::Silver => ([0.54, 0.545, 0.56], [0.58, 0.582, 0.588]),
+            DeviceColor::Black => ([0.024, 0.025, 0.028], [0.028, 0.029, 0.032]),
+            DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
+            DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
+            DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
+            DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.82, 0.29, 0.10]),
         };
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         // Antenna lines: plastic matched to the metal, a little duller and greyer.
         let grey = (metal_c[0] + metal_c[1] + metal_c[2]) / 3.0;
-        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.62 + 0.012);
+        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.62 + 0.010);
         Palette {
-            body: satin(metal_c, 0.46),
-            button: satin(scaled(metal_c, 1.03), 0.36),
-            lens_ring: metal(scaled(metal_c, 1.0), 0.2),
-            // Frosted, colour-matched glass: softer and less mirror-like than the metal, with a
-            // finer frost. Its reflection keeps some of the colour, or a dark panel would wash
-            // out to grey under a bright studio.
-            back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [0.42, 0.36], grain: 0.4 },
+            body: satin(metal_c, 0.44),
+            button: satin(scaled(metal_c, 1.03), 0.34),
+            lens_ring: metal(scaled(metal_c, 0.92), 0.22),
+            // Colour-matched frosted Ceramic Shield back glass: cohesive with the unibody
+            // aluminium, distinguished by a cleaner, smoother satin reflection than bead-blasted metal.
+            back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [0.36, 0.28], grain: 0.20 },
             antenna: plain(antenna, 0.6),
             screw: metal(scaled(metal_c, 0.85), 0.3),
-            camera_control: metal(scaled(metal_c, 0.78), 0.12),
+            camera_control: metal(scaled(metal_c, 0.78), 0.10),
             // Lifted a little, or on the dark finishes a mirror would vanish into the glass.
-            logo: metal(glass_c.map(|c| (c * 1.2 + 0.04).min(1.0)), 0.07),
+            logo: metal(glass_c.map(|c| (c * 1.25 + 0.042).min(1.0)), 0.045),
         }
     }
 }
@@ -378,12 +392,13 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
     Mat4::from_translation(Vec3::new(x, y, z))
 }
 
-/// The edge profile of the body from the back face round to the front face.
+/// The edge profile of the body from the back face round to the front face: smooth contoured
+/// unibody rail with continuous highlights into the front glass and rear aluminium.
 fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32)> {
     let e = d.edge_r;
     let mut path = Vec::new();
-    arc(&mut path, -e, -d.half_depth + e, e, -FRAC_PI_2, 0.0, 8);
-    arc(&mut path, -e, d.half_depth - e, e, 0.0, FRAC_PI_2, 8);
+    arc(&mut path, -e, -d.half_depth + e, e, -FRAC_PI_2, 0.0, 12);
+    arc(&mut path, -e, d.half_depth - e, e, 0.0, FRAC_PI_2, 12);
     path
 }
 
@@ -402,8 +417,8 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     // On a phone or tablet the bottom edge's flat wall is left open: a panel with the port and speaker
     // openings cut in it goes there instead. (The outline runs right, top, left, bottom, each
     // corner SEGS + 1 points; a landscape phone's bottom is the outline's right-hand edge.)
-    const SEGS: usize = 24;
-    let ring = outline(d.half_w, d.half_h, d.corner_r, SEGS);
+    const SEGS: usize = 28;
+    let ring = squircle_outline(d.half_w, d.half_h, d.corner_r, SEGS);
     // The same goes for the two long sides, where the buttons sit in cut recesses.
     let span = |corner: usize| (corner * (SEGS + 1) - 1) as u32;
     let (right_span, left_span, bottom_span, top_span) =
@@ -451,9 +466,10 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     let corner = d.corner_r / long;
     let hd = d.half_depth;
     let k = d.hardware_scale;
-    // Straight run of each edge, clear of the corners.
-    let side_run = 1.0 - corner;
-    let end_run = w - corner;
+    // Straight run of each edge, clear of the continuous corners.
+    let corner_span = squircle_span(short, long, d.corner_r) / long;
+    let side_run = 1.0 - corner_span;
+    let end_run = w - corner_span;
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
@@ -498,7 +514,13 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
                         b.recess(&well(half_len), lip, depth, if flush { pal.lens_ring } else { pal.body }, pal.body);
                         b.at(translate(0.0, 0.0, -depth), |b| {
                             let cap = outline(half_len, half_t, half_t * 0.98, 8);
-                            b.pad(&cap, depth + height, if flush { 0.0008 } else { 0.0028 }, f);
+                            if flush {
+                                b.glazed = true;
+                                b.pad(&cap, depth + height, 0.0008, f);
+                                b.glazed = false;
+                            } else {
+                                b.pad(&cap, depth + height, 0.0028, f);
+                            }
                         });
                     });
                 }
@@ -518,17 +540,21 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
             b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
         });
 
-        // ----- front: the camera pill over the screen -----
+        // ----- front: the compact iPhone 18 Pro Dynamic Island pill over the screen -----
         if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
-            // The pill is the same size on every phone, so smaller against a larger screen.
-            let (half_w, half_h) = (0.311 * sw * k, 0.0423 * sh * k);
-            b.at(translate(0.0, sh * (1.0 - 0.0743 * k), d.screen_z + 0.0012), |b| {
-                b.cap(&outline(half_w, half_h, half_h * 0.995, 12), 0.0, 0.0, BLACK_GLASS);
-                // Front camera, faintly visible in the pill.
-                b.at(translate(half_w * 0.58, 0.0, 0.0004), |b| {
-                    b.cap(&circle(half_h * 0.36, 24), 0.0, 0.0, LENS_GLASS);
-                    b.cap(&circle(half_h * 0.17, 20), 0.0, 0.0003, LENS_COATING);
+            // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
+            let (half_w, half_h) = (0.205 * sw * k, 0.039 * sh * k);
+            b.at(translate(0.0, sh * (1.0 - 0.068 * k), d.screen_z + 0.0012), |b| {
+                b.cap(&outline(half_w, half_h, half_h * 0.995, 16), 0.0, 0.0, BLACK_GLASS);
+                // Stealth recessed front camera behind the pill's glass: stays deep obsidian head-on
+                // and catches only a subtle blue-violet optical glint at an angle.
+                b.at(translate(half_w * 0.50, 0.0, 0.0003), |b| {
+                    b.cap(&circle(half_h * 0.44, 24), 0.0, 0.0, FRONT_CAM_SURROUND);
+                    b.glazed = true;
+                    b.cap(&circle(half_h * 0.34, 24), 0.0, 0.0002, FRONT_CAM_GLASS);
+                    b.cap(&circle(half_h * 0.17, 20), 0.0, 0.0004, FRONT_CAM_CORE);
+                    b.glazed = false;
                 });
             });
         }
@@ -580,134 +606,187 @@ fn antenna_band(b: &mut Builder, profile: &[(f32, f32)], at: Vec3, out: Vec3, ha
 /// edge being at y = 1.
 fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     let pal = b.pal;
-    // Camera plateau: a raised bar across the top, its corners concentric with the body's.
-    let margin = 0.038;
-    let (plat_w, plat_h) = (w - margin, 0.24);
+    // Camera plateau: forged continuously out of the aluminium unibody with a flowing G2-like
+    // S-curve transition from the backplane up into the top flat face, slightly deeper on iPhone 18 Pro.
+    let margin = 0.036;
+    let (plat_w, plat_h) = (w - margin, 0.242);
     let plat_y = 1.0 - margin - plat_h;
     let plat_r = (corner - margin).clamp(0.06, plat_h * 0.9);
-    let plat_z = 0.027;
+    let plat_z = 0.0325;
     b.at(translate(0.0, plat_y, 0.0), |b| {
-        let ring = outline(plat_w, plat_h, plat_r, 20);
-        b.skirt(&ring, 0.016, DECAL, pal.body, 0.4);
-        // The plateau grows out of the back: a hollow curve at its foot, a wall, a rounded
-        // shoulder, a flat top.
-        let (foot, shoulder) = (0.007, 0.011);
-        let mut rise = Vec::new();
-        arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
-        b.shaded(0.16, |b| b.sweep(&ring, &rise, pal.body));
-        let mut top = vec![(0.0, foot)];
-        arc(&mut top, -shoulder, plat_z - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
-        b.sweep(&ring, &top, pal.body);
+        let ring = squircle_outline(plat_w, plat_h, plat_r, 28);
+        // Smooth S-curve profile: sweeps gently out of the backplane (foot) and rolls cleanly
+        // into the plateau top (shoulder) in one continuous pass with zero normal seam.
+        let (foot, shoulder) = (0.015, 0.011);
+        b.skirt(&ring, foot + 0.022, DECAL, pal.body, 0.32);
+        let steps = 16usize;
+        let mut s_curve = Vec::with_capacity(steps + 1);
+        for k in 0..=steps {
+            let t = k as f32 / steps as f32;
+            // Smoothstep in Z paired with an S-eased inward offset for a CNC-milled cove-to-shoulder flow.
+            let ease = t * t * (3.0 - 2.0 * t);
+            let z = plat_z * ease;
+            // Concave cove at bottom (positive outward offset), transitioning to convex shoulder (negative).
+            let o = foot * (1.0 - t).powf(1.85) - shoulder * t.powf(1.65);
+            s_curve.push((o, z));
+        }
+        b.sweep(&ring, &s_curve, pal.body);
         b.cap(&ring, -shoulder, plat_z, pal.body);
     });
 
-    // Glass panel set into the lower back.
-    let top = plat_y - plat_h - 0.05;
-    let bottom = 1.0 - tall + 0.075;
-    let glass_w = w - 0.05;
+    // Colour-matched Ceramic Shield glass panel set into the lower back.
+    let top = plat_y - plat_h - 0.048;
+    let bottom = 1.0 - tall + 0.072;
+    let glass_w = w - 0.048;
     b.at(translate(0.0, (top + bottom) * 0.5, 0.0), |b| {
-        let r = (corner - 0.05).clamp(0.05, glass_w * 0.6);
-        let ring = outline(glass_w, (top - bottom) * 0.5, r, 20);
-        // The seam where the glass meets the metal.
-        b.skirt(&ring, 0.0035, DECAL, pal.body, 0.55);
-        // Flush with the metal: a raised lip this fine would only shimmer at video sizes.
-        b.cap(&ring, 0.0, DECAL, pal.back_glass);
-        // The maker's mark, polished into the middle of the frosted glass.
+        let r = (corner - 0.048).clamp(0.05, glass_w * 0.6);
+        let ring = squircle_outline(glass_w, (top - bottom) * 0.5, r, 28);
+        // Soft, pixel-wide seam shadow and gentle flush edge so the glass join reads cleanly
+        // without sub-pixel aliasing or dashed specular lines at video resolutions.
+        b.skirt(&ring, 0.0055, DECAL, pal.body, 0.20);
+        b.sweep(&ring, &[(0.0, DECAL), (-0.0032, 1.5 * DECAL)], pal.back_glass);
+        b.cap(&ring, -0.0032, 1.5 * DECAL, pal.back_glass);
+        // The maker's mark, PVD-mirror polished into the middle of the frosted glass.
         if logo {
             for outline in crate::logo::OUTLINES {
                 let points: Vec<Vec2> = outline.iter().map(|p| Vec2::from(*p) * 0.215).collect();
-                b.fill(&points, 2.0 * DECAL, pal.logo);
+                b.fill(&points, 2.5 * DECAL, pal.logo);
             }
         }
     });
 
-    // Three lenses in a triangle at the viewer's left: two stacked, one beside them.
-    let lens_r = (0.102f32).min(plat_h * 0.43).min(plat_w * 0.24);
+    // Three lenses in a triangle at the viewer's left:
+    // top-left = 48MP Fusion Main (6-blade variable aperture),
+    // bottom-left = 48MP Ultra Wide, middle-right = Tetraprism Telephoto.
+    let lens_r = (0.104f32).min(plat_h * 0.43).min(plat_w * 0.24);
     let col_x = -plat_w + 0.034 + lens_r;
-    let stack = plat_h - lens_r - 0.024;
+    let stack = plat_h - lens_r - 0.023;
     let lenses = [
-        (col_x, plat_y + stack, 0.56, 0.30, false),
-        (col_x, plat_y - stack, 0.50, 0.24, false),
-        (col_x + lens_r * 2.14, plat_y, 0.60, 0.34, true),
+        (col_x, plat_y + stack, 0.60, 0.34, LensKind::VariableAperture),
+        (col_x, plat_y - stack, 0.52, 0.25, LensKind::Standard),
+        (col_x + lens_r * 2.14, plat_y, 0.60, 0.34, LensKind::Tetraprism),
     ];
-    for (x, y, barrel, element, squared) in lenses {
-        b.at(translate(x, y, plat_z), |b| lens(b, lens_r, barrel, element, squared, pal.body));
+    for (x, y, barrel, element, kind) in lenses {
+        b.at(translate(x, y, plat_z), |b| lens(b, lens_r, barrel, element, kind, pal.body));
     }
 
-    // Flash, microphone and depth sensor in a column at the right.
+    // Flash, microphone and enlarged LiDAR scanner in a column at the right.
     let aux_x = plat_w - 0.034 - lens_r * 0.62;
     b.at(translate(aux_x, plat_y + stack, plat_z), |b| {
         let r = lens_r * 0.36;
-        let ring = circle(r, 32);
-        b.skirt(&ring, 0.005, DECAL, pal.body, 0.35);
-        b.pad(&ring, 0.0022, 0.0015, pal.lens_ring);
-        // Diffuser with the moulded rings of its lens, over the LED.
+        let ring = circle(r, 40);
+        b.skirt(&ring, 0.006, DECAL, pal.body, 0.28);
+        b.pad(&ring, 0.0022, 0.0020, pal.button);
+        // Adaptive True Tone diffuser with moulded Fresnel rings over the dual-tone LED.
         let z = 0.0022 + DECAL;
-        b.cap(&ring, -r * 0.2, z, FLASH_DIFFUSER);
-        for at in [0.34, 0.5] {
-            b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.05), z + DECAL)], FLASH_RING);
+        b.cap(&ring, -r * 0.18, z, FLASH_DIFFUSER);
+        for at in [0.30, 0.46, 0.60] {
+            b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.045), z + DECAL)], FLASH_RING);
         }
-        b.cap(&ring, -r * 0.66, z + 2.0 * DECAL, FLASH_LED);
+        b.cap(&ring, -r * 0.68, z + 2.0 * DECAL, FLASH_LED);
+        b.cap(&ring, -r * 0.84, z + 3.0 * DECAL, FLASH_CORE);
     });
     b.at(translate(aux_x, plat_y - stack, plat_z), |b| {
-        b.cap(&circle(lens_r * 0.34, 32), 0.0, DECAL, SENSOR);
+        // LiDAR scanner: larger transmitter window in a thin machined trim bezel, behind glass.
+        let r = lens_r * 0.37;
+        let ring = circle(r, 44);
+        b.skirt(&ring, 0.0055, DECAL, pal.body, 0.26);
+        b.pad(&ring, 0.0018, 0.0016, pal.button);
+        let z = 0.0018 + DECAL;
+        b.sweep(&ring, &[(-r * 0.14, z), (-r * 0.22, z)], pal.lens_ring);
+        b.glazed = true;
+        b.cap(&ring, -r * 0.22, z, SENSOR);
+        b.cap(&ring, -r * 0.56, z + DECAL, SENSOR_CORE);
+        b.glazed = false;
     });
     b.at(translate(aux_x, plat_y, plat_z), |b| {
-        b.cap(&circle(0.0075, 16), 0.0, DECAL, HOLE);
+        // Rear acoustic microphone port with a subtle chamfered rim.
+        let r = 0.0078;
+        let ring = circle(r, 18);
+        b.sweep(&ring, &[(0.0022, DECAL), (0.0, DECAL)], pal.lens_ring);
+        b.cap(&ring, 0.0, DECAL, HOLE);
     });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LensKind {
+    Standard,
+    /// iPhone 18 Pro Main camera: six-blade mechanical variable-aperture iris around the optical core.
+    VariableAperture,
+    /// Tetraprism telephoto: folded light path with a rounded-square aperture opening.
+    Tetraprism,
 }
 
 /// One camera: a polished ring around black cover glass, a thin trim ring, a barrel stepping
 /// down in two stages, a tinted coating ring and a domed front element with a dark pupil.
 /// `barrel` and `element` are radii as a share of `r`; `ground` is the finish of the surface it
 /// stands on, which its contact shadow is drawn in.
-fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool, ground: Finish) {
+fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, kind: LensKind, ground: Finish) {
     let pal = b.pal;
-    let ring = circle(r, 64);
+    let ring = circle(r, 80);
     let h = 0.019;
     let wall = r * 0.13;
     let o = |radius: f32| radius - r; // a radius as an offset from the outline
 
-    // Contact shadow on the surface the lens stands on.
-    b.skirt(&ring, 0.011, DECAL, ground, 0.5);
+    // Contact shadow on the surface the lens stands on, plus a crisp machined seat groove.
+    b.skirt(&ring, 0.014, DECAL, ground, 0.46);
 
-    // Ring: up the outside, over a rounded top, a small chamfer down to the glass.
-    let mut path = vec![(0.0, 0.0)];
-    arc(&mut path, -0.0045, h - 0.0045, 0.0045, 0.0, FRAC_PI_2, 6);
-    path.push((-wall + 0.0025, h));
-    path.push((-wall, h - 0.0025));
-    b.sweep(&ring, &path, pal.lens_ring);
+    // Stepped double-bevel machined collar:
+    // 1) satin anodized outer cylindrical wall rising from the plateau,
+    // 2) smooth machined shoulder bevel catching clean studio rim light,
+    // 3) narrow flat top lip,
+    // 4) dark recessed inner sapphire glass seat.
+    let step_h = h * 0.66;
+    let outer_wall = [(0.0, 0.0), (0.0, step_h)];
+    b.sweep(&ring, &outer_wall, pal.body);
 
-    // Cover glass out to a thin trim ring at the mouth of the barrel.
-    let glass_z = h - 0.0025;
+    let mut collar = vec![(0.0, step_h)];
+    arc(&mut collar, -0.0038, h - 0.0032, 0.0038, 0.0, FRAC_PI_2, 8);
+    collar.push((-wall * 0.72, h));
+    collar.push((-wall * 0.88, h - 0.0012));
+    b.sweep(&ring, &collar, pal.lens_ring);
+
+    // Dark recessed anodized seat stepping down to the sapphire cover glass.
+    let glass_z = h - 0.0034;
+    b.shaded(0.35, |b| {
+        b.sweep(&ring, &[(-wall * 0.88, h - 0.0012), (-wall, glass_z)], LENS_SEAT);
+    });
+
+    // Cover glass out to a thin machined trim ring at the mouth of the barrel.
     let (barrel_r, element_r) = (r * barrel, r * element);
-    let trim = r * 0.035;
+    let trim = r * 0.032;
     b.sweep(&ring, &[(-wall, glass_z), (o(barrel_r + trim), glass_z)], LENS_GLASS);
     b.sweep(
         &ring,
-        &[(o(barrel_r + trim), glass_z), (o(barrel_r + trim * 0.5), glass_z + 0.0007), (o(barrel_r), glass_z - 0.0004)],
+        &[(o(barrel_r + trim), glass_z), (o(barrel_r + trim * 0.5), glass_z + 0.0006), (o(barrel_r), glass_z - 0.0005)],
         LENS_TRIM,
     );
 
-    // Barrel: two funnels with a ledge between, down to the coating ring round the element.
-    // It stops short of the surface the lens stands on.
-    let stop_z = (glass_z - r * 0.16).max(0.0015);
-    let mid_z = glass_z + (stop_z - glass_z) * 0.55;
-    let mid_r = element_r * 1.3 + (barrel_r - element_r * 1.3) * 0.5;
-    let rim_r = element_r * 1.3;
+    // Barrel: multi-step optical baffles stepping down to the iris/element (like real anti-flare
+    // lens barrel threads), behind the continuous sapphire cover glass.
+    let stop_z = (glass_z - r * 0.17).max(0.0015);
+    let z1 = glass_z + (stop_z - glass_z) * 0.34;
+    let z2 = glass_z + (stop_z - glass_z) * 0.68;
+    let rim_r = element_r * 1.32;
+    let r1 = rim_r + (barrel_r - rim_r) * 0.68;
+    let r2 = rim_r + (barrel_r - rim_r) * 0.34;
+    let mid_z = z2;
+    let mid_r = r2;
     // Everything from here in is behind the cover glass, which carries on across the opening.
     b.glazed = true;
-    b.shaded(0.2, |b| {
-        b.sweep(&ring, &[(o(barrel_r), glass_z - 0.0004), (o(mid_r), mid_z)], LENS_BARREL);
-        b.sweep(&ring, &[(o(mid_r), mid_z), (o(mid_r * 0.93), mid_z)], LENS_STOP);
+    b.shaded(0.22, |b| {
+        b.sweep(&ring, &[(o(barrel_r), glass_z - 0.0005), (o(r1), z1)], LENS_BARREL);
+        b.sweep(&ring, &[(o(r1), z1), (o(r1 * 0.95), z1)], LENS_STOP);
+        b.sweep(&ring, &[(o(r1 * 0.95), z1), (o(r2), z2)], LENS_BARREL);
+        b.sweep(&ring, &[(o(r2), z2), (o(r2 * 0.93), z2)], LENS_STOP);
     });
-    b.shaded(0.35, |b| {
-        b.sweep(&ring, &[(o(mid_r * 0.93), mid_z), (o(rim_r), stop_z)], LENS_BARREL);
-        if !squared {
+    b.shaded(0.38, |b| {
+        b.sweep(&ring, &[(o(r2 * 0.93), z2), (o(rim_r), stop_z)], LENS_BARREL);
+        if kind == LensKind::Standard {
             b.sweep(&ring, &[(o(rim_r), stop_z), (o(element_r), stop_z)], LENS_TINT);
         }
     });
-    if squared {
+    if kind == LensKind::Tetraprism {
         // A telephoto looks down a folded light path: its opening is a rounded square in a
         // dark floor, not a round element.
         b.shaded(0.35, |b| b.cap(&ring, o(rim_r), stop_z, LENS_STOP));
@@ -718,6 +797,67 @@ fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, squared: bool, groun
         b.cap(&outline(half * 0.5, half * 0.5, half * 0.2, 6), 0.0, stop_z + 2.0 * DECAL, LENS_GLASS);
         b.glazed = false;
         return;
+    }
+
+    if kind == LensKind::VariableAperture {
+        // Six-blade mechanical iris: six overlapping matte blades framing a hexagonal opening,
+        // with crisp leading edges that catch studio highlights over the optical element beneath.
+        let iris_outer = mid_r * 0.96;
+        let iris_inner = element_r * 0.84;
+        let iris_z = stop_z + (mid_z - stop_z) * 0.52;
+        let bevel = iris_inner * 0.085;
+        let hex = |k: usize, rad: f32| {
+            let a = k as f32 * PI / 3.0 + PI / 6.0;
+            Vec2::new(a.cos() * rad, a.sin() * rad)
+        };
+        let outer_pt = |a: f32| Vec2::new(a.cos() * iris_outer, a.sin() * iris_outer);
+        for k in 0..6 {
+            let p0 = hex(k, iris_inner);
+            let p1 = hex((k + 1) % 6, iris_inner);
+            let a0 = k as f32 * PI / 3.0 + PI / 6.0;
+            let a1 = (k + 1) as f32 * PI / 3.0 + PI / 6.0;
+            let mid_a = 0.5 * (a0 + a1);
+            // Slightly tilted normal per blade so neighbouring blades catch distinct light.
+            let blade_n = Vec3::new(mid_a.cos() * 0.09, mid_a.sin() * 0.09, 1.0).normalize();
+            // Subtle step in z along the leading overlap edge of each blade.
+            let z_lead = iris_z + 0.00055;
+            let z_trail = iris_z + 0.0001;
+            let q0 = outer_pt(a0);
+            let qm = outer_pt(mid_a);
+            let q1 = outer_pt(a1);
+            // Inner blade body (3 triangles fanning cleanly over the 60° sector).
+            let i_p0 = b.vert(Vec3::new(p0.x, p0.y, z_lead), blade_n, IRIS_BLADE);
+            let i_p1 = b.vert(Vec3::new(p1.x, p1.y, z_trail), blade_n, IRIS_BLADE);
+            let i_q0 = b.vert(Vec3::new(q0.x, q0.y, z_lead), blade_n, IRIS_BLADE);
+            let i_qm = b.vert(Vec3::new(qm.x, qm.y, (z_lead + z_trail) * 0.5), blade_n, IRIS_BLADE);
+            let i_q1 = b.vert(Vec3::new(q1.x, q1.y, z_trail), blade_n, IRIS_BLADE);
+            b.tri(i_p0, i_q0, i_qm);
+            b.tri(i_p0, i_qm, i_p1);
+            b.tri(i_p1, i_qm, i_q1);
+            // Crisp specular strip along the straight inner edge of each iris blade.
+            let edge_dir = (p1 - p0).normalize();
+            let out_dir = Vec2::new(edge_dir.y, -edge_dir.x);
+            let out_dir = if out_dir.dot(p0 + p1) < 0.0 { -out_dir } else { out_dir };
+            let e_n = Vec3::new(-out_dir.x * 0.35, -out_dir.y * 0.35, 0.93).normalize();
+            let e0 = b.vert(Vec3::new(p0.x, p0.y, z_lead + 0.00015), e_n, IRIS_EDGE);
+            let e1 = b.vert(Vec3::new(p1.x, p1.y, z_trail + 0.00015), e_n, IRIS_EDGE);
+            let e2 = b.vert(Vec3::new(p1.x + out_dir.x * bevel, p1.y + out_dir.y * bevel, z_trail + 0.00015), e_n, IRIS_EDGE);
+            let e3 = b.vert(Vec3::new(p0.x + out_dir.x * bevel, p0.y + out_dir.y * bevel, z_lead + 0.00015), e_n, IRIS_EDGE);
+            b.tri(e0, e1, e2);
+            b.tri(e0, e2, e3);
+            // Radial seam bevel where this blade overlaps the previous blade.
+            let seam_w = bevel * 0.7;
+            let tang = Vec2::new(-a0.sin(), a0.cos());
+            let s_n = Vec3::new(-tang.x * 0.45, -tang.y * 0.45, 0.89).normalize();
+            let s0 = b.vert(Vec3::new(p0.x, p0.y, z_lead + 0.0002), s_n, IRIS_EDGE);
+            let s1 = b.vert(Vec3::new(q0.x, q0.y, z_lead + 0.0002), s_n, IRIS_EDGE);
+            let s2 = b.vert(Vec3::new(q0.x + tang.x * seam_w, q0.y + tang.y * seam_w, z_lead + 0.0001), s_n, IRIS_EDGE);
+            let s3 = b.vert(Vec3::new(p0.x + tang.x * seam_w, p0.y + tang.y * seam_w, z_lead + 0.0001), s_n, IRIS_EDGE);
+            b.tri(s0, s1, s2);
+            b.tri(s0, s2, s3);
+        }
+        // Coated optical glass element visible through the hexagonal iris opening.
+        b.shaded(0.35, |b| b.sweep(&ring, &[(o(rim_r), stop_z), (o(element_r), stop_z)], LENS_TINT));
     }
 
     // Front element: a shallow dome, with the dark pupil at its centre.
@@ -854,7 +994,8 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
     };
     let (w, corner, hd) = (short / long, d.corner_r / long, d.half_depth);
     let flat = hd - d.edge_r;
-    let (side_run, end_run) = (1.0 - corner, w - corner);
+    let corner_span = squircle_span(short, long, d.corner_r) / long;
+    let (side_run, end_run) = (1.0 - corner_span, w - corner_span);
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
@@ -864,7 +1005,7 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
             let (half, lift) = (0.088, 0.01);
             let inset = corner.max(0.1) * 0.5 + half;
             b.at(translate(-w + inset, 1.0 - inset, 0.0), |b| {
-                let ring = outline(half, half, half * 0.36, 14);
+                let ring = squircle_outline(half, half, half * 0.36, 16);
                 b.skirt(&ring, 0.012, DECAL, pal.body, 0.4);
                 // Like the phone's plateau, it grows out of the back: a hollow curve at its
                 // foot, a metal wall and a rounded shoulder, with a face of glass.
@@ -878,7 +1019,7 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
                 b.cap(&ring, -shoulder, lift, pal.back_glass);
                 // The lens is built to a phone's measure, where a millimetre is larger.
                 b.at(translate(-half * 0.32, half * 0.32, lift) * Mat4::from_scale(Vec3::splat(0.6)), |b| {
-                    lens(b, 0.074, 0.56, 0.30, false, pal.back_glass);
+                    lens(b, 0.074, 0.56, 0.30, LensKind::Standard, pal.back_glass);
                 });
                 // Depth sensor: black glass in a thin trim ring.
                 b.at(translate(half * 0.42, -half * 0.42, lift), |b| {
@@ -963,14 +1104,15 @@ fn android_hardware(b: &mut Builder, d: &PhoneDims) {
     };
     let (w, corner, hd) = (short / long, d.corner_r / long, d.half_depth);
     let flat = hd - d.edge_r;
-    let (side_run, end_run) = (1.0 - corner, w - corner);
+    let corner_span = squircle_span(short, long, d.corner_r) / long;
+    let (side_run, end_run) = (1.0 - corner_span, w - corner_span);
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
         b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
             // The back is one sheet of frosted glass inside the polished frame.
             let inset = d.edge_r / long + 0.004;
-            let sheet = outline(w - inset, 1.0 - inset, (corner - inset).max(0.02), 20);
+            let sheet = squircle_outline(w - inset, 1.0 - inset, (corner - inset).max(0.02), 24);
             b.skirt(&sheet, 0.003, DECAL, pal.body, 0.5);
             b.cap(&sheet, 0.0, DECAL, pal.back_glass);
 
@@ -1122,7 +1264,7 @@ mod tests {
     fn every_colour_builds_the_same_shape() {
         let d = PhoneDims::for_screen_aspect(0.4615, 0.134, false);
         let silver = detailed_body(&d, DeviceColor::Silver, true);
-        for color in [DeviceColor::Black, DeviceColor::Blue, DeviceColor::Orange] {
+        for color in [DeviceColor::Black, DeviceColor::Blue, DeviceColor::Orange, DeviceColor::Burgundy, DeviceColor::Glacier] {
             let m = detailed_body(&d, color, true);
             assert_eq!(m.indices, silver.indices);
             assert!(m.vertices.iter().zip(&silver.vertices).all(|(a, b)| a.pos == b.pos));

@@ -254,7 +254,7 @@ impl Pattern {
 impl Default for Style {
     fn default() -> Self {
         Style {
-            corner_radius: 0.42,
+            corner_radius: 0.65,
             device_scale: 0.78,
             shadow_softness: 0.5,
             shadow_opacity: 0.75,
@@ -3435,7 +3435,7 @@ mod multi_device_tests {
             screen_corner: 0.02,
             clay: false,
             clay_color: [0.9, 0.9, 0.9],
-            corner_radius: 0.42,
+            corner_radius: 0.65,
             linked: true,
             preset: Preset::Static,
             motion_speed: 1.0,
@@ -3679,7 +3679,7 @@ mod multi_device_tests {
             pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0, yaw_deg: 0.0, pitch_deg: 0.0, roll_deg: 0.0,
             device_model: None, device_color: mesh::DeviceColor::Black, device_size: mesh::DeviceSize::Pro,
             device_logo: false, flat: true, screen_only: true, screen_corner: 0.02, clay: false, clay_color: [0.9; 3],
-            corner_radius: 0.42, linked: false, preset: Preset::Static, motion_speed: 1.0, motion_bounce: 0.5,
+            corner_radius: 0.65, linked: false, preset: Preset::Static, motion_speed: 1.0, motion_bounce: 0.5,
             enter: None, leave: None, rotation_markers: Vec::new(), censors: Vec::new(), touches: Vec::new(),
             touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
             hide_indicators: false, device_moves: Vec::new(),

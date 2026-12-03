@@ -81,10 +81,17 @@ fn main() {
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
         _ => {}
     }
-    // COLOR=silver|black|blue|orange: the procedural phone's colour.
+    // COLOR=silver|black|burgundy|glacier|blue|orange: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
-        cfg.style.device_color = match c.as_str() { "black" => Black, "blue" => Blue, "orange" => Orange, _ => Silver };
+        cfg.style.device_color = match c.as_str() {
+            "black" => Black,
+            "burgundy" => Burgundy,
+            "glacier" => Glacier,
+            "blue" => Blue,
+            "orange" => Orange,
+            _ => Silver,
+        };
     }
     if std::env::var("BG").as_deref() == Ok("dark") {
         cfg.bg_top = [0.06, 0.06, 0.08];

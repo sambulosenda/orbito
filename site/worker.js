@@ -2,7 +2,7 @@
 // images (run_worker_first in wrangler.jsonc). Static assets answer a Range request with the whole
 // file and a 200. Safari's video player needs the bytes it asked for (a 206) to play and seek, and
 // a stopped download needs them to resume, so for these files the Worker answers Range itself.
-// _headers isn't applied to what a Worker returns, so the disk images' headers are set here too.
+// _headers isn't applied to what a Worker returns, so security and disk image headers are set here too.
 
 const DISK_IMAGE = /^\/(?:Orbito\.dmg|releases\/[^/]+\.dmg)$/;
 
@@ -20,10 +20,14 @@ export default {
     const whole = await env.ASSETS.fetch(new Request(url, { method: 'GET', headers: ask }));
 
     const headers = new Headers(whole.headers);
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (whole.ok) headers.set('Accept-Ranges', 'bytes');
     // Videos and pictures keep their names when they change, so an hour, not a year: a repeat visit
     // doesn't ask again for each one, and a new version still shows the same day.
-    if (whole.ok && url.pathname.startsWith('/media/')) headers.set('Cache-Control', 'public, max-age=3600');
+    if (whole.ok && url.pathname.startsWith('/media/')) {
+      headers.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
+    }
     if (DISK_IMAGE.test(url.pathname)) {
       headers.set('Content-Disposition', `attachment; filename="${url.pathname.split('/').pop()}"`);
       headers.set('Cache-Control', url.pathname === '/Orbito.dmg' ? 'public, max-age=300' : 'public, max-age=31536000, immutable');
@@ -40,22 +44,80 @@ export default {
       return new Response(whole.body, { status: whole.status, statusText: whole.statusText, headers });
     }
 
-    // The asset's response carries no Content-Length, so the file is read to learn its size. The
-    // videos are a few MB; a disk image is read whole only when a download resumes.
+    // Stream-slice without buffering when ASSETS provides Content-Length.
+    const lengthHeader = whole.headers.get('Content-Length');
+    const knownSize = lengthHeader && /^\d+$/.test(lengthHeader) ? Number(lengthHeader) : null;
+    if (knownSize !== null && whole.body) {
+      const part = bytes(range, knownSize);
+      if (part === 'unsatisfiable') {
+        whole.body.cancel();
+        return new Response(null, {
+          status: 416,
+          headers: { 'Content-Range': `bytes */${knownSize}`, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' },
+        });
+      }
+      if (!part) {
+        if (head) { whole.body.cancel(); return new Response(null, { status: 200, headers }); }
+        return new Response(whole.body, { status: 200, headers });
+      }
+      const [start, end] = part;
+      headers.set('Content-Range', `bytes ${start}-${end}/${knownSize}`);
+      headers.set('Content-Length', String(end - start + 1));
+      if (head) { whole.body.cancel(); return new Response(null, { status: 206, headers }); }
+      return new Response(sliceStream(whole.body, start, end), { status: 206, headers });
+    }
+
+    // Fallback when ASSETS omits Content-Length: read once and serve a zero-copy Uint8Array view
+    // instead of duplicating the buffer with ArrayBuffer.prototype.slice.
     const file = await whole.arrayBuffer();
     const size = file.byteLength;
     const part = bytes(range, size);
     if (part === 'unsatisfiable') {
-      return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes' } });
+      return new Response(null, {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' },
+      });
     }
     if (!part) return new Response(head ? null : file, { status: 200, headers });
 
     const [start, end] = part;
     headers.set('Content-Range', `bytes ${start}-${end}/${size}`);
     headers.set('Content-Length', String(end - start + 1));
-    return new Response(head ? null : file.slice(start, end + 1), { status: 206, headers });
+    return new Response(head ? null : new Uint8Array(file, start, end - start + 1), { status: 206, headers });
   },
 };
+
+function sliceStream(body, start, end) {
+  const reader = body.getReader();
+  let offset = 0;
+  return new ReadableStream({
+    async pull(controller) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        const chunkStart = offset;
+        const chunkEnd = offset + value.byteLength - 1;
+        offset += value.byteLength;
+        if (chunkEnd < start) continue;
+        const from = Math.max(0, start - chunkStart);
+        const to = Math.min(value.byteLength, end - chunkStart + 1);
+        if (to > from) controller.enqueue(value.subarray(from, to));
+        if (chunkEnd >= end) {
+          await reader.cancel();
+          controller.close();
+          return;
+        }
+        return;
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+}
 
 // One range ("bytes=a-b", "bytes=a-" or "bytes=-n") as [first, last] byte, clipped to the file;
 // 'unsatisfiable' for a range wholly past the end; null for anything else, which gets the whole file.

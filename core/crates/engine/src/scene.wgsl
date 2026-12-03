@@ -583,9 +583,10 @@ fn reflection_alpha(world_y: f32) -> f32 {
 
 @fragment
 fn fs_reflect_phone(in: VOut) -> @location(0) vec4<f32> {
+    let c = phone_color(in);
     let a = reflection_alpha(in.world.y);
     if (a <= 0.0) { discard; }
-    return vec4<f32>(shoulder(phone_color(in)) * a, a);
+    return vec4<f32>(shoulder(c) * a, a);
 }
 
 @fragment
@@ -743,6 +744,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
     // this is worked out here, before the materials part ways.
     let grain_cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
     let grain_fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(grain_cell)));
+    // Geometric specular anti-aliasing (Tokuyoshi / Kaplanyan): widen roughness where the normal
+    // curves sharply across a single pixel (thin lens collars, flash/LiDAR rings, button chamfers)
+    // so narrow metallic bevels filter cleanly instead of stair-stepping or sparkling.
+    let dndx = dpdx(n);
+    let dndy = dpdy(n);
+    let spec_aa = min(2.0 * max(dot(dndx, dndx), dot(dndy, dndy)), 0.24);
 
     var c: vec3<f32>;
     if (g.clay.w > 0.5) {
@@ -758,7 +765,8 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // A loaded model's part: its own colour, metalness and roughness. Metals tint their
         // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
         let metal = clamp(in.pbr.x, 0.0, 1.0);
-        let rough = clamp(in.pbr.y, 0.04, 1.0);
+        let base_rough = clamp(in.pbr.y, 0.04, 1.0);
+        let rough = sqrt(clamp(base_rough * base_rough + spec_aa, 0.0016, 1.0));
         let f0 = mix(vec3<f32>(0.04), in.color, metal);
         // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
@@ -786,33 +794,44 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
-        // Behind glass: the flat pane over a camera reflects the studio sharply, in one
+        // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
         // unbroken sweep across the ring of cover glass and the opening inside it.
         if (in.material > 3.5) {
             var pane = normalize(g.model[2].xyz);
             if (dot(pane, v) < 0.0) { pane = -pane; }
-            let fp = 0.014 + 0.946 * pow(1.0 - max(dot(pane, v), 0.0), 5.0);
+            let ndp = max(dot(pane, v), 0.0);
+            let fp = 0.018 + 0.942 * pow(1.0 - ndp, 5.0);
             // The inside is lit only through the glass, so it sits darker than the open metal.
             // Taken in the same near room as the cover glass beside it, so the two join up.
             let rp = reflect(-v, pane);
             let bp = dot(at, rp);
             let near_p = normalize(at + rp * (sqrt(max(bp * bp - dot(at, at) + room * room, 0.0)) - bp));
-            c = c * 0.5 * (1.0 - fp) + env_lod_at(near_p, env_lod(0.04)) * fp;
-            // A coated element deeper in the lens throws a second, fainter reflection, bent
-            // by its curve and tinted by the coating.
-            let inner = normalize(pane * 0.9 + n * 0.45);
-            c += env_lod_at(reflect(-v, inner), env_lod(0.1)) * vec3<f32>(0.45, 0.85, 0.6) * 0.006;
+            c = c * 0.54 * (1.0 - fp) + env_lod_at(near_p, env_lod(0.032)) * fp;
+            // Dual-stage optical AR coating reflections: a cool violet outer element sheen and a
+            // deeper curved emerald-cyan caustic from the internal glass group.
+            let inner1 = normalize(pane * 0.92 + n * 0.40);
+            let inner2 = normalize(pane * 0.78 - n * 0.35);
+            c += env_lod_at(reflect(-v, inner1), env_lod(0.09)) * vec3<f32>(0.38, 0.48, 0.95) * 0.008;
+            c += env_lod_at(reflect(-v, inner2), env_lod(0.14)) * vec3<f32>(0.30, 0.85, 0.65) * 0.007;
         }
     } else if (in.material < 0.5) {
         // Brushed metal frame.
         let albedo = vec3<f32>(0.62, 0.63, 0.66);
         c = albedo * env_lod_at(r, env_lod(0.32)) + albedo * irradiance(n) * 0.05;
     } else if (in.material < 1.5) {
-        // Black front glass (bezel).
-        // The reflection is held down: over a black border, a full-strength one reads as grey
-        // glass, most of all on a tablet's wide bezel.
-        let f = fresnel(ndv, 0.04);
-        c = vec3<f32>(0.004) + min(env(r) * f * 0.5, vec3<f32>(0.28));
+        // Black front Ceramic Shield glass (bezel & Dynamic Island): uses the same near-room
+        // studio reflection as the display so one continuous reflection sweeps across the front.
+        let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
+        let at = (in.world - g.model[3].xyz) / size;
+        let room = 2.0;
+        let b = dot(at, r);
+        let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
+        let f = fresnel(ndv, 0.042);
+        let front_axis = normalize(g.model[2].xyz);
+        let glass_edge = clamp(1.0 - abs(dot(n, front_axis)), 0.0, 1.0);
+        let glass_rough = sqrt(clamp(0.03 * 0.03 + spec_aa, 0.0009, 1.0));
+        let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * (0.54 + glass_edge * 0.28);
+        c = vec3<f32>(0.0035) + min(glass_refl, vec3<f32>(0.34));
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
@@ -994,9 +1013,15 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     let r = reflect(-v, n);
-    // Cover glass: faint environment reflection and a soft diagonal sheen.
-    c += min(env(r) * fresnel(max(dot(n, v), 0.0), 0.02) * 0.5, vec3<f32>(0.35));
-    let sheen = smoothstep(0.35, 0.0, abs(in.uv.x * 0.6 - in.uv.y + 0.25)) * 0.025;
+    // Ceramic Shield 2 cover glass: continuous near-room studio reflection matching the bezel
+    // (kept subtle via AR-coated f0 so app colours stay punchy) plus a faint diagonal glass sweep.
+    let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
+    let at = (in.world - g.model[3].xyz) / size;
+    let room = 2.0;
+    let b = dot(at, r);
+    let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
+    c += min(env_lod_at(near, env_lod(0.035)) * fresnel(max(dot(n, v), 0.0), 0.018) * 0.42, vec3<f32>(0.24));
+    let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * 0.018;
     c += vec3<f32>(sheen);
     return c;
 }

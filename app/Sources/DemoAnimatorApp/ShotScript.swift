@@ -348,7 +348,7 @@ enum ShotScript {
         }
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
         // Every run but the export one checks a plain recording, without the first pass on open.
-        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil || env["DEMO_ANIMATOR_SITE_STEPS"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -364,6 +364,60 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for orbitostudio.app.
+        if let video = env["DEMO_ANIMATOR_SITE_STEPS"] {
+            await appearance(true)
+            mainWindow()?.ignoresMouseEvents = true
+            let prevTab = UserDefaults.standard.string(forKey: "presetTrayTab")
+            UserDefaults.standard.set("Templates", forKey: "presetTrayTab")
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(0.8)
+            if let template = Template.all.first(where: { $0.name == "Headline" }) {
+                model.apply(template, cardName: "Pace")
+            }
+            await wait(0.8)
+            if let i = model.titles.firstIndex(where: { $0.text != Template.secondLine }) {
+                model.titles[i].text = env["DEMO_ANIMATOR_HEADLINE"] ?? "Your week, at a glance"
+                model.titles[i].start = 0.2
+                model.titles[i].duration = max(6.0, model.outputLength - 0.4)
+            }
+            model.titles.removeAll { $0.text == Template.secondLine }
+            model.shots.removeAll { !$0.isDevice }
+            model.selectedTitle = nil
+            model.editingTitle = nil
+            model.switchMode(to: .style)
+            let t = Double(env["DEMO_ANIMATOR_AT"] ?? "") ?? 3.45
+            await wait(0.6)
+            model.endTemplatePreview()
+            model.preview.pause()
+            model.preview.seek(to: t)
+            scrollInspector(to: 0)
+            await wait(0.6)
+            await shot("step-style")
+
+            UserDefaults.standard.set("Motion", forKey: "presetTrayTab")
+            await wait(0.5)
+            model.previewMotion(nil)
+            model.preview.pause()
+            model.preview.seek(to: t)
+            scrollInspector(to: 1.0)
+            await wait(0.6)
+            await shot("step-motion")
+
+            model.batchPresets = ["youtube-4k", "web-1080", "reels"]
+            model.exportFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies")
+            model.switchMode(to: .share)
+            model.preview.pause()
+            model.preview.seek(to: t)
+            await wait(0.8)
+            await shot("step-share")
+
+            if let prevTab { UserDefaults.standard.set(prevTab, forKey: "presetTrayTab") }
+            else { UserDefaults.standard.removeObject(forKey: "presetTrayTab") }
+            NSApp.terminate(nil)
+            return
+        }
         // DEMO_ANIMATOR_FEATURES=<video>: walks the lighting, post effects, motion blur,
         // transitions and device moves in the real app, saving a window shot of each and
         // printing preview render times.

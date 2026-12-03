@@ -50,7 +50,7 @@ if args.contains("--list-devices") {
 }
 if let id = take("--device") { options.style.deviceModel = id }
 if let v = take("--device-color") {
-    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, blue or orange"); exit(2) }
+    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange"); exit(2) }
     options.style.deviceColor = c
 }
 // --device-size pro|pro-max|android: which built-in phone. Without it the phone is chosen from the
@@ -136,6 +136,7 @@ if let text = take("--title") {
     if let v = float("--title-start") { t.start = Double(v) }
     if let v = float("--title-duration") { t.duration = Double(v) }
     if let v = float("--title-size") { t.size = v }
+    if let v = float("--title-x") { t.x = v }
     switch take("--title-position") ?? "top" {
     case "middle", "center": t.y = 0.5
     case "bottom": t.y = 0.87

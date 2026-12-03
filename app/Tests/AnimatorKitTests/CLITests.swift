@@ -61,7 +61,7 @@ final class CLITests: XCTestCase {
         XCTAssertTrue(size.output.contains("pro, pro-max or android"), size.output)
         let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "pink"])
         XCTAssertEqual(colour.status, 2)
-        XCTAssertTrue(colour.output.contains("silver, black, blue or orange"), colour.output)
+        XCTAssertTrue(colour.output.contains("silver, black, glacier, burgundy, blue or orange"), colour.output)
     }
 
     func testListingDevicesPrintsTheIdsToUse() throws {

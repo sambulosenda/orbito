@@ -3,18 +3,22 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Free App Store Preview Video Checker — 886×1920 &amp; 15–30s Validator | Orbito</title>
-<meta name="description" content="Check if your .mp4 or .mov passes Apple App Store Connect preview video rules before uploading. Validates 886×1920, 1080×1920, iPad sizes, 15–30s duration, and 500 MB limit locally in your browser.">
+<title>App Store Preview Video Checker (Free) | Orbito</title>
+<meta name="description" content="Check if your MP4 or MOV passes App Store Connect preview rules: 886×1920, 1080×1920, iPad sizes, 15–30s duration, and 500 MB limit. Runs locally.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Orbito">
 <meta property="og:url" content="https://orbitostudio.app/tools/app-store-preview-checker">
-<meta property="og:title" content="Free App Store Preview Video Checker — Orbito">
+<meta property="og:title" content="App Store Preview Video Checker (Free) — Orbito">
 <meta property="og:description" content="Drop in any .mp4 or .mov to check App Store Connect preview resolutions (886×1920, 1080×1920, iPad), 15–30s duration, and file size—100% locally in your browser.">
 <meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Orbito — Free App Store Preview Video Checker">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Free App Store Preview Video Checker — Orbito">
+<meta name="twitter:title" content="App Store Preview Video Checker (Free) — Orbito">
 <meta name="twitter:description" content="Validate App Store Connect preview video dimensions, duration (15–30s), container, and size locally in your browser—zero uploads.">
 <meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image:alt" content="Orbito — Free App Store Preview Video Checker">
 <link rel="canonical" href="https://orbitostudio.app/tools/app-store-preview-checker">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#FFFFFF">
@@ -49,9 +53,34 @@
 <body>
 <a class="skip" href="#main">Skip to content</a>
 
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand brand-ink" href="/" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="">
+        <span>Orbito</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      <a href="/" data-menu-close>Home</a>
+      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
+      <a href="/ios-simulator-demo-video" data-menu-close>iOS Simulator</a>
+      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
+      <a href="/#price" data-menu-close>Pricing</a>
+      <a href="/support" data-menu-close>Support</a>
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+    </div>
+  </div>
+</div>
+
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.png" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
     <nav aria-label="Site">
       <a href="/">Home</a>
       <a href="/app-store-preview-video">App Store Previews</a>
@@ -59,7 +88,12 @@
       <a href="/mcp-video-agent">MCP Agent</a>
       <a href="/#price">Pricing</a>
     </nav>
-    <div class="end"><a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a></div>
+    <div class="end">
+      <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download free</a>
+      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -91,8 +125,8 @@
             <h2>Drop your preview video here</h2>
             <p>Or click to choose a file from your Mac. Metadata is read directly in your browser—zero bytes leave your device.</p>
             <div class="chk-samples">
+              <button type="button" class="chk-sample-btn" data-sample="/media/sample-app-store-valid.mp4" data-name="app-store-886x1920.mp4">Try a passing 886×1920 preview</button>
               <button type="button" class="chk-sample-btn" data-sample="/media/runnel-raw.mp4" data-name="simulator-raw.mp4">Try a failing raw recording</button>
-              <button type="button" class="chk-sample-btn" data-sample="/media/fmt-9x16.mp4" data-name="sample-9x16.mp4">Try a 9:16 clip</button>
             </div>
           </div>
 
@@ -212,7 +246,7 @@
 
 <footer class="closer-band">
   <div class="wrap closer-body">
-    <img class="closer-icon" src="/media/icon.png" width="120" height="120" alt="" loading="lazy">
+    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy">
     <h2>Skip the rejections.<br>Export ready-to-upload previews.</h2>
     <div class="closer-cta">
       <a class="btn-primary btn-closer" href="/start?dl" data-get>
@@ -229,7 +263,7 @@
     <div class="closer-foot">
       <div class="foot-brand-group">
         <a class="brand brand-sm brand-ink" href="/" aria-label="Orbito, home">
-          <img src="/media/icon-60.png" width="26" height="26" alt="" loading="lazy">
+          <img src="/media/icon-60.webp" width="26" height="26" alt="" loading="lazy">
           <span>Orbito</span>
         </a>
         <span class="foot-copy">© 2026</span>
@@ -276,15 +310,29 @@
 
   const renderRows = (rows) => {
     const icon = { pass: '✓', warn: '!', fail: '✕', idle: '·' };
-    checkList.innerHTML = rows.map((r) => `
-      <div class="chk-row is-${r.state}">
-        <span class="chk-dot" aria-hidden="true">${icon[r.state]}</span>
-        <div>
-          <p class="chk-row-title">${r.title}</p>
-          <p class="chk-row-detail">${r.detail}</p>
-        </div>
-      </div>
-    `).join('');
+    const frag = document.createDocumentFragment();
+    for (const r of rows) {
+      const row = document.createElement('div');
+      row.className = `chk-row is-${r.state}`;
+
+      const dot = document.createElement('span');
+      dot.className = 'chk-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      dot.textContent = icon[r.state] || '·';
+
+      const body = document.createElement('div');
+      const title = document.createElement('p');
+      title.className = 'chk-row-title';
+      title.textContent = r.title;
+      const detail = document.createElement('p');
+      detail.className = 'chk-row-detail';
+      detail.textContent = r.detail;
+
+      body.append(title, detail);
+      row.append(dot, body);
+      frag.append(row);
+    }
+    checkList.replaceChildren(frag);
   };
 
   const evaluate = ({ name, sizeBytes, width, height, duration }) => {
@@ -421,9 +469,16 @@
   });
 
   document.querySelectorAll('[data-sample]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      inspectUrl(btn.dataset.sample, btn.dataset.name, null, false);
+      const sampleUrl = btn.dataset.sample;
+      let sizeBytes = null;
+      try {
+        const res = await fetch(sampleUrl, { method: 'HEAD' });
+        const cl = res.headers.get('Content-Length');
+        if (cl && /^\d+$/.test(cl)) sizeBytes = Number(cl);
+      } catch {}
+      inspectUrl(sampleUrl, btn.dataset.name, sizeBytes, false);
     });
   });
 })();

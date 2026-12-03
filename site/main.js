@@ -1,6 +1,6 @@
-// Orbito landing page interactions: live hero loop + full-film modal, template hover/tap previews,
-// lazy viewport video playback, step switcher, template carousel, sticky nav + mobile menu,
-// MCP command copy, and mobile Mac link sharing.
+// Orbito landing page interactions: live hero loop + full-film modal, template hover/tap/keyboard
+// previews, lazy viewport video playback, step switcher, template carousel, sticky nav + accessible
+// mobile drawer, MCP command copy, and mobile Mac link sharing.
 (() => {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const net = navigator.connection;
@@ -47,51 +47,34 @@
     });
   }
 
-  // Hero launch film: keeps crisp poster until seeked past the intro card, then loops the
-  // active 3D phone + tap-zoom portion smoothly; clicking opens the full 12-second film modal.
+  // Hero launch loop: defers loading hero-loop.mp4 until after page load so LCP film-poster.webp
+  // renders with full bandwidth, then loops natively; clicking opens the full 12-second film modal.
   const heroFilmFrame = document.getElementById('heroFilmFrame');
   const heroFilm = document.getElementById('heroFilm');
+  const heroRaw = document.getElementById('heroRaw');
   const watchBtn = document.getElementById('watchFilmBtn');
   const modal = document.getElementById('filmModal');
   const closeBtn = document.getElementById('closeModal');
   const modalVideo = document.getElementById('modalVideo');
 
   if (heroFilmFrame && heroFilm) {
-    const startAt = Number(heroFilm.dataset.start || 2.2);
-    const endAt = Number(heroFilm.dataset.end || 10.6);
-    let heroReady = false;
     let heroInView = true;
+    let pageLoaded = document.readyState === 'complete';
 
     const startHeroLoop = () => {
-      if (!canAutoplay() || (modal && modal.open)) return;
+      if (!pageLoaded || !heroInView || !canAutoplay() || (modal && modal.open)) return;
       loadVideo(heroFilm);
-      if (heroReady) {
-        heroFilm.play().catch(() => {});
-        return;
-      }
-      const begin = () => {
-        const reveal = () => {
-          heroReady = true;
-          if (!heroInView || (modal && modal.open)) return;
-          heroFilm.play().then(() => {
-            heroFilmFrame.classList.add('is-playing');
-          }).catch(() => {});
-        };
-        if (Math.abs(heroFilm.currentTime - startAt) < 0.15) reveal();
-        else {
-          heroFilm.addEventListener('seeked', reveal, { once: true });
-          heroFilm.currentTime = startAt;
-        }
-      };
-      if (heroFilm.readyState >= 1) begin();
-      else heroFilm.addEventListener('loadedmetadata', begin, { once: true });
+      heroFilm.play().then(() => {
+        heroFilmFrame.classList.add('is-playing');
+      }).catch(() => {});
     };
 
-    heroFilm.addEventListener('timeupdate', () => {
-      if (heroFilm.currentTime >= endAt) {
-        heroFilm.currentTime = startAt;
-      }
-    });
+    if (!pageLoaded) {
+      addEventListener('load', () => {
+        pageLoaded = true;
+        startHeroLoop();
+      }, { once: true });
+    }
 
     if ('IntersectionObserver' in window) {
       new IntersectionObserver((entries) => {
@@ -105,42 +88,56 @@
   }
 
   if (modal && modalVideo) {
-    const openModal = () => {
-      if (!modalVideo.getAttribute('src')) modalVideo.src = 'media/film.mp4';
+    let opener = null;
+
+    const openModal = (trigger) => {
+      opener = trigger || document.activeElement;
+      if (!modalVideo.getAttribute('src')) modalVideo.src = '/media/film.mp4';
       modalVideo.currentTime = 0;
       if (heroFilm) heroFilm.pause();
+      if (heroRaw) heroRaw.pause();
       modal.showModal();
       modalVideo.play().catch(() => {});
     };
 
-    const closeModal = () => {
+    const resumeHero = () => {
       modalVideo.pause();
-      if (modal.open) modal.close();
       if (heroFilm && canAutoplay()) heroFilm.play().catch(() => {});
+      if (heroRaw && canAutoplay()) heroRaw.play().catch(() => {});
+      if (opener && typeof opener.focus === 'function') opener.focus();
+      opener = null;
     };
 
-    if (watchBtn) watchBtn.addEventListener('click', (e) => { e.stopPropagation(); openModal(); });
-    if (heroFilmFrame) heroFilmFrame.addEventListener('click', openModal);
+    const closeModal = () => {
+      if (modal.open) modal.close();
+      else resumeHero();
+    };
+
+    if (watchBtn) watchBtn.addEventListener('click', (e) => { e.stopPropagation(); openModal(watchBtn); });
+    if (heroFilmFrame) heroFilmFrame.addEventListener('click', () => openModal(watchBtn));
     if (closeBtn) closeBtn.addEventListener('click', closeModal);
     modal.addEventListener('click', (e) => {
       if (e.target === modal) closeModal();
     });
-    modal.addEventListener('close', () => {
-      modalVideo.pause();
-      if (heroFilm && canAutoplay()) heroFilm.play().catch(() => {});
-    });
+    modal.addEventListener('close', resumeHero);
   }
 
-  // Template cards: crisp poster + play badge at rest, live video starting past intro frames on hover/tap.
+  // Template cards: crisp poster + play badge at rest, live video on hover, tap, or keyboard press.
   document.querySelectorAll('[data-hover-video]').forEach((card) => {
     const v = card.querySelector('video');
-    if (!v) return;
+    const trigger = card.querySelector('.tpl-media');
+    if (!v || !trigger) return;
     const startAt = Number(v.dataset.start || 0.5);
     let seeking = false;
     let active = false;
+    let pinned = false;
 
-    const playCard = () => {
-      if (reducedMotion.matches) return;
+    const syncPressed = (playing) => {
+      trigger.setAttribute('aria-pressed', String(playing));
+    };
+
+    const playCard = ({ allowReducedMotion = false } = {}) => {
+      if (reducedMotion.matches && !allowReducedMotion) return;
       active = true;
       loadVideo(v);
       const go = () => {
@@ -148,7 +145,10 @@
         const launch = () => {
           if (!active) return;
           v.play().then(() => {
-            if (active) card.classList.add('is-playing');
+            if (active) {
+              card.classList.add('is-playing');
+              syncPressed(true);
+            }
           }).catch(() => {});
         };
         if (v.currentTime < startAt && !seeking) {
@@ -165,19 +165,27 @@
 
     const stopCard = () => {
       active = false;
+      pinned = false;
       v.pause();
       card.classList.remove('is-playing');
+      syncPressed(false);
     };
 
-    card.addEventListener('mouseenter', playCard);
-    card.addEventListener('mouseleave', stopCard);
-    card.addEventListener('click', () => {
-      if (card.classList.contains('is-playing')) stopCard();
-      else playCard();
+    card.addEventListener('mouseenter', () => playCard());
+    card.addEventListener('mouseleave', () => {
+      if (!pinned) stopCard();
+    });
+    trigger.addEventListener('click', () => {
+      if (card.classList.contains('is-playing')) {
+        stopCard();
+      } else {
+        pinned = true;
+        playCard({ allowReducedMotion: true });
+      }
     });
   });
 
-  // Sticky scrolled nav + mobile drawer menu.
+  // Sticky scrolled nav + accessible mobile drawer menu with focus trap.
   const stickyNav = document.getElementById('stickyNav');
   const heroBand = document.getElementById('top');
   if (stickyNav && heroBand) {
@@ -199,12 +207,24 @@
   const mobileMenu = document.getElementById('mobileMenu');
   const menuToggles = [...document.querySelectorAll('[data-menu-toggle]')];
   if (mobileMenu && menuToggles.length) {
-    const setMenu = (open) => {
+    let lastToggle = null;
+    const getDrawerFocusables = () => [...mobileMenu.querySelectorAll('a[href], button:not([disabled])')];
+
+    const setMenu = (open, trigger) => {
+      if (open) lastToggle = trigger || document.activeElement;
       mobileMenu.hidden = !open;
       document.body.style.overflow = open ? 'hidden' : '';
       menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', String(open)));
+      if (open) {
+        const closeControl = mobileMenu.querySelector('.menu-close') || getDrawerFocusables()[0];
+        if (closeControl) closeControl.focus();
+      } else if (lastToggle && typeof lastToggle.focus === 'function') {
+        lastToggle.focus();
+        lastToggle = null;
+      }
     };
-    menuToggles.forEach((btn) => btn.addEventListener('click', () => setMenu(mobileMenu.hidden)));
+
+    menuToggles.forEach((btn) => btn.addEventListener('click', () => setMenu(mobileMenu.hidden, btn)));
     mobileMenu.querySelectorAll('[data-menu-close]').forEach((el) => {
       el.addEventListener('click', () => setMenu(false));
     });
@@ -212,13 +232,31 @@
       if (e.target === mobileMenu) setMenu(false);
     });
     addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !mobileMenu.hidden) setMenu(false);
+      if (mobileMenu.hidden) return;
+      if (e.key === 'Escape') {
+        setMenu(false);
+        return;
+      }
+      if (e.key === 'Tab') {
+        const items = getDrawerFocusables();
+        if (!items.length) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     });
   }
 
   // Section 2: Interactive 3-step switcher.
   const stepTabs = [...document.querySelectorAll('.step-item[role="tab"]')];
   const howShot = document.getElementById('howShot');
+  const howPanel = document.getElementById('howPanel');
 
   if (stepTabs.length && howShot) {
     const selectStep = (index) => {
@@ -228,6 +266,9 @@
         tab.setAttribute('aria-selected', String(selected));
         tab.tabIndex = selected ? 0 : -1;
       });
+      if (howPanel && target.id) {
+        howPanel.setAttribute('aria-labelledby', target.id);
+      }
 
       const nextSrc = target.dataset.img;
       const nextAlt = target.dataset.alt || '';

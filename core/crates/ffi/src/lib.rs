@@ -274,6 +274,8 @@ pub enum DeviceColor {
     Black,
     Blue,
     Orange,
+    Burgundy,
+    Glacier,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -300,6 +302,8 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::Black => engine::mesh::DeviceColor::Black,
         DeviceColor::Blue => engine::mesh::DeviceColor::Blue,
         DeviceColor::Orange => engine::mesh::DeviceColor::Orange,
+        DeviceColor::Burgundy => engine::mesh::DeviceColor::Burgundy,
+        DeviceColor::Glacier => engine::mesh::DeviceColor::Glacier,
     }
 }
 

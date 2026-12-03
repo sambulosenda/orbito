@@ -105,7 +105,7 @@ extension AppModel {
                         if DeviceSize.isComputerScreen(pixels: px) { track.deviceSize = .laptop }
                     }
                     // Alternate frame finish so paired phones immediately read as distinct hardware.
-                    let colors: [DeviceColor] = [.black, .silver, .blue, .orange]
+                    let colors: [DeviceColor] = [.black, .silver, .burgundy, .glacier]
                     track.deviceColor = colors[(extraTracks.count + created.count) % colors.count]
                     track.deviceLogo = style.deviceLogo
                     track.flat = style.flat
@@ -478,8 +478,8 @@ struct DeviceTrackInspector: View {
                 LabeledContent("Model", value: "iPad Pro")
             } else {
                 InspectorPicker("Model", selection: $track.deviceSize) {
-                    Text("iPhone 17 Pro").tag(DeviceSize.pro)
-                    Text("iPhone 17 Pro Max").tag(DeviceSize.proMax)
+                    Text("iPhone 18 Pro").tag(DeviceSize.pro)
+                    Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
                     Text("Android Phone").tag(DeviceSize.android)
                     Text("Laptop").tag(DeviceSize.laptop)
                 }
