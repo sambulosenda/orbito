@@ -395,7 +395,9 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         s.target = .device
         let rest = CameraKeyframe(at: 0)
         var low = CameraKeyframe(at: min(1, 0.9 / s.duration))
-        low.panY = tall ? Self.productDrop.tall : Self.productDrop.wide
+        // An end card's line, at its size in a tall frame, reaches further down, and further
+        // on two lines: the device makes room for it.
+        low.panY = tall ? Self.productDrop.tall + endLineDrop : Self.productDrop.wide
         low.zoom = 1.08
         var held = low
         held.at = 1
@@ -405,6 +407,32 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
 
     /// How far the device drops under an outro over the app, in device heights.
     public static let productDrop: (tall: Float, wide: Float) = (0.34, 0.3)
+
+    /// An end card's line (`outroLine`, on the outro), at its size in `frame`. In a tall frame
+    /// it's what the video says last, and reads from a phone held at arm's length: a third
+    /// larger there, on two lines when one won't hold it at that size (rather than made small
+    /// to fit the frame's narrow side).
+    func endLine(_ kind: CardKind, frame: CGSize) -> Title {
+        var line = words()
+        line.text = kind == .outro ? outroLine.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        line.weight = .semibold
+        line.shadow = false
+        let tall = frame.height > frame.width * 1.2
+        line.size = textSize(tall ? 0.066 : 0.05, frame)
+        if tall, !line.text.isEmpty, TitleRenderer.box(line, frame: frame, maxWidth: .greatestFiniteMagnitude).width > 0.85,
+           let two = Review.wrapped(line) {
+            line = two
+        }
+        return line
+    }
+
+    /// How much further the device drops under an end card with a line, in a tall frame (see
+    /// `endLine`), in device heights.
+    var endLineDrop: Float {
+        guard style(.outro) == .endCard else { return 0 }
+        let line = endLine(.outro, frame: CGSize(width: 1080, height: 1920)).text
+        return line.isEmpty ? 0 : line.contains("\n") ? 0.11 : 0.03
+    }
 
     public func isOn(_ kind: CardKind) -> Bool { kind == .intro ? intro : outro }
     public func length(_ kind: CardKind) -> Double { kind == .intro ? duration : outroDuration }
@@ -886,12 +914,8 @@ public enum TitleRenderer {
         name.size = c.textSize(0.1, frame)
         name.color = ink
         name.shadow = false
-        var line = c.words()
-        line.text = kind == .outro ? c.outroLine.trimmingCharacters(in: .whitespacesAndNewlines) : ""
-        line.size = c.textSize(0.05, frame)
-        line.weight = .semibold
+        var line = c.endLine(kind, frame: frame)
         line.color = ink
-        line.shadow = false
         var pill = c.words()
         pill.text = words.line.trimmingCharacters(in: .whitespaces).isEmpty ? "Download on the App Store" : words.line
         pill.size = c.textSize(0.046, frame)

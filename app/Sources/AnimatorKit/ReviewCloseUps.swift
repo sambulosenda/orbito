@@ -67,7 +67,7 @@ extension Review {
     /// Below this, a close-up shows nothing (calibrated on recordings: an empty video box 0, its
     /// border and the margin past it 0.33 at most; text, cards, controls and screenshots 0.42 and
     /// up; a lone target on a plain canvas 0.1-0.2, a tap's close-up, which isn't checked).
-    static let emptyDetail = 0.25
+    public static let emptyDetail = 0.25
 
     /// Close-ups that show an empty part of the screen for half a second or more: a flat box, a
     /// blank canvas. `views` from `closeUpViews`, each with what the recording shows then

@@ -185,6 +185,7 @@ extension AppModel {
         }
         guard !times.isEmpty else {
             tapTargets = []
+            blankTaps = []
             return
         }
         let frames = await preview.videoFrames(at: times, maxSize: 1100)
@@ -195,8 +196,19 @@ extension AppModel {
                 return TapTarget(sourceTime: sources[i], point: points[i], rect: hit.rect, text: hit.text)
             }
         }.value
+        // What a close-up on each tap shows just before it: about that much of the screen.
+        let wide = preview.videoSize.width > preview.videoSize.height
+        let blank: [Double] = await Task.detached(priority: .userInitiated) {
+            zip(frames.indices, frames).compactMap { i, frame in
+                guard let frame else { return nil }
+                let w: CGFloat = wide ? 0.4 : 0.8, h: CGFloat = wide ? 0.35 : 0.3
+                let view = CGRect(x: min(max(0, points[i].x - w / 2), 1 - w), y: min(max(0, points[i].y - h / 2), 1 - h), width: w, height: h)
+                return Review.detail(frame, in: view) < Review.emptyDetail ? sources[i] : nil
+            }
+        }.value
         guard sameFootage(footage) else { return }
         tapTargets = found
+        blankTaps = blank
     }
 
     /// The director's move as it made it, untouched since: Polish makes it again for the video as
@@ -332,6 +344,12 @@ extension AppModel {
             return b
         }
         func move() -> CameraShot {
+        // A beat on a tap with nothing round it to see beforehand (`blankTaps`).
+        let edits = workingEdits
+        func blank(_ b: Beat) -> Bool {
+            let source = edits.sourceTime(at: b.t)
+            return blankTaps.contains { abs($0 - source) < 0.25 }
+        }
             let first = sides.first ?? 1
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
             var keys = [key(start, hero, ease: .linear)]
@@ -373,6 +391,10 @@ extension AppModel {
                 } else if jump, jumps % 2 == 1, tap - 0.12 > at + 0.3 {
                     cut(to: shot, at: tap - 0.12, takes: 1.0 / 60)
                 } else {
+                } else if zooms[i] > 1, blank(b) {
+                    // Nothing there until the tap (a blank canvas, the pointer still on its way):
+                    // the camera arrives with it, not ahead of it to hold on an empty frame.
+                    cut(to: shot, at: max(at + 0.3, tap - 0.12), takes: 0.6)
                     let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
                     cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
                 }

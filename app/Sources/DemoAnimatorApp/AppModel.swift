@@ -275,6 +275,9 @@ final class AppModel {
     var polishing = false
     /// What Polish Whole Video couldn't fix, shown beside its summary (nil: the summary is the
     /// first pass's, or there's none).
+    /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
+    /// round them to read until the tap itself. Found with `tapTargets`.
+    @ObservationIgnored var blankTaps: [Double] = []
     var polishIssues: [ReviewIssue]?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.

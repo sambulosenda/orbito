@@ -2553,7 +2553,7 @@ impl Engine {
             }
         };
         let shutter = frame_duration.max(0.0) * self.cfg.style.motion_blur.clamp(0.0, 1.0) as f64;
-        let n = self.blur_samples(t, shutter, max_samples.max(1));
+        let (n, shutter) = self.blur_samples(t, shutter, max_samples.max(1));
         if n <= 1 {
             write_all_globals(t);
             let visible = self.update_overlays(t);
@@ -2673,11 +2673,13 @@ impl Engine {
         true
     }
 
-    /// How many sub-frames the shutter needs: about one per 1.5 px the device corners or a title
-    /// travel during it.
-    fn blur_samples(&self, t: f64, shutter: f64, max_samples: u32) -> u32 {
+    /// How many sub-frames the shutter needs (about one per 1.5 px the device corners or a title
+    /// travel during it), and the shutter to spread them over. A move too fast for `max_samples`
+    /// gets a shorter shutter, so the sub-frames stay close enough to read as one blur: spread
+    /// over the whole shutter they show as separate ghost copies of every edge and letter.
+    fn blur_samples(&self, t: f64, shutter: f64, max_samples: u32) -> (u32, f64) {
         if shutter <= 1e-5 || max_samples <= 1 {
-            return 1;
+            return (1, shutter);
         }
         let (t0, t1) = ((t - shutter * 0.5).max(0.0), t + shutter * 0.5);
         let (g0, g1) = (self.globals_at(t0), self.globals_at(t1));
@@ -2699,7 +2701,7 @@ impl Engine {
         ] {
             match (px(&g0, p), px(&g1, p)) {
                 (Some(a), Some(b)) => travel = travel.max(a.distance(b)),
-                _ => return max_samples,
+                _ => return (max_samples, shutter),
             }
         }
         for o in &self.overlays {
@@ -2716,7 +2718,10 @@ impl Engine {
             let slide = ((g1.bg_view[0] - g0.bg_view[0]) * w).hypot((g1.bg_view[1] - g0.bg_view[1]) * h) * 2.6;
             travel = travel.max(per_second * (t1 - t0) as f32 + slide);
         }
-        ((travel / 1.5).ceil() as u32).clamp(1, max_samples)
+        let n = ((travel / 1.5).ceil() as u32).clamp(1, max_samples);
+        // The widest gap between sub-frames that still blends, in pixels of a 1080 px frame.
+        let reach = n as f32 * Self::BLUR_GAP * (w.min(h) / 1080.0).max(1.0);
+        (n, if travel > reach { shutter * (reach / travel) as f64 } else { shutter })
     }
 
     fn target(&self, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
@@ -2982,6 +2987,8 @@ impl Engine {
                 pass.draw_indexed(0..self.body.count, 0, 0..1);
                 pass.set_pipeline(&self.screen_pipe);
                 pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
+    const BLUR_GAP: f32 = 2.0;
+
                 pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..self.screen.count, 0, 0..1);
             }

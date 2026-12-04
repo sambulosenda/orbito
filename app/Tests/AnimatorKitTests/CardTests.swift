@@ -106,4 +106,50 @@ final class CardTests: XCTestCase {
         other.background = .colours
         XCTAssertNil(other.productEnding(timing: timing, tall: true))
     }
+
+    /// In a tall frame the end card's line keeps a size that reads on a phone: one too long for
+    /// the frame's width at that size goes onto two lines (it used to be made small to fit one),
+    /// and the device drops further to make room. A wide frame keeps it on one line.
+    func testAnEndCardsLineInATallFrameWrapsRatherThanShrinks() throws {
+        var c = cards(intro: false)
+        c.outroStyle = .endCard
+        c.background = .product
+        c.outroLine = "Every run at a glance, every day"
+        let timing = c.timing(content: 8)
+        let tall = CGSize(width: 1080, height: 1920), wide = CGSize(width: 1920, height: 1080)
+        // How far down the frame the card's words reach.
+        let reach = { (c: CardSettings, frame: CGSize) in
+            TitleRenderer.cardLayers(c, frame: frame, timing: timing, palette: nil).map { $0.y + $0.size / 2 }.max() ?? 0
+        }
+        var short = c
+        short.outroLine = "Run more"
+        XCTAssertGreaterThan(reach(c, tall), reach(short, tall) + 0.03, "the long line takes a second row")
+        XCTAssertEqual(reach(c, wide), reach(short, wide), accuracy: 0.005, "one line in a wide frame")
+        let drop = { (c: CardSettings) in c.productEnding(timing: timing, tall: true)?.keys.last?.panY ?? 0 }
+        XCTAssertGreaterThan(drop(c), drop(short), "the device makes room for the second line")
+        let words = TitleRenderer.cardLayers(c, frame: tall, timing: timing, palette: nil)
+        XCTAssertLessThan(words.map { $0.y + $0.size / 2 }.max() ?? 1, 0.5, "still in the upper part of the frame")
+
+        // CARD_STILL=<folder>: the card as exported, to look at.
+        if let out = ProcessInfo.processInfo.environment["CARD_STILL"] {
+            let clip = URL(fileURLWithPath: out).appendingPathComponent("clip.mp4")
+            try? FileManager.default.removeItem(at: clip)
+            let done = expectation(description: "export")
+            Task {
+                try await writeVideo(width: 600, height: 1300, seconds: 2, to: clip)
+                var options = ExportOptions()
+                options.preset = .hd1080
+                options.codec = .h264
+                options.fps = 30
+                options.aspect = .portrait
+                options.motion = .static
+                options.cards = c
+                let file = URL(fileURLWithPath: out).appendingPathComponent("card.mp4")
+                try? FileManager.default.removeItem(at: file)
+                _ = try await Exporter().export(input: clip, output: file, options: options)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 120)
+        }
+    }
 }
