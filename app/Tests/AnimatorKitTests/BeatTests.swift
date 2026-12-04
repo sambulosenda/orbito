@@ -6,7 +6,8 @@ import XCTest
 final class BeatTests: XCTestCase {
     /// `seconds` of a 4/4 loop at `bpm` starting `start` seconds in: a kick (low thump) on each
     /// bar's first beat, a click on every beat, and a quieter hi-hat between beats, over noise.
-    private func loop(bpm: Double, seconds: Double = 20, start: Double = 0.3) -> (samples: [Float], beats: [Double]) {
+    /// In `breakdown` (seconds) the kick is gone and the drums are a fifth as loud.
+    private func loop(bpm: Double, seconds: Double = 20, start: Double = 0.3, breakdown: Range<Double>? = nil) -> (samples: [Float], beats: [Double]) {
         let rate = BeatDetection.rate
         var x = [Float](repeating: 0, count: Int(seconds * rate))
         var seed: UInt32 = 7
@@ -27,8 +28,9 @@ final class BeatTests: XCTestCase {
             beats.append(t)
             // Each beat a drum hit (noisy, so heard across the spectrum, as real drums are); a
             // kick under the first of each bar; a quiet hi-hat between.
-            if n % 4 == 0 { hit(t, freq: 55, amp: 0.9, decay: 0.12) }
-            hit(t, freq: 0, amp: 0.4, decay: 0.05, noisy: true)
+            let soft = breakdown?.contains(t) ?? false
+            if n % 4 == 0, !soft { hit(t, freq: 55, amp: 0.9, decay: 0.12) }
+            hit(t, freq: 0, amp: soft ? 0.08 : 0.4, decay: 0.05, noisy: true)
             hit(t + beat / 2, freq: 0, amp: 0.08, decay: 0.015, noisy: true)
             t += beat
             n += 1
@@ -69,6 +71,30 @@ final class BeatTests: XCTestCase {
         for k in kicks {
             XCTAssertEqual(try XCTUnwrap(grid.nearest(k, bars: true)), k, accuracy: 0.025)
         }
+    }
+
+    /// A piece's shape: each bar's loudness, the bar the music comes back in on after a
+    /// breakdown (a drop), and the breakdown itself (a quiet stretch).
+    func testDropsAndQuietStretchesAreFound() throws {
+        // 120 BPM: a bar is 2 s. Bars at 0.3, 2.3, ...; a breakdown over the four from 8.3 s.
+        let (samples, _) = loop(bpm: 120, seconds: 28, breakdown: 8.2..<16.2)
+        let grid = try XCTUnwrap(BeatDetection.grid(samples: samples))
+        XCTAssertEqual(grid.energy.count, grid.bars.count)
+        XCTAssertEqual(grid.drops.count, 1, "\(grid.drops) of \(grid.energy)")
+        XCTAssertEqual(try XCTUnwrap(grid.drops.first), 16.3, accuracy: 0.05)
+        XCTAssertEqual(grid.quiet.count, 1, "\(grid.quiet) of \(grid.energy)")
+        let quiet = try XCTUnwrap(grid.quiet.first)
+        XCTAssertEqual(quiet.lowerBound, 8.3, accuracy: 0.05)
+        XCTAssertEqual(quiet.upperBound, 16.3, accuracy: 0.05)
+        for (bar, e) in zip(grid.bars, grid.energy) where bar < 7 || bar > 17 { XCTAssertGreaterThanOrEqual(e, 8, "bar at \(bar)") }
+        // Moved with the grid.
+        XCTAssertEqual(try XCTUnwrap(grid.shifted(by: 2).drops.first), 18.3, accuracy: 0.05)
+        // A steady loop has neither.
+        let steady = try XCTUnwrap(BeatDetection.grid(samples: loop(bpm: 120).samples))
+        XCTAssertTrue(steady.drops.isEmpty && steady.quiet.isEmpty, "\(steady.energy)")
+        // A grid saved before it had a shape still opens.
+        let old = try JSONDecoder().decode(BeatGrid.self, from: Data(#"{"bpm":120,"beats":[0.5,1],"bars":[0.5]}"#.utf8))
+        XCTAssertTrue(old.energy.isEmpty && old.drops.isEmpty)
     }
 
     /// Noise has no beat.
@@ -119,6 +145,9 @@ final class BeatTests: XCTestCase {
         }
         if let w = ProcessInfo.processInfo.environment["BEAT_WINDOW"]?.split(separator: "-").compactMap({ Double($0) }), w.count == 2, let g = grid {
             print("WINDOW beats \(g.beats.filter { $0 >= w[0] && $0 <= w[1] }.map { String(format: "%.2f", $0) }.joined(separator: " ")) bars \(g.bars.filter { $0 >= w[0] && $0 <= w[1] }.map { String(format: "%.2f", $0) }.joined(separator: " "))")
+        }
+        if let g = grid {
+            print("SHAPE energy \(g.energy.map(String.init).joined()) drops \(g.drops.map { String(format: "%.1f", $0) }) quiet \(g.quiet.map { String(format: "%.1f-%.1f", $0.lowerBound, $0.upperBound) })")
         }
         print("BEAT \(path.split(separator: "/").last ?? ""): \(grid.map { String(format: "%.1f BPM, %d beats, first %@, bars from %@", $0.bpm, $0.beats.count, $0.beats.prefix(6).map { String(format: "%.2f", $0) }.joined(separator: " "), $0.bars.prefix(3).map { String(format: "%.2f", $0) }.joined(separator: " ")) } ?? "no beat") in \(String(format: "%.1f", Date().timeIntervalSince(start))) s")
     }

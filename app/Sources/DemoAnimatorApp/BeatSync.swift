@@ -14,22 +14,54 @@ extension AppModel {
     /// plays (again each time round when it loops).
     func beats(of clip: AudioClip, bars: Bool = false) -> [Double] {
         guard let grid = beatGrids[clip.url] else { return [] }
-        let list = bars ? grid.bars : grid.beats
+        return plays(of: clip, bars ? grid.bars : grid.beats).map(\.time)
+    }
+
+    /// When each of `list` (seconds of the music's file, in order) is heard in the video, and
+    /// which of them it is: over the time `clip` plays, again each time round when it loops.
+    private func plays(of clip: AudioClip, _ list: [Double]) -> [(time: Double, index: Int)] {
         let end = clip.start + length(of: clip)
         let file = audioLengths[clip.url] ?? 0
         let lap = clip.loop && file > clip.sourceIn + 0.5 ? (file - clip.sourceIn) / clip.rate : .infinity
-        var out: [Double] = []
+        var out: [(Double, Int)] = []
         var from = clip.start
         while from < end {
-            for b in list where b >= clip.sourceIn {
+            for (i, b) in list.enumerated() where b >= clip.sourceIn {
                 let t = from + (b - clip.sourceIn) / clip.rate
                 if t > end || t > from + lap { break }
-                out.append(t)
+                out.append((t, i))
             }
             guard lap.isFinite else { break }
             from += lap
         }
         return out
+    }
+
+    /// The music's drops in video seconds: the bar lines where it hits after something quieter
+    /// (`BeatGrid.drops`). None without music whose beat is known.
+    var musicDrops: [Double] {
+        guard let clip = beatClip, let grid = beatGrids[clip.url] else { return [] }
+        return plays(of: clip, grid.drops).map(\.time)
+    }
+
+    /// The shape of the music the video is cut to, for an agent, in video seconds: its tempo,
+    /// bar lines, how loud each bar is (a digit a bar, 0 quiet to 9 the loudest), its drops and
+    /// its quiet stretches. nil without music whose beat is known.
+    var musicShape: [String: Any]? {
+        guard let clip = beatClip, let grid = beatGrids[clip.url] else { return nil }
+        let bars = plays(of: clip, grid.bars)
+        let end = clip.start + length(of: clip)
+        // A quiet stretch as far as it's heard (a loop plays each again).
+        let quiet: [[Double]] = plays(of: clip, grid.quiet.map(\.lowerBound)).map { q in
+            [q.time, min(end, q.time + (grid.quiet[q.index].upperBound - grid.quiet[q.index].lowerBound) / clip.rate)]
+        }
+        return [
+            "bpm": (grid.bpm * clip.rate * 10).rounded() / 10,
+            "bars": bars.map(\.time),
+            "bar_energy": bars.map { $0.index < grid.energy.count ? String(grid.energy[$0.index]) : "0" }.joined(),
+            "drops": plays(of: clip, grid.drops).map(\.time),
+            "quiet": quiet,
+        ]
     }
 
     /// The music's beats in video seconds (none without music whose beat is known).

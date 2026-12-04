@@ -7,11 +7,34 @@ public struct BeatGrid: Equatable, Sendable, Codable {
     public var bpm: Double
     public var beats: [Double]
     public var bars: [Double]
+    /// How loud each bar is, one for each of `bars`: 9 the loudest bar of the piece, 0 silence
+    /// or near it (about 2 dB a step, the low end counting for half: a breakdown that only
+    /// loses its kick and bass is plainly quieter).
+    public var energy: [Int]
+    /// The bar lines where the music hits after something quieter: where a cut, a close-up or
+    /// the payoff lands hardest.
+    public var drops: [Double]
+    /// The stretches where it's quiet for two bars or more (an intro, a breakdown).
+    public var quiet: [ClosedRange<Double>]
 
-    public init(bpm: Double, beats: [Double], bars: [Double]) {
+    public init(bpm: Double, beats: [Double], bars: [Double], energy: [Int] = [], drops: [Double] = [],
+                quiet: [ClosedRange<Double>] = []) {
         self.bpm = bpm
         self.beats = beats
         self.bars = bars
+        self.energy = energy
+        self.drops = drops
+        self.quiet = quiet
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bpm = try c.decode(Double.self, forKey: .bpm)
+        beats = try c.decode([Double].self, forKey: .beats)
+        bars = try c.decode([Double].self, forKey: .bars)
+        energy = try c.decodeIfPresent([Int].self, forKey: .energy) ?? []
+        drops = try c.decodeIfPresent([Double].self, forKey: .drops) ?? []
+        quiet = try c.decodeIfPresent([ClosedRange<Double>].self, forKey: .quiet) ?? []
     }
 
     /// The length of a beat, in seconds.
@@ -31,7 +54,8 @@ public struct BeatGrid: Equatable, Sendable, Codable {
 
     /// The grid moved by `seconds` (where the music starts later on the timeline, say).
     public func shifted(by seconds: Double) -> BeatGrid {
-        BeatGrid(bpm: bpm, beats: beats.map { $0 + seconds }, bars: bars.map { $0 + seconds })
+        BeatGrid(bpm: bpm, beats: beats.map { $0 + seconds }, bars: bars.map { $0 + seconds }, energy: energy,
+                 drops: drops.map { $0 + seconds }, quiet: quiet.map { ($0.lowerBound + seconds)...($0.upperBound + seconds) })
     }
 }
 
@@ -74,7 +98,61 @@ public enum BeatDetection {
         let n = Double(beats.count), mean = (n - 1) / 2, meanT = beats.reduce(0, +) / n
         let slope = beats.enumerated().reduce(0.0) { $0 + (Double($1.offset) - mean) * ($1.element - meanT) }
             / beats.indices.reduce(0.0) { $0 + pow(Double($1) - mean, 2) }
-        return BeatGrid(bpm: slope > 0 ? 60 / slope : 60 / (period * step), beats: beats, bars: bars)
+        let bpm = slope > 0 ? 60 / slope : 60 / (period * step)
+        let shape = dynamics(samples, bars: bars, bar: 4 * 60 / bpm)
+        return BeatGrid(bpm: bpm, beats: beats, bars: bars, energy: shape.energy, drops: shape.drops, quiet: shape.quiet)
+    }
+
+    /// At or under this a bar is quiet; a drop is a bar at `loudBar` or over that's `dropRise`
+    /// or more over the bar before it.
+    static let quietBar = 4, loudBar = 6, dropRise = 3
+
+    /// The piece's shape, bar by bar (`BeatGrid.energy`, `drops`, `quiet`): each bar's loudness
+    /// (the whole sound's, and the low end's under about 150 Hz, in dB, averaged) against the
+    /// loudest bar's.
+    static func dynamics(_ x: [Float], bars: [Double], bar length: Double) -> (energy: [Int], drops: [Double], quiet: [ClosedRange<Double>]) {
+        guard !bars.isEmpty, !x.isEmpty else { return ([], [], []) }
+        // The low end: a one-pole low-pass, twice.
+        let k = Float(1 - exp(-2 * Double.pi * 150 / rate))
+        var low = [Float](repeating: 0, count: x.count)
+        var a: Float = 0, b: Float = 0
+        for i in x.indices {
+            a += k * (x[i] - a)
+            b += k * (a - b)
+            low[i] = b
+        }
+        func db(_ v: [Float], _ from: Int, _ to: Int) -> Double {
+            guard to > from else { return -120 }
+            var sum: Float = 0
+            v.withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + from, 1, &sum, vDSP_Length(to - from)) }
+            return 10 * log10(Double(sum) / Double(to - from) + 1e-12)
+        }
+        let spans: [(Int, Int)] = bars.indices.map { i in
+            let end = i + 1 < bars.count ? bars[i + 1] : bars[i] + length
+            return (min(x.count, max(0, Int(bars[i] * rate))), min(x.count, Int(end * rate)))
+        }
+        // A last bar the file ends inside (under half of it there) takes the bar before's.
+        var full = spans.map { db(x, $0.0, $0.1) }, bass = spans.map { db(low, $0.0, $0.1) }
+        if let last = spans.last, spans.count > 1, Double(last.1 - last.0) < 0.5 * length * rate {
+            full[full.count - 1] = full[full.count - 2]
+            bass[bass.count - 1] = bass[bass.count - 2]
+        }
+        let top = (full.max() ?? 0, bass.max() ?? 0)
+        let energy = full.indices.map { i in
+            min(9, max(0, Int((9 + ((full[i] - top.0) + (bass[i] - top.1)) / 2 / 2).rounded())))
+        }
+        let drops = energy.indices.dropFirst().filter { energy[$0] >= loudBar && energy[$0] - energy[$0 - 1] >= dropRise }.map { bars[$0] }
+        var quiet: [ClosedRange<Double>] = []
+        var run: Int?
+        for i in 0...energy.count {
+            if i < energy.count, energy[i] <= quietBar {
+                run = run ?? i
+            } else if let from = run {
+                if i - from >= 2 { quiet.append(bars[from]...(i < bars.count ? bars[i] : bars[i - 1] + length)) }
+                run = nil
+            }
+        }
+        return (energy, drops, quiet)
     }
 
     private static func strength(_ env: [Float], _ frames: [Int], from phase: Int) -> Float {

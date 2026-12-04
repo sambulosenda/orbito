@@ -82,7 +82,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "describe_project",
-        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; what was tapped (the control under each tap, its words and area, read off the screen, for a project open in Orbito); the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
+        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; what was tapped (the control under each tap, its words and area, read off the screen, for a project open in Orbito); the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; the music's shape (`music`: tempo, bars, how loud each bar is, drops and quiet stretches, for a project open in Orbito with music that has a beat); and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -632,6 +632,8 @@ struct OpenedProject {
     /// How results name it.
     var identity: [String: Any] {
         var d: [String: Any] = [:]
+    /// And the shape of its music, when it has a beat (bars, how loud each is, drops).
+    var music: [String: Any]?
         if let live { d["project"] = live }
         if let revision { d["revision"] = revision }
         if let url { d["projectPath"] = url.path }
@@ -675,7 +677,7 @@ func liveProject(_ name: String) throws -> OpenedProject {
     try file.findExtraTracks(savedIn: dir)
     let revision = (r["revision"] as? NSNumber)?.intValue
     return OpenedProject(file: file, footage: footage, url: url, live: id, revision: revision,
-                         name: r["name"] as? String ?? id, tapped: r["tapped"] as? [[String: Any]] ?? [], stamp: "\(id)@\(revision ?? -1)")
+                         name: r["name"] as? String ?? id, tapped: r["tapped"] as? [[String: Any]] ?? [], music: r["music"] as? [String: Any], stamp: "\(id)@\(revision ?? -1)")
 }
 
 /// A recording's map (RecordingAnalysis) as a tool returns it.
@@ -936,6 +938,16 @@ func picturePath(_ given: String?, name: String) throws -> URL {
     if let given, !given.isEmpty {
         url = URL(fileURLWithPath: given)
     } else {
+    if let m = p.music {
+        // The music's shape: where a cut, a close-up or the payoff lands hardest.
+        var x: [String: Any] = [:]
+        if let bpm = m["bpm"] { x["bpm"] = bpm }
+        for key in ["bars", "drops"] { if let v = m[key] as? [NSNumber] { x[key] = v.map { secs($0.doubleValue) } } }
+        if let e = m["bar_energy"] { x["bar_energy"] = e }
+        if let q = m["quiet"] as? [[NSNumber]] { x["quiet"] = q.map { $0.map { secs($0.doubleValue) } } }
+        x["note"] = "bar_energy: a digit a bar, in the order of bars (0 quiet, 9 the loudest). drops: bar lines where the music hits after something quieter. quiet: [start, end] of an intro, a breakdown or a fade."
+        d["music"] = x
+    }
         url = FileManager.default.temporaryDirectory.appendingPathComponent("orbito-mcp", isDirectory: true).appendingPathComponent(name)
     }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -607,10 +607,22 @@ enum ShotScript {
             while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
             model.switchMode(to: .style)
             model.motion = .static
+            if env["DEMO_ANIMATOR_ASPECT"] == "portrait" { model.aspect = .portrait; await wait(1.0) }
+            // DEMO_ANIMATOR_MUSIC=<file>: with that music under it, its beat and shape found.
+            if let music = env["DEMO_ANIMATOR_MUSIC"] {
+                await wait(1.5)
+                model.addAudio([URL(fileURLWithPath: music)], lane: .music)
+                for _ in 0..<100 where model.beatClip == nil { await wait(0.1) }
+                model.switchMode(to: .style)
+                print("music: \(model.musicShape.map { "\($0)" } ?? "no beat")")
+            }
+            await model.findTapTargets()
             model.directCamera()
             await wait(0.5)
             let directed = model.shots.first { !$0.isDevice }
             print("director: taps \(model.editedTouches.tracks.count), keys \(directed?.keys.count ?? 0), length \(String(format: "%.1f", directed?.duration ?? 0))")
+            print("taps at \(model.editedTouches.tracks.map { String(format: "%.2f", $0.begin - model.preview.trimStart) }), blank (recording s) \(model.blankTaps.map { String(format: "%.2f", $0) })")
+            print("keys " + (directed?.keys.map { String(format: "%.2f:z%.2f", $0.at * (directed?.duration ?? 0), $0.zoom) }.joined(separator: " ") ?? ""))
             if let directed {
                 for (i, k) in directed.keys.enumerated() where i > 0 && i < directed.keys.count - 1 && i <= 5 {
                     model.preview.pause()

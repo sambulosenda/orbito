@@ -95,7 +95,10 @@ final class AgentBridge {
                 if let words = target.text { d["text"] = words }
                 return d
             }
-            return describe(model).merging(["json": String(decoding: try file.encoded(), as: UTF8.self), "tapped": tapped]) { $1 }
+            var more: [String: Any] = ["json": String(decoding: try file.encoded(), as: UTF8.self), "tapped": tapped]
+            // The music's shape (tempo, bars, how loud each is, drops), where it has a beat.
+            if let music = model.musicShape { more["music"] = music }
+            return describe(model).merging(more) { $1 }
         case "review":
             // The app's own review, the one Polish fixes against: what an agent hears and what
             // Polish does always agree.

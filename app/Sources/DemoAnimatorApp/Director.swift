@@ -339,17 +339,18 @@ extension AppModel {
         // where it would (never after its tap).
         let grid = musicBeats.map { $0 }
         let barLines = beatClip.map { self.beats(of: $0, bars: true) } ?? []
+        let drops = musicDrops
         func onBeat(_ t: Double, before tap: Double) -> Double {
             guard let b = grid.filter({ $0 <= tap - 0.15 && abs($0 - t) <= 0.3 }).min(by: { abs($0 - t) < abs($1 - t) }) else { return t }
             return b
         }
-        func move() -> CameraShot {
         // A beat on a tap with nothing round it to see beforehand (`blankTaps`).
         let edits = workingEdits
         func blank(_ b: Beat) -> Bool {
             let source = edits.sourceTime(at: b.t)
             return blankTaps.contains { abs($0 - source) < 0.25 }
         }
+        func move() -> CameraShot {
             let first = sides.first ?? 1
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
             var keys = [key(start, hero, ease: .linear)]
@@ -390,24 +391,25 @@ extension AppModel {
                     cut(to: shot, at: c, takes: 1.0 / 60)
                 } else if jump, jumps % 2 == 1, tap - 0.12 > at + 0.3 {
                     cut(to: shot, at: tap - 0.12, takes: 1.0 / 60)
-                } else {
                 } else if zooms[i] > 1, blank(b) {
                     // Nothing there until the tap (a blank canvas, the pointer still on its way):
                     // the camera arrives with it, not ahead of it to hold on an empty frame.
                     cut(to: shot, at: max(at + 0.3, tap - 0.12), takes: 0.6)
+                } else {
                     let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
                     cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
                 }
                 // A punch inside a held close-up: a quarter closer in a fifth of a second, fast out,
-                // then holding there. On the first bar line while it holds; without music, on the
-                // last tap (the payoff) itself.
+                // then holding there. On the music's drop when one comes while it holds (where the
+                // music hits hardest), else on the first bar line; without music, on the last tap
+                // (the payoff) itself.
                 // Up to the next clip's cut where a wide shot opens it (see above).
                 let cutAhead = i + 1 < beats.count && zooms[i + 1] <= 1 ? beats[i + 1].cut.map { $0 - t0 - 0.15 } : nil
                 let holdEnd = min(end - 1.2, b.end - t0 + 0.6, cutAhead ?? .infinity)
                 if zooms[i] > 1 {
                     let punchAt = barLines.isEmpty
                         ? (i == beats.count - 1 ? tap : nil)
-                        : barLines.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 }
+                        : drops.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 } ?? barLines.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 }
                     if let p = punchAt, p > at + 0.15, p + 0.2 < holdEnd - 0.2 {
                         keys.append(key(p, now, ease: .custom))
                         keys[keys.count - 1].curve = [0.2, 0.9, 0.3, 1]

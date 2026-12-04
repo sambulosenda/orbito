@@ -239,6 +239,13 @@ let guideSections: [(title: String, body: String)] = [
     video's length, never cutting through a tap), and starts titles and camera moves on the beat.
     It refuses (NO_BEAT) for music without a steady beat: then cut by eye, on phrases.
 
+    `describe_project` gives the music's shape under `music` (a project open in Orbito, music
+    with a beat): `bars`, `bar_energy` (a digit a bar, 0 quiet to 9 the loudest), `drops` (bar
+    lines where it hits after something quieter) and `quiet` stretches. A drop is where the video
+    should land hardest: the payoff, the first close-up, the headline. To put one on a moment,
+    move the music (`edit_audio` start or source_in), not the picture; calm stretches of the video
+    go under the quiet ones. The director punches in on a drop that comes while a close-up holds.
+
     Length: say it in the brief and hold to it. Trim from the middle, never by cutting off the
     ending (The craft floor).
     """),
