@@ -235,7 +235,9 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "android", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone, or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "android", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Orbito of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
+                "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
@@ -263,22 +265,24 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_timeline",
-        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); list (the clips). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; list (the clips, and the folds). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "list"]],
+"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "list"]],
+                "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
+                "fold_deg": ["type": "number", "description": "fold: the hinge's angle, 0-180, when the pose's own isn't it."],
                 "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame."],
                 "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
-                "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut."],
-                "time": ["type": "number", "description": "split, freeze: where."],
+                "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut. fold, delete_fold: the fold (describe_project's folds)."],
+                "time": ["type": "number", "description": "split, freeze: where. fold: when the phone starts to move."],
                 "from": ["type": "number"], "to": ["type": "number", "description": "delete_range: the stretch to cut; roll: where the cut goes."],
                 "ranges": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "keep: [[start, end], …] in the recording's seconds, played in this order."],
                 "rate": ["type": "number", "description": "speed: 0.1-8 (2 is twice as fast)."],
-                "seconds": ["type": "number", "description": "freeze: how long to hold (default 1)."],
+                "seconds": ["type": "number", "description": "freeze: how long to hold (default 1). fold: how long the move takes (default 0.75)."],
                 "by": ["type": "number", "description": "slip: recording seconds to shift the clip's footage (negative is earlier); roll: seconds to move the cut."],
                 "in_point": ["type": "number", "description": "trim: seconds of the edited timeline where the video starts."],
                 "out_point": ["type": "number", "description": "trim: where it ends."]
@@ -882,6 +886,14 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
         devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))
         if let outer = f.outerVideo { devDict["outer_video"] = outer.path }
+        // Each eases the phone to its pose from its time on (edit_timeline op fold).
+        let folds = f.liveFolds.sorted { $0.at < $1.at }
+        if !folds.isEmpty {
+            d["folds"] = folds.map { m -> [String: Any] in
+                ["id": m.id.uuidString, "time": secs(m.at - t0), "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",
+                 "fold_deg": secs(Double(m.foldDeg)), "seconds": secs(m.duration)]
+            }
+        }
     }
     d["device"] = devDict
     d["video"] = ["length": secs(content), "in_point": secs(t0), "out_point": secs(f.trimEnd),

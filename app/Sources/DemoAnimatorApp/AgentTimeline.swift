@@ -24,7 +24,55 @@ extension AgentBridge {
     private func editTimeline(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["clips": clips(model)]) { $1 } }
+        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model)]) { $1 } }
+        if op == "fold" || op == "delete_fold" {
+            // A foldable's folds: each eases the phone to a pose from its time on.
+            try unlocked(model, .rotation)
+            let id = (args["id"] as? String).flatMap(UUID.init(uuidString:))
+            if op == "delete_fold" || id != nil {
+                guard let id, model.foldMarkers.contains(where: { $0.id == id }) else {
+                    throw Refusal("NOT_FOUND", "Say which fold: id, from describe_project's folds.")
+                }
+            }
+            var pose: DuoPose?
+            if let name = args["pose"] as? String {
+                guard let p = DuoPose.named(name) else {
+                    throw Refusal("BAD_REQUEST", "pose is \(DuoPose.names.map(\.0).joined(separator: ", ")).")
+                }
+                pose = p
+            }
+            let t0 = model.preview.trimStart
+            let at = Self.number(args["time"]).map { max(0, min(t0 + $0, model.preview.duration)) }
+            let degrees = Self.number(args["fold_deg"]).map { Float(min(max($0, 0), 180)) }
+            let length = Self.number(args["seconds"]).map { min(max($0, 0.1), 5) }
+            if op == "fold", id == nil {
+                guard model.input != nil else { throw Refusal("BAD_REQUEST", "There's nothing on the timeline to fold.") }
+                guard let pose, let at else { throw Refusal("BAD_REQUEST", "fold needs time (seconds of the video from its in point) and pose; or id, to change a fold that's there.") }
+                _ = try await model.agentStep("Add Fold", agent: agent, group: group(args)) {
+                    if model.style.deviceSize != .duo { model.style.deviceSize = .duo }
+                    model.foldMarkers.append(DeviceFold(at: at, pose: pose, foldDeg: degrees, duration: length ?? 0.75))
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            } else if op == "fold", let id {
+                guard pose != nil || at != nil || degrees != nil || length != nil else { throw Refusal("BAD_REQUEST", "Say what to change: time, pose, fold_deg or seconds.") }
+                _ = try await model.agentStep("Change Fold", agent: agent, group: group(args)) {
+                    guard let i = model.foldMarkers.firstIndex(where: { $0.id == id }) else { return }
+                    if let at { model.foldMarkers[i].at = at }
+                    if let pose, pose != model.foldMarkers[i].pose {
+                        model.foldMarkers[i].pose = pose
+                        model.foldMarkers[i].foldDeg = pose.defaultFoldDeg
+                        // Chosen afterwards, the recording wasn't turned for it.
+                        model.foldMarkers[i].turned = nil
+                    }
+                    if let degrees { model.foldMarkers[i].foldDeg = degrees }
+                    if let length { model.foldMarkers[i].duration = length }
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            } else if let id {
+                _ = try await model.agentStep("Delete Fold", agent: agent, group: group(args)) { model.foldMarkers.removeAll { $0.id == id } }
+            }
+            return describe(model).merging(["folds": folds(model)]) { $1 }
+        }
         try unlocked(model, .video)
         let t0 = model.preview.trimStart, content = max(0.1, model.preview.trimEnd - t0)
         if op == "trim" {
@@ -141,7 +189,7 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
@@ -158,6 +206,15 @@ extension AgentBridge {
             if abs(seg.speed - 1) > 1e-4 { c["speed"] = seg.speed }
             if seg.freeze { c["freeze"] = seg.hold }
             return c
+        }
+    }
+
+    /// A foldable's folds, in video seconds from the in point.
+    private func folds(_ model: AppModel) -> [[String: Any]] {
+        let t0 = model.preview.trimStart
+        return model.foldMarkers.map { m in
+            ["id": m.id.uuidString, "time": m.at - t0, "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",
+             "fold_deg": Double(m.foldDeg), "seconds": m.duration]
         }
     }
 

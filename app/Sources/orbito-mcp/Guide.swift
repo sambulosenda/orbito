@@ -363,7 +363,8 @@ let guideSections: [(title: String, body: String)] = [
       the recording's size: the iPhone or Android phone it was made on, a tablet, a watch, or for a Mac
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
       recorded with Orbito's window recorder, or at a size no display has) floating as itself
-      (`set_style` device: screen shows the recording alone, laptop, a phone, watch or watch-ultra). Keep a window
+      (`set_style` device: screen shows the recording alone, laptop, a phone, watch or watch-ultra;
+      iphone-duo is the foldable, posed with `duo_pose` and folded over time with `edit_timeline` op fold). Keep a window
       floating: inside a laptop it plays as the laptop's whole screen and reads small.
     - **The timeline:** the clips (cut from the recording), then titles, captions, camera moves,
       music, voice and sound effects, each on its own row. The in and out points trim the whole.
