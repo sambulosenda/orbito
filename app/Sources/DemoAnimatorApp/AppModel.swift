@@ -2332,6 +2332,9 @@ final class AppModel {
         e.exit = nil
         // The recording starts playing as it opens; a reload pauses it, which here nobody asked for.
         let wasPlaying = preview.isPlaying
+        // What's on the timeline already (a foldable's folds, marked as it was recorded) stays
+        // with its footage as the pauses close up.
+        ripple(from: workingEdits, to: e)
         await reload(edits: e)?.value
         guard sameFootage(footage), !Task.isCancelled else { return }
         if wasPlaying { preview.play() }

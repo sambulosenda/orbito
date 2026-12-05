@@ -469,6 +469,13 @@ public final class SimulatorRecording: @unchecked Sendable {
         // shows while the phone folds.
         var cuts: [URL: CMTime] = [:]
         for part in loaded.dropLast() { cuts[part.piece.url] = await Self.lastLit(part.asset, lasting: part.duration) }
+        // The inner screen is recorded from before the hinge moves, and a slow simulator lights
+        // it seconds after it's asked to open: the fold is marked where the screen lit, so the
+        // video's phone doesn't open onto a screen that's still off.
+        for part in loaded.dropFirst() where part.piece.inner {
+            guard let dark = await Self.firstLit(part.asset, lasting: part.duration), dark > 0 else { continue }
+            foldLock.withLock { folds = Self.folds(folds, openingAt: part.piece.start, litAt: part.piece.start + dark) }
+        }
         for inner in [true, false] where kinds.contains(inner) {
             let to = inner ? url : outer
             try? FileManager.default.removeItem(at: to)
@@ -575,6 +582,40 @@ public final class SimulatorRecording: @unchecked Sendable {
         }
         guard let cut = lastLit(levels), cut > 0 else { return nil }
         return times[cut]
+    }
+
+    /// How long into a recording its screen was still off (black all over), in seconds: 0 when
+    /// it's lit from the start, nil when it never lights (or the recording can't be read).
+    static func firstLit(_ asset: AVAsset, lasting duration: CMTime) async -> Double? {
+        let pictures = AVAssetImageGenerator(asset: asset)
+        pictures.maximumSize = CGSize(width: 96, height: 96)
+        pictures.requestedTimeToleranceBefore = .zero
+        pictures.requestedTimeToleranceAfter = .zero
+        let step = 0.05
+        var n = 0
+        while Double(n) * step < min(duration.seconds, 15) {
+            guard let image = try? await pictures.image(at: CMTime(seconds: Double(n) * step, preferredTimescale: 600)).image else { return nil }
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            guard let context = CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            // Its brightest point: an app that's dark still has something lit on it.
+            var peak: UInt8 = 0
+            for i in stride(from: 0, to: pixels.count, by: 4) { peak = max(peak, pixels[i], pixels[i + 1], pixels[i + 2]) }
+            if peak > 20 { return Double(n) * step }
+            n += 1
+        }
+        return nil
+    }
+
+    /// `folds` with the one that opened the phone for the piece recorded from `start` moved to
+    /// where its screen lit (`lit`, seconds into the take): it begins a moment before, as a
+    /// fold made by hand is marked. Never earlier than it was asked for.
+    static func folds(_ folds: [DeviceFold], openingAt start: Double, litAt lit: Double) -> [DeviceFold] {
+        guard let i = folds.lastIndex(where: { lights($0.pose) == true && $0.at >= start - 0.6 && $0.at <= lit }) else { return folds }
+        var folds = folds
+        folds[i].at = max(folds[i].at, lit - 0.35)
+        return folds
     }
 
     /// Of a screen's brightness going back in time from a recording's end, a frame apart: the

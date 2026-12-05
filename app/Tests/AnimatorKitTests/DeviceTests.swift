@@ -212,6 +212,12 @@ final class DuoSimulatorTests: XCTestCase {
         // A screen that got a little brighter or darker is kept.
         XCTAssertEqual(SimulatorRecording.lastLit([0.82, 0.9]), 0)
         XCTAssertNil(SimulatorRecording.lastLit([0.01, 0.02]))
+        // A fold that opened the phone is marked where its screen lit, a moment before; one
+        // whose screen lit at once, and the closing before it, stay where they were.
+        let shut = DeviceFold(at: 0, pose: .closed), opened = DeviceFold(at: 8.0, pose: .open)
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened], openingAt: 7.96, litAt: 10.9).map(\.at), [0, 10.55])
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened], openingAt: 7.96, litAt: 8.2).map(\.at), [0, 8.0])
+        XCTAssertEqual(SimulatorRecording.folds([shut], openingAt: 7.96, litAt: 10.9), [shut])
         // The shading's first, faint frame goes too.
         XCTAssertEqual(SimulatorRecording.lastLit([0.02, 0.695, 0.85, 0.902, 0.902, 0.902, 0.902, 0.902]), 6)
     }
