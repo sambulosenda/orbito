@@ -62,7 +62,7 @@ if let v = take("--device-size") {
     deviceSizeGiven = true
 }
 if let v = take("--duo-pose") {
-    guard let p = DuoPose.named(v) else { print("unknown --duo-pose \(v); use open, book, closed, tabletop or tent"); exit(2) }
+    guard let p = DuoPose.named(v) else { print("unknown --duo-pose \(v); use open, open-portrait, book, closed, handheld, tabletop or tent"); exit(2) }
     options.style.deviceSize = .duo
     options.style.duoPose = p
     options.style.duoFoldDeg = p.defaultFoldDeg
@@ -77,15 +77,16 @@ if let v = take("--outer-video") {
     options.outerVideo = URL(fileURLWithPath: v)
 }
 // --duo-folds 9:open,15.3:closed: the foldable changes pose at those seconds of the video.
+// (12:open-portrait:turned where the recording was turned with the phone, as Orbito records it.)
 if let v = take("--duo-folds") {
     options.style.deviceSize = .duo
     deviceSizeGiven = true
     for part in v.split(separator: ",") {
         let bits = part.split(separator: ":")
-        guard bits.count == 2, let at = Double(bits[0]), let pose = DuoPose.named(String(bits[1])) else {
-            print("unknown --duo-folds \(part); use SECONDS:POSE, with open, book, closed, tabletop or tent"); exit(2)
+        guard bits.count == 2 || (bits.count == 3 && bits[2] == "turned"), let at = Double(bits[0]), let pose = DuoPose.named(String(bits[1])) else {
+            print("unknown --duo-folds \(part); use SECONDS:POSE, with open, open-portrait, book, closed, handheld, tabletop or tent"); exit(2)
         }
-        options.foldMarkers.append(DeviceFold(at: at, pose: pose))
+        options.foldMarkers.append(DeviceFold(at: at, pose: pose, turned: bits.count == 3 ? true : nil))
     }
 }
 if let i = args.firstIndex(of: "--no-logo") { options.style.deviceLogo = false; args.remove(at: i) }

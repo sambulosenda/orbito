@@ -56,6 +56,10 @@ pub enum DuoPose {
     Tabletop,
     /// Folded into an inverted-V tent (~68°), resting on its edges with the outer display forward.
     Tent,
+    /// Flat unfolded (180°) and turned upright: the hinge across, the inner display tall.
+    OpenPortrait,
+    /// Half-folded (~120°) and held up toward the camera like a small laptop in two hands.
+    Handheld,
 }
 
 impl DuoPose {
@@ -67,7 +71,15 @@ impl DuoPose {
             DuoPose::Closed => 0.0,
             DuoPose::Tabletop => 108.0,
             DuoPose::Tent => 68.0,
+            DuoPose::OpenPortrait => 180.0,
+            DuoPose::Handheld => 120.0,
         }
+    }
+
+    /// Whether the hinge lies across in this pose, so the inner display's picture is turned a
+    /// quarter to stay upright.
+    pub fn turns_inner(self) -> bool {
+        matches!(self, DuoPose::Tabletop | DuoPose::OpenPortrait | DuoPose::Handheld)
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
@@ -77,6 +89,8 @@ impl DuoPose {
             "closed" | "folded" | "cover" => Some(DuoPose::Closed),
             "tabletop" | "laptop" | "flex" => Some(DuoPose::Tabletop),
             "tent" | "stand" => Some(DuoPose::Tent),
+            "open-portrait" | "portrait" | "upright" => Some(DuoPose::OpenPortrait),
+            "handheld" | "held" => Some(DuoPose::Handheld),
             _ => None,
         }
     }
@@ -93,6 +107,10 @@ pub struct FoldMarker {
     pub fold_deg: f32,
     /// Transition duration in seconds.
     pub duration: f64,
+    /// The recording was turned with the phone (the simulator was, as Orbito posed it), so in a
+    /// pose whose hinge lies across, the inner display's picture is already upright on it and
+    /// isn't turned again.
+    pub turned: bool,
 }
 
 /// Evaluated Duo posture at a point in time: fold angle (0..180) and whole-device pose orientation
@@ -141,6 +159,15 @@ fn orientation_for(pose: DuoPose, fold_deg: f32) -> Quat {
             // while the top leaf stands up facing the camera like a mini laptop.
             Quat::from_rotation_x(alpha - FRAC_PI_2) * Quat::from_rotation_z(FRAC_PI_2)
         }
+        DuoPose::OpenPortrait => {
+            // Turned a quarter, as Tabletop's hinge is, and facing the camera straight on.
+            Quat::from_rotation_z(FRAC_PI_2)
+        }
+        DuoPose::Handheld => {
+            // Tabletop lifted off the desk: the lower leaf tipped up 28° toward the camera, the
+            // upper leaning back from it, as a small laptop is held to be read.
+            Quat::from_rotation_x(alpha - FRAC_PI_2 + 28f32.to_radians()) * Quat::from_rotation_z(FRAC_PI_2)
+        }
         DuoPose::Tent => {
             // Hinge horizontal at the top, open edges resting evenly on the desk; left leaf's
             // outer cover display faces forward and slightly upward toward the camera.
@@ -153,7 +180,7 @@ fn orientation_for(pose: DuoPose, fold_deg: f32) -> Quat {
 pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoState {
     let mut fold = base_fold_deg.clamp(0.0, 180.0);
     let mut rot = orientation_for(base_pose, fold);
-    let mut inner_rotation = if base_pose == DuoPose::Tabletop { 1.0 } else { 0.0 };
+    let mut inner_rotation = if base_pose.turns_inner() { 1.0 } else { 0.0 };
     let mut outer_rotation = if base_pose == DuoPose::Tent { 1.0 } else { 0.0 };
 
     if !markers.is_empty() {
@@ -164,7 +191,7 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
             let dur = m.duration.max(0.05);
             let target_fold = m.fold_deg.clamp(0.0, 180.0);
             let target_rot = orientation_for(m.pose, target_fold);
-            let target_inner = if m.pose == DuoPose::Tabletop { 1.0 } else { 0.0 };
+            let target_inner = if m.pose.turns_inner() && !m.turned { 1.0 } else { 0.0 };
             let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
             if t < m.at {
                 break;
@@ -1080,7 +1107,7 @@ mod tests {
 
     #[test]
     fn detailed_meshes_remain_finite_and_consistently_wound_through_folds() {
-        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent] {
+        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent, DuoPose::OpenPortrait, DuoPose::Handheld] {
             for fold in [0.0, 1.0, 25.0, 68.0, 90.0, 108.0, 120.0, 132.0, 179.0, 180.0] {
                 let state = state_at(pose, fold, &[], 0.0);
                 for flat in [false, true] {
@@ -1113,8 +1140,8 @@ mod tests {
     #[test]
     fn overlapping_markers_start_from_the_interrupted_pose() {
         let markers = [
-            FoldMarker { at: 0.0, pose: DuoPose::Closed, fold_deg: 0.0, duration: 2.0 },
-            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0 },
+            FoldMarker { at: 0.0, pose: DuoPose::Closed, fold_deg: 0.0, duration: 2.0, turned: false },
+            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0, turned: false },
         ];
         let before = state_at(DuoPose::Open, 180.0, &markers, 0.99999);
         let after = state_at(DuoPose::Open, 180.0, &markers, 1.00001);
@@ -1148,7 +1175,7 @@ mod tests {
     #[test]
     fn display_orientation_is_continuous_across_transition_midpoint() {
         for pose in [DuoPose::Tabletop, DuoPose::Tent] {
-            let markers = [FoldMarker { at: 0.0, pose, fold_deg: pose.default_fold_deg(), duration: 1.0 }];
+            let markers = [FoldMarker { at: 0.0, pose, fold_deg: pose.default_fold_deg(), duration: 1.0, turned: false }];
             let a = state_at(DuoPose::Open, 180.0, &markers, 0.4999);
             let b = state_at(DuoPose::Open, 180.0, &markers, 0.5001);
             for (ma, mb) in [(inner_screen(&a), inner_screen(&b)), (outer_screen(&a), outer_screen(&b))] {
@@ -1187,6 +1214,37 @@ mod tests {
     }
 
     #[test]
+    fn open_portrait_stands_the_inner_screen_upright_and_handheld_leans_it_back() {
+        let st = state_at(DuoPose::OpenPortrait, 180.0, &[], 0.0);
+        assert_eq!(st.inner_rotation, 1.0);
+        let inner = inner_screen(&st);
+        let n = Vec3::from(inner.vertices[inner.vertices.len() / 2].normal);
+        assert!(n.z > 0.99, "open-portrait inner screen should face +Z, got {n:?}");
+        let span = |axis: usize| {
+            let (lo, hi) = inner.vertices.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v.pos[axis]), hi.max(v.pos[axis])));
+            hi - lo
+        };
+        assert!(span(1) > span(0) * 1.3, "taller than wide: {} by {}", span(0), span(1));
+        // The picture's top (v = 0) is at the top.
+        let top = inner.vertices.iter().min_by(|a, b| a.uv[1].partial_cmp(&b.uv[1]).unwrap()).unwrap();
+        let bottom = inner.vertices.iter().max_by(|a, b| a.uv[1].partial_cmp(&b.uv[1]).unwrap()).unwrap();
+        assert!(top.pos[1] > 0.5 && bottom.pos[1] < -0.5, "v=0 at {:?}, v=1 at {:?}", top.pos, bottom.pos);
+
+        // Handheld: both leaves face the camera's side, the upper leaning back, the lower tipped up.
+        let st = state_at(DuoPose::Handheld, 120.0, &[], 0.0);
+        assert_eq!(st.inner_rotation, 1.0);
+        let inner = inner_screen(&st);
+        let upper = inner.vertices.iter().max_by(|a, b| a.pos[1].partial_cmp(&b.pos[1]).unwrap()).unwrap();
+        let lower = inner.vertices.iter().min_by(|a, b| a.pos[1].partial_cmp(&b.pos[1]).unwrap()).unwrap();
+        assert!(upper.normal[2] > 0.5 && lower.normal[2] > 0.2 && lower.normal[1] > 0.5, "upper {:?}, lower {:?}", upper.normal, lower.normal);
+        // A recording turned with the phone is already upright on it.
+        let turned = [FoldMarker { at: 0.0, pose: DuoPose::OpenPortrait, fold_deg: 180.0, duration: 0.5, turned: true }];
+        assert_eq!(state_at(DuoPose::Open, 180.0, &turned, 1.0).inner_rotation, 0.0);
+        assert_eq!(DuoPose::from_name("open-portrait"), Some(DuoPose::OpenPortrait));
+        assert_eq!(DuoPose::from_name("handheld"), Some(DuoPose::Handheld));
+    }
+
+    #[test]
     fn open_inner_screen_faces_camera_and_spans_full_width() {
         let st = state_at(DuoPose::Open, 180.0, &[], 0.0);
         let inner = inner_screen(&st);
@@ -1200,7 +1258,7 @@ mod tests {
 
     #[test]
     fn tabletop_and_tent_build_valid_centered_geometry() {
-        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent] {
+        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent, DuoPose::OpenPortrait, DuoPose::Handheld] {
             let st = state_at(pose, pose.default_fold_deg(), &[], 0.0);
             let b = body(&st, DeviceColor::Black, true, false);
             let i = inner_screen(&st);
@@ -1217,8 +1275,8 @@ mod tests {
     #[test]
     fn fold_markers_smoothly_interpolate_between_poses() {
         let markers = vec![
-            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0 },
-            FoldMarker { at: 3.0, pose: DuoPose::Book, fold_deg: 132.0, duration: 0.8 },
+            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0, turned: false },
+            FoldMarker { at: 3.0, pose: DuoPose::Book, fold_deg: 132.0, duration: 0.8, turned: false },
         ];
         let s0 = state_at(DuoPose::Closed, 0.0, &markers, 0.5);
         assert!((s0.fold_deg - 0.0).abs() < 1e-4);

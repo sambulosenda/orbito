@@ -66,6 +66,9 @@ fi
 cp "$REPO_ROOT/app/Resources/Welcome.mp4" "$APP/Contents/Resources/Welcome.mp4"
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
+# duo-pose: what folds an iPhone Duo simulator while Orbito records it (an iOS Simulator
+# program; skipped, with a note, on a Mac without the simulator SDK).
+"$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"
 # App icon. app/Resources/AppIcon.icon is the layered icon (Icon Composer document) and
 # AppIcon.png the same picture flat at 1024 px; the engine renders both (see ShotScript.renderIcon).
 # Xcode's asset tool turns the layered one into Assets.car (system glass, dark and tinted looks on

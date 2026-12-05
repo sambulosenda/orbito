@@ -1,4 +1,5 @@
 @testable import AnimatorKit
+import AVFoundation
 import XCTest
 
 final class DeviceChoiceTests: XCTestCase {
@@ -115,7 +116,8 @@ final class StyleCodingTests: XCTestCase {
     func testEveryDeviceChoiceHasANameToSaveUnder() {
         XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop", "duo", "watch", "watch-ultra"])
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange"])
-        XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent"])
+        XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent", "open-portrait", "handheld"])
+        XCTAssertEqual(Set(DuoPose.allCases), Set(DuoPose.names.map(\.1)))
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }
         for (name, value) in DuoPose.names { XCTAssertEqual(DuoPose.named(name), value) }
     }
@@ -165,6 +167,57 @@ final class DuoSimulatorTests: XCTestCase {
         XCTAssertEqual(open.id, "3")
         XCTAssertTrue(open.inner)
         XCTAssertNil(SimulatorRecording.duoScreen(listedIn: Data("{}".utf8)))
+        // Both screens, whichever is lit, to record the one a pose is about to light.
+        for coverLit in [true, false] {
+            let both = try XCTUnwrap(SimulatorRecording.duoScreens(listedIn: displays(coverLit: coverLit)))
+            XCTAssertEqual(both.cover, "1")
+            XCTAssertEqual(both.inner, "3")
+        }
+        XCTAssertNil(SimulatorRecording.duoScreens(listedIn: Data("{}".utf8)))
+    }
+
+    /// A take of a booted foldable Simulator that Orbito folds itself, when DUO_SIM names one
+    /// and ORBITO_DUO_POSE the built duo-pose (a diagnostic): DUO_POSES ("open,closed,book")
+    /// are asked for two seconds apart.
+    func testAFoldableSimulatorIsFoldedWhileRecorded() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let id = env["DUO_SIM"], env["ORBITO_DUO_POSE"] != nil, let names = env["DUO_POSES"] else { throw XCTSkip("DUO_SIM, ORBITO_DUO_POSE or DUO_POSES not set") }
+        let url = URL(fileURLWithPath: env["DUO_OUT"] ?? FileManager.default.temporaryDirectory.appendingPathComponent("duo-\(UUID().uuidString).mov").path)
+        let recording = try await SimulatorRecording.start(SimulatorDevice(id: id, name: "iPhone Duo"), to: url)
+        for name in names.split(separator: ",") {
+            try await Task.sleep(for: .seconds(2))
+            recording.triggerDuoPose(try XCTUnwrap(DuoPose.named(String(name))))
+        }
+        try await Task.sleep(for: .seconds(3))
+        let made = try await recording.stop()
+        let folds = recording.recordedFolds
+        print("DUO folds \(folds.map { fold in "\(String(format: "%.2f", fold.at)):\(DuoPose.names.first { $0.1 == fold.pose }?.0 ?? "?")\(fold.turned == true ? ":turned" : "")" }.joined(separator: ",")) outer \(recording.outerURL?.path ?? "none")")
+        print("DUO \(made.path) \(try await MediaInput.load(made).pixelSize())")
+        // Each pose asked for is a fold, in order, and no others.
+        XCTAssertEqual(folds.filter { $0.at > 0 }.map(\.pose), try names.split(separator: ",").map { try XCTUnwrap(DuoPose.named(String($0))) })
+    }
+
+    /// As a foldable opens, the simulator shades its cover and then turns it off; the cover's
+    /// video ends on the last picture before either.
+    func testACoverRecordingEndsBeforeItIsShadedOrDark() {
+        // Going back from the end: dark, shaded (as measured on a real take: 0.70 of 0.90), lit.
+        XCTAssertEqual(SimulatorRecording.lastLit([0.02, 0.02, 0.695, 0.695, 0.902, 0.902, 0.902, 0.902, 0.902]), 7)
+        XCTAssertEqual(SimulatorRecording.lastLit([0.695, 0.902, 0.902]), 2)
+        XCTAssertEqual(SimulatorRecording.lastLit([0.9, 0.9]), 0)
+        // A screen that got a little brighter or darker is kept.
+        XCTAssertEqual(SimulatorRecording.lastLit([0.82, 0.9]), 0)
+        XCTAssertNil(SimulatorRecording.lastLit([0.01, 0.02]))
+        // The shading's first, faint frame goes too.
+        XCTAssertEqual(SimulatorRecording.lastLit([0.02, 0.695, 0.85, 0.902, 0.902, 0.902, 0.902, 0.902]), 6)
+    }
+
+    /// A cover recording, when COVER_FILE names one and COVER_END its last second (a diagnostic).
+    func testACoverRecordingNamedInTheEnvironment() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let path = env["COVER_FILE"], let end = env["COVER_END"].flatMap(Double.init) else { throw XCTSkip("COVER_FILE not set") }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        let cut = await SimulatorRecording.lastLit(asset, lasting: CMTime(seconds: end, preferredTimescale: 600))
+        print("COVER cut \(cut.map { String(format: "%.2f", $0.seconds) } ?? "none")")
     }
 
     /// A real take of a booted foldable Simulator, when DUO_SIM names one (a diagnostic): the

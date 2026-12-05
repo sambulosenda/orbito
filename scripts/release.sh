@@ -59,6 +59,10 @@ fi
 if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
     codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/orbito-mcp"
 fi
+# duo-pose (what folds an iPhone Duo simulator) is a program too, though one for the simulator.
+if [ -f "$APP/Contents/Resources/duo-pose" ]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Resources/duo-pose"
+fi
 codesign --force --options runtime --timestamp --entitlements "$REPO_ROOT/app/Resources/Orbito.entitlements" --sign "$IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"

@@ -337,6 +337,8 @@ pub enum DuoPose {
     Closed,
     Tabletop,
     Tent,
+    OpenPortrait,
+    Handheld,
 }
 
 /// A timeline keyframe that smoothly folds and re-poses an iPhone Duo at `at` seconds.
@@ -346,6 +348,8 @@ pub struct FoldMarker {
     pub pose: DuoPose,
     pub fold_deg: f32,
     pub duration: f64,
+    /// The recording was turned with the phone: see the engine's `FoldMarker::turned`.
+    pub turned: bool,
 }
 
 fn map_duo_pose(p: DuoPose) -> engine::DuoPose {
@@ -355,6 +359,8 @@ fn map_duo_pose(p: DuoPose) -> engine::DuoPose {
         DuoPose::Closed => engine::DuoPose::Closed,
         DuoPose::Tabletop => engine::DuoPose::Tabletop,
         DuoPose::Tent => engine::DuoPose::Tent,
+        DuoPose::OpenPortrait => engine::DuoPose::OpenPortrait,
+        DuoPose::Handheld => engine::DuoPose::Handheld,
     }
 }
 
@@ -364,6 +370,7 @@ fn map_fold(f: FoldMarker) -> engine::FoldMarker {
         pose: map_duo_pose(f.pose),
         fold_deg: f.fold_deg,
         duration: f.duration,
+        turned: f.turned,
     }
 }
 

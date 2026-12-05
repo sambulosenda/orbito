@@ -488,7 +488,7 @@ extension AgentBridge {
         }
         if let poseName = args["duo_pose"] as? String {
             guard let pose = DuoPose.named(poseName) else {
-                throw Refusal("BAD_REQUEST", "duo_pose is open, book, closed, tabletop or tent.")
+                throw Refusal("BAD_REQUEST", "duo_pose is open, open-portrait, book, closed, handheld, tabletop or tent.")
             }
             parts.append("Duo Pose")
             changes.append {

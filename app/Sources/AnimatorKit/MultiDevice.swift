@@ -60,7 +60,7 @@ public struct DeviceRotation: Identifiable, Equatable, Sendable, Codable {
 }
 
 extension DuoPose: CaseIterable, Identifiable {
-    public static var allCases: [DuoPose] { [.closed, .book, .open, .tabletop, .tent] }
+    public static var allCases: [DuoPose] { [.closed, .book, .open, .openPortrait, .handheld, .tabletop, .tent] }
     public var id: String { title }
 
     public var title: String {
@@ -70,6 +70,8 @@ extension DuoPose: CaseIterable, Identifiable {
         case .open: return "Open"
         case .tabletop: return "Tabletop"
         case .tent: return "Tent"
+        case .openPortrait: return "Open Portrait"
+        case .handheld: return "Handheld"
         }
     }
 
@@ -80,8 +82,13 @@ extension DuoPose: CaseIterable, Identifiable {
         case .open: return "ipad.landscape"
         case .tabletop: return "laptopcomputer"
         case .tent: return "triangle"
+        case .openPortrait: return "ipad"
+        case .handheld: return "hand.raised"
         }
     }
+
+    /// Whether the hinge lies across in this pose: the phone is held turned a quarter.
+    public var isTurned: Bool { self == .openPortrait || self == .handheld || self == .tabletop }
 
     public var defaultFoldDeg: Float {
         switch self {
@@ -90,6 +97,8 @@ extension DuoPose: CaseIterable, Identifiable {
         case .open: return 180
         case .tabletop: return 108
         case .tent: return 68
+        case .openPortrait: return 180
+        case .handheld: return 120
         }
     }
 }
@@ -105,13 +114,18 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
     public var foldDeg: Float = 180
     /// Length of the smooth fold animation in seconds.
     public var duration: Double = 0.75
+    /// The recording was turned with the phone: Orbito turned the simulator as it posed it, so
+    /// where the pose lays the hinge across (Open Portrait, Handheld, Tabletop) the app's own
+    /// upright layout was recorded and isn't turned again. (Nil, as false, in older projects.)
+    public var turned: Bool?
 
-    public init(id: UUID = UUID(), at: Double, pose: DuoPose = .open, foldDeg: Float? = nil, duration: Double = 0.75) {
+    public init(id: UUID = UUID(), at: Double, pose: DuoPose = .open, foldDeg: Float? = nil, duration: Double = 0.75, turned: Bool? = nil) {
         self.id = id
         self.at = at
         self.pose = pose
         self.foldDeg = foldDeg ?? pose.defaultFoldDeg
         self.duration = duration
+        self.turned = turned
     }
 
     public var label: String {
@@ -121,7 +135,7 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
 
     /// Converts to the renderer's `FoldMarker` in output time (shifted by `trimStart`).
     public func marker(trimStart: Double) -> FoldMarker {
-        FoldMarker(at: at - trimStart, pose: pose, foldDeg: foldDeg, duration: max(0.05, duration))
+        FoldMarker(at: at - trimStart, pose: pose, foldDeg: foldDeg, duration: max(0.05, duration), turned: turned ?? false)
     }
 }
 

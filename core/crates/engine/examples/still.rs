@@ -147,7 +147,7 @@ fn main() {
         use engine::{DuoPose, FoldMarker};
         let poses = [DuoPose::Book, DuoPose::Closed, DuoPose::Open, DuoPose::Tabletop, DuoPose::Tent, DuoPose::Open];
         engine.set_fold_markers(poses.into_iter().enumerate().map(|(i, pose)| FoldMarker {
-            at: 0.5 + i as f64 * 1.5, pose, fold_deg: pose.default_fold_deg(), duration: 1.2,
+            at: 0.5 + i as f64 * 1.5, pose, fold_deg: pose.default_fold_deg(), duration: 1.2, turned: false,
         }).collect());
         times = (0..240).map(|i| i as f64 / 24.0).collect();
     }

@@ -141,7 +141,7 @@ extension DeviceSize: NamedEnumCodable {
 }
 
 extension DuoPose: NamedEnumCodable {
-    public static var names: [(String, DuoPose)] { [("open", .open), ("book", .book), ("closed", .closed), ("tabletop", .tabletop), ("tent", .tent)] }
+    public static var names: [(String, DuoPose)] { [("open", .open), ("book", .book), ("closed", .closed), ("tabletop", .tabletop), ("tent", .tent), ("open-portrait", .openPortrait), ("handheld", .handheld)] }
 }
 
 extension Style: Codable {

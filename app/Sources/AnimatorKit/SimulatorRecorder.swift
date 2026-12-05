@@ -39,6 +39,18 @@ public final class SimulatorRecording: @unchecked Sendable {
     /// The screen being recorded (simctl's `--display`), for a foldable.
     private var screenID: String?
     private var follower: Task<Void, Never>?
+    /// A foldable's two screens, to record the one a pose is about to light.
+    private var screens: (cover: String, inner: String)?
+    /// Moves the simulator's hinge; nil when it can't be (then a pose is only marked).
+    private var hinge: DuoHinge?
+    /// The pose a button asked for, until the follower has folded the simulator to it.
+    private var asked: DuoPose?
+    /// Until then the screen that's lit isn't followed: Orbito has just folded the simulator,
+    /// is already recording the screen that's about to light, and the other is still on.
+    private var settling: ContinuousClock.Instant = .now
+    /// Orbito folded the simulator and hasn't yet seen which screen that lit: if it's not the
+    /// one it began recording, that's put right without marking another fold.
+    private var unseen = false
 
     struct Piece: Sendable {
         var url: URL
@@ -64,11 +76,16 @@ public final class SimulatorRecording: @unchecked Sendable {
     public var outerURL: URL? { hasValidOuter ? outerFileURL : nil }
     public var recordedFolds: [DeviceFold] { foldLock.withLock { folds } }
 
-    /// Records a timestamped fold pose transition during an active iPhone Duo take.
+    /// Folds the simulator to `pose` and marks the fold in the take. (Where the simulator can't
+    /// be folded from here, only marks it: fold the simulator by hand as you choose the pose.)
     public func triggerDuoPose(_ pose: DuoPose) {
         let at = elapsed
         foldLock.withLock {
-            folds.append(DeviceFold(at: max(0, at), pose: pose, foldDeg: pose.defaultFoldDeg))
+            if hinge != nil, follower != nil {
+                asked = pose
+            } else {
+                folds.append(DeviceFold(at: max(0, at), pose: pose, foldDeg: pose.defaultFoldDeg))
+            }
         }
     }
 
@@ -108,6 +125,8 @@ public final class SimulatorRecording: @unchecked Sendable {
         let recording = SimulatorRecording(device: device, url: url, process: try await launch(device, screen: screen.id, to: first))
         recording.pieces = [Piece(url: first, inner: screen.inner, start: 0)]
         recording.screenID = screen.id
+        recording.screens = await duoScreens(device)
+        recording.hinge = DuoHinge(device)
         recording.follower = Task.detached { [recording] in await recording.followTheFold() }
         return recording
     }
@@ -174,9 +193,24 @@ public final class SimulatorRecording: @unchecked Sendable {
     /// Watches which of a foldable's screens is lit, and when it changes ends the piece being
     /// recorded and starts one of the other screen, noting the fold where it happened.
     private func followTheFold() async {
+        var looks = 0
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let lit = await Self.duoScreen(device), lit.id != screenID, !Task.isCancelled else { continue }
+            try? await Task.sleep(for: .milliseconds(50))
+            if let pose = foldLock.withLock({ () -> DuoPose? in defer { asked = nil }; return asked }) {
+                await fold(to: pose)
+                continue
+            }
+            // A look at the screens four times a second.
+            looks += 1
+            guard looks % 5 == 0, ContinuousClock.now >= settling else { continue }
+            guard !Task.isCancelled, let lit = await Self.duoScreen(device), !Task.isCancelled else { continue }
+            guard lit.id != screenID else {
+                unseen = false
+                continue
+            }
+            guard foldLock.withLock({ asked == nil }) else { continue }
+            let folded = !unseen
+            unseen = false
             let at = elapsed
             await Self.finish(process)
             let next = Self.piece(pieces.count, of: url)
@@ -191,15 +225,65 @@ public final class SimulatorRecording: @unchecked Sendable {
                 screenID = lit.id
                 pieces.append(Piece(url: next, inner: lit.inner, start: begun))
                 // The fold was under way a moment before the other screen lit.
-                folds.append(DeviceFold(at: max(0, at - 0.35), pose: lit.inner ? .open : .closed))
+                if folded { folds.append(DeviceFold(at: max(0, at - 0.35), pose: lit.inner ? .open : .closed)) }
             }
         }
+    }
+
+    /// Folds the simulator to a pose a button asked for. The screen the pose lights is recorded
+    /// from before the hinge moves (a screen that's off still records: its last picture), so
+    /// nothing it shows is missed, and the screen being left has stopped before the simulator
+    /// shades it.
+    private func fold(to pose: DuoPose) async {
+        guard let hinge else { return }
+        // Shut it lights the cover and opened past halfway the inner screen; in between (the
+        // tent) it keeps the one that's lit.
+        let degrees = pose.defaultFoldDeg
+        let inner = degrees >= 90 ? true : degrees <= 0 ? false : screenID == screens?.inner
+        if let screens, case let screen = inner ? screens.inner : screens.cover, screen != screenID {
+            await Self.finish(process)
+            let next = Self.piece(pieces.count, of: url)
+            if let started = try? await Self.launch(device, screen: screen, to: next) {
+                let begun = elapsed
+                foldLock.withLock {
+                    process = started
+                    screenID = screen
+                    pieces.append(Piece(url: next, inner: inner, start: begun))
+                }
+            } else {
+                // The follower starts it once the screen's lit, as when the fold is made by hand.
+                try? FileManager.default.removeItem(at: next)
+            }
+        }
+        let at = elapsed
+        // Turned with the pose, so the app lays itself out upright for it and that's recorded.
+        let turned = hinge.turn(pose.isTurned)
+        let moved = hinge.move(to: Double(degrees))
+        foldLock.withLock { folds.append(DeviceFold(at: max(0, at), pose: pose, turned: turned && pose.isTurned ? true : nil)) }
+        // The simulator takes a moment to light the other screen (and if it wasn't moved, the
+        // screens are looked at again at once).
+        if moved {
+            settling = .now + .seconds(3)
+            unseen = true
+        }
+    }
+
+    /// A foldable's screens as simctl's `--display` takes them; nil if it hasn't both.
+    static func duoScreens(_ device: SimulatorDevice) async -> (cover: String, inner: String)? {
+        guard let data = await displays(device) else { return nil }
+        return duoScreens(listedIn: data)
     }
 
     /// The screen of a foldable that's lit now, as simctl's `--display` takes it, and whether
     /// it's the inner one. From Xcode's `devicectl device info displays`; nil if that can't say.
     static func duoScreen(_ device: SimulatorDevice) async -> (id: String, inner: Bool)? {
-        await Task.detached(priority: .userInitiated) { () -> (id: String, inner: Bool)? in
+        guard let data = await displays(device) else { return nil }
+        return duoScreen(listedIn: data)
+    }
+
+    /// What Xcode's `devicectl device info displays` says of a simulator's screens, as JSON.
+    private static func displays(_ device: SimulatorDevice) async -> Data? {
+        await Task.detached(priority: .userInitiated) { () -> Data? in
             let json = FileManager.default.temporaryDirectory.appendingPathComponent("displays-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: json) }
             let p = Process()
@@ -209,23 +293,34 @@ public final class SimulatorRecording: @unchecked Sendable {
             p.standardOutput = Pipe()
             guard (try? p.run()) != nil else { return nil }
             p.waitUntilExit()
-            guard let data = try? Data(contentsOf: json) else { return nil }
-            return duoScreen(listedIn: data)
+            return try? Data(contentsOf: json)
         }.value
     }
 
-    /// Of the phone's own screens (not ones plugged in), the lit one; the inner is the larger.
-    static func duoScreen(listedIn data: Data) -> (id: String, inner: Bool)? {
+    /// The phone's own screens (not ones plugged in): each one's ID, its area, and whether it's lit.
+    private static func ownScreens(listedIn data: Data) -> [(id: Int, area: Int, lit: Bool)] {
         guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let displays = (root["result"] as? [String: Any])?["displays"] as? [[String: Any]] else { return nil }
-        let own = displays.compactMap { d -> (id: Int, area: Int, lit: Bool)? in
+              let displays = (root["result"] as? [String: Any])?["displays"] as? [[String: Any]] else { return [] }
+        return displays.compactMap { d -> (id: Int, area: Int, lit: Bool)? in
             guard let id = d["displayId"] as? Int, (d["type"] as? [String: Any])?["integrated"] != nil,
                   let size = d["nativeSize"] as? [Int], size.count == 2 else { return nil }
             let state = d["backlightState"] as? String
             return (id, size[0] * size[1], state.map { $0 != "off" } ?? (d["active"] as? Bool ?? false))
         }
+    }
+
+    /// Of the phone's own screens, the lit one; the inner is the larger.
+    static func duoScreen(listedIn data: Data) -> (id: String, inner: Bool)? {
+        let own = ownScreens(listedIn: data)
         guard own.count >= 2, let largest = own.map(\.area).max(), let lit = own.first(where: \.lit) else { return nil }
         return (String(lit.id), lit.area == largest)
+    }
+
+    /// The phone's own two screens: the cover (the smaller) and the inner.
+    static func duoScreens(listedIn data: Data) -> (cover: String, inner: String)? {
+        let own = ownScreens(listedIn: data).sorted { $0.area < $1.area }
+        guard own.count >= 2, let cover = own.first, let inner = own.last, cover.area < inner.area else { return nil }
+        return (String(cover.id), String(inner.id))
     }
 
     /// Marks a foldable's inner recording to be shown turned a quarter clockwise. Unfolded, the
@@ -243,6 +338,7 @@ public final class SimulatorRecording: @unchecked Sendable {
     public func stop() async throws -> URL {
         follower?.cancel()
         await follower?.value
+        hinge?.end()
         await Self.finish(process)
         if !pieces.isEmpty { try await joinPieces() }
         let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
@@ -354,8 +450,9 @@ public final class SimulatorRecording: @unchecked Sendable {
         if let error = writer.error { throw error }
     }
 
-    /// The time of the last picture in a recording's final second and a half that's still lit
-    /// (at least half as bright as the screen was before then); nil if it never dims, or was dark.
+    /// The time of the last picture in a recording's final two seconds that's as bright as the
+    /// screen was: as a foldable opens, the simulator shades and blurs its cover for a second
+    /// and then turns it off, and neither belongs in the video. Nil if it ends as it was.
     static func lastLit(_ asset: AVAsset, lasting duration: CMTime) async -> CMTime? {
         let pictures = AVAssetImageGenerator(asset: asset)
         pictures.maximumSize = CGSize(width: 48, height: 48)
@@ -371,13 +468,34 @@ public final class SimulatorRecording: @unchecked Sendable {
             for i in stride(from: 0, to: pixels.count, by: 4) { sum += Int(pixels[i]) + Int(pixels[i + 1]) + Int(pixels[i + 2]) }
             return Double(sum) / Double(pixels.count / 4 * 3 * 255)
         }
-        let step = CMTime(value: 1, timescale: 30), back = 45
-        guard let before = await brightness(at: max(.zero, duration - CMTimeMultiply(step, multiplier: Int32(back)))), before > 0.03 else { return nil }
-        for n in 0..<back {
-            let time = max(.zero, duration - CMTimeMultiply(step, multiplier: Int32(n)))
-            if let b = await brightness(at: time), b >= before * 0.5 { return n == 0 ? nil : time }
+        // Going back from the end, a frame at a time.
+        let step = CMTime(value: 1, timescale: 30)
+        var times: [CMTime] = [], levels: [Double] = []
+        for n in 0...60 {
+            let time = duration - CMTimeMultiply(step, multiplier: Int32(n))
+            guard time >= .zero, let level = await brightness(at: time) else { continue }
+            times.append(time)
+            levels.append(level)
         }
-        return nil
+        guard let cut = lastLit(levels), cut > 0 else { return nil }
+        return times[cut]
+    }
+
+    /// Of a screen's brightness going back in time from a recording's end, a frame apart: the
+    /// last frame before the screen was shaded or turned off. 0 when it ends as bright as it
+    /// was, nil when it was dark throughout. The shading starts faintly, so from the first frame
+    /// within an eighth of the brightest it goes on back to where the brightness was steady,
+    /// and three frames more.
+    static func lastLit(_ levels: [Double]) -> Int? {
+        guard let brightest = levels.max(), brightest > 0.03 else { return nil }
+        guard let lit = levels.firstIndex(where: { $0 >= brightest * 0.87 }), lit > 0 else { return levels.isEmpty ? nil : 0 }
+        var steady = lit
+        while steady + 1 < levels.count, abs(levels[steady] - levels[steady + 1]) > 0.004 { steady += 1 }
+        // Still changing all the way back: the app's own picture was moving, so the first lit frame.
+        guard steady + 1 < levels.count else { return lit }
+        // And a tenth of a second more: the simulator blurs the cover a frame or two before it
+        // shades it, which brightness doesn't show.
+        return min(steady + 3, levels.count - 1)
     }
 
     /// Abandons the recording and its file(s).
@@ -386,6 +504,7 @@ public final class SimulatorRecording: @unchecked Sendable {
         let follower = follower, url = url
         Task.detached { [self] in
             await follower?.value
+            hinge?.end()
             // Interrupted as stopping is, then deleted: terminated, simctl leaves its temporary
             // "….mov.sb-…" file behind.
             await Self.finish(process)
@@ -402,5 +521,57 @@ public final class SimulatorRecording: @unchecked Sendable {
         static let ended = "\u{4}ended"
         var text: String { lock.withLock { value } }
         func add(_ s: String) { lock.withLock { value += s } }
+    }
+}
+
+/// Moves a foldable simulator's hinge while it's recorded, with duo-pose (app/Tools/duo-pose):
+/// a small program run inside the simulator that posts what the simulator's own hinge slider
+/// does. It's started once and told each angle, so a fold begins as its button is pressed.
+final class DuoHinge: @unchecked Sendable {
+    private let process = Process()
+    private let input = Pipe()
+
+    /// duo-pose: beside the app's other resources, or where ORBITO_DUO_POSE says (a build run
+    /// outside the app's bundle).
+    static var tool: URL? {
+        if let path = ProcessInfo.processInfo.environment["ORBITO_DUO_POSE"], FileManager.default.isExecutableFile(atPath: path) {
+            return URL(fileURLWithPath: path)
+        }
+        guard let url = Bundle.main.url(forResource: "duo-pose", withExtension: nil), FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        return url
+    }
+
+    /// Nil when there's no duo-pose or it can't be started.
+    init?(_ device: SimulatorDevice) {
+        guard let tool = Self.tool else { return nil }
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["simctl", "spawn", device.id, tool.path, "serve"]
+        process.standardInput = input
+        process.standardOutput = Pipe()
+        process.standardError = Pipe()
+        guard (try? process.run()) != nil else { return nil }
+    }
+
+    /// Moves the hinge to `degrees` (0 closed, 180 open flat); false if it couldn't be asked.
+    @discardableResult
+    func move(to degrees: Double) -> Bool {
+        guard process.isRunning else { return false }
+        return (try? input.fileHandleForWriting.write(contentsOf: Data("hinge \(Int(degrees.rounded()))\n".utf8))) != nil
+    }
+
+    /// Turns the simulator a quarter for a pose whose hinge lies across, or back upright; false
+    /// if it couldn't be asked.
+    @discardableResult
+    func turn(_ across: Bool) -> Bool {
+        guard process.isRunning else { return false }
+        return (try? input.fileHandleForWriting.write(contentsOf: Data("orient \(across ? Self.across : "portrait")\n".utf8))) != nil
+    }
+
+    /// The way the simulator is turned for those poses: the one the engine turns the phone.
+    static let across = "landscape-left"
+
+    /// Lets duo-pose finish: it leaves when its input closes.
+    func end() {
+        try? input.fileHandleForWriting.close()
     }
 }
