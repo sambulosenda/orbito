@@ -15,6 +15,8 @@ final class AgentBridge {
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
 
     private var server: AgentLink.Server?
+    /// The hands on each simulator an agent has touched, by its UDID (see AgentRecording).
+    var hands: [String: SimulatorHands] = [:]
 
     /// Listens while agents may work on open projects, and stops when they may not.
     func update() {
@@ -120,6 +122,10 @@ final class AgentBridge {
                 },
                 "total": model.preview.cardTiming.total,
             ]) { $1 }
+        case "record":
+            return try await record(args)
+        case "gesture":
+            return try await gesture(args)
         case "undo", "redo":
             let model = try window(args, change: true)
             let count = min(max((args["steps"] as? NSNumber)?.intValue ?? 1, 1), 20)
@@ -149,7 +155,7 @@ final class AgentBridge {
 
     // MARK: Windows
 
-    private var models: [AppModel] { ProjectDocumentController.current.projects.map(\.model) }
+    var models: [AppModel] { ProjectDocumentController.current.projects.map(\.model) }
 
     /// The window `args["project"]` names: "live" (the one window with a video in it) or
     /// "live:<id>". With `change`, `expected_revision` (when given) must still be its revision.

@@ -1,0 +1,45 @@
+import XCTest
+@testable import AnimatorKit
+
+final class SimulatorHandsTests: XCTestCase {
+    private let listed = Data("""
+    {"result":{"displays":[
+      {"displayId":1,"uniqueId":"COVER","backlightState":"activeOn","nativeSize":[1206,2622],"type":{"integrated":{}}},
+      {"displayId":3,"uniqueId":"INNER","backlightState":"off","nativeSize":[2006,2852],"type":{"integrated":{}}},
+      {"displayId":7,"uniqueId":"TV","backlightState":"activeOn","nativeSize":[3840,2160],"type":{"external":{}}}
+    ]}}
+    """.utf8)
+
+    func testAFoldablesScreensAreItsOwnAndTheLargerIsTheInner() {
+        let screens = SimulatorHands.screens(listedIn: listed, duo: true)
+        XCTAssertEqual(screens, [SimulatorScreen(id: "1", unique: "COVER", lit: true, inner: false),
+                                 SimulatorScreen(id: "3", unique: "INNER", lit: false, inner: true)])
+        // A phone that doesn't fold has no inner screen, whatever it lists.
+        XCTAssertFalse(SimulatorHands.screens(listedIn: listed, duo: false).contains(where: \.inner))
+    }
+
+    func testATouchIsAskedForWhereThePanelHasIt() {
+        let cover = SimulatorScreen(id: "1", unique: "COVER", lit: true, inner: false)
+        let inner = SimulatorScreen(id: "3", unique: "INNER", lit: true, inner: true)
+        XCTAssertEqual(SimulatorHands.line(.tap(x: 0.25, y: 0.8), on: cover), "tap COVER 0.2500 0.8000")
+        // The inner panel lies on its side, its top along the left edge: the picture's top
+        // right is the panel's top left.
+        XCTAssertEqual(SimulatorHands.line(.tap(x: 1, y: 0), on: inner), "tap INNER 0.0000 0.0000")
+        XCTAssertEqual(SimulatorHands.line(.tap(x: 0.5, y: 0.857), on: inner), "tap INNER 0.8570 0.5000")
+        XCTAssertEqual(SimulatorHands.line(.swipe(x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, seconds: 0.45, flick: true), on: cover),
+                       "swipe COVER 0.5000 0.8000 0.5000 0.2000 0.450 flick")
+        // Off the screen is its edge.
+        XCTAssertEqual(SimulatorHands.line(.hold(x: 1.4, y: -1, seconds: 0.8), on: cover), "hold COVER 1.0000 0.0000 0.800")
+    }
+
+    func testASwipesPathEndsWhereItsAskedAndEasesToAStop() {
+        let path = SimulatorGesture.swipe(x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, seconds: 0.5, flick: false).path
+        XCTAssertEqual(path.first?.y ?? 0, 0.8, accuracy: 1e-9)
+        XCTAssertEqual(path.last?.y ?? 0, 0.2, accuracy: 1e-9)
+        XCTAssertEqual(path.last?.after ?? 0, 0.5, accuracy: 1e-9)
+        // Slower over its last step than over its middle.
+        let n = path.count
+        XCTAssertLessThan(abs(path[n - 1].y - path[n - 2].y), abs(path[n / 2].y - path[n / 2 - 1].y))
+        XCTAssertEqual(SimulatorGesture.tap(x: 0.1, y: 0.2).path.count, 2)
+    }
+}

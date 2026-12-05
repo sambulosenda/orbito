@@ -93,6 +93,36 @@ public final class SimulatorRecording: @unchecked Sendable {
     }
 
     public var isDuo: Bool { device.isDuo }
+
+    /// A foldable's screen being recorded now: the inner one, or the cover (nil: it doesn't
+    /// fold). It's the one a pose asked for is about to light, from before the hinge moves.
+    public var showsInner: Bool? { foldLock.withLock { pieces.last?.inner } }
+
+    /// A pose has been asked for and the simulator hasn't finished making it.
+    public var isFolding: Bool { foldLock.withLock { asked != nil } || awaited != nil }
+
+    /// The touches Orbito made on the screen while recording (an agent's taps and swipes), as
+    /// (seconds into the take, 0-1 of the picture, began / moved / ended).
+    private var touched: [(t: Double, x: Float, y: Float, phase: String)] = []
+
+    /// Notes a touch Orbito is making now: the finger's path as the take shows it (seconds
+    /// after it comes down, 0-1 of the picture from its top left). A foldable's take shows its
+    /// inner screen, so a touch on its cover isn't noted.
+    public func note(touch path: [(after: Double, x: Double, y: Double)], inner: Bool) {
+        guard !path.isEmpty, !device.isDuo || inner else { return }
+        let at = elapsed
+        let points = path.enumerated().map { i, p in
+            (t: max(0, at + p.after), x: Float(min(max(p.x, 0), 1)), y: Float(min(max(p.y, 0), 1)),
+             phase: i == 0 ? "began" : i == path.count - 1 ? "ended" : "moved")
+        }
+        foldLock.withLock { touched.append(contentsOf: points) }
+    }
+
+    /// Those touches, standing in for looking for them in the video; nil when there were none.
+    public var recordedTouches: TouchSet? {
+        let points = foldLock.withLock { touched }
+        return points.isEmpty ? nil : MacWindowRecording.touches(points)
+    }
     public var outerURL: URL? { hasValidOuter ? outerFileURL : nil }
     public var recordedFolds: [DeviceFold] { foldLock.withLock { folds } }
 
@@ -328,7 +358,7 @@ public final class SimulatorRecording: @unchecked Sendable {
     }
 
     /// What Xcode's `devicectl device info displays` says of a simulator's screens, as JSON.
-    private static func displays(_ device: SimulatorDevice) async -> Data? {
+    static func displays(_ device: SimulatorDevice) async -> Data? {
         await Task.detached(priority: .userInitiated) { () -> Data? in
             let json = FileManager.default.temporaryDirectory.appendingPathComponent("displays-\(UUID().uuidString).json")
             defer { try? FileManager.default.removeItem(at: json) }
@@ -364,7 +394,7 @@ public final class SimulatorRecording: @unchecked Sendable {
 
     /// The screen a pose leaves lit (true: the inner one), or nil for one in between, which
     /// keeps whichever is on.
-    static func lights(_ pose: DuoPose) -> Bool? {
+    public static func lights(_ pose: DuoPose) -> Bool? {
         pose.defaultFoldDeg >= 90 ? true : pose.defaultFoldDeg <= 0 ? false : nil
     }
 

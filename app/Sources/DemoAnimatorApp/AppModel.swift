@@ -228,6 +228,8 @@ final class AppModel {
     static var recordedTouches: [URL: TouchSet] = [:]
     /// The shortcuts a Mac window's recording saw pressed, by its movie, likewise.
     static var recordedKeys: [URL: [Keystroke]] = [:]
+    /// The movies recorded here of a Mac window: they play as a window, not on a device.
+    static var recordedWindows: Set<URL> = []
     /// The Simulator or iPhone being recorded.
     private(set) var screenRecording: (any ScreenRecording)? {
         // The menu bar timer and ⌘⇧2 stop it from any app.
@@ -1562,7 +1564,7 @@ final class AppModel {
             // which reads larger and truer than a window shown as a laptop's whole screen; a
             // phone or tablet plays on its device.
             let size = preview.videoSize
-            let window = Self.recordedTouches[url] != nil
+            let window = Self.recordedWindows.contains(url)
                 || (DeviceSize.isComputerScreen(pixels: size) && !DeviceSize.isWholeScreen(pixels: size))
             if DeviceSize.isComputerScreen(pixels: size) { style.deviceSize = .laptop }
             style.screenOnly = window
@@ -2500,6 +2502,7 @@ final class AppModel {
                 let url = try await recording.stop()
                 // Read once stopped, so the last click is in.
                 if let touches = recording.recordedTouches { Self.recordedTouches[url] = touches }
+                if recording is MacWindowRecording { Self.recordedWindows.insert(url) }
                 let keys = recording.recordedKeys
                 if !keys.isEmpty { Self.recordedKeys[url] = keys }
                 if let outer = recording.outerURL { Self.recordedDuoOuter[url] = outer }
@@ -2519,6 +2522,13 @@ final class AppModel {
         recordingStarted = nil
         recording.cancel()
     }
+
+    /// The Simulator recording under way, for an agent to play the take on.
+    var simulatorRecording: SimulatorRecording? { screenRecording as? SimulatorRecording }
+    /// Where the recording under way is being written.
+    var screenRecordingURL: URL? { screenRecording?.url }
+    /// The name of what's being recorded.
+    var recordingDevice: String? { screenRecording?.deviceName }
 
     /// A Simulator or an iPhone is being recorded, or is about to be.
     var isRecordingScreen: Bool { screenRecording != nil || startingRecording }

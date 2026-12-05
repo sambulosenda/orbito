@@ -1,0 +1,238 @@
+import AppKit
+import Foundation
+
+/// One of a simulator's own screens.
+public struct SimulatorScreen: Equatable, Sendable {
+    /// As simctl's `--display` takes it.
+    public let id: String
+    /// As the simulator's touchscreen names it.
+    public let unique: String
+    public let lit: Bool
+    /// A foldable's inner screen: its picture comes on its side, top along the left edge.
+    public let inner: Bool
+}
+
+/// A touch for a simulator's screen. Points are 0-1 of the screen as it's seen (upright), from
+/// its top left.
+public enum SimulatorGesture: Equatable, Sendable {
+    case tap(x: Double, y: Double)
+    case hold(x: Double, y: Double, seconds: Double)
+    case swipe(x1: Double, y1: Double, x2: Double, y2: Double, seconds: Double, flick: Bool)
+
+    /// How long the finger is down.
+    public var seconds: Double {
+        switch self {
+        case .tap: return 0.07
+        case .hold(_, _, let s), .swipe(_, _, _, _, let s, _): return s
+        }
+    }
+
+    /// The finger's path as it's seen: seconds after it comes down, and where. A swipe eases
+    /// to a stop as duo-pose draws it (a flick keeps its speed).
+    public var path: [(after: Double, x: Double, y: Double)] {
+        switch self {
+        case .tap(let x, let y): return [(0, x, y), (seconds, x, y)]
+        case .hold(let x, let y, let s): return [(0, x, y), (s, x, y)]
+        case .swipe(let x1, let y1, let x2, let y2, let s, let flick):
+            let steps = max(2, Int(s * 30))
+            return (0...steps).map { i in
+                let t = Double(i) / Double(steps)
+                let eased = flick ? t * t : t * t * (3 - 2 * t)
+                return (t * s, x1 + (x2 - x1) * eased, y1 + (y2 - y1) * eased)
+            }
+        }
+    }
+}
+
+/// Touches a simulator's screens, and looks at them, with no mouse and no Simulator window:
+/// duo-pose (app/Tools/duo-pose), run inside the simulator, posts each touch as the simulator's
+/// own touchscreen would. It's started once, so a touch lands as it's asked for.
+public final class SimulatorHands: @unchecked Sendable {
+    public let device: SimulatorDevice
+    private let process = Process()
+    private let input = Pipe()
+    private let lock = NSLock()
+    private var heard = ""
+    private var screens: [SimulatorScreen] = []
+
+    /// Nil when there's no duo-pose (no iOS Simulator SDK when Orbito was built) or it won't start.
+    public init?(_ device: SimulatorDevice) async {
+        self.device = device
+        guard let tool = DuoHinge.tool else { return nil }
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["simctl", "spawn", device.id, tool.path, "serve"]
+        process.standardInput = input
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = Pipe()
+        out.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil } else { self?.lock.withLock { self?.heard += String(decoding: data, as: UTF8.self) } }
+        }
+        guard (try? process.run()) != nil, await hears("ready", within: 6) else {
+            end()
+            return nil
+        }
+        screens = await Self.screens(of: device)
+    }
+
+    deinit { end() }
+
+    public var isRunning: Bool { process.isRunning }
+
+    /// Folds and turns a foldable to `pose`, as its recording does; false if it couldn't be asked.
+    @discardableResult
+    public func pose(_ pose: DuoPose) -> Bool {
+        guard process.isRunning else { return false }
+        let lines = "orient \(pose.isTurned ? DuoHinge.across : "portrait")\nhinge \(Int(pose.defaultFoldDeg.rounded()))\n"
+        return (try? input.fileHandleForWriting.write(contentsOf: Data(lines.utf8))) != nil
+    }
+
+    /// Lets duo-pose finish: it leaves when its input closes.
+    public func end() {
+        try? input.fileHandleForWriting.close()
+    }
+
+    /// Waits until duo-pose has said a line starting `words`; false if it doesn't in time.
+    private func hears(_ words: String, within seconds: Double) async -> Bool {
+        let until = Date().addingTimeInterval(seconds)
+        while Date() < until, process.isRunning {
+            let found = lock.withLock { () -> Bool in
+                guard let at = heard.range(of: words + "\n") ?? (heard.hasSuffix(words) ? nil : heard.range(of: words + " ")) else { return false }
+                heard.removeSubrange(heard.startIndex..<at.upperBound)
+                return true
+            }
+            if found { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return false
+    }
+
+    // MARK: Screens
+
+    /// The simulator's own screens, from Xcode's `devicectl device info displays`.
+    public static func screens(of device: SimulatorDevice) async -> [SimulatorScreen] {
+        guard let data = await SimulatorRecording.displays(device) else { return [] }
+        return screens(listedIn: data, duo: device.isDuo)
+    }
+
+    static func screens(listedIn data: Data, duo: Bool) -> [SimulatorScreen] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let displays = (root["result"] as? [String: Any])?["displays"] as? [[String: Any]] else { return [] }
+        let own = displays.compactMap { d -> (screen: SimulatorScreen, area: Int)? in
+            guard let id = d["displayId"] as? Int, let unique = d["uniqueId"] as? String,
+                  (d["type"] as? [String: Any])?["integrated"] != nil else { return nil }
+            let size = d["nativeSize"] as? [Int] ?? []
+            let state = d["backlightState"] as? String
+            let lit = state.map { $0 != "off" } ?? (d["active"] as? Bool ?? false)
+            return (SimulatorScreen(id: String(id), unique: unique, lit: lit, inner: false), size.count == 2 ? size[0] * size[1] : 0)
+        }
+        // A foldable's inner screen is its larger.
+        guard duo, own.count >= 2, let largest = own.map(\.area).max(), own.filter({ $0.area == largest }).count == 1 else { return own.map(\.screen) }
+        return own.map { SimulatorScreen(id: $0.screen.id, unique: $0.screen.unique, lit: $0.screen.lit, inner: $0.area == largest) }
+    }
+
+    /// The screen to touch or look at: the one asked for (a foldable's inner or cover), else
+    /// the one that's lit (the inner when both are, as they are part-way through a fold).
+    public func screen(inner: Bool? = nil) async throws -> SimulatorScreen {
+        let now = await Self.screens(of: device)
+        if !now.isEmpty { screens = now }
+        if let inner {
+            guard screens.count >= 2, let found = screens.first(where: { $0.inner == inner }) else {
+                throw SimulatorError.failed("\(device.name) has one screen: leave `screen` out.")
+            }
+            return found
+        }
+        guard let found = screens.first(where: { $0.lit && $0.inner }) ?? screens.first(where: \.lit) ?? screens.first else {
+            throw SimulatorError.failed("\(device.name)'s screens couldn't be read. Is it still running?")
+        }
+        return found
+    }
+
+    // MARK: Looking
+
+    /// A picture of a screen as it's seen (a foldable's inner screen turned upright), as a PNG
+    /// no longer than `longest` pixels.
+    public func look(at screen: SimulatorScreen, longest: CGFloat = 1100) async throws -> Data {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("look-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let device = device
+        let taken = await Task.detached(priority: .userInitiated) { () -> Bool in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+            p.arguments = ["simctl", "io", device.id, "screenshot", "--display=\(screen.id)", "--type=png", file.path]
+            p.standardOutput = Pipe()
+            p.standardError = Pipe()
+            guard (try? p.run()) != nil else { return false }
+            p.waitUntilExit()
+            return p.terminationStatus == 0
+        }.value
+        guard taken, let source = CGImageSourceCreateWithURL(file as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw SimulatorError.failed("\(device.name)'s screen couldn't be pictured. Is it still running?")
+        }
+        guard let png = Self.upright(image, turn: screen.inner && image.height > image.width, longest: longest) else {
+            throw SimulatorError.failed("The picture of \(device.name)'s screen couldn't be made.")
+        }
+        return png
+    }
+
+    /// `image` scaled to `longest`, and turned a quarter clockwise with `turn`.
+    static func upright(_ image: CGImage, turn: Bool, longest: CGFloat) -> Data? {
+        let scale = min(1, longest / CGFloat(max(image.width, image.height)))
+        let w = (CGFloat(image.width) * scale).rounded(), h = (CGFloat(image.height) * scale).rounded()
+        let size = turn ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+        guard let context = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        if turn {
+            // A quarter clockwise: the picture's left edge (its top) to the top.
+            context.translateBy(x: 0, y: size.height)
+            context.rotate(by: -.pi / 2)
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        guard let made = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: made).representation(using: .png, properties: [:])
+    }
+
+    // MARK: Touching
+
+    /// A point of a screen as it's seen, as its panel has it: a foldable's inner panel lies on
+    /// its side, its top along the left edge.
+    static func panel(x: Double, y: Double, of screen: SimulatorScreen) -> (x: Double, y: Double) {
+        screen.inner ? (y, 1 - x) : (x, y)
+    }
+
+    /// The line that asks duo-pose for `gesture` on `screen`.
+    static func line(_ gesture: SimulatorGesture, on screen: SimulatorScreen) -> String {
+        func at(_ x: Double, _ y: Double) -> String {
+            let p = panel(x: min(max(x, 0), 1), y: min(max(y, 0), 1), of: screen)
+            return String(format: "%.4f %.4f", p.x, p.y)
+        }
+        switch gesture {
+        case .tap(let x, let y): return "tap \(screen.unique) \(at(x, y))"
+        case .hold(let x, let y, let s): return "hold \(screen.unique) \(at(x, y)) \(String(format: "%.3f", s))"
+        case .swipe(let x1, let y1, let x2, let y2, let s, let flick):
+            return "swipe \(screen.unique) \(at(x1, y1)) \(at(x2, y2)) \(String(format: "%.3f", s))\(flick ? " flick" : "")"
+        }
+    }
+
+    /// Makes `gesture` on `screen`, returning once the finger has lifted. `began` is called as
+    /// the finger comes down (the first touch of a screen takes a moment longer to).
+    public func perform(_ gesture: SimulatorGesture, on screen: SimulatorScreen, began: @Sendable () -> Void = {}) async throws {
+        guard process.isRunning else { throw SimulatorError.failed("\(device.name) can't be touched any more. Is it still running?") }
+        // A screen not touched before: its touchscreen is made first, so the touch's time is its own.
+        let warm = "warm \(screen.unique)"
+        guard (try? input.fileHandleForWriting.write(contentsOf: Data((warm + "\n").utf8))) != nil, await hears("ok " + warm, within: 5) else {
+            throw SimulatorError.failed("\(device.name)'s screen couldn't be reached.")
+        }
+        let line = Self.line(gesture, on: screen)
+        lock.withLock { heard = "" }
+        guard (try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))) != nil else {
+            throw SimulatorError.failed("\(device.name) can't be touched any more. Is it still running?")
+        }
+        began()
+        guard await hears("ok " + line, within: gesture.seconds + 5) else {
+            throw SimulatorError.failed("The touch didn't reach \(device.name).")
+        }
+    }
+}

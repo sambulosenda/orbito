@@ -437,6 +437,38 @@ let toolDefinitions: [[String: Any]] = [
         "inputSchema": ["type": "object", "properties": [:]]
     ],
     [
+        "name": "record",
+        "description": "Record a running iOS Simulator from Orbito, as its Record menu does, and open the take as a project. sources lists the Simulators; start begins recording one (nothing else may be recording); stop finishes it and opens it in a window, returning that project (\"live:<id>\") with the still time between touches already cut (Orbito's first pass: its Undo is the first step); cancel abandons it; status says what's being recorded. Play the take yourself with gesture: each tap and swipe is noted where and when it landed, so the video's tap rings and zooms follow them. An iPhone Duo is folded and turned with pose (closed, book, open, …) like the pose buttons in Orbito's menu bar: during a take each fold is marked on the timeline, and before one (name the Duo with source) it sets the starting pose. A fold takes a moment, seconds on a simulator just started: gesture look shows when it's made. Needs Orbito running (orbito_status).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "op": ["type": "string", "enum": ["sources", "start", "stop", "cancel", "status", "pose"]],
+                "source": ["type": "string", "description": "start, and pose before a take: the Simulator, by its source from sources (simulator:<udid>) or its name. May be left out when only one is running."],
+                "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "pose: closed (shut, the cover screen showing), book (half open), open (flat, the inner screen), open-portrait (flat and upright), handheld and tabletop (like a small laptop), tent."]
+            ],
+            "required": ["op"]
+        ]
+    ],
+    [
+        "name": "gesture",
+        "description": "Look at a running iOS Simulator's screen and touch it, with no mouse and no Simulator window. look returns a picture of the screen; tap, long-press and swipe land at x, y given as 0-1 of that picture from its top left. A swipe is a finger drawn from one point to another that eases to a stop (a list stays where it's let go); with flick it's lifted at speed and the list runs on. While record is recording that Simulator, each touch is noted in the take where and when it landed; otherwise name the Simulator with source, to set the app up before a take. Look again after each touch: the app may still be moving. An iPhone Duo takes screen inner or outer (default: the one that's lit); touches on its cover aren't drawn in the video, which shows the inner screen. No typing yet: set text up before the take.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "op": ["type": "string", "enum": ["look", "tap", "long-press", "swipe"]],
+                "source": ["type": "string", "description": "The Simulator, when it isn't being recorded: its source from record sources (simulator:<udid>) or its name. May be left out when only one is running."],
+                "screen": ["type": "string", "enum": ["inner", "outer"], "description": "iPhone Duo: which screen. Default: the one that's lit."],
+                "x": ["type": "number", "description": "tap, long-press: across the picture, 0-1."],
+                "y": ["type": "number", "description": "Down the picture, 0-1."],
+                "from_x": ["type": "number"], "from_y": ["type": "number"],
+                "to_x": ["type": "number"], "to_y": ["type": "number", "description": "swipe: where the finger starts and ends. Swiping up (to_y smaller) scrolls a list down."],
+                "seconds": ["type": "number", "description": "How long the finger is down: a swipe's travel (0.45; a flick 0.22), a long-press's hold (0.8)."],
+                "flick": ["type": "boolean", "description": "swipe: lift at speed so the list keeps scrolling."]
+            ],
+            "required": ["op"]
+        ]
+    ],
+    [
         "name": "analyze_recording",
         "description": "What happens in a recording, read on this Mac: start here to plan a video. Returns what_happens: each screen it shows (when, its title read off it, its most prominent words), every tap and swipe (when, where, the control it's on by its words and area, the screen it opens), scrolls, stretches where nothing moves, and the moments most worth a close-up, ranked with why. Also finds private info to blur (emails, phones, cards, API keys) and, asked, idle pauses. Takes a video file (path), a saved project (project_path) or one open in Orbito (project, which also knows a Mac recording's clicks). Times are seconds of the recording, as edit_timeline keep takes them. Usually a few seconds; the first call in a while can take up to a minute while macOS loads text recognition.",
         "inputSchema": [
@@ -1177,6 +1209,23 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 "aspects": OutputAspect.allCases.map(\.rawValue),
                 "codecs": ["hevc", "h264", "prores4444"],
             ])
+
+        case "record":
+            guard args["op"] is String else { return toolResult("missing required parameter: op", isError: true) }
+            try await ensureOrbitoRunning()
+            return toolResult(try AgentLink.call("record", args: args, agent: agentName, timeout: 180))
+
+        case "gesture":
+            guard args["op"] is String else { return toolResult("missing required parameter: op", isError: true) }
+            try await ensureOrbitoRunning()
+            var seen = try AgentLink.call("gesture", args: args, agent: agentName, timeout: 60)
+            // A look's picture, as a picture.
+            guard let png = seen.removeValue(forKey: "png") as? String else { return toolResult(seen) }
+            var result = toolResult(seen)
+            if let text = result["content"] as? [[String: Any]] {
+                result["content"] = [["type": "image", "data": png, "mimeType": "image/png"]] + text
+            }
+            return result
 
         case "list_simulators":
             let sims = await SimulatorRecording.booted()

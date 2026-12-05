@@ -55,6 +55,13 @@ let guideSections: [(title: String, body: String)] = [
        and the screen it opens, scrolls and where they land, still stretches, and the moments
        most worth a close-up, ranked with why. `render_contact_sheet` shows the whole recording
        at a glance. Look at what happens and when before you decide anything.
+       **No recording yet?** Make the take yourself from a running Simulator: `record` op start,
+       then play it with `gesture` (op look for a picture of the screen, then tap and swipe at
+       0-1 of that picture, looking again after each: the app may still be moving), then
+       `record` op stop, which opens it as a project with every touch known and the still time
+       between them cut. Set the app up first (the screen to start on, text already typed):
+       `gesture` works before a take too. Give each result a beat on screen before the next
+       touch. An iPhone Duo folds with `record` op pose, before a take or during it.
     2. **Direct.** Pitch yourself two or three concepts (a fast tour, one feature in depth, a
        before and after) and keep the strongest; the map's first moments are the hero shots,
        and its screens' words are the raw material for the headline (say what the user gets,
