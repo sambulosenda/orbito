@@ -11,6 +11,12 @@
         ],
         "createdAt": "2026-11-28T21:00:00.000Z",
         "reason": "Claude triage 2026-11-28, after the critique fixes: all 9 hits are static false positives checked in the rendered page. Padding set with clamp()/var()/max(env()) the scan can't resolve (.banner, .stage, .speed, .plan), inset from .wrap padding (.band sections, .closer), and frames meant to be filled edge to edge (#ui screenshot, .dock-track clips). The rule has no per-value ignore; re-run without config after layout changes."
+      },
+      {
+        "rule": "overused-font",
+        "value": "instrument sans",
+        "createdAt": "2026-12-05T12:47:02.465Z",
+        "reason": "user confirmed 2026-12-05: compared against three alternatives on the real hero, chose to keep Instrument Sans"
       }
     ]
   }
