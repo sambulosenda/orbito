@@ -47,6 +47,8 @@ struct Globals {
     face_ring: vec4<f32>,   // the ring's linear colour
     bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), unused
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
+    hand_limbs: array<vec4<f32>, 4>, // a hand's shadow: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
+    hand_widths: vec4<f32>,  // and each one's half width (0: none)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -588,7 +590,8 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN)) + vec2<f32>(0.0, g.refl.w);
+    // A hand reaches well past the device: the shadow's card grows to hold it (post.z).
+    let local = corners[i] * max(g.phone.xy + vec2<f32>(SHADOW_MARGIN), vec2<f32>(select(0.0, g.post.z + SHADOW_MARGIN, g.shadow_geo.x < 0.5))) + vec2<f32>(0.0, g.refl.w);
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
@@ -634,7 +637,25 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     if (floor_light()) { return light_pool(in.local); }
-    return shadow_at(sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z));
+    var d = sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z);
+    // The hand holding it, on a wall behind: its limbs' shadows run into the device's (the limbs
+    // are in the model's space, as `local` is). A floor shadow is the device's footprint; a hand
+    // in the air leaves none there.
+    if (g.shadow_geo.x < 0.5) {
+        for (var i = 0; i < 4; i++) {
+            let w = g.hand_widths[i];
+            if (w > 0.0) {
+                let a = g.hand_limbs[i].xy;
+                let ab = g.hand_limbs[i].zw - a;
+                let t = clamp(dot(in.local - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                let dl = length(in.local - a - ab * t) - w;
+                // A smooth union: no crease where a limb's shadow meets the next.
+                let h = clamp(0.5 + 0.5 * (dl - d) / 0.15, 0.0, 1.0);
+                d = mix(dl, d, h) - 0.15 * h * (1.0 - h);
+            }
+        }
+    }
+    return shadow_at(d);
 }
 
 // A pale colour of its own, on the floor: not a shadow but a light under the device.

@@ -205,6 +205,34 @@ impl HandModel {
         out
     }
 
+    /// The hand's shadow in `grip`, as four limbs in the device's plane (forearm, palm, fingers,
+    /// thumb): each a line from x, y to x, y, and its half width, in the device's units. Soft
+    /// shadows of a few round limbs read as a hand's; its outline never shows in one.
+    pub fn shadow_limbs(&self, grip: &Grip, half_h: f32, left: bool) -> ([[f32; 4]; 4], [f32; 4]) {
+        let unit = 2.0 * half_h / grip.device_height;
+        let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
+        let to_device = Mat4::from_scale(mirror * unit) * grip.device_in_hand.inverse();
+        let globals = self.globals(&grip.rotations);
+        let at = |name: &str| self.joints.iter().position(|j| j.name == name).map(|i| to_device.transform_point3(globals[i].w_axis.truncate()));
+        let mean = |names: &[&str]| {
+            let found: Vec<Vec3> = names.iter().filter_map(|n| at(n)).collect();
+            (!found.is_empty()).then(|| found.iter().copied().sum::<Vec3>() / found.len() as f32)
+        };
+        let limb = |a: Option<Vec3>, b: Option<Vec3>, width: f32| match (a, b) {
+            (Some(a), Some(b)) => ([a.x, a.y, b.x, b.y], width * unit),
+            _ => ([0.0; 4], 0.0),
+        };
+        let knuckles = mean(&["finger2-1.R", "finger3-1.R", "finger4-1.R", "finger5-1.R"]);
+        let tips = mean(&["finger2-3.R", "finger3-3.R", "finger4-3.R", "finger5-3.R"]);
+        let parts = [
+            limb(at("lowerarm01.R"), at("wrist.R"), 0.034),
+            limb(at("wrist.R"), knuckles, 0.040),
+            limb(knuckles, tips, 0.034),
+            limb(at("finger1-1.R"), at("finger1-3.R"), 0.014),
+        ];
+        (parts.map(|p| p.0), parts.map(|p| p.1))
+    }
+
     /// The hand in `grip`, as a mesh in the device's space: `half_h` is half the device's height
     /// there. `left` gives the other hand, holding the device from its other side.
     pub fn posed(&self, grip: &Grip, half_h: f32, left: bool) -> Mesh {

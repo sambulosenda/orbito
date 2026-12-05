@@ -547,6 +547,11 @@ struct Globals {
     bg_grad: [f32; 4],
     /// media blend colour (sRGB) and opacity (0..1)
     bg_blend_color: [f32; 4],
+    /// A hand's shadow: four limbs (forearm, palm, fingers, thumb), each a line from x, y to
+    /// x, y in the device's plane
+    hand_limbs: [[f32; 4]; 4],
+    /// and each limb's half width; all 0 with no hand
+    hand_widths: [f32; 4],
 }
 
 /// A hand to hold the main device (see `hand.rs`).
@@ -569,6 +574,16 @@ struct GpuHand {
     skin: wgpu::BindGroup,
     /// Device-space units to a metre of hand, and metres of skin to a unit of its UVs.
     units: [f32; 2],
+    /// Its shadow's limbs and their half widths (see `Globals::hand_limbs`).
+    limbs: [[f32; 4]; 4],
+    widths: [f32; 4],
+}
+
+impl GpuHand {
+    /// How far past the device its shadow's limbs go, in the device's units.
+    fn reach(&self) -> f32 {
+        self.limbs.iter().zip(self.widths).fold(0.0f32, |m, (l, w)| m.max(l[0].abs().max(l[1].abs()).max(l[2].abs()).max(l[3].abs()) + w))
+    }
 }
 
 struct GpuMesh {
@@ -1926,7 +1941,9 @@ impl Engine {
                     wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&detail) },
                 ],
             });
-            GpuHand { mesh, skin, units: [2.0 * self.dims.half_h / s.grip.device_height, s.model.uv_scale()] }
+            let unit = 2.0 * self.dims.half_h / s.grip.device_height;
+            let (limbs, widths) = s.model.shadow_limbs(s.grip, self.dims.half_h, s.left);
+            GpuHand { mesh, skin, units: [unit, s.model.uv_scale()], limbs, widths }
         });
     }
 
@@ -2746,7 +2763,7 @@ impl Engine {
                 0.0,
             ],
             bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
-            post: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), 0.0, if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
+            post: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), self.hand.as_ref().map_or(0.0, |h| h.reach()), if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
             pattern: [
                 st.pattern.code(),
                 st.pattern_size.clamp(0.005, 0.5),
@@ -2828,6 +2845,8 @@ impl Engine {
                 st.bg_blend_color[2].clamp(0.0, 1.0),
                 st.bg_blend_opacity.clamp(0.0, 1.0),
             ],
+            hand_limbs: self.hand.as_ref().map_or([[0.0; 4]; 4], |h| h.limbs),
+            hand_widths: self.hand.as_ref().map_or([0.0; 4], |h| h.widths),
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2934,6 +2953,9 @@ impl Engine {
         };
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
+        // The hand holds the main device only.
+        g.hand_widths = [0.0; 4];
+        g.post[0] = 0.0;
         g.model = model.to_cols_array_2d();
         g.inv_model = model.inverse().to_cols_array_2d();
         g.screen_uv = [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5];
