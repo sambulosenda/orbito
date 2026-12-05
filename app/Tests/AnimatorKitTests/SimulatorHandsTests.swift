@@ -32,6 +32,29 @@ final class SimulatorHandsTests: XCTestCase {
         XCTAssertEqual(SimulatorHands.line(.hold(x: 1.4, y: -1, seconds: 0.8), on: cover), "hold COVER 1.0000 0.0000 0.800")
     }
 
+    func testAScreenThatsOffShowsNothing() throws {
+        func png(_ gray: CGFloat, dot: Bool) throws -> Data {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 200, height: 400, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.setFillColor(gray: gray, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 200, height: 400))
+            if dot {
+                context.setFillColor(gray: 1, alpha: 1)
+                context.fill(CGRect(x: 80, y: 180, width: 40, height: 40))
+            }
+            let data = NSMutableData()
+            let to = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(to, try XCTUnwrap(context.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(to))
+            return data as Data
+        }
+        XCTAssertFalse(SimulatorHands.showsSomething(try png(0, dot: false)))
+        // A dark app is still on.
+        XCTAssertTrue(SimulatorHands.showsSomething(try png(0, dot: true)))
+        XCTAssertTrue(SimulatorHands.showsSomething(try png(0.9, dot: false)))
+        XCTAssertFalse(SimulatorHands.showsSomething(Data()))
+    }
+
     func testASwipesPathEndsWhereItsAskedAndEasesToAStop() {
         let path = SimulatorGesture.swipe(x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, seconds: 0.5, flick: false).path
         XCTAssertEqual(path.first?.y ?? 0, 0.8, accuracy: 1e-9)

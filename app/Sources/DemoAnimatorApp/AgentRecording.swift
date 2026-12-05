@@ -61,8 +61,19 @@ extension AgentBridge {
                     try await Task.sleep(for: .milliseconds(250))
                 }
             }
+            // The simulator can say a fold's made that it hasn't shown (one just started calls
+            // both screens lit): the screen the pose lights is looked at, and waited on a while.
+            if made, let lights = SimulatorRecording.lights(pose), let device = try? await simulator(recorder?.simulatorRecording?.device.id ?? args["source"] as? String),
+               let hands = await hands(for: device) {
+                made = false
+                for _ in 0..<16 {
+                    if let screen = try? await hands.screen(inner: lights), let png = try? await hands.look(at: screen, longest: 200),
+                       SimulatorHands.showsSomething(png) { made = true; break }
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+            }
             return recordingStatus().merging(["pose": name, "made": made,
-                                              "note": made ? "It's in the pose." : "The simulator hasn't shown the fold yet: gesture look shows when it has."]) { $1 }
+                                              "note": made ? "It's in the pose." : "The simulator hasn't shown the fold: gesture look shows whether it has now. If the screen stays black, the simulator is stuck: cancel the take and restart the simulator."]) { $1 }
         case "stop":
             guard let model = recorder, let recording = model.screenRecordingURL else { throw Refusal("NOT_RECORDING", "Nothing is being recorded.") }
             model.stopRecording()

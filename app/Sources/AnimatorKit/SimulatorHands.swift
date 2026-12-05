@@ -151,6 +151,19 @@ public final class SimulatorHands: @unchecked Sendable {
 
     // MARK: Looking
 
+    /// Whether a screen's picture shows anything: one that's off is black all over (an app
+    /// that's dark still has something lit on it).
+    public static func showsSomething(_ png: Data) -> Bool {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+        let w = 96, h = 96
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        guard let context = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        for i in stride(from: 0, to: pixels.count, by: 4) where max(pixels[i], pixels[i + 1], pixels[i + 2]) > 20 { return true }
+        return false
+    }
+
     /// A picture of a screen as it's seen (a foldable's inner screen turned upright), as a PNG
     /// no longer than `longest` pixels.
     public func look(at screen: SimulatorScreen, longest: CGFloat = 1100) async throws -> Data {
