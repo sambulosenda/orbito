@@ -45,12 +45,32 @@ public final class SimulatorRecording: @unchecked Sendable {
     private var hinge: DuoHinge?
     /// The pose a button asked for, until the follower has folded the simulator to it.
     private var asked: DuoPose?
-    /// Until then the screen that's lit isn't followed: Orbito has just folded the simulator,
-    /// is already recording the screen that's about to light, and the other is still on.
-    private var settling: ContinuousClock.Instant = .now
-    /// Orbito folded the simulator and hasn't yet seen which screen that lit: if it's not the
-    /// one it began recording, that's put right without marking another fold.
-    private var unseen = false
+    /// The fold Orbito has asked the simulator for and not yet seen it make. Until it has (or
+    /// has plainly not), the screen that's lit isn't followed, since the one about to light is
+    /// already being recorded and the other is still on, and the next pose waits: a simulator
+    /// just started can take seconds over a fold, and one folded again mid-fold gets stuck.
+    private var awaited: Awaited?
+
+    struct Awaited {
+        var pose: DuoPose
+        /// The one screen the fold leaves lit; nil for a pose that keeps the screen that's on.
+        var inner: Bool?
+        /// The screens lit as it was asked for, and when they were last seen to be other than
+        /// that: the fold's under way once they change.
+        var before: Set<Int>?
+        var changed = false
+        /// When to stop waiting if they haven't changed (the simulator was in the pose
+        /// already), and when to stop waiting at all.
+        var still: ContinuousClock.Instant
+        var until: ContinuousClock.Instant
+    }
+
+    /// The screens lit at the follower's last look.
+    private var lastLit: Set<Int>?
+
+    /// The pose Orbito last saw the simulator make for it, while nothing's folded it since:
+    /// asked for again, there's nothing to do.
+    private var made: DuoPose?
 
     struct Piece: Sendable {
         var url: URL
@@ -196,21 +216,39 @@ public final class SimulatorRecording: @unchecked Sendable {
         var looks = 0
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
-            if let pose = foldLock.withLock({ () -> DuoPose? in defer { asked = nil }; return asked }) {
+            if awaited == nil, let pose = foldLock.withLock({ () -> DuoPose? in defer { asked = nil }; return asked }) {
                 await fold(to: pose)
                 continue
             }
             // A look at the screens four times a second.
             looks += 1
-            guard looks % 5 == 0, ContinuousClock.now >= settling else { continue }
-            guard !Task.isCancelled, let lit = await Self.duoScreen(device), !Task.isCancelled else { continue }
-            guard lit.id != screenID else {
-                unseen = false
-                continue
+            guard looks % 5 == 0, !Task.isCancelled, let listed = await Self.displays(device), !Task.isCancelled,
+                  let lit = Self.duoScreen(listedIn: listed) else { continue }
+            // A fold Orbito asked for: nothing's read into the screens until it's been made, or
+            // enough time has gone that it won't be.
+            lastLit = Self.litScreens(listedIn: listed)
+            var folded = true
+            if var awaited {
+                let now = ContinuousClock.now
+                let done = awaited.inner.map { Self.onlyLit(listedIn: listed) == $0 } ?? (now >= awaited.still)
+                if !awaited.changed, lastLit != awaited.before { awaited.changed = true }
+                guard done || now >= awaited.until || (!awaited.changed && now >= awaited.still) else {
+                    self.awaited = awaited
+                    continue
+                }
+                self.awaited = nil
+                made = done ? awaited.pose : nil
+                // If the screen lit isn't the one that was recorded for it, that's put right
+                // without marking another fold.
+                folded = false
             }
-            guard foldLock.withLock({ asked == nil }) else { continue }
-            let folded = !unseen
-            unseen = false
+            guard lit.id != screenID, foldLock.withLock({ asked == nil }) else { continue }
+            // A fold made by hand, unless the last one marked already has this screen lit (a
+            // slow simulator finishing a fold Orbito gave up waiting on).
+            if folded {
+                made = nil
+                if let last = foldLock.withLock({ folds.last }), Self.lights(last.pose) == lit.inner { folded = false }
+            }
             let at = elapsed
             await Self.finish(process)
             let next = Self.piece(pieces.count, of: url)
@@ -235,11 +273,13 @@ public final class SimulatorRecording: @unchecked Sendable {
     /// nothing it shows is missed, and the screen being left has stopped before the simulator
     /// shades it.
     private func fold(to pose: DuoPose) async {
-        guard let hinge else { return }
+        guard let hinge, pose != made else { return }
         // Shut it lights the cover and opened past halfway the inner screen; in between (the
         // tent) it keeps the one that's lit.
         let degrees = pose.defaultFoldDeg
-        let inner = degrees >= 90 ? true : degrees <= 0 ? false : screenID == screens?.inner
+        let lights = Self.lights(pose)
+        let inner = lights ?? (screenID == screens?.inner)
+        let before = lastLit
         if let screens, case let screen = inner ? screens.inner : screens.cover, screen != screenID {
             await Self.finish(process)
             let next = Self.piece(pieces.count, of: url)
@@ -260,11 +300,17 @@ public final class SimulatorRecording: @unchecked Sendable {
         let turned = hinge.turn(pose.isTurned)
         let moved = hinge.move(to: Double(degrees))
         foldLock.withLock { folds.append(DeviceFold(at: max(0, at), pose: pose, turned: turned && pose.isTurned ? true : nil)) }
-        // The simulator takes a moment to light the other screen (and if it wasn't moved, the
-        // screens are looked at again at once).
+        // (If it wasn't moved, the screens are looked at again at once.)
         if moved {
-            settling = .now + .seconds(3)
-            unseen = true
+            // Its one screen alone was lit already: the simulator was in the pose.
+            if let lights, let screens, let before, before == Set([lights ? screens.inner : screens.cover].compactMap { Int($0) }) {
+                made = pose
+                return
+            }
+            // Shut or opened it ends with one screen lit; a pose in between changes neither, so
+            // there's nothing to see and it's given a moment.
+            awaited = Awaited(pose: pose, inner: lights, before: before,
+                              still: .now + .seconds(lights == nil ? 1.5 : 5), until: .now + .seconds(12))
         }
     }
 
@@ -314,6 +360,26 @@ public final class SimulatorRecording: @unchecked Sendable {
         let own = ownScreens(listedIn: data)
         guard own.count >= 2, let largest = own.map(\.area).max(), let lit = own.first(where: \.lit) else { return nil }
         return (String(lit.id), lit.area == largest)
+    }
+
+    /// The screen a pose leaves lit (true: the inner one), or nil for one in between, which
+    /// keeps whichever is on.
+    static func lights(_ pose: DuoPose) -> Bool? {
+        pose.defaultFoldDeg >= 90 ? true : pose.defaultFoldDeg <= 0 ? false : nil
+    }
+
+    /// The IDs of the phone's own screens that are lit.
+    static func litScreens(listedIn data: Data) -> Set<Int> {
+        Set(ownScreens(listedIn: data).filter(\.lit).map(\.id))
+    }
+
+    /// Whether the inner screen is the only one of the phone's own that's lit (false: the cover
+    /// is); nil while both are, as they are part-way through a fold, or neither.
+    static func onlyLit(listedIn data: Data) -> Bool? {
+        let own = ownScreens(listedIn: data)
+        guard own.count >= 2, let largest = own.map(\.area).max() else { return nil }
+        let lit = own.filter(\.lit)
+        return lit.count == 1 ? lit[0].area == largest : nil
     }
 
     /// The phone's own two screens: the cover (the smaller) and the inner.

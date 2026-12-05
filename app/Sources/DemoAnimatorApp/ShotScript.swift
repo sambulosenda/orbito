@@ -1308,12 +1308,14 @@ enum ShotScript {
             return
         }
         // DEMO_ANIMATOR_RECORD=<seconds>: records the first running Simulator for that long, stops,
-        // and checks the recording opens. Needs a Simulator that is running.
+        // and checks the recording opens, printing the folds a Duo's take came with. Needs a Simulator that is running.
         if let seconds = env["DEMO_ANIMATOR_RECORD"].flatMap(Double.init) {
             model.refreshRecordingSources()
             await wait(2.0)
             print("simulators: \(model.simulators.map(\.name))")
-            guard let device = model.simulators.first else { print("record: no Simulator is running"); fflush(stdout); NSApp.terminate(nil); return }
+            // DEMO_ANIMATOR_RECORD_DEVICE=<name>: that Simulator, not the first.
+            let wanted = env["DEMO_ANIMATOR_RECORD_DEVICE"]
+            guard let device = model.simulators.first(where: { wanted == nil || $0.name == wanted }) else { print("record: no Simulator is running"); fflush(stdout); NSApp.terminate(nil); return }
             model.recordSimulator(device)
             for _ in 0..<100 where model.screenRecording == nil && model.recordingStatus.isEmpty { await wait(0.1) }
             print("record: started \(model.screenRecording != nil), status '\(model.recordingStatus)'")
@@ -1324,6 +1326,7 @@ enum ShotScript {
             let size = file.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int } ?? 0
             print(String(format: "record: stopped; file %@ (%d KB); opened %@ at %.1f s; status '%@'", file?.lastPathComponent ?? "none", size / 1024,
                          "\(model.input?.lastPathComponent == file?.lastPathComponent)", model.preview.duration, model.recordingStatus))
+            print("record: folds " + model.foldMarkers.map { String(format: "%.2f:", $0.at) + $0.pose.title + ($0.turned == true ? ":turned" : "") }.joined(separator: ", "))
             if let file { try? FileManager.default.removeItem(at: file) } // a test recording: don't leave it in Movies
             fflush(stdout)
             NSApp.terminate(nil)

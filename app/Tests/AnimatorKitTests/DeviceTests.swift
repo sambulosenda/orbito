@@ -174,6 +174,11 @@ final class DuoSimulatorTests: XCTestCase {
             XCTAssertEqual(both.inner, "3")
         }
         XCTAssertNil(SimulatorRecording.duoScreens(listedIn: Data("{}".utf8)))
+        // A fold has been made once one screen alone is lit: part-way through, both are.
+        XCTAssertEqual(SimulatorRecording.onlyLit(listedIn: displays(coverLit: true)), false)
+        XCTAssertEqual(SimulatorRecording.onlyLit(listedIn: displays(coverLit: false)), true)
+        let midFold = Data(String(decoding: displays(coverLit: true), as: UTF8.self).replacingOccurrences(of: "\"off\"", with: "\"activeOn\"").utf8)
+        XCTAssertNil(SimulatorRecording.onlyLit(listedIn: midFold))
     }
 
     /// A take of a booted foldable Simulator that Orbito folds itself, when DUO_SIM names one
