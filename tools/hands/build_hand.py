@@ -96,6 +96,34 @@ def attribute(name, rgba):
     at = me.color_attributes.new(name, 'FLOAT_COLOR', 'POINT'); at.data.foreach_set("color", np.asarray(rgba, np.float32).ravel())
 attribute("crease", np.c_[np.clip(s / 48.0 + 0.5, 0, 1), win, winp, dz * 0.5 + 0.5])
 attribute("flesh", np.c_[red, thin, nail, np.ones(len(V))])
+# The back of the hand: a tendon from the wrist to each knuckle, and veins wandering between them.
+# Both are laid out flat, looking down on the back, so they follow the skin whatever is under it.
+def flat(P): return np.c_[P @ f, P @ a]
+def to_line(P, A, B):
+    ab = B - A; t = np.clip(((P - A) @ ab) / ab.dot(ab), 0, 1); return np.linalg.norm(P - A - np.outer(t, ab), axis=1), t
+P2 = flat(V); w2 = flat(wrist[None] * 1000.0)[0]; k2 = flat(kn * 1000.0); span = (k2[:, 0] - w2[0]).mean()
+on_back = np.clip(dz * 2.5 - 0.5, 0, 1) * (1 - finger)
+tendon = np.zeros(len(V))
+for k in k2:
+    d, t = to_line(P2, w2 + (k - w2) * np.array([0.0, 0.45]), k)
+    tendon = np.maximum(tendon, np.exp(-(d / 2.6) ** 2) * np.clip((t - 0.22) / 0.2, 0, 1) * np.clip((1.02 - t) / 0.12, 0, 1))
+def path(points, wander, phase):
+    pts = np.array(points, float); out = []
+    for A, B in zip(pts[:-1], pts[1:]):
+        for t in np.linspace(0, 1, 9)[:-1]: out.append(A + (B - A) * t)
+    out = np.array(out + [pts[-1]]); n = np.arange(len(out))
+    out[:, 1] += wander * np.sin(n * 0.9 + phase) * np.clip(np.minimum(n, len(out) - 1 - n) / 4.0, 0, 1)
+    return np.c_[w2[0] + out[:, 0] * span, out[:, 1]]
+gaps = (k2[:-1, 1] + k2[1:, 1]) / 2
+VEINS = [path([(0.93, gaps[0]), (0.62, gaps[0] - 3), (0.38, gaps[0] - 9), (0.08, gaps[0] - 6)], 1.6, 0.0),
+         path([(0.90, gaps[1]), (0.66, gaps[1] + 2), (0.42, gaps[0] - 8)], 1.4, 1.7),
+         path([(0.88, gaps[2]), (0.60, gaps[2] + 4), (0.30, gaps[2] + 1), (0.05, gaps[2] + 6)], 1.8, 3.1),
+         path([(0.55, gaps[1] + 1), (0.34, gaps[2] + 3)], 1.0, 0.6)]
+vein = np.zeros(len(V))
+for line in VEINS:
+    for A, B in zip(line[:-1], line[1:]):
+        d, _ = to_line(P2, A, B); vein = np.maximum(vein, np.exp(-(d / 1.7) ** 2))
+attribute("dorsum", np.c_[tendon * on_back, vein * on_back, np.zeros(len(V)), np.ones(len(V))])
 
 # ---- the material the textures are baked from ----
 mat = bpy.data.materials.new("bake"); mat.use_nodes = True; nt = mat.node_tree; nt.nodes.clear()
@@ -111,6 +139,7 @@ def math_(op, x, y=None, clamp=False):
         if isinstance(v, (int, float)): n.inputs[i].default_value = v
         else: link(v, n.inputs[i])
     return n.outputs[0]
+dors = node("ShaderNodeAttribute", attribute_name="dorsum"); ds = node("ShaderNodeSeparateColor"); link(dors.outputs["Color"], ds.inputs[0])
 crease = node("ShaderNodeAttribute", attribute_name="crease"); flesh = node("ShaderNodeAttribute", attribute_name="flesh")
 cs = node("ShaderNodeSeparateColor"); link(crease.outputs["Color"], cs.inputs[0])
 fs_ = node("ShaderNodeSeparateColor"); link(flesh.outputs["Color"], fs_.inputs[0])
@@ -134,14 +163,15 @@ fold = math_('MULTIPLY', math_('MULTIPLY', math_('EXPONENT', math_('MULTIPLY', m
 def furrows(scale, width):
     v = node("ShaderNodeTexVoronoi", feature='DISTANCE_TO_EDGE'); v.inputs["Scale"].default_value = scale; link(geo.outputs["Position"], v.inputs["Vector"])
     return math_('SUBTRACT', 1.0, math_('DIVIDE', v.outputs["Distance"], width, clamp=True))
-net = math_('ADD', math_('MULTIPLY', furrows(420.0, 0.10), back), math_('MULTIPLY', furrows(700.0, 0.12), math_('MULTIPLY', under, 0.6)))
+net = math_('ADD', math_('MULTIPLY', furrows(950.0, 0.16), back), math_('MULTIPLY', furrows(1300.0, 0.18), math_('MULTIPLY', under, 0.6)))
 # a nail: ridges along it, raised a little from the skin round it
 ridge = node("ShaderNodeTexWave"); ridge.inputs["Scale"].default_value = 900.0; link(geo.outputs["Position"], ridge.inputs["Vector"])
 # height in mm: down into wrinkles, folds and furrows
-h = math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, -0.30), math_('MULTIPLY', fold, -0.45)), math_('MULTIPLY', net, -0.07))
+h = math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, -0.30), math_('MULTIPLY', fold, -0.45)), math_('MULTIPLY', net, -0.028))
+h = math_('ADD', h, math_('ADD', math_('MULTIPLY', ds.outputs[0], 0.62), math_('MULTIPLY', ds.outputs[1], 0.42)))   # tendons and veins stand up from it
 h = math_('ADD', math_('MULTIPLY', h, skin_only), math_('MULTIPLY', k_nail, math_('ADD', 0.06, math_('MULTIPLY', ridge.outputs["Fac"], 0.004))))
 height = math_('ADD', math_('MULTIPLY', h, 0.5), 0.5, clamp=True)
-depth = math_('MULTIPLY', math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, 0.5), fold), math_('MULTIPLY', net, 0.25)), skin_only, clamp=True)
+depth = math_('MULTIPLY', math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, 0.5), fold), math_('MULTIPLY', net, 0.07)), skin_only, clamp=True)
 uvb = node("ShaderNodeUVMap", uv_map="body"); src = node("ShaderNodeTexImage"); link(uvb.outputs[0], src.inputs["Vector"])
 def mix(fac, c1, c2, kind='MIX'):
     n = node("ShaderNodeMix", data_type='RGBA', blend_type=kind)
@@ -151,6 +181,15 @@ def mix(fac, c1, c2, kind='MIX'):
         else: link(c, sock)
     return n.outputs["Result"]
 col = mix(math_('MULTIPLY', k_red, 0.55), src.outputs["Color"], (1.0, 0.62, 0.58, 1.0), 'MULTIPLY')        # blood near the surface
+col = mix(math_('MULTIPLY', ds.outputs[1], 0.42), col, (0.70, 0.84, 0.90, 1.0), 'MULTIPLY')                 # a vein shows blue-green through the skin
+# No skin is one colour: it is blotched redder and yellower in patches a centimetre or two across, and freckled.
+def cloud(scale, detail):
+    n = node("ShaderNodeTexNoise"); n.inputs["Scale"].default_value = scale; n.inputs["Detail"].default_value = detail; link(geo.outputs["Position"], n.inputs["Vector"]); return n.outputs["Fac"]
+blotch = math_('MULTIPLY', math_('SUBTRACT', cloud(55.0, 3.0), 0.5), 2.0)
+col = mix(math_('MULTIPLY', math_('MAXIMUM', blotch, 0.0), 0.16), col, (1.0, 0.80, 0.76, 1.0), 'MULTIPLY')
+col = mix(math_('MULTIPLY', math_('MAXIMUM', math_('MULTIPLY', blotch, -1.0), 0.0), 0.12), col, (1.0, 0.95, 0.80, 1.0), 'MULTIPLY')
+freckle = math_('MULTIPLY', math_('MULTIPLY', math_('SUBTRACT', cloud(900.0, 0.0), 0.68), 6.0, clamp=True), math_('MULTIPLY', back, skin_only))
+col = mix(math_('MULTIPLY', freckle, 0.22), col, (0.72, 0.52, 0.40, 1.0), 'MULTIPLY')
 col = mix(math_('MULTIPLY', depth, 0.5), col, (0.62, 0.42, 0.38, 1.0), 'MULTIPLY')                          # creases hold shadow
 col = mix(math_('MULTIPLY', k_nail, 0.16), col, (1.0, 0.80, 0.80, 1.0), 'SCREEN')                           # a nail is a little paler and pinker than the skin round it
 emit = node("ShaderNodeEmission"); outn = node("ShaderNodeOutputMaterial"); link(emit.outputs[0], outn.inputs["Surface"])

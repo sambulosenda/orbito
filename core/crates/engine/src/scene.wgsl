@@ -1061,8 +1061,10 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     for (var i = 0; i < 24; i++) {
         if (i >= n) { break; }
         let h = limb_ray(p, l, i);
-        let soft = 0.004 + 0.16 * h.y;
-        lit = min(lit, smoothstep(-soft, soft, h.x));
+        // The limbs are rounder than the fingers they stand for: a shadow from one is kept soft
+        // and partial, so its outline never shows.
+        let soft = 0.03 + 0.34 * h.y;
+        lit = min(lit, mix(0.45, 1.0, smoothstep(-soft * 0.4, soft, h.x)));
     }
     return lit;
 }
