@@ -116,6 +116,17 @@ extension AppModel {
 
         // The length: the stretch where the most happens, as an edit (so the ending can hold).
         if let length = destination.length, canEdit, !isLocked(.video) {
+            // First the waits between the taps, shortened: every tap stays in the video.
+            let t0 = preview.trimStart
+            let waits = Tighten.cuts(events: editedTouches.tracks.map { $0.begin - t0 }, length: outputLength, aim: length.aim)
+            if !waits.isEmpty {
+                progress("Shortening the waits")
+                var e = workingEdits
+                for cut in waits.reversed() { e.cut(from: t0 + cut.from, to: t0 + cut.to) }
+                await applyEdits(e)
+                preview.setTrim(start: preview.trimStart, end: preview.duration)
+                made.did.append("shortened \(Self.count(waits.count, "wait")) between taps to fit \(Int(length.aim)) s")
+            }
             if let stretch = bestStretch(length: length.aim) {
                 progress("Choosing the best \(Int(length.aim)) s")
                 let t0 = preview.trimStart
@@ -199,6 +210,14 @@ extension AppModel {
                 if template.aspect != nil {
                     titles[i].start = 0.4
                     titles[i].duration = min(3.1, max(1, outputLength - 1.5))
+                    // A reel is judged on its first frame (it's the cover, and the half second
+                    // in which it's swiped past or not): the words are there from the start,
+                    // not arriving once the phone has.
+                    if destination == .reels {
+                        titles[i].start = 0
+                        titles[i].duration += 0.4
+                        titles[i].animIn = .none
+                    }
                 }
             }
             titles.removeAll { standIns.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }

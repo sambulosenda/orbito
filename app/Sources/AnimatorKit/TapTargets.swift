@@ -106,7 +106,16 @@ public enum TapTargets {
         guard let near = lines.filter({ distance($0.rect) < 0.05 }).min(by: { distance($0.rect) < distance($1.rect) })
                 ?? level.min(by: { distance($0.rect) < distance($1.rect) }) else { return nil }
         // Its row: every line whose middle is level with it.
-        let band = near.rect.insetBy(dx: 0, dy: -near.rect.height * 0.6)
+        // (A row with a title and a detail under it is both: the lines stacked close on the one
+        // nearest, starting where it starts.)
+        var stack = near.rect
+        for _ in 0..<2 {
+            for line in lines where abs(line.rect.minX - near.rect.minX) < 0.03 && line.rect.maxX > near.rect.minX {
+                let gap = max(line.rect.minY - stack.maxY, stack.minY - line.rect.maxY)
+                if gap < max(line.rect.height, near.rect.height) * 0.8 { stack = stack.union(line.rect) }
+            }
+        }
+        let band = stack.insetBy(dx: 0, dy: -near.rect.height * 0.6)
         let row = lines.filter { $0.rect.midY >= band.minY && $0.rect.midY <= band.maxY }.sorted { $0.rect.minX < $1.rect.minX }
         // A row of choices: three or more words of a size, evenly apart. The one tapped, with
         // the room round it that's its own (half way to its neighbours).
@@ -130,10 +139,10 @@ public enum TapTargets {
         rect = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !rect.isNull, rect.width > 0, rect.height > 0 else { return nil }
         // A row with a lot on it (a title, a detail, a value, a badge) is named by its title:
-        // the first of its largest words.
+        // where reading it starts, the top of what's at its left.
         let all = row.map(\.text).joined(separator: " ")
-        if row.count > 2 || all.count > 28, let tallest = row.map(\.rect.height).max(),
-           let title = row.first(where: { $0.rect.height >= tallest * 0.85 }) {
+        if row.count > 2 || all.count > 28, let left = row.map(\.rect.minX).min(),
+           let title = row.filter({ $0.rect.minX <= left + 0.03 }).min(by: { $0.rect.minY < $1.rect.minY }) {
             return (rect, title.text)
         }
         return (rect, all)

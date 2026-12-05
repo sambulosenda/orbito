@@ -277,6 +277,8 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
+    /// What each tap changed on the screen (TapOutcome), for the director to show once it's made.
+    @ObservationIgnored var tapOutcomes: [TapOutcome] = []
     /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
     /// round them to read until the tap itself. Found with `tapTargets`.
     @ObservationIgnored var blankTaps: [Double] = []
@@ -2325,8 +2327,14 @@ final class AppModel {
             let from = cut.start + (tail - 1.0)
             return from < cut.end - 0.1 ? Pause(start: from, end: cut.end) : nil
         }
+        // A stretch of empty screen (an app showing nothing while it loads) goes whole: a
+        // second of a blank screen is a second of nothing. (Not the opening or the ending.)
+        let blank = ((try? await BlankDetection.find(footage)) ?? [])
+            .filter { $0.start > 0.2 && $0.end < sourceDuration - 0.3 }
+            .map { Pause(start: $0.start, end: $0.end) }
+        guard sameFootage(footage), !Task.isCancelled, edits == nil, shots.isEmpty else { return }
         var e = workingEdits
-        e.removeSource(cuts)
+        e.removeSource(cuts + blank)
         // The video ends held on the result, as a viewer last sees what the app did (a device
         // leaving ends on an empty frame; choose that, with an outro card after it, in Edit).
         e.exit = nil
@@ -2353,6 +2361,7 @@ final class AppModel {
         }
         var did: [String] = []
         if !cuts.isEmpty { did.append("shortened \(cuts.count) pause\(cuts.count == 1 ? "" : "s")") }
+        if !blank.isEmpty { did.append("cut \(blank.count) blank screen\(blank.count == 1 ? "" : "s")") }
         if directed { did.append("directed the camera") }
         if !zooms.isEmpty { did.append("added \(zooms.count) zoom\(zooms.count == 1 ? "" : "s")") }
         // One step, even if part of it settled into history while the preview was rebuilt.

@@ -185,6 +185,7 @@ extension AppModel {
         }
         guard !times.isEmpty else {
             tapTargets = []
+            tapOutcomes = []
             blankTaps = []
             return
         }
@@ -207,7 +208,22 @@ extension AppModel {
             }
         }.value
         guard sameFootage(footage) else { return }
+        // What each tap changed: the screen a little after it (until the next tap), against it
+        // just before.
+        let begins = sources.sorted()
+        var outcomes: [TapOutcome] = []
+        for i in sources.indices {
+            let next = begins.first { $0 > sources[i] + 0.05 } ?? .infinity
+            let after = [0.6, 1.5, 3.0].map { sources[i] + $0 }.filter { $0 < next - 0.1 }.compactMap { editedTime(ofSource: $0) }
+            guard !after.isEmpty else { continue }
+            let pictures = await preview.videoFrames(at: [times[i]] + after, maxSize: 240)
+            guard sameFootage(footage) else { return }
+            guard let before = pictures.first ?? nil,
+                  let changed = TapOutcomes.changed(from: before, to: pictures.dropFirst().compactMap { $0 }) else { continue }
+            outcomes.append(TapOutcome(sourceTime: sources[i], rect: changed.rect, share: changed.share))
+        }
         tapTargets = found
+        tapOutcomes = outcomes
         blankTaps = blank
     }
 
@@ -300,6 +316,18 @@ extension AppModel {
                 fitH = min(fitH, fill / (Float(r.height) * onScreen.h))
             }
             let z = max(1, min(close, fitW, fitH))
+            // A tap on nothing (no control read under it, nothing round it to see) that changes
+            // nothing there either: no close-up of an empty patch of screen.
+            if z >= 1.25, b.target == nil, plan == nil {
+                let source = workingEdits.sourceTime(at: b.t)
+                if blankTaps.contains(where: { abs($0 - source) < 0.25 }) {
+                    let c = b.focus
+                    let w = CGFloat(min(1, 1 / (z * onScreen.w))), h = CGFloat(min(1, 1 / (z * onScreen.h)))
+                    let view = CGRect(x: min(max(0, CGFloat(c.x) - w / 2), 1 - w), y: min(max(0, CGFloat(c.y) - h / 2), 1 - h), width: w, height: h)
+                    let did = tapOutcomes.first { abs($0.sourceTime - source) < 0.25 }
+                    if did.map({ TapOutcomes.leavesOut($0.rect, view: view) }) ?? true { return 1 }
+                }
+            }
             return z < 1.25 ? 1 : z
         }
         // The storyboard's wide shots: the whole device, from a new angle.
@@ -350,6 +378,20 @@ extension AppModel {
             let source = edits.sourceTime(at: b.t)
             return blankTaps.contains { abs($0 - source) < 0.25 }
         }
+        // A close-up that leaves out what its tap does (the button's in frame; the route it draws
+        // on the map isn't): once the tap's made the camera pulls back to show it. Only where
+        // there's time to before the next shot, and not in a storyboard, whose shots are its own.
+        func showsResult(_ i: Int) -> Bool {
+            guard plan == nil, zooms[i] > 1 else { return false }
+            let b = beats[i]
+            let room = (i + 1 < beats.count ? beats[i + 1].t : preview.trimEnd - 0.4) - b.end
+            guard room >= 2.2 else { return false }
+            let from = edits.sourceTime(at: b.t), to = edits.sourceTime(at: b.end)
+            let c = b.focus
+            let w = CGFloat(min(1, 1 / (zooms[i] * onScreen.w))), h = CGFloat(min(1, 1 / (zooms[i] * onScreen.h)))
+            let view = CGRect(x: min(max(0, CGFloat(c.x) - w / 2), 1 - w), y: min(max(0, CGFloat(c.y) - h / 2), 1 - h), width: w, height: h)
+            return tapOutcomes.contains { $0.sourceTime > from - 0.25 && $0.sourceTime < to + 0.25 && TapOutcomes.leavesOut($0.rect, view: view) }
+        }
         func move() -> CameraShot {
             let first = sides.first ?? 1
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
@@ -375,7 +417,7 @@ extension AppModel {
             for (i, b) in beats.enumerated() {
                 let tap = b.t - t0
                 // A long way from the last shot: out to a wide one first, so the next close-up reads.
-                if i > 0, zooms[i] > 1, tap - at > 3.2 {
+                if i > 0, zooms[i] > 1, now.zoom > 1.05, tap - at > 3.2 {
                     let wide = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: wide, at: at + (tap - at) / 2, takes: 0.7)
                 }
@@ -405,8 +447,9 @@ extension AppModel {
                 // (the payoff) itself.
                 // Up to the next clip's cut where a wide shot opens it (see above).
                 let cutAhead = i + 1 < beats.count && zooms[i + 1] <= 1 ? beats[i + 1].cut.map { $0 - t0 - 0.15 } : nil
-                let holdEnd = min(end - 1.2, b.end - t0 + 0.6, cutAhead ?? .infinity)
-                if zooms[i] > 1 {
+                let result = showsResult(i)
+                let holdEnd = min(end - 1.2, b.end - t0 + (result ? 0.3 : 0.6), cutAhead ?? .infinity)
+                if zooms[i] > 1, !result {
                     let punchAt = barLines.isEmpty
                         ? (i == beats.count - 1 ? tap : nil)
                         : drops.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 } ?? barLines.first { $0 > at + 0.3 && $0 < holdEnd - 0.5 }
@@ -421,7 +464,7 @@ extension AppModel {
                     }
                 }
                 // Held through what happens, then on.
-                let held = min(end - 1.2, b.end - t0 + 0.6, cutAhead ?? .infinity)
+                let held = holdEnd
                 if held > at + 0.2 {
                     var drift = now
                     drift.yaw += now.yaw >= 0 ? 3 : -3
@@ -429,6 +472,11 @@ extension AppModel {
                     keys.append(key(held, drift, ease: .linear))
                     now = drift
                     at = held
+                }
+                if result {
+                    // Back to the whole screen, from the other side, as what the tap did appears.
+                    let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
+                    cut(to: whole, at: at + 0.6, takes: 0.6)
                 }
             }
             // The ending: back to a whole view of the device from the other side, settled.

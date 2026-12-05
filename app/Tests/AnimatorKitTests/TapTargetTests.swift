@@ -79,6 +79,9 @@ final class TapTargetTests: XCTestCase {
                      line("3.2 km", 0.666, 0.834, 0.806, 0.019), line("new", 0.850, 0.909, 0.810, 0.008)]
         let hit = try XCTUnwrap(TapTargets.control(at: CGPoint(x: 0.5, y: 0.805), among: lines, wide: 0.46))
         XCTAssertEqual(hit.text, "Anning Street")
+        // Tapped nearer the detail under the title: the same row, the same name.
+        XCTAssertEqual(TapTargets.control(at: CGPoint(x: 0.3, y: 0.82), among: lines, wide: 0.46)?.text, "Anning Street")
+        XCTAssertEqual(TapTargets.control(at: CGPoint(x: 0.5, y: 0.727), among: lines, wide: 0.46)?.text, "Curtain Road")
         // The whole row is the control.
         XCTAssertLessThan(hit.rect.minX, 0.05)
         XCTAssertGreaterThan(hit.rect.maxX, 0.95)
