@@ -175,6 +175,19 @@ fn main() {
         };
     }
     let mut engine = Engine::new(cfg).expect("engine");
+    // TAP=t,x,y[;t,x,y…]: touches of 0.12 s at those times and places (across, down the screen).
+    if let Ok(list) = std::env::var("TAP") {
+        let tracks = list
+            .split(';')
+            .filter_map(|one| {
+                let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 3).then(|| engine::TouchTrack {
+                    points: vec![engine::TouchPoint { t: n[0], x: n[1], y: n[2] }, engine::TouchPoint { t: n[0] + 0.12, x: n[1], y: n[2] }],
+                })
+            })
+            .collect();
+        engine.set_touches(tracks, 0.0, 0.03);
+    }
     // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png, hand_detail.png and GRIP=<file>
     // (default grip.txt) in that folder, as tools/hands writes them. HAND_LEFT=1 for the left hand.
     if let Ok(dir) = std::env::var("HAND") {
@@ -198,8 +211,8 @@ fn main() {
         let (rgba, width, height) = read(&skin);
         let (detail, ..) = read("hand_detail.png");
         engine.set_hand(Some(engine::HandSetup {
-            model: &model,
-            grip: &grip,
+            model: std::sync::Arc::new(model),
+            grip,
             left: std::env::var("HAND_LEFT").is_ok(),
             skin_rgba: &rgba,
             detail_rgba: &detail,

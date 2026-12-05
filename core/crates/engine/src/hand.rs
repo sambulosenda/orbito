@@ -9,6 +9,7 @@
 use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::mesh::{Mesh, Vertex};
+use crate::touch::TouchTrack;
 
 pub struct Joint {
     pub name: String,
@@ -57,6 +58,48 @@ pub struct Grip {
     pub device_height: f32,
     /// Each turned joint's rotation against its parent, by name. Joints not named stay at rest.
     pub rotations: Vec<(String, Quat)>,
+    /// The thumb fitted to points across the screen; it presses anywhere among those it reaches
+    /// by blending between them.
+    pub thumb: Vec<ThumbCell>,
+}
+
+/// The thumb's three joints, base to tip.
+pub const THUMB: [&str; 3] = ["finger1-1.R", "finger1-2.R", "finger1-3.R"];
+
+/// The thumb at one point of the screen.
+#[derive(Clone, Debug)]
+pub struct ThumbCell {
+    /// The point: across and down the screen, 0..1.
+    pub at: [f32; 2],
+    /// How far short of the point the thumb fell, in millimetres.
+    pub miss: f32,
+    /// Its joints with the pad on the glass, and lifted just off it.
+    pub touching: [Quat; 3],
+    pub lifted: [Quat; 3],
+}
+
+/// A thumb within this many millimetres of a point is taken to reach it.
+const REACH_MM: f32 = 5.0;
+/// How far from a fitted point the thumb still presses, in screen heights.
+const NEAR: f32 = 0.11;
+/// The thumb sets off this long before a touch, is over the point this long before it, and
+/// takes this long to lift and to go home.
+const APPROACH: f64 = 0.34;
+const PRESS: f64 = 0.06;
+const LIFT: f64 = 0.10;
+const LINGER: f64 = 0.22;
+const HOME: f64 = 0.42;
+
+fn blend(a: &[Quat; 3], b: &[Quat; 3], k: f32) -> [Quat; 3] {
+    std::array::from_fn(|i| {
+        let b_i = if a[i].dot(b[i]) < 0.0 { -b[i] } else { b[i] };
+        (a[i] * (1.0 - k) + b_i * k).normalize()
+    })
+}
+
+fn ease(x: f64) -> f32 {
+    let x = x.clamp(0.0, 1.0) as f32;
+    x * x * (3.0 - 2.0 * x)
 }
 
 impl Grip {
@@ -64,7 +107,7 @@ impl Grip {
     /// with the sixteen numbers of the matrix row by row, and a line `joint <name> x y z w` for
     /// each turned joint.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut grip = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new() };
+        let mut grip = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new(), thumb: Vec::new() };
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let Some(kind) = words.next() else { continue };
@@ -74,6 +117,10 @@ impl Grip {
                 ("height", 1) => grip.device_height = n[0],
                 ("device", 16) => grip.device_in_hand = Mat4::from_cols_slice(&n).transpose(),
                 ("joint", 4) => grip.rotations.push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
+                ("thumb", 27) => {
+                    let q = |i: usize| Quat::from_xyzw(n[3 + 4 * i], n[4 + 4 * i], n[5 + 4 * i], n[6 + 4 * i]).normalize();
+                    grip.thumb.push(ThumbCell { at: [n[0], n[1]], miss: n[2], touching: [q(0), q(1), q(2)], lifted: [q(3), q(4), q(5)] });
+                }
                 _ => return Err(format!("not a grip line: {line}")),
             }
         }
@@ -81,6 +128,84 @@ impl Grip {
             return Err("the grip has no device height".into());
         }
         Ok(grip)
+    }
+}
+
+impl Grip {
+    /// The thumb's joints as the grip rests them.
+    fn thumb_rest(&self, model: &HandModel) -> [Quat; 3] {
+        THUMB.map(|name| {
+            self.rotations
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, q)| *q)
+                .or_else(|| model.joints.iter().find(|j| j.name == name).map(|j| j.rotation))
+                .unwrap_or(Quat::IDENTITY)
+        })
+    }
+
+    /// The thumb at a point of the screen (across, down, 0..1; `aspect` the screen's width to
+    /// its height): its joints touching and lifted, or None where it can't reach. Blended from
+    /// the fitted points round it, nearest counting most.
+    pub fn thumb_at(&self, at: [f32; 2], aspect: f32) -> Option<([Quat; 3], [Quat; 3])> {
+        let mut near: Vec<(f32, &ThumbCell)> = self
+            .thumb
+            .iter()
+            .filter(|c| c.miss < REACH_MM)
+            .map(|c| ((((c.at[0] - at[0]) * aspect).powi(2) + (c.at[1] - at[1]).powi(2)).sqrt(), c))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let (d0, first) = *near.first()?;
+        if d0 > NEAR {
+            return None;
+        }
+        let (mut touching, mut lifted, mut total) = (first.touching, first.lifted, 0.0f32);
+        for (d, c) in near.iter().take(4) {
+            let w = 1.0 / (d * d + 1e-4);
+            total += w;
+            touching = blend(&touching, &c.touching, w / total);
+            lifted = blend(&lifted, &c.lifted, w / total);
+        }
+        Some((touching, lifted))
+    }
+
+    /// The thumb's joints at `t` as it plays the touches it can reach (times and places as the
+    /// touches', `t` in their seconds): it leaves its rest in time to be over each one, presses
+    /// for as long as the finger was down, following it if it moved, lifts, and goes home unless
+    /// the next is soon. None while it rests.
+    pub fn thumb_playing(&self, model: &HandModel, tracks: &[TouchTrack], t: f64, aspect: f32, left: bool) -> Option<[Quat; 3]> {
+        let place = |p: [f32; 2]| if left { [1.0 - p[0], p[1]] } else { p };
+        let rest = self.thumb_rest(model);
+        // The touches the thumb takes: those that start where it reaches.
+        let mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && self.thumb_at(place(tr.position(tr.begin())), aspect).is_some()).collect();
+        let pose = |tr: &TouchTrack, at: f64| self.thumb_at(place(tr.position(at)), aspect).or_else(|| self.thumb_at(place(tr.position(tr.begin())), aspect));
+        // Where the thumb is after the last touch that began by now, were no other to come.
+        let before = mine.iter().filter(|tr| tr.begin() <= t).max_by(|a, b| a.begin().total_cmp(&b.begin()));
+        let mut now = rest;
+        let mut busy = false;
+        if let Some(tr) = before {
+            if let Some((touching, lifted)) = pose(tr, t.min(tr.end())) {
+                let since = t - tr.end();
+                if since <= 0.0 {
+                    (now, busy) = (touching, true);
+                } else if since < LIFT + LINGER + HOME {
+                    let up = blend(&touching, &lifted, ease(since / LIFT));
+                    (now, busy) = (blend(&up, &rest, ease((since - LIFT - LINGER) / HOME)), true);
+                }
+            }
+        }
+        // And the next one drawing it over.
+        let next = mine.iter().filter(|tr| tr.begin() > t).min_by(|a, b| a.begin().total_cmp(&b.begin()));
+        if let Some(tr) = next {
+            let until = tr.begin() - t;
+            if until < APPROACH && !before.is_some_and(|b| t <= b.end()) {
+                if let Some((touching, lifted)) = pose(tr, tr.begin()) {
+                    let over = blend(&now, &lifted, ease((APPROACH - until) / (APPROACH - PRESS)));
+                    (now, busy) = (blend(&over, &touching, ease((PRESS - until) / PRESS)), true);
+                }
+            }
+        }
+        busy.then_some(now)
     }
 }
 
@@ -236,7 +361,17 @@ impl HandModel {
     /// The hand in `grip`, as a mesh in the device's space: `half_h` is half the device's height
     /// there. `left` gives the other hand, holding the device from its other side.
     pub fn posed(&self, grip: &Grip, half_h: f32, left: bool) -> Mesh {
-        let globals = self.globals(&grip.rotations);
+        self.posed_with(grip, None, half_h, left)
+    }
+
+    /// As `posed`, with the thumb's joints turned to `thumb` (see `Grip::thumb_playing`).
+    pub fn posed_with(&self, grip: &Grip, thumb: Option<[Quat; 3]>, half_h: f32, left: bool) -> Mesh {
+        let mut rotations = grip.rotations.clone();
+        if let Some(thumb) = thumb {
+            rotations.retain(|(n, _)| !THUMB.contains(&n.as_str()));
+            rotations.extend(THUMB.iter().zip(thumb).map(|(n, q)| (n.to_string(), q)));
+        }
+        let globals = self.globals(&rotations);
         let skin: Vec<Mat4> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * grip.device_in_hand.inverse();
@@ -287,7 +422,7 @@ mod tests {
     }
 
     fn grip(rotations: Vec<(String, Quat)>) -> Grip {
-        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations }
+        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![] }
     }
 
     #[test]
@@ -310,7 +445,7 @@ mod tests {
         let mut h = two_joint_hand();
         h.vertices[0].pos = Vec3::new(0.0, 0.15, 0.0);
         h.vertices[0].joints = [0; 4];
-        let g = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.15, rotations: vec![] };
+        let g = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.15, rotations: vec![], thumb: vec![] };
         assert!((m_y(&h.posed(&g, 1.0, false)) - 2.0).abs() < 1e-5);
     }
 
@@ -331,6 +466,62 @@ mod tests {
         assert!((g.device_in_hand.transform_point3(Vec3::ZERO) - Vec3::new(0.01, 0.02, 0.03)).length() < 1e-6);
         assert_eq!(g.rotations[0].0, "wrist.R");
         assert!(Grip::parse("device 1 2 3").is_err());
+    }
+
+    fn thumb_grip() -> Grip {
+        // The thumb reaches the right half: fitted at two points there, turned differently at each.
+        let cell = |u: f32, v: f32, miss: f32, turn: f32| ThumbCell {
+            at: [u, v],
+            miss,
+            touching: [Quat::from_rotation_z(turn); 3],
+            lifted: [Quat::from_rotation_z(turn + 0.2); 3],
+        };
+        let mut g = grip(vec![]);
+        g.thumb = vec![cell(0.9, 0.5, 1.0, 0.4), cell(0.9, 0.7, 1.0, 0.8), cell(0.1, 0.5, 30.0, 1.5)];
+        g
+    }
+
+    fn tap(t: f32, x: f32, y: f32) -> TouchTrack {
+        TouchTrack { points: vec![crate::touch::TouchPoint { t, x, y }, crate::touch::TouchPoint { t: t + 0.1, x, y }] }
+    }
+
+    fn turn(q: [Quat; 3]) -> f32 {
+        q[0].to_axis_angle().1
+    }
+
+    #[test]
+    fn the_thumb_presses_only_where_it_reaches() {
+        let g = thumb_grip();
+        assert!((turn(g.thumb_at([0.9, 0.5], 0.46).unwrap().0) - 0.4).abs() < 1e-3);
+        // Between two fitted points: between their poses.
+        let mid = turn(g.thumb_at([0.9, 0.6], 0.46).unwrap().0);
+        assert!(mid > 0.45 && mid < 0.75, "{mid}");
+        // The far side was fitted but missed by 30 mm, and nothing fitted is near the top.
+        assert!(g.thumb_at([0.1, 0.5], 0.46).is_none());
+        assert!(g.thumb_at([0.9, 0.1], 0.46).is_none());
+    }
+
+    #[test]
+    fn the_thumb_goes_to_a_touch_presses_and_comes_home() {
+        let (g, h) = (thumb_grip(), two_joint_hand());
+        let tracks = vec![tap(2.0, 0.9, 0.5), tap(5.0, 0.1, 0.5)];
+        let at = |t: f64| g.thumb_playing(&h, &tracks, t, 0.46, false).map(turn);
+        assert_eq!(at(1.0), None);                                   // resting
+        let over = at(2.0 - PRESS).unwrap();
+        assert!((over - 0.6).abs() < 1e-3, "{over}");                // lifted over the point, about to press
+        assert!((at(2.05).unwrap() - 0.4).abs() < 1e-3);             // down while the finger is
+        let leaving = at(2.1 + LIFT).unwrap();
+        assert!((leaving - 0.6).abs() < 1e-3, "{leaving}");          // lifted again
+        assert_eq!(at(2.1 + LIFT + LINGER + HOME + 0.01), None);     // home
+        assert_eq!(at(5.05), None);                                  // the touch out of reach is not its to make
+    }
+
+    #[test]
+    fn the_left_thumb_reaches_the_other_side() {
+        let (g, h) = (thumb_grip(), two_joint_hand());
+        let tracks = vec![tap(2.0, 0.1, 0.5)];
+        assert!(g.thumb_playing(&h, &tracks, 2.05, 0.46, true).is_some());
+        assert!(g.thumb_playing(&h, &tracks, 2.05, 0.46, false).is_none());
     }
 
     fn m_y(m: &Mesh) -> f32 {

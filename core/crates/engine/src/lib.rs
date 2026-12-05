@@ -556,8 +556,8 @@ struct Globals {
 
 /// A hand to hold the main device (see `hand.rs`).
 pub struct HandSetup<'a> {
-    pub model: &'a hand::HandModel,
-    pub grip: &'a hand::Grip,
+    pub model: std::sync::Arc<hand::HandModel>,
+    pub grip: hand::Grip,
     /// The left hand: the right one mirrored, holding from the device's other side.
     pub left: bool,
     /// The skin's colour: sRGB pixels, rows from the top, four bytes each.
@@ -570,7 +570,12 @@ pub struct HandSetup<'a> {
 }
 
 struct GpuHand {
-    mesh: GpuMesh,
+    model: std::sync::Arc<hand::HandModel>,
+    grip: hand::Grip,
+    left: bool,
+    /// The hand as last posed, and the thumb it was posed with (rounded): it is skinned again
+    /// only when the thumb has moved.
+    mesh: std::sync::Mutex<(Option<[[i32; 4]; 3]>, GpuMesh)>,
     skin: wgpu::BindGroup,
     /// Device-space units to a metre of hand, and metres of skin to a unit of its UVs.
     units: [f32; 2],
@@ -1925,11 +1930,24 @@ impl Engine {
         self.cfg.device_model = model;
     }
 
+    /// Poses the hand for `t`: its thumb plays the touches it can reach (see
+    /// `hand::Grip::thumb_playing`).
+    fn sync_hand(&self, t: f64) {
+        let Some(h) = &self.hand else { return };
+        let thumb = h.grip.thumb_playing(&h.model, &self.touches, t + self.touch_offset, self.cfg.screen_aspect, h.left);
+        let key = thumb.map(|q| q.map(|q| q.to_array().map(|v| (v * 20000.0).round() as i32)));
+        let mut guard = h.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.0 == key {
+            return;
+        }
+        *guard = (key, upload_mesh(&self.device, &h.model.posed_with(&h.grip, thumb, self.dims.half_h, h.left), "hand"));
+    }
+
     /// Puts a hand round the main device, or takes it away. The hand is fitted to the device as
     /// it is now: set it again after changing the device.
     pub fn set_hand(&mut self, setup: Option<HandSetup>) {
         self.hand = setup.map(|s| {
-            let mesh = upload_mesh(&self.device, &s.model.posed(s.grip, self.dims.half_h, s.left), "hand");
+            let mesh = upload_mesh(&self.device, &s.model.posed(&s.grip, self.dims.half_h, s.left), "hand");
             let colour = mip_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.skin_rgba, true).create_view(&Default::default());
             let detail = mip_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.detail_rgba, false).create_view(&Default::default());
             let skin = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1942,8 +1960,9 @@ impl Engine {
                 ],
             });
             let unit = 2.0 * self.dims.half_h / s.grip.device_height;
-            let (limbs, widths) = s.model.shadow_limbs(s.grip, self.dims.half_h, s.left);
-            GpuHand { mesh, skin, units: [unit, s.model.uv_scale()], limbs, widths }
+            let (limbs, widths) = s.model.shadow_limbs(&s.grip, self.dims.half_h, s.left);
+            let units = [unit, s.model.uv_scale()];
+            GpuHand { model: s.model, grip: s.grip, left: s.left, mesh: std::sync::Mutex::new((None, mesh)), skin, units, limbs, widths }
         });
     }
 
@@ -3073,6 +3092,7 @@ impl Engine {
         let write_all_globals = |ti: f64| {
             let (primary, group, vp, cam, target) = self.scene_state_at(ti);
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
+            self.sync_hand(ti);
             if self.is_duo() {
                 self.sync_duo_meshes(ti);
                 let st = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti);
@@ -3466,6 +3486,7 @@ impl Engine {
         });
         let duo_guard = if self.is_duo() { Some(self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
         let duo_meshes = duo_guard.as_ref().and_then(|g| g.as_ref());
+        let hand_mesh = self.hand.as_ref().map(|h| (h, h.mesh.lock().unwrap_or_else(|e| e.into_inner())));
         // Bind groups for active extra devices that have a live frame texture.
         let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
             .extra_devices
@@ -3705,13 +3726,13 @@ impl Engine {
                     pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
                 }
-                if let Some(h) = &self.hand {
+                if let Some((h, mesh)) = hand_mesh.as_ref() {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &h.skin, &[]);
                     pass.set_pipeline(&self.hand_pipe);
-                    pass.set_vertex_buffer(0, h.mesh.vertices.slice(..));
-                    pass.set_index_buffer(h.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..h.mesh.count, 0, 0..1);
+                    pass.set_vertex_buffer(0, mesh.1.vertices.slice(..));
+                    pass.set_index_buffer(mesh.1.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.1.count, 0, 0..1);
                 }
             }
             for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {

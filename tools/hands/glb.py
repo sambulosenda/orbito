@@ -59,7 +59,8 @@ class Hand:
             if self.names[k] in pose: m = m.copy(); m[:3, :3] = m[:3, :3] @ euler(pose[self.names[k]])
             g[k] = (g[self.parent[k]] if self.parent[k] >= 0 else (self.root[k] if self.root[k] is not None else np.eye(4))) @ m
         return g
-    def skin(self, g):
+    def skin(self, g, idx=None):   # the skinned vertices (those in `idx`, or all)
         S = np.array([g[k] @ self.ibm[k] for k in range(len(g))])                      # J x 4 x 4
-        return np.einsum("vk,vkij,vj->vi", self.vw, S[self.vj], self.vh)[:, :3]
+        if idx is None: return np.einsum("vk,vkij,vj->vi", self.vw, S[self.vj], self.vh)[:, :3]
+        return np.einsum("vk,vkij,vj->vi", self.vw[idx], S[self.vj[idx]], self.vh[idx])[:, :3]
     def quats(self, pose): return {n: mat_quat(quat_mat(self.rest_q[self.idx[n]]) @ euler(e)).tolist() for n, e in pose.items()}
