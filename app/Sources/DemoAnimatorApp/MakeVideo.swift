@@ -106,6 +106,9 @@ extension AppModel {
         return (best.from, best.from + length)
     }
 
+    /// How long an end card is up.
+    static let endCardLength = 2.5
+
     /// The video ends on the app: an end card over its last screen with its name (and your
     /// brand's logo), a line under it and where to get it.
     func endOnCard(name: String, line: String) {
@@ -114,7 +117,7 @@ extension AppModel {
         cards.background = .product
         cards.outroName = name
         cards.outroLine = line.split(whereSeparator: \.isNewline).joined(separator: " ")
-        cards.outroDuration = 2.5
+        cards.outroDuration = Self.endCardLength
         if cards.logo == nil { cards.logo = brandKit.logo }
     }
 
@@ -126,11 +129,20 @@ extension AppModel {
         guard input != nil else { throw AgentBridge.Refusal("NO_VIDEO", "Open a recording first.") }
         var made = MadeVideo()
 
+        // The name typed, or else your brand kit's.
+        let typed = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = typed.isEmpty ? brandKit.name.trimmingCharacters(in: .whitespacesAndNewlines) : typed
+        // A reel's end card (see below) plays on after the video: the length aimed at is the
+        // whole of it, card included, so the video itself is fitted to what's left.
+        let endsOnCard = destination == .reels && !name.isEmpty && !recordingIsWide
+        let cardTail = endsOnCard ? Self.endCardLength - CardTiming.outroOverlap : 0
+
         // The length: the stretch where the most happens, as an edit (so the ending can hold).
         if let length = destination.length, canEdit, !isLocked(.video) {
+            let fit = length.aim - cardTail
             // First the waits between the taps, shortened: every tap stays in the video.
             let t0 = preview.trimStart
-            let waits = Tighten.cuts(events: editedTouches.tracks.map { $0.begin - t0 }, length: outputLength, aim: length.aim)
+            let waits = Tighten.cuts(events: editedTouches.tracks.map { $0.begin - t0 }, length: outputLength, aim: fit)
             if !waits.isEmpty {
                 progress("Shortening the waits")
                 var e = workingEdits
@@ -139,7 +151,7 @@ extension AppModel {
                 preview.setTrim(start: preview.trimStart, end: preview.duration)
                 made.did.append("shortened \(Self.count(waits.count, "wait")) between taps to fit \(Int(length.aim)) s")
             }
-            if let stretch = bestStretch(length: length.aim) {
+            if let stretch = bestStretch(length: fit) {
                 progress("Choosing the best \(Int(length.aim)) s")
                 let t0 = preview.trimStart
                 var e = workingEdits
@@ -148,8 +160,8 @@ extension AppModel {
                 await applyEdits(e)
                 preview.setTrim(start: preview.trimStart, end: preview.duration)
                 made.did.append("kept the \(Self.seconds(stretch.to - stretch.from)) where the most happens")
-            } else if outputLength < length.range.lowerBound {
-                made.notes.append("The recording is \(Self.seconds(outputLength)) long; for \(destination.title), \(Int(length.range.lowerBound))–\(Int(length.range.upperBound)) s works best.")
+            } else if outputLength + cardTail < length.range.lowerBound {
+                made.notes.append("The recording is \(Self.seconds(outputLength + cardTail)) long\(cardTail > 0 ? " with its end card" : ""); for \(destination.title), \(Int(length.range.lowerBound))–\(Int(length.range.upperBound)) s works best.")
             }
         }
 
@@ -157,9 +169,6 @@ extension AppModel {
         // over the device; on the opening card for a launch, and for a wide recording in a wide
         // frame, which leaves no room for them beside it.
         let words = headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // The name typed, or else your brand kit's.
-        let typed = appName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let name = typed.isEmpty ? brandKit.name.trimmingCharacters(in: .whitespacesAndNewlines) : typed
         let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape)
         let template = Template.all.first { $0.name == destination.template(headline: !words.isEmpty && !onCard) }
         if let template { made.did.append("used the \(template.name) template") }
@@ -243,7 +252,7 @@ extension AppModel {
             // A reel ends on the app: its name (with your brand's logo), the headline and where to
             // get it, over its last screen. Not for a computer's screen, which the App Store
             // button wouldn't suit.
-            if destination == .reels, !name.isEmpty, !recordingIsWide {
+            if endsOnCard {
                 endOnCard(name: name, line: words)
                 // The card says the headline: not the template's again over the ending as well,
                 // which would cross the card's words as it arrives.

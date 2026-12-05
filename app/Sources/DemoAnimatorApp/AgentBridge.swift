@@ -201,6 +201,9 @@ final class AgentBridge {
                 d["accent"] = String(format: "#%02X%02X%02X", Int((a.r * 255).rounded()), Int((a.g * 255).rounded()), Int((a.b * 255).rounded()))
             }
             d["length"] = (model.outputLength * 1000).rounded() / 1000
+            // With cards, the file runs longer than the video the times here count along.
+            let whole = model.preview.cardTiming.total
+            if whole > model.outputLength + 0.01 { d["length_with_cards"] = (whole * 1000).rounded() / 1000 }
             d["undo"] = model.canUndo ? model.undoTitle : nil
         }
         return d
