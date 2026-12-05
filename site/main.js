@@ -1,5 +1,5 @@
-// Orbito landing page interactions: live hero loop + full-film modal, template hover/tap/keyboard
-// previews, lazy viewport video playback, step switcher, template carousel, sticky nav + accessible
+// Orbito landing page interactions: the shape
+// frame and template stage, lazy viewport video playback, step switcher, sticky nav + accessible
 // mobile drawer, MCP command copy, and mobile Mac link sharing.
 (() => {
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
@@ -47,143 +47,152 @@
     });
   }
 
-  // Hero launch loop: defers loading hero-loop.mp4 until after page load so LCP film-poster.webp
-  // renders with full bandwidth, then loops natively; clicking opens the full 12-second film modal.
-  const heroFilmFrame = document.getElementById('heroFilmFrame');
-  const heroFilm = document.getElementById('heroFilm');
-  const heroRaw = document.getElementById('heroRaw');
-  const watchBtn = document.getElementById('watchFilmBtn');
-  const modal = document.getElementById('filmModal');
-  const closeBtn = document.getElementById('closeModal');
-  const modalVideo = document.getElementById('modalVideo');
+  // The agent session plays through once when it scrolls into view.
+  const session = document.getElementById('session');
+  if (session && 'IntersectionObserver' in window && !reducedMotion.matches) {
+    session.classList.add('is-armed');
+    const sessionObserver = new IntersectionObserver((entries) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      session.classList.add('is-run');
+      sessionObserver.disconnect();
+    }, { threshold: 0.4 });
+    sessionObserver.observe(session);
+  }
 
-  if (heroFilmFrame && heroFilm) {
-    let heroInView = true;
-    let pageLoaded = document.readyState === 'complete';
+  // Shapes: one frame that springs between the four export shapes.
+  const morph = document.getElementById('morph');
+  if (morph) {
+    const box = morph.querySelector('.morph-box');
+    const frame = document.getElementById('morphFrame');
+    const clips = [...frame.querySelectorAll('video')];
+    const radios = [...morph.querySelectorAll('[role="radio"]')];
+    let index = 0;
+    let inView = false;
+    let timer = 0;
 
-    const startHeroLoop = () => {
-      if (!pageLoaded || !heroInView || !canAutoplay() || (modal && modal.open)) return;
-      loadVideo(heroFilm);
-      heroFilm.play().then(() => {
-        heroFilmFrame.classList.add('is-playing');
+    const fit = () => {
+      const ar = Number(radios[index].dataset.ar);
+      const w = Math.min(box.clientWidth, box.clientHeight * ar);
+      frame.style.width = `${w}px`;
+      frame.style.height = `${w / ar}px`;
+    };
+    const playCurrent = () => {
+      clips.forEach((v, i) => {
+        if (i === index && inView && canAutoplay()) {
+          loadVideo(v);
+          v.play().catch(() => {});
+        } else {
+          v.pause();
+        }
+      });
+    };
+    const select = (i) => {
+      index = i;
+      radios.forEach((b, k) => {
+        b.setAttribute('aria-checked', String(k === i));
+        b.tabIndex = k === i ? 0 : -1;
+      });
+      clips.forEach((v, k) => v.classList.toggle('is-on', k === i));
+      fit();
+      playCurrent();
+    };
+    const stopTour = () => { clearInterval(timer); timer = -1; };
+
+    radios.forEach((b, i) => {
+      b.addEventListener('click', () => { stopTour(); select(i); });
+      b.addEventListener('keydown', (e) => {
+        const delta = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        stopTour();
+        const next = (i + delta + radios.length) % radios.length;
+        select(next);
+        radios[next].focus();
+      });
+    });
+
+    morph.classList.add('is-live');
+    fit();
+    addEventListener('resize', fit, { passive: true });
+    if ('IntersectionObserver' in window) {
+      new IntersectionObserver((entries) => {
+        inView = entries[0].isIntersecting;
+        playCurrent();
+        // Until someone picks a shape, walk through the four once they are on screen.
+        if (inView && timer === 0 && canAutoplay()) {
+          timer = setInterval(() => select((index + 1) % radios.length), 3600);
+        } else if (!inView && timer > 0) {
+          clearInterval(timer);
+          timer = 0;
+        }
+      }, { threshold: 0.4 }).observe(box);
+    }
+  }
+
+  // Templates: seven names, one stage.
+  const reelStage = document.getElementById('reelStage');
+  const reelTabs = [...document.querySelectorAll('#reelList [role="tab"]')];
+  if (reelStage && reelTabs.length) {
+    const poster = document.getElementById('reelPoster');
+    const video = document.getElementById('reelVideo');
+    const desc = document.getElementById('reelDesc');
+    let index = 0;
+    let inView = false;
+    let token = 0;
+
+    const play = (force) => {
+      if (!inView || !(force || canAutoplay())) return;
+      const mine = token;
+      const src = `/media/tpl-${reelTabs[index].dataset.slug}.mp4`;
+      if (video.getAttribute('src') !== src) video.src = src;
+      video.play().then(() => {
+        if (mine === token) reelStage.classList.add('is-playing');
       }).catch(() => {});
     };
+    const select = (i, byUser) => {
+      if (i === index && byUser) { play(true); return; }
+      index = i;
+      token += 1;
+      const tab = reelTabs[i];
+      reelTabs.forEach((t, k) => {
+        t.setAttribute('aria-selected', String(k === i));
+        t.tabIndex = k === i ? 0 : -1;
+      });
+      reelStage.setAttribute('aria-labelledby', tab.id);
+      reelStage.classList.remove('is-playing');
+      reelStage.classList.toggle('is-contain', tab.hasAttribute('data-contain'));
+      video.pause();
+      poster.src = `/media/tpl-${tab.dataset.slug}.webp`;
+      desc.textContent = tab.dataset.desc;
+      play(byUser);
+    };
 
-    if (!pageLoaded) {
-      addEventListener('load', () => {
-        pageLoaded = true;
-        startHeroLoop();
-      }, { once: true });
-    }
+    const hover = matchMedia('(hover: hover)');
+    reelTabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => select(i, true));
+      tab.addEventListener('pointerenter', (e) => {
+        if (hover.matches && e.pointerType === 'mouse' && i !== index) select(i, false);
+      });
+      tab.addEventListener('keydown', (e) => {
+        const delta = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+        if (!delta) return;
+        e.preventDefault();
+        const next = (i + delta + reelTabs.length) % reelTabs.length;
+        select(next, true);
+        reelTabs[next].focus();
+      });
+    });
 
     if ('IntersectionObserver' in window) {
       new IntersectionObserver((entries) => {
-        heroInView = entries[0].isIntersecting;
-        if (heroInView) startHeroLoop();
-        else heroFilm.pause();
-      }, { threshold: 0.2 }).observe(heroFilmFrame);
+        inView = entries[0].isIntersecting;
+        if (inView) play(false);
+        else video.pause();
+      }, { threshold: 0.3 }).observe(reelStage);
     } else {
-      startHeroLoop();
+      inView = true;
     }
   }
-
-  if (modal && modalVideo) {
-    let opener = null;
-
-    const openModal = (trigger) => {
-      opener = trigger || document.activeElement;
-      if (!modalVideo.getAttribute('src')) modalVideo.src = '/media/film.mp4';
-      modalVideo.currentTime = 0;
-      if (heroFilm) heroFilm.pause();
-      if (heroRaw) heroRaw.pause();
-      modal.showModal();
-      modalVideo.play().catch(() => {});
-    };
-
-    const resumeHero = () => {
-      modalVideo.pause();
-      if (heroFilm && canAutoplay()) heroFilm.play().catch(() => {});
-      if (heroRaw && canAutoplay()) heroRaw.play().catch(() => {});
-      if (opener && typeof opener.focus === 'function') opener.focus();
-      opener = null;
-    };
-
-    const closeModal = () => {
-      if (modal.open) modal.close();
-      else resumeHero();
-    };
-
-    if (watchBtn) watchBtn.addEventListener('click', (e) => { e.stopPropagation(); openModal(watchBtn); });
-    if (heroFilmFrame) heroFilmFrame.addEventListener('click', () => openModal(watchBtn));
-    if (closeBtn) closeBtn.addEventListener('click', closeModal);
-    modal.addEventListener('click', (e) => {
-      if (e.target === modal) closeModal();
-    });
-    modal.addEventListener('close', resumeHero);
-  }
-
-  // Template cards: crisp poster + play badge at rest, live video on hover, tap, or keyboard press.
-  document.querySelectorAll('[data-hover-video]').forEach((card) => {
-    const v = card.querySelector('video');
-    const trigger = card.querySelector('.tpl-media');
-    if (!v || !trigger) return;
-    const startAt = Number(v.dataset.start || 0.5);
-    let seeking = false;
-    let active = false;
-    let pinned = false;
-
-    const syncPressed = (playing) => {
-      trigger.setAttribute('aria-pressed', String(playing));
-    };
-
-    const playCard = ({ allowReducedMotion = false } = {}) => {
-      if (reducedMotion.matches && !allowReducedMotion) return;
-      active = true;
-      loadVideo(v);
-      const go = () => {
-        if (!active) return;
-        const launch = () => {
-          if (!active) return;
-          v.play().then(() => {
-            if (active) {
-              card.classList.add('is-playing');
-              syncPressed(true);
-            }
-          }).catch(() => {});
-        };
-        if (v.currentTime < startAt && !seeking) {
-          seeking = true;
-          v.addEventListener('seeked', () => { seeking = false; launch(); }, { once: true });
-          v.currentTime = startAt;
-        } else {
-          launch();
-        }
-      };
-      if (v.readyState >= 1) go();
-      else v.addEventListener('loadedmetadata', go, { once: true });
-    };
-
-    const stopCard = () => {
-      active = false;
-      pinned = false;
-      v.pause();
-      card.classList.remove('is-playing');
-      syncPressed(false);
-    };
-
-    card.addEventListener('mouseenter', () => playCard());
-    card.addEventListener('mouseleave', () => {
-      if (!pinned) stopCard();
-    });
-    trigger.addEventListener('click', () => {
-      if (card.classList.contains('is-playing')) {
-        stopCard();
-      } else {
-        pinned = true;
-        playCard({ allowReducedMotion: true });
-      }
-    });
-  });
 
   // Sticky scrolled nav + accessible mobile drawer menu with focus trap.
   const stickyNav = document.getElementById('stickyNav');
@@ -300,40 +309,6 @@
         stepTabs[next].focus();
       });
     });
-  }
-
-  // Section 4: Templates horizontal carousel controls.
-  const track = document.getElementById('tplTrack');
-  const prevBtn = document.getElementById('tplPrev');
-  const nextBtn = document.getElementById('tplNext');
-
-  if (track && prevBtn && nextBtn) {
-    const stepDistance = () => {
-      const firstCard = track.querySelector('.tpl-card');
-      return firstCard ? firstCard.getBoundingClientRect().width + 20 : 480;
-    };
-
-    const syncArrows = () => {
-      const maxScroll = track.scrollWidth - track.clientWidth;
-      const canPrev = track.scrollLeft > 4;
-      const canNext = track.scrollLeft < maxScroll - 4;
-      prevBtn.disabled = !canPrev;
-      nextBtn.disabled = !canNext;
-      prevBtn.classList.toggle('active', canPrev);
-      nextBtn.classList.toggle('active', canNext);
-    };
-
-    prevBtn.addEventListener('click', () => {
-      track.scrollBy({ left: -stepDistance(), behavior: reducedMotion.matches ? 'auto' : 'smooth' });
-    });
-
-    nextBtn.addEventListener('click', () => {
-      track.scrollBy({ left: stepDistance(), behavior: reducedMotion.matches ? 'auto' : 'smooth' });
-    });
-
-    track.addEventListener('scroll', syncArrows, { passive: true });
-    addEventListener('resize', syncArrows, { passive: true });
-    syncArrows();
   }
 
   // Section 5: Copy MCP command.
