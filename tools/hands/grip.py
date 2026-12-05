@@ -75,12 +75,13 @@ BASE_SLACK = float(os.environ.get('BASE_SLACK', '2.5'))
 def thumb_pose(t): return {"finger1-1.R": tuple(t[:3]), "finger1-2.R": (t[3], 0, t[4]), "finger1-3.R": (t[5], 0, 0)}
 THUMB = np.concatenate([PART[f"finger1-{j}.R"] for j in (2, 3)])[::3]          # the thumb itself
 THENAR = np.concatenate([PART["finger1-1.R"], PART["wrist.R"], PART["metacarpal1.R"]])[::3]   # the flesh at its base
-def thumb(target, lift, start=None, pull=None):     # target: right, up on the screen in mm from its centre
+def thumb(target, lift, start=None, pull=None, along=0.0):     # target: right, up on the screen in mm from its centre
     def tc(t):
         pose = dict(base); pose.update(thumb_pose(t)); g = H.fk(pose); c = through(H.skin(g, THUMB), B, C, 1.5) * 180 + through(H.skin(g, THENAR), B, C, BASE_SLACK) * 180
         q = B @ (tip(g, 1) - C); c += ((q[0] - target[0]) ** 2 + (q[1] - target[1]) ** 2) + (q[2] - (pt / 2 + R_T * 0.75 + lift)) ** 2 * 2
         k = H.idx["finger1-3.R"]; c += max(0, abs((B @ g[k][:3, 1])[2]) - FLAT) ** 2 * 300      # the pad, not the nail, faces the glass
         c += sum(max(0, abs(v) - lim) ** 2 for v, lim in zip(t, LIMS)) * 3 + float((t * t).sum()) * 0.002
+        if along: c += (1.0 - (B @ (g[k][:3, 1] / np.linalg.norm(g[k][:3, 1])))[1]) ** 2 * along   # lying up the device's edge
         if pull is not None: c += float(((t - pull) ** 2).sum()) * 0.02
         return c
     t, c = search(tc, np.zeros(6) if start is None else start.copy(), np.array([10, 8, 10, 10, 4, 10.0]) * (1.0 if start is None else 0.5), 2500 if start is None else ITER)
@@ -89,7 +90,8 @@ def thumb(target, lift, start=None, pull=None):     # target: right, up on the s
 tb = B @ (head(G0, "finger1-1.R") - C)
 print("thumb base in the phone's frame (right, up, out) mm", tb.round(1).tolist(), "thumb bones mm", [round(H.len[H.idx[f"finger1-{j}.R"]], 1) for j in (1, 2, 3)])
 ITER = int(os.environ.get("ITER", "900"))
-rest_t, err = thumb(np.array([pw / 2 - 12, tb[1] + 50]), 6.0); print("thumb rest miss mm", round(err, 1))
+# At rest the thumb lies up the device's edge, its pad on the frame: it comes over the glass only to press.
+rest_t, err = thumb(np.array([pw / 2 - 2.5, tb[1] + 58]), 0.0, along=400.0); print("thumb rest miss mm", round(err, 1))
 pose = dict(base); pose.update(thumb_pose(rest_t)); out = {"device_mm": [pw, ph, pt]}
 if "--tap" in sys.argv:
     u, v = opt("--tap", 2, None); t, err = thumb(np.array([(u - 0.5) * sw, (0.5 - v) * sh]), 0.0, rest_t)
