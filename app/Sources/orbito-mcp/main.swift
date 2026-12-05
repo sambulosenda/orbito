@@ -451,18 +451,20 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "gesture",
-        "description": "Look at a running iOS Simulator's screen and touch it, with no mouse and no Simulator window. look returns a picture of the screen; tap, long-press and swipe land at x, y given as 0-1 of that picture from its top left. A swipe is a finger drawn from one point to another that eases to a stop (a list stays where it's let go); with flick it's lifted at speed and the list runs on. While record is recording that Simulator, each touch is noted in the take where and when it landed; otherwise name the Simulator with source, to set the app up before a take. Look again after each touch: the app may still be moving. An iPhone Duo takes screen inner or outer (default: the one that's lit); touches on its cover aren't drawn in the video, which shows the inner screen. No typing yet: set text up before the take.",
+        "description": "Look at a running iOS Simulator's screen and touch it, with no mouse and no Simulator window. look returns a picture of the screen; tap, long-press and swipe land at x, y given as 0-1 of that picture from its top left. A swipe is a finger drawn from one point to another that eases to a stop (a list stays where it's let go); with flick it's lifted at speed and the list runs on. While record is recording that Simulator, each touch is noted in the take where and when it landed; otherwise name the Simulator with source, to set the app up before a take. Look again after each touch: the app may still be moving. An iPhone Duo takes screen inner or outer (default: the one that's lit); touches on its cover aren't drawn in the video, which shows the inner screen. type types text into the field that has the keyboard (tap the field first), a key at a time as a person would; key presses one key (return to submit, delete, tab, escape, arrows). Only what a US keyboard has can be typed: no accents or emoji.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "op": ["type": "string", "enum": ["look", "tap", "long-press", "swipe"]],
+                "op": ["type": "string", "enum": ["look", "tap", "long-press", "swipe", "type", "key"]],
+                "text": ["type": "string", "description": "type: what to type. A line break presses return."],
+                "key": ["type": "string", "enum": ["return", "tab", "delete", "escape", "space", "up", "down", "left", "right"], "description": "key: the key to press."],
                 "source": ["type": "string", "description": "The Simulator, when it isn't being recorded: its source from record sources (simulator:<udid>) or its name. May be left out when only one is running."],
                 "screen": ["type": "string", "enum": ["inner", "outer"], "description": "iPhone Duo: which screen. Default: the one that's lit."],
                 "x": ["type": "number", "description": "tap, long-press: across the picture, 0-1."],
                 "y": ["type": "number", "description": "Down the picture, 0-1."],
                 "from_x": ["type": "number"], "from_y": ["type": "number"],
                 "to_x": ["type": "number"], "to_y": ["type": "number", "description": "swipe: where the finger starts and ends. Swiping up (to_y smaller) scrolls a list down."],
-                "seconds": ["type": "number", "description": "How long the finger is down: a swipe's travel (0.45; a flick 0.22), a long-press's hold (0.8)."],
+                "seconds": ["type": "number", "description": "How long the finger is down: a swipe's travel (0.45; a flick 0.22), a long-press's hold (0.8). type: the time between keys (0.06)."],
                 "flick": ["type": "boolean", "description": "swipe: lift at speed so the list keeps scrolling."]
             ],
             "required": ["op"]

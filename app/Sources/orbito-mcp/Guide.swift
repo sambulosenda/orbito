@@ -59,7 +59,8 @@ let guideSections: [(title: String, body: String)] = [
        then play it with `gesture` (op look for a picture of the screen, then tap and swipe at
        0-1 of that picture, looking again after each: the app may still be moving), then
        `record` op stop, which opens it as a project with every touch known and the still time
-       between them cut. Set the app up first (the screen to start on, text already typed):
+       between them cut. Text is typed with `gesture` op type after a tap on its field (keep it short: typing is
+       slow to watch). Set the app up first (the screen to start on, anything long already typed):
        `gesture` works before a take too. Give each result a beat on screen before the next
        touch. An iPhone Duo folds with `record` op pose, before a take or during it.
     2. **Direct.** Pitch yourself two or three concepts (a fast tour, one feature in depth, a

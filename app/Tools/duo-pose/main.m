@@ -16,6 +16,10 @@
 //                                   or with flick lifted at speed
 //   duo-pose hold <screen> <x> <y> <seconds>    a finger held still
 //   duo-pose warm <screen>          makes a screen ready to be touched, so its first touch isn't late
+//   duo-pose type <base64> [seconds]  types text (UTF-8, base64) on a keyboard, a key at a time,
+//                                   `seconds` apart (0.06); what a US keyboard has, and return,
+//                                   tab and backspace (\n, \t, \b)
+//   duo-pose key <name>             one key: return, tab, delete, escape, space, up, down, left, right
 //   duo-pose serve                  any of these, a line each on standard input, until it closes
 //
 // A touch goes the way the hinge does: an event (a digitizer's here) posted through a virtual
@@ -134,6 +138,83 @@ static BOOL draw(id screen, double x1, double y1, double x2, double y2, double s
     return finger(screen, x2, y2, fingerUp);
 }
 
+// MARK: Keys
+
+static CFTypeRef (*createKey)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, Boolean, uint32_t);
+static id keyboard;
+
+/// One key of the keyboard, down or up, by its usage on the keyboard page.
+static BOOL key(uint32_t usage, BOOL down) {
+    if (!createKey) return NO;
+    if (!keyboard) {
+        keyboard = openService(@{ @"PrimaryUsagePage": @0x01, @"PrimaryUsage": @0x06,
+                                  @"DeviceUsagePairs": @[@{ @"DeviceUsagePage": @0x01, @"DeviceUsage": @0x06 }],
+                                  @"Transport": @"Virtual", @"Product": @"Orbito keys", @"Built-In": @YES }, "app.orbito.duo-pose.keys");
+        usleep(250000);
+    }
+    if (!keyboard) return NO;
+    CFTypeRef event = createKey(kCFAllocatorDefault, mach_absolute_time(), 0x07, usage, down, 0);
+    BOOL sent = event && ((BOOL (*)(id, SEL, id))objc_msgSend)(keyboard, NSSelectorFromString(@"dispatchEvent:"), (__bridge id)event);
+    if (event) CFRelease(event);
+    return sent;
+}
+
+/// A key pressed and let go, with shift held if it needs it.
+static BOOL press(uint32_t usage, BOOL shift) {
+    if (shift) { key(0xE1, YES); usleep(8000); }
+    BOOL sent = key(usage, YES);
+    usleep(12000);
+    key(usage, NO);
+    if (shift) { usleep(8000); key(0xE1, NO); }
+    return sent;
+}
+
+/// Where a character is on a US keyboard: its key and whether shift is held. NO if it has none.
+static BOOL keyFor(unichar c, uint32_t *usage, BOOL *shift) {
+    *shift = NO;
+    if (c >= 'a' && c <= 'z') { *usage = 0x04 + (c - 'a'); return YES; }
+    if (c >= 'A' && c <= 'Z') { *usage = 0x04 + (c - 'A'); *shift = YES; return YES; }
+    if (c >= '1' && c <= '9') { *usage = 0x1E + (c - '1'); return YES; }
+    if (c == '0') { *usage = 0x27; return YES; }
+    if (c == '\n') { *usage = 0x28; return YES; }
+    if (c == '\b') { *usage = 0x2A; return YES; }
+    if (c == '\t') { *usage = 0x2B; return YES; }
+    if (c == ' ') { *usage = 0x2C; return YES; }
+    // Each key from minus to slash, plain and shifted; then the digits' shifted row.
+    NSString *plain = @"-=[]\\ ;'`,./", *shifted = @"_+{}| :\"~<>?", *digits = @"!@#$%^&*()";
+    NSUInteger at = [plain rangeOfString:[NSString stringWithCharacters:&c length:1]].location;
+    if (at != NSNotFound && c != ' ') { *usage = 0x2D + (uint32_t)at; return YES; }
+    at = [shifted rangeOfString:[NSString stringWithCharacters:&c length:1]].location;
+    if (at != NSNotFound && c != ' ') { *usage = 0x2D + (uint32_t)at; *shift = YES; return YES; }
+    at = [digits rangeOfString:[NSString stringWithCharacters:&c length:1]].location;
+    if (at != NSNotFound) { *usage = 0x1E + (uint32_t)at; *shift = YES; return YES; }
+    return NO;
+}
+
+/// Does "type <base64> [seconds]" or "key <name>"; NO if it couldn't be (a character no US
+/// keyboard has: nothing is typed).
+static BOOL keys(NSArray<NSString *> *words) {
+    if (words.count < 2) return NO;
+    if ([words[0] isEqualToString:@"key"]) {
+        NSDictionary *named = @{ @"return": @0x28, @"escape": @0x29, @"delete": @0x2A, @"tab": @0x2B, @"space": @0x2C,
+                                 @"right": @0x4F, @"left": @0x50, @"down": @0x51, @"up": @0x52 };
+        NSNumber *usage = named[words[1]];
+        return usage && press(usage.unsignedIntValue, NO);
+    }
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:words[1] options:0];
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+    if (!text.length) return NO;
+    double apart = words.count > 2 ? MIN(1.0, MAX(0.01, words[2].doubleValue)) : 0.06;
+    uint32_t usage; BOOL shift;
+    for (NSUInteger i = 0; i < text.length; i++) if (!keyFor([text characterAtIndex:i], &usage, &shift)) return NO;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        keyFor([text characterAtIndex:i], &usage, &shift);
+        if (!press(usage, shift)) return NO;
+        usleep((useconds_t)(apart * 1e6));
+    }
+    return YES;
+}
+
 static double unit(NSString *word) { return MIN(1.0, MAX(0.0, word.doubleValue)); }
 
 /// Does "tap …", "swipe …" or "hold …"; NO if it couldn't be.
@@ -156,6 +237,7 @@ static BOOL touch(NSArray<NSString *> *words) {
 /// couldn't be sent.
 static BOOL run(NSArray<NSString *> *words) {
     if ([@[@"tap", @"swipe", @"hold", @"warm"] containsObject:words.firstObject ?: @""]) return touch(words);
+    if ([@[@"type", @"key"] containsObject:words.firstObject ?: @""]) return keys(words);
     if (words.count != 2) return NO;
     if ([words[0] isEqualToString:@"hinge"]) {
         return post(@"hinge-slider-control", @"range", @(MIN(180.0, MAX(0.0, words[1].doubleValue))));
@@ -181,6 +263,7 @@ int main(int argc, char **argv) {
         createFinger = dlsym(iokit, "IOHIDEventCreateDigitizerFingerEvent");
         appendEvent = dlsym(iokit, "IOHIDEventAppendEvent");
         setInteger = dlsym(iokit, "IOHIDEventSetIntegerValue");
+        createKey = dlsym(iokit, "IOHIDEventCreateKeyboardEvent");
         Service = NSClassFromString(@"HIDVirtualEventService");
         if (!createEvent || !serialize || !Service) {
             fprintf(stderr, "this simulator can't be posed from here\n");
@@ -205,7 +288,7 @@ int main(int argc, char **argv) {
         }
         printf("ready\n");
         fflush(stdout);
-        char line[256];
+        char line[8192];
         while (fgets(line, sizeof line, stdin)) {
             NSString *text = [@(line) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!text.length) continue;

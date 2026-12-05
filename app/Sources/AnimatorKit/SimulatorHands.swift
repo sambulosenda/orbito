@@ -248,4 +248,47 @@ public final class SimulatorHands: @unchecked Sendable {
             throw SimulatorError.failed("The touch didn't reach \(device.name).")
         }
     }
+
+    // MARK: Keys
+
+    /// The keys that can be pressed by name.
+    public static let keys = ["return", "tab", "delete", "escape", "space", "up", "down", "left", "right"]
+
+    /// The first character of `text` no US keyboard has (an accent, an emoji), which can't be
+    /// typed; nil when all of it can.
+    public static func untypeable(in text: String) -> Character? {
+        let typed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 \n\t-=[]\\;'`,./_+{}|:\"~<>?!@#$%^&*()")
+        return text.first { !typed.contains($0) }
+    }
+
+    /// What types `text`, a key every `apart` seconds; nil if some of it can't be typed.
+    static func line(typing text: String, apart: Double) -> String? {
+        guard !text.isEmpty, untypeable(in: text) == nil else { return nil }
+        return "type \(Data(text.utf8).base64EncodedString()) \(String(format: "%.3f", min(max(apart, 0.01), 1)))"
+    }
+
+    /// Types `text` on a keyboard into whatever has the keyboard's attention, a key every
+    /// `apart` seconds, returning once the last is pressed.
+    public func type(_ text: String, apart: Double = 0.06) async throws {
+        guard let line = Self.line(typing: text, apart: apart) else {
+            throw SimulatorError.failed("That can't be typed: only what a US keyboard has.")
+        }
+        try await send(line, within: Double(text.count) * (min(max(apart, 0.01), 1) + 0.05) + 6)
+    }
+
+    /// Presses one key by name (`keys`).
+    public func press(_ key: String) async throws {
+        guard Self.keys.contains(key) else { throw SimulatorError.failed("No key is called \(key).") }
+        try await send("key \(key)", within: 6)
+    }
+
+    private func send(_ line: String, within seconds: Double) async throws {
+        lock.withLock { heard = "" }
+        guard process.isRunning, (try? input.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))) != nil else {
+            throw SimulatorError.failed("\(device.name) can't be typed on any more. Is it still running?")
+        }
+        guard await hears("ok " + line, within: seconds) else {
+            throw SimulatorError.failed("The keys didn't reach \(device.name).")
+        }
+    }
 }

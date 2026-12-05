@@ -55,6 +55,14 @@ final class SimulatorHandsTests: XCTestCase {
         XCTAssertFalse(SimulatorHands.showsSomething(Data()))
     }
 
+    func testTextIsTypedOnlyIfAKeyboardHasAllOfIt() {
+        XCTAssertNil(SimulatorHands.untypeable(in: "Hello, Orbito 27!\n"))
+        XCTAssertEqual(SimulatorHands.untypeable(in: "café"), "é")
+        XCTAssertEqual(SimulatorHands.line(typing: "Hi there", apart: 0.06), "type SGkgdGhlcmU= 0.060")
+        XCTAssertNil(SimulatorHands.line(typing: "🙂", apart: 0.06))
+        XCTAssertNil(SimulatorHands.line(typing: "", apart: 0.06))
+    }
+
     func testASwipesPathEndsWhereItsAskedAndEasesToAStop() {
         let path = SimulatorGesture.swipe(x1: 0.5, y1: 0.8, x2: 0.5, y2: 0.2, seconds: 0.5, flick: false).path
         XCTAssertEqual(path.first?.y ?? 0, 0.8, accuracy: 1e-9)

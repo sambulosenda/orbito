@@ -124,6 +124,27 @@ extension AgentBridge {
             }
             return n
         }
+        // Keys go to whatever has the keyboard, not to a screen.
+        if op == "type" || op == "key" {
+            do {
+                if op == "type" {
+                    guard let text = args["text"] as? String, !text.isEmpty else { throw Refusal("BAD_REQUEST", "text is needed: what to type.") }
+                    if let odd = SimulatorHands.untypeable(in: text) {
+                        throw Refusal("BAD_REQUEST", "“\(odd)” can't be typed: only what a US keyboard has (letters, digits, punctuation, a line break). Nothing was typed.")
+                    }
+                    try await hands.type(text, apart: min(max((args["seconds"] as? NSNumber)?.doubleValue ?? 0.06, 0.01), 1))
+                } else {
+                    guard let key = args["key"] as? String, SimulatorHands.keys.contains(key) else {
+                        throw Refusal("BAD_REQUEST", "key is \(SimulatorHands.keys.joined(separator: ", ")).")
+                    }
+                    try await hands.press(key)
+                }
+            } catch let refusal as Refusal { throw refusal } catch { throw Refusal("FAILED", "\(error)") }
+            try await Task.sleep(for: .milliseconds(350))
+            var result: [String: Any] = ["source": "simulator:\(device.id)", "name": device.name, "recording": recording != nil, "performed": op]
+            result["note"] = "Keys go to the field that has the keyboard: tap it first. Look to see what was typed."
+            return result
+        }
         let made: SimulatorGesture
         switch op {
         case "look":
@@ -142,7 +163,7 @@ extension AgentBridge {
             let seconds = min(max((args["seconds"] as? NSNumber)?.doubleValue ?? (flick ? 0.22 : 0.45), 0.08), 10)
             made = .swipe(x1: try number("from_x"), y1: try number("from_y"), x2: try number("to_x"), y2: try number("to_y"), seconds: seconds, flick: flick)
         default:
-            throw Refusal("BAD_REQUEST", "op is look, tap, long-press or swipe.")
+            throw Refusal("BAD_REQUEST", "op is look, tap, long-press, swipe, type or key.")
         }
         do {
             try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) }
