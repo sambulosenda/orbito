@@ -19,6 +19,8 @@ enum Selection: Equatable {
     case rotation(UUID)
     /// A foldable iPhone Duo pose/fold keyframe on the timeline.
     case fold(UUID)
+    /// A foldable's cover screen recording, on its row under the video.
+    case cover
     /// A caption cue on the timeline.
     case caption(UUID)
     /// The intro or outro card.
@@ -115,6 +117,7 @@ extension AppModel {
         case .deviceTrack(let id): removeDeviceTrack(id)
         case .rotation(let id): removeRotationMarker(id)
         case .fold(let id): removeFoldMarker(id)
+        case .cover: clearOuterVideo()
         case .caption(let id): removeCaptionCue(id)
         case .card(let kind): setCard(kind, on: false)
         case .callout(let id): deleteCallout(id)

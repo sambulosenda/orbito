@@ -189,9 +189,9 @@ final class AppModel {
     /// Timeline fold keyframes on a foldable iPhone Duo (edited timeline seconds).
     var foldMarkers: [DeviceFold] = [] { didSet { preview.setPrimaryFolds(liveFolds) } }
     /// Optional paired outer cover display video/screenshot for a foldable iPhone Duo.
-    var outerVideo: URL? = nil { didSet { preview.setOuterVideo(outerVideo, offset: outerVideoOffset) } }
+    var outerVideo: URL? = nil { didSet { preview.setOuterVideo(liveOuter, offset: outerVideoOffset) } }
     /// Time offset (seconds) for the paired outer cover video relative to the primary clip.
-    var outerVideoOffset: Double = 0 { didSet { preview.setOuterVideo(outerVideo, offset: outerVideoOffset) } }
+    var outerVideoOffset: Double = 0 { didSet { preview.setOuterVideo(liveOuter, offset: outerVideoOffset) } }
     /// Paired outer screen video and live fold keyframes from an iPhone Duo simulator recording.
     static var recordedDuoOuter: [URL: URL] = [:]
     static var recordedDuoFolds: [URL: [DeviceFold]] = [:]
@@ -3008,7 +3008,7 @@ final class AppModel {
         options.primaryVisibleEnd = primaryVisibleEnd
         options.rotationMarkers = liveRotations
         options.foldMarkers = liveFolds
-        options.outerVideo = outerVideo
+        options.outerVideo = liveOuter
         options.outerVideoOffset = outerVideoOffset
         options.extraTracks = extraTracks
         options.start = preview.trimStart

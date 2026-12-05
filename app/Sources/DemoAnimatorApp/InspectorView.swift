@@ -99,6 +99,9 @@ extension AppModel {
         case .fold(let id):
             guard foldMarkers.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "fold.\(id)", symbol: "book.pages", name: "Fold")
+        case .cover:
+            guard outerVideo != nil else { return nil }
+            return InspectedItem(key: "cover", symbol: CoverTrack.symbol, name: "Cover Screen")
         case .callout(let id):
             guard callouts.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "callout.\(id)", symbol: "scope", name: "Callout")
@@ -701,6 +704,8 @@ struct ItemPage: View {
             if let marker = model.binding(rotation: id) { RotationInspector(marker: marker, maxDuration: preview.duration) }
         case .fold(let id):
             if let marker = model.binding(fold: id) { FoldInspector(marker: marker, maxDuration: preview.duration) }
+        case .cover:
+            CoverInspector()
         case .caption(let id):
             if let cue = model.binding(caption: id) { CaptionCueInspector(cue: cue, maxDuration: preview.duration) }
         case .card(let kind):

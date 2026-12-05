@@ -19,6 +19,7 @@ struct TimelinePanel: View {
         let extraDevices = DeviceTracksView.height(model)
         let extraGap = extraDevices > 0 ? TimelineMetrics.trackGap : 0
         let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + extraDevices + extraGap + AudioTrack.height(model)
+            + CoverTrack.height(model)
             + TimelineMetrics.tapStrip(model) + TimelineMetrics.trackGap * 3 + 24 // and room under the last lane
         let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + (preview.isStill ? 40 : TimelineMetrics.minVideo)
         // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
@@ -141,6 +142,14 @@ struct TrackLabels: View {
                 if model.editedTouches.tracks.isEmpty { Color.clear } else { LaneLabel(text: "Taps", symbol: "hand.tap", lane: .taps, dimmed: model.isOff(.taps)) }
             }
             .frame(height: TimelineMetrics.tapStrip(model))
+            if CoverTrack.shown(model) {
+                Color.clear.frame(height: TimelineMetrics.trackGap)
+                LaneLabel(text: "Cover", symbol: CoverTrack.symbol, lane: .cover, dimmed: model.isOff(.cover),
+                          highlighted: model.isSelected(.cover)) {
+                    if !model.isLocked(.cover) { model.select(.cover) }
+                }
+                .frame(height: CoverTrack.rowHeight)
+            }
             if !model.extraTracks.isEmpty {
                 Color.clear.frame(height: TimelineMetrics.trackGap)
                 ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
@@ -279,7 +288,7 @@ struct TimelineContent: View {
         let extraDevices = DeviceTracksView.height(model)
         let extraGap = extraDevices > 0 ? gap : 0
         let videoTop = TimelineMetrics.rulerHeight + gap + EventTrack.height(rows: rows) + suggest + gap
-        let total = videoTop + videoHeight + TimelineMetrics.tapStrip(model) + extraGap + extraDevices + gap + AudioTrack.height(model)
+        let total = videoTop + videoHeight + TimelineMetrics.tapStrip(model) + CoverTrack.height(model) + extraGap + extraDevices + gap + AudioTrack.height(model)
         ZStack(alignment: .topLeading) {
             VStack(alignment: .leading, spacing: gap) {
                 TimelineRuler(preview: preview, scale: scale)
@@ -295,6 +304,9 @@ struct TimelineContent: View {
                     if ownRow { SuggestionTrack(scale: scale) }
                 }
                 VideoTrack(preview: preview, scale: scale, height: videoHeight)
+                if CoverTrack.shown(model) {
+                    CoverTrack(preview: preview, scale: scale)
+                }
                 if !model.extraTracks.isEmpty {
                     DeviceTracksView(preview: preview, scale: scale)
                 }

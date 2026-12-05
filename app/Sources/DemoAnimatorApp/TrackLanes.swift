@@ -49,6 +49,7 @@ extension AppModel {
                 case .caption: return lane != .captions
                 case .shot(let id): return lane != (shots.first { $0.id == id }?.isDevice == true ? .device : .camera)
                 case .rotation, .fold: return lane != .rotation
+                case .cover: return lane != .cover
                 case .censor: return lane != .blur
                 case .audio(let id): return lane != audio.clips.first { $0.id == id }.map { TrackLane($0.lane) }
                 default: return true
@@ -74,6 +75,7 @@ extension AppModel {
         case .music: return .music
         case .tap: return .taps
         case .rotation, .fold: return .rotation
+        case .cover: return .cover
         case .deviceTrack, .card: return nil
         }
     }
@@ -116,6 +118,8 @@ extension AppModel {
 
     var liveRotations: [DeviceRotation] { offLanes.contains(.rotation) ? [] : rotationMarkers }
     var liveFolds: [DeviceFold] { offLanes.contains(.rotation) ? [] : foldMarkers }
+    /// A foldable's cover recording; switched off, the cover is as it is with none.
+    var liveOuter: URL? { offLanes.contains(.cover) ? nil : outerVideo }
 
     var liveAudio: AudioSettings {
         guard !offLanes.isDisjoint(with: [.music, .voice, .effects]) else { return audio }
@@ -132,6 +136,7 @@ extension AppModel {
         preview.setCameraShots(liveShots)
         preview.setPrimaryRotations(liveRotations)
         preview.setPrimaryFolds(liveFolds)
+        preview.setOuterVideo(liveOuter, offset: outerVideoOffset)
         preview.setAudio(liveAudio)
     }
 }

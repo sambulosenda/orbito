@@ -22,6 +22,8 @@ public enum BackgroundMode: String, CaseIterable, Identifiable, Codable, Sendabl
 /// switch (`DeviceTrack.hidden`) and lock.
 public enum TrackLane: String, Codable, CaseIterable, Sendable {
     case titles, captions, camera, device, rotation, blur, video, taps, music, voice, effects
+    /// A foldable's cover screen: its own recording, under the video.
+    case cover
 
     /// Whether the row has an off switch. Blurs don't: one switched off would export what it
     /// hides. The video is the scene itself.
@@ -41,6 +43,7 @@ public enum TrackLane: String, Codable, CaseIterable, Sendable {
         case .music: return "Music"
         case .voice: return "Voice"
         case .effects: return "Sound Effects"
+        case .cover: return "Cover"
         }
     }
 
@@ -352,6 +355,8 @@ extension ProjectFile {
 
     public var liveFolds: [DeviceFold] { off.contains(.rotation) ? [] : (foldMarkers ?? []) }
 
+    public var liveOuter: URL? { off.contains(.cover) ? nil : outerVideo }
+
     public var liveAudio: AudioSettings {
         guard !off.isDisjoint(with: [.music, .voice, .effects]) else { return audio }
         var a = audio
@@ -400,7 +405,7 @@ extension ProjectFile {
         o.primaryVisibleEnd = primaryVisibleEnd
         o.rotationMarkers = liveRotations
         o.foldMarkers = liveFolds
-        o.outerVideo = outerVideo
+        o.outerVideo = liveOuter
         o.outerVideoOffset = outerVideoOffset ?? 0
         o.extraTracks = extraTracks ?? []
         o.start = trimStart

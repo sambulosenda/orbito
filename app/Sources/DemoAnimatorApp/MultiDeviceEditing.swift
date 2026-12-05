@@ -133,6 +133,27 @@ extension AppModel {
         checkpoint()
         outerVideo = nil
         outerVideoOffset = 0
+        if selection == .cover { selection = nil }
+        alsoSelected.removeAll { $0 == .cover }
+    }
+
+    /// The stretches of the timeline where a foldable's cover screen faces out: where it's shut,
+    /// or folded back past halfway (the tent). From the pose it rests in and its folds.
+    var coverInView: [ClosedRange<Double>] {
+        let end = max(preview.duration, 0.01)
+        var out: [ClosedRange<Double>] = []
+        var showing = style.duoFoldDeg < 90, from = 0.0
+        for fold in liveFolds.sorted(by: { $0.at < $1.at }) where fold.at < end {
+            let next = fold.foldDeg < 90
+            guard next != showing else { continue }
+            // It's in view through the fold away from it, and from the start of the fold to it.
+            let at = max(0, next ? fold.at : min(end, fold.at + fold.duration))
+            if showing, at > from { out.append(from...at) }
+            showing = next
+            from = at
+        }
+        if showing, end > from { out.append(from...end) }
+        return out
     }
 
     func chooseDeviceTrack() {
@@ -722,6 +743,35 @@ struct RotationInspector: View {
 }
 
 // MARK: - Fold Marker Inspector (iPhone Duo)
+
+/// A foldable's cover screen recording, chosen on its row of the timeline.
+struct CoverInspector: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Cover Screen", id: "cover") {
+            HStack(spacing: 6) {
+                Text("Recording")
+                Spacer()
+                Text(model.outerVideo?.lastPathComponent ?? "")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Button { model.chooseOuterVideo() } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.caption) }
+                    .buttonStyle(.borderless)
+                    .help("Replace the cover screen's recording")
+                    .accessibilityLabel("Replace Cover Recording")
+            }
+            ValueSlider("Sync", value: Binding(
+                get: { Float(model.outerVideoOffset) },
+                set: { model.outerVideoOffset = Double($0) }
+            ), in: -10...10, format: .seconds, default: 0)
+                .help("Shift the cover's recording earlier or later against the inner screen's. Dragging its bar on the timeline does the same.")
+            Text("It plays in step with the video's clips, and shows where the phone is shut.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        InspectorDeleteButton("Remove Cover Recording") { model.clearOuterVideo() }
+    }
+}
 
 struct FoldInspector: View {
     @Environment(AppModel.self) private var model
