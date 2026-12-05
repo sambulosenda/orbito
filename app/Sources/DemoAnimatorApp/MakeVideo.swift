@@ -106,6 +106,18 @@ extension AppModel {
         return (best.from, best.from + length)
     }
 
+    /// The video ends on the app: an end card over its last screen with its name (and your
+    /// brand's logo), a line under it and where to get it.
+    func endOnCard(name: String, line: String) {
+        cards.outro = true
+        cards.outroStyle = .endCard
+        cards.background = .product
+        cards.outroName = name
+        cards.outroLine = line.split(whereSeparator: \.isNewline).joined(separator: " ")
+        cards.outroDuration = 2.5
+        if cards.logo == nil { cards.logo = brandKit.logo }
+    }
+
     /// Make It for Me: a finished video for `destination`, exported in each shape it needs (the
     /// caller makes it one undo step). `headline`: the words, nil or empty for none. `appName`
     /// names the cards of a launch.
@@ -232,13 +244,7 @@ extension AppModel {
             // get it, over its last screen. Not for a computer's screen, which the App Store
             // button wouldn't suit.
             if destination == .reels, !name.isEmpty, !recordingIsWide {
-                cards.outro = true
-                cards.outroStyle = .endCard
-                cards.background = .product
-                cards.outroName = name
-                cards.outroLine = words
-                cards.outroDuration = 2.5
-                if cards.logo == nil { cards.logo = brandKit.logo }
+                endOnCard(name: name, line: words)
                 // The card says the headline: not the template's again over the ending as well,
                 // which would cross the card's words as it arrives.
                 if !words.isEmpty, let head = titles.first(where: { !$0.isPicture }) {

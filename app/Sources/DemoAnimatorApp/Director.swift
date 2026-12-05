@@ -15,6 +15,9 @@ struct PlannedBeat: Equatable {
     /// `target` is an area the agent chose: the frame is filled with it, as asked (a control
     /// found by its words, or tapped, gets room round it).
     var area = false
+    /// A tap the director framed for itself (a shot left to it): where the close-up leaves out
+    /// what the tap does, the camera pulls back to show it, as in a video it directs whole.
+    var result = false
 }
 
 /// The director: one flowing camera move across the whole video, built from where the taps are.
@@ -35,6 +38,8 @@ extension AppModel {
         var area = false
         /// Where its clip starts (edited time), when it opens one: a storyboard's shot.
         var cut: Double?
+        /// A storyboard's tap left to the director (PlannedBeat.result).
+        var result = false
         /// Where the shot centres: the target's middle, else the middle of the points.
         var focus: (x: Float, y: Float) {
             target.map { (Float($0.midX), Float($0.midY)) } ?? center
@@ -128,7 +133,11 @@ extension AppModel {
                 ?? p.target.map { (x: Float($0.midX), y: Float($0.midY)) } ?? (x: Float(0.5), y: Float(0.45))
             if p.wide { wide.insert(beats.count) }
             let opens = e.starts.contains { abs($0 - from) < 1e-3 } && from > t0 + 0.05
-            beats.append(Beat(t: t, end: max(t, to - 0.6), points: [point], target: p.wide ? nil : p.target, area: p.area && !p.wide, cut: opens ? from : nil))
+            // A tap left to the director is over once it's made (so there's the rest of the shot
+            // to show what it did); any other shot holds its framing to its end.
+            let end = p.result && !p.wide ? min(max(t, to - 0.6), t + 0.4) : max(t, to - 0.6)
+            beats.append(Beat(t: t, end: end, points: [point], target: p.wide ? nil : p.target, area: p.area && !p.wide, cut: opens ? from : nil,
+                              result: p.result && !p.wide))
         }
         return (beats, wide)
     }
@@ -380,9 +389,10 @@ extension AppModel {
         }
         // A close-up that leaves out what its tap does (the button's in frame; the route it draws
         // on the map isn't): once the tap's made the camera pulls back to show it. Only where
-        // there's time to before the next shot, and not in a storyboard, whose shots are its own.
+        // there's time to before the next shot; in a storyboard, only on a tap whose framing was
+        // left to the director (a shot framed by name or area is its author's).
         func showsResult(_ i: Int) -> Bool {
-            guard plan == nil, zooms[i] > 1 else { return false }
+            guard plan == nil || beats[i].result, zooms[i] > 1 else { return false }
             let b = beats[i]
             let room = (i + 1 < beats.count ? beats[i + 1].t : preview.trimEnd - 0.4) - b.end
             guard room >= 2.2 else { return false }

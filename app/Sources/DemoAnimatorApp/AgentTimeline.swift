@@ -431,6 +431,7 @@ extension AgentBridge {
         // What each shot frames, in recording seconds.
         var plan: [PlannedBeat] = []
         var framed: [String] = []
+        var hints: [Int: String] = [:]
         for (i, s) in shots.enumerated() {
             let taps = model.touches.tracks.filter { $0.begin >= s.from && $0.begin < s.to }.sorted { $0.begin < $1.begin }
             func target(_ tap: TouchTrack) -> TapTarget? {
@@ -444,7 +445,7 @@ extension AgentBridge {
                 for tap in taps where !tap.isDrag || out.isEmpty {
                     if let last = out.last, tap.begin - last.at < 1.4 { continue }
                     let p = tap.points.first.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
-                    out.append(PlannedBeat(from: s.from, to: s.to, at: tap.begin, target: tap.isDrag ? nil : target(tap)?.rect, point: p))
+                    out.append(PlannedBeat(from: s.from, to: s.to, at: tap.begin, target: tap.isDrag ? nil : target(tap)?.rect, point: p, result: !only))
                     if only { break }
                 }
                 if out.isEmpty, let a = model.activities.first(where: { $0.start >= s.from && $0.start < s.to && $0.rect.count == 4 }) {
@@ -458,6 +459,13 @@ extension AgentBridge {
             if let name = frame as? String, name == "wide" {
                 plan.append(PlannedBeat(from: s.from, to: s.to, at: lead, wide: true))
                 framed.append("wide")
+                // Seconds of the whole phone, small, while things are tapped on it: said, not changed.
+                let run = shots.indices.filter { j in j <= i && (raw[j]["frame"] as? String) == "wide" && (j...i).allSatisfy { (raw[$0]["frame"] as? String) == "wide" } }
+                let length = run.reduce(0.0) { $0 + (shots[$1].to - shots[$1].from) / shots[$1].speed }
+                if !taps.isEmpty, length >= 3 {
+                    let names = taps.compactMap { target($0)?.text }.prefix(2).map { "“\($0)”" }.joined(separator: ", ")
+                    hints[i] = "\(taps.count == 1 ? "A tap" : "\(taps.count) taps")\(names.isEmpty ? "" : " (\(names))") in \(String(format: "%.0f", length)) s of wide shots: what's tapped is small and the camera doesn't move. frame \"auto\" closes in on each tap and pulls back to show what it did."
+                }
             } else if let name = frame as? String, name == "close" {
                 let found = happening(first: true)
                 plan += found.isEmpty ? [PlannedBeat(from: s.from, to: s.to, at: lead, point: CGPoint(x: 0.5, y: 0.45))] : found
@@ -501,6 +509,11 @@ extension AgentBridge {
                 throw Refusal("BAD_REQUEST", "Shot \(i + 1): frame is \"auto\", \"wide\", \"close\", {\"control\": \"words on screen\"} or {\"area\": [x, y, w, h]}.")
             }
         }
+
+        // A tall video of a phone ends on the app (as Make It for Me ends a reel): its name, the
+        // board's first words and where to get it, when the name is given or the brand kit has one.
+        let named = ((args["app_name"] as? String) ?? model.brandKit.name).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cardName = !named.isEmpty && model.aspect == .portrait && !model.recordingIsWide && !model.isLocked(.titles) ? named : nil
 
         // The cut, the words, the camera, then the words placed clear of the device as it now moves.
         let made = shots
@@ -549,6 +562,7 @@ extension AgentBridge {
                 model.selectedTitle = nil
                 model.editingTitle = nil
             }
+            if let name = cardName { model.endOnCard(name: name, line: made.first { $0.words != nil }?.words ?? "") }
             model.applyDirector(plan: finalPlan)
             if !model.isLocked(.titles), !model.offLanes.contains(.titles) {
                 let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
@@ -561,9 +575,13 @@ extension AgentBridge {
             var d: [String: Any] = ["shot": i + 1, "framed": framed[i]]
             if i < starts.count { d["start"] = starts[i] - model.preview.trimStart; d["end"] = starts[i] + segs[i].duration - model.preview.trimStart }
             if let w = shots[i].words { d["words"] = w }
+            if let h = hints[i] { d["hint"] = h }
             return d
         }
+        let ending = cardName.map { "It ends on \($0)'s end card." }
+            ?? (model.aspect == .portrait && !model.recordingIsWide && !model.cards.outro ? "No ending yet: pass app_name for an end card (the app's name, your first words, where to get it)." : nil)
         return describe(model).merging([
+            "ending": ending as Any? ?? NSNull(),
             "shots": list,
             "clips": clips(model),
             "left_to_check": left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },

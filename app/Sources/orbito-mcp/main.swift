@@ -347,6 +347,7 @@ let toolDefinitions: [[String: Any]] = [
                     ],
                     "required": ["from", "to"],
                 ]],
+                "app_name": ["type": "string", "description": "The app's name. A 9:16 video of a phone then ends on an end card: the name, your first words and where to get it. Without it, the brand kit's name is used, and with neither there's no ending."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
             ],

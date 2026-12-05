@@ -44,8 +44,15 @@ let guideSections: [(title: String, body: String)] = [
     "Make a video" means all of these, in order. A first pass is the start, never the finish.
     `make_video` with a destination (reels, appStore, website, launch, walkthrough) does them in
     one call and one undo step: the best stretch, a template, a headline, the music, the camera on
-    each control tapped, Polish, review and every export shape. Use it for a strong first version,
-    look at it, then refine with the steps below.
+    each control tapped (and back out to show what the tap did), callouts, an end card with the
+    app's name, Polish, review and every export shape.
+
+    **Start there.** Once the recording is open and you know what happens in it (step 1), call
+    `make_video` with the destination, a headline and the app's name; look at what it made; then
+    refine with the steps below. Write your own board (steps 2 and 3) when you have a concept
+    `make_video` can't make: a different order, a stretch it left out, words on each shot. A
+    board gets only what you ask for, so ask for all of it: the camera on what's tapped, an
+    ending.
 
     1. **Gather.** `orbito_status`; `open_project` for a recording (it opens with Orbito's first
        pass done: long pauses shortened, the director's shots on each control tapped, an ending
@@ -73,7 +80,11 @@ let guideSections: [(title: String, body: String)] = [
     3. **Build the board.** `apply_board` takes the board's shots and builds them in one step:
        each shot's stretch of the recording (in order, at its speed) as the cut, its framing by
        Orbito's director (auto, close, wide, a control by its words, or an area), and its words
-       as a title (on a backing over a close-up). It refuses a shot it can't frame and changes
+       as a title (on a backing over a close-up). Leave a shot where something is tapped on
+       auto: the camera closes in on each tap and pulls back where the close-up would leave out
+       what it did. Keep wide for a moment that needs the whole screen: seconds of wide shots
+       in a row are a small phone and a still camera (the result says so in a shot's `hint`).
+       Pass `app_name` and a 9:16 video of a phone ends on the app's end card. It refuses a shot it can't frame and changes
        nothing then. Then refine with `edit_timeline`: speed up waits, freeze a frame worth
        reading, slip a clip to show a better moment, roll a cut onto a beat.
     4. **Shape and look.** `set_style`: a template (Templates, looks and motion) sets the look, motion, placement
