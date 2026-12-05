@@ -179,6 +179,18 @@ impl HandModel {
         Ok(HandModel { joints, root, vertices, indices })
     }
 
+    /// Metres of skin to a unit of the texture's coordinates (the islands are all at one scale).
+    pub fn uv_scale(&self) -> f32 {
+        let (mut skin, mut uv) = (0.0f32, 0.0f32);
+        for t in self.indices.chunks_exact(3) {
+            let [a, b, c] = [&self.vertices[t[0] as usize], &self.vertices[t[1] as usize], &self.vertices[t[2] as usize]];
+            skin += (b.pos - a.pos).cross(c.pos - a.pos).length();
+            let (e1, e2) = ([b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]], [c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]]);
+            uv += (e1[0] * e2[1] - e1[1] * e2[0]).abs();
+        }
+        if uv > 0.0 { (skin / uv).sqrt() } else { 1.0 }
+    }
+
     /// Each joint's place in the hand's space, with `rotations` in place of the rest pose.
     fn globals(&self, rotations: &[(String, Quat)]) -> Vec<Mat4> {
         let mut out: Vec<Mat4> = Vec::with_capacity(self.joints.len());

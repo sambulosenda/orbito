@@ -3,9 +3,13 @@
 The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is built here.
 
 - `build_hand.py` makes the asset in Blender from a MakeHuman body (the MPFB add-on; body and
-  skins are CC0): `out/hand_r.glb`, a skinned right hand and forearm, and `out/hand_light.png`,
-  `out/hand_dark.png`. The skins come from `makehuman_system_assets_cc0.zip`
-  (files.makehumancommunity.org/asset_packs), unzipped somewhere:
+  skins are CC0): `out/hand_r.glb`, a skinned right hand and forearm with its UVs repacked so
+  the hand fills the texture; `out/hand_light.png` and `out/hand_dark.png`, its colour; and
+  `out/hand_detail.png` (height, ambient occlusion, how thin the flesh is, fingernail). The
+  body's texture gives a hand only a few hundred pixels, so the wrinkles over each joint, the
+  creases under it, the skin's furrows and the nails are drawn from the skeleton. The skins
+  come from `makehuman_system_assets_cc0.zip` (files.makehumancommunity.org/asset_packs),
+  unzipped somewhere:
 
       Blender -b --python build_hand.py -- <pack>/skins "$PWD/out"
 

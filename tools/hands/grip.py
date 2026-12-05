@@ -21,7 +21,7 @@ def sd(q):
 PART = {n: np.where(H.dom == H.idx[n])[0] for n in H.names}
 PALM = np.concatenate([PART[n] for n in ("metacarpal1.R", "metacarpal2.R", "metacarpal3.R", "metacarpal4.R", "wrist.R", "finger1-1.R")])
 ARM = np.concatenate([PART["lowerarm01.R"], PART["lowerarm02.R"]])
-SUB = np.arange(0, len(H.v), 2)        # every other vertex is plenty for a search
+SUB = np.arange(0, len(H.v), 5)        # every other vertex is plenty for a search
 def through(V, B, C, idx=SUB, slack=1.0):   # skin squashes a millimetre; more is going through the phone
     return float((np.maximum(0, -sd((V[idx] - C) @ B.T) - slack) ** 2).sum())
 def tip(g, i): k = H.idx[f"finger{i}-3.R"]; return g[k][:3, 3] + g[k][:3, 1] * H.len[k]

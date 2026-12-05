@@ -26,7 +26,7 @@ struct Globals {
     inv_model: mat4x4<f32>,
     dof: vec4<f32>,          // largest blur radius (px), focus distance, screen plane z (device space), unused
     bloom: vec4<f32>,        // amount, threshold, unused, screen light
-    post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
+    post: vec4<f32>,         // a hand: device units to a metre, metres to a unit of its UVs; unused; 1 = output takes sRGB-encoded floats
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
     bg_video: vec4<f32>,     // video blur, video dim, image blur, image dim
@@ -1005,29 +1005,95 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
 
 @group(1) @binding(0) var hand_tex: texture_2d<f32>;
 @group(1) @binding(1) var hand_samp: sampler;
+// height (0.5 flat, a millimetre either way), ambient occlusion, how thin the flesh is, fingernail
+@group(1) @binding(2) var hand_detail: texture_2d<f32>;
+
+fn hash2(p: vec2<f32>) -> vec2<f32> {
+    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
+    return fract(sin(q) * 43758.5453);
+}
+
+// The skin's finest relief: a net of furrows between cells, 0 on a cell and 1 in a furrow.
+fn skin_cells(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y));
+            let d = length(o + hash2(i + o) - f);
+            if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+        }
+    }
+    return 1.0 - smoothstep(0.0, 0.22, d2 - d1);
+}
+
+// The hand's surface height at `uv`, in metres: the baked creases and wrinkles, and under them
+// the furrows (`fine` fades those out before they get smaller than a pixel).
+fn hand_height(uv: vec2<f32>, fine: f32, nail: f32) -> f32 {
+    let baked = (textureSample(hand_detail, hand_samp, uv).r - 0.5) * 0.002;
+    let mm = uv * g.post.y * 1000.0;
+    let furrows = skin_cells(mm / 0.42) * 0.6 + skin_cells(mm / 0.17 + vec2<f32>(3.7, 1.3)) * 0.4;
+    return baked - furrows * 0.000028 * fine * (1.0 - nail);
+}
 
 @fragment
 fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
-    let n = normalize(in.normal);
+    let ng = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
-    let ndv = max(dot(n, v), 0.0);
     let base = textureSample(hand_tex, hand_samp, in.uv).rgb;
-    // Skin lets light through: a side turned from the light keeps a warm share of what falls
-    // on the far side, so a hand never goes to the flat grey of a plastic one.
-    let through = irradiance(-n) * vec3<f32>(1.0, 0.42, 0.30);
+    let det = textureSample(hand_detail, hand_samp, in.uv);
+    let nail = det.a;
+
+    // The relief turns the normal: the height's slope along the texture's axes, carried into the
+    // world by how the texture lies on the surface here (its derivatives across the pixel).
+    let dp1 = dpdx(in.world);
+    let dp2 = dpdy(in.world);
+    let duv1 = dpdx(in.uv);
+    let duv2 = dpdy(in.uv);
+    let metre = g.post.x * length(g.model[1].xyz);             // world units to a metre of hand
+    let px_mm = length(duv1) * g.post.y * 1000.0;              // millimetres of skin under a pixel
+    let fine = 1.0 - smoothstep(0.05, 0.14, px_mm);
+    let e = max(0.5 / f32(textureDimensions(hand_detail).x), length(duv1) * 0.5);
+    let hu = (hand_height(in.uv + vec2<f32>(e, 0.0), fine, nail) - hand_height(in.uv - vec2<f32>(e, 0.0), fine, nail)) / (2.0 * e);
+    let hv = (hand_height(in.uv + vec2<f32>(0.0, e), fine, nail) - hand_height(in.uv - vec2<f32>(0.0, e), fine, nail)) / (2.0 * e);
+    let dhdx = (hu * duv1.x + hv * duv1.y) * metre;
+    let dhdy = (hu * duv2.x + hv * duv2.y) * metre;
+    let r1 = cross(dp2, ng);
+    let r2 = cross(ng, dp1);
+    let det3 = dot(dp1, r1);
+    let n = normalize(abs(det3) * ng - sign(det3) * (dhdx * r1 + dhdy * r2));
+
+    let ndv = max(dot(n, v), 0.0);
+    // Light scatters under skin, red furthest: red is lit as if the surface were smooth, blue
+    // sees every furrow.
+    let n_red = normalize(mix(n, ng, 0.75));
+    let n_green = normalize(mix(n, ng, 0.35));
+    let lit = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b);
     // The key light models the hand: the studio alone lights it evenly from all round.
-    let key = 0.78 + 0.5 * max(dot(n, g.light_dir.xyz), 0.0);
-    // Where skin meets the device no light gets in: fingers and palm darken, warmly, towards
-    // where they touch it.
+    let l = g.light_dir.xyz;
+    let key = vec3<f32>(0.78) + 0.5 * vec3<f32>(max(dot(n_red, l), 0.0), max(dot(n_green, l), 0.0), max(dot(n, l), 0.0));
+    // Thin flesh (fingers, their tips) glows with what falls on its far side.
+    let through = irradiance(-ng) * vec3<f32>(1.0, 0.36, 0.24) * (0.10 + 0.32 * det.b);
+    // Shadow in skin is warm: where little light reaches (between fingers, in creases, against
+    // the device) red is lost last.
     let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
     let q = abs(p) - vec3<f32>(g.phone.x, g.phone.y, g.dof.z);
     let gap = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
     let open = smoothstep(-0.01, 0.16, gap);
-    let contact = mix(vec3<f32>(0.42, 0.30, 0.27), vec3<f32>(1.0), open);
-    let diffuse = base * (irradiance(n) * key + through * 0.18) * contact;
-    let f = 0.028 + 0.5 * pow(1.0 - ndv, 5.0);
-    let spec = env_lod_at(reflect(-v, n), env_lod(0.5)) * f * open;
-    return vec4<f32>(shoulder(diffuse + spec), 1.0);
+    let shade = mix(0.38, 1.0, open) * mix(1.0, det.g, 0.85);
+    let occl = pow(vec3<f32>(shade), vec3<f32>(0.72, 1.0, 1.12));
+    let diffuse = base * (lit * key + through) * occl;
+    // The surface: a film of oil over skin, a polished plate on a nail.
+    let rough = mix(0.46, 0.16, nail);
+    let f0 = mix(0.028, 0.05, nail);
+    let f = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(0.5, 0.9, nail);
+    let r = reflect(-v, n);
+    let spec = (env_lod_at(r, env_lod(rough)) * 0.75 + env_lod_at(r, env_lod(rough * 0.55)) * 0.25) * f * shade;
+    // Fine hairs and the skin's roughness catch light at grazing angles.
+    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.07 * (1.0 - nail);
+    return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
 }
 
 @fragment

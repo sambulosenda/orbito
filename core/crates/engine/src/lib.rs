@@ -555,8 +555,11 @@ pub struct HandSetup<'a> {
     pub grip: &'a hand::Grip,
     /// The left hand: the right one mirrored, holding from the device's other side.
     pub left: bool,
-    /// The skin: sRGB pixels, rows from the top, four bytes each.
+    /// The skin's colour: sRGB pixels, rows from the top, four bytes each.
     pub skin_rgba: &'a [u8],
+    /// Its detail, the same size: height (0.5 flat, a millimetre either way), ambient occlusion,
+    /// how thin the flesh is, fingernail.
+    pub detail_rgba: &'a [u8],
     pub skin_width: u32,
     pub skin_height: u32,
 }
@@ -564,6 +567,8 @@ pub struct HandSetup<'a> {
 struct GpuHand {
     mesh: GpuMesh,
     skin: wgpu::BindGroup,
+    /// Device-space units to a metre of hand, and metres of skin to a unit of its UVs.
+    units: [f32; 2],
 }
 
 struct GpuMesh {
@@ -796,6 +801,7 @@ pub struct Engine {
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
     hand_layout: wgpu::BindGroupLayout,
+    hand_sampler: wgpu::Sampler,
     hand_pipe: wgpu::RenderPipeline,
     /// The hand holding the main device, if one is.
     hand: Option<GpuHand>,
@@ -1334,7 +1340,25 @@ impl Engine {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
+        });
+        let hand_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("hand"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
         });
         let layout_hand = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("globals + hand"),
@@ -1685,6 +1709,7 @@ impl Engine {
             phone_pipe,
             screen_pipe,
             hand_layout,
+            hand_sampler,
             hand_pipe,
             hand: None,
             body,
@@ -1890,16 +1915,18 @@ impl Engine {
     pub fn set_hand(&mut self, setup: Option<HandSetup>) {
         self.hand = setup.map(|s| {
             let mesh = upload_mesh(&self.device, &s.model.posed(s.grip, self.dims.half_h, s.left), "hand");
-            let view = rgba_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.skin_rgba).create_view(&Default::default());
+            let colour = mip_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.skin_rgba, true).create_view(&Default::default());
+            let detail = mip_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.detail_rgba, false).create_view(&Default::default());
             let skin = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("hand"),
                 layout: &self.hand_layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&colour) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.hand_sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&detail) },
                 ],
             });
-            GpuHand { mesh, skin }
+            GpuHand { mesh, skin, units: [2.0 * self.dims.half_h / s.grip.device_height, s.model.uv_scale()] }
         });
     }
 
@@ -2719,7 +2746,7 @@ impl Engine {
                 0.0,
             ],
             bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
-            post: [0.0, 0.0, 0.0, if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
+            post: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), 0.0, if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
             pattern: [
                 st.pattern.code(),
                 st.pattern_size.clamp(0.005, 0.5),
@@ -4075,6 +4102,52 @@ fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
         levels.push((nw, nh, next));
     }
     levels
+}
+
+/// A texture with its whole chain of smaller copies, each the average of the one above (in
+/// linear light when the pixels are sRGB), so fine detail fades out with distance instead of
+/// sparkling.
+fn mip_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8], srgb: bool) -> wgpu::Texture {
+    let levels = 32 - width.max(height).max(1).leading_zeros();
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("hand"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: levels,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if srgb { wgpu::TextureFormat::Rgba8UnormSrgb } else { wgpu::TextureFormat::Rgba8Unorm },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let decode = |v: u8| if srgb { srgb_to_linear(v as f32 / 255.0) } else { v as f32 / 255.0 };
+    let encode = |v: f32| {
+        let v = if srgb { if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 } } else { v };
+        (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    };
+    let (mut w, mut h) = (width as usize, height as usize);
+    let mut level: Vec<f32> = rgba.chunks_exact(4).flat_map(|p| [decode(p[0]), decode(p[1]), decode(p[2]), p[3] as f32 / 255.0]).collect();
+    for mip in 0..levels {
+        let bytes: Vec<u8> = level.chunks_exact(4).flat_map(|p| [encode(p[0]), encode(p[1]), encode(p[2]), (p[3].clamp(0.0, 1.0) * 255.0 + 0.5) as u8]).collect();
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &bytes,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w as u32), rows_per_image: Some(h as u32) },
+            wgpu::Extent3d { width: w as u32, height: h as u32, depth_or_array_layers: 1 },
+        );
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = vec![0.0f32; nw * nh * 4];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let at = |x: usize, y: usize| level[(y.min(h - 1) * w + x.min(w - 1)) * 4 + c];
+                    next[(y * nw + x) * 4 + c] = (at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1)) / 4.0;
+                }
+            }
+        }
+        level = next;
+        (w, h) = (nw, nh);
+    }
+    texture
 }
 
 fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {

@@ -175,7 +175,7 @@ fn main() {
         };
     }
     let mut engine = Engine::new(cfg).expect("engine");
-    // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png and GRIP=<file>
+    // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png, hand_detail.png and GRIP=<file>
     // (default grip.txt) in that folder, as tools/hands writes them. HAND_LEFT=1 for the left hand.
     if let Ok(dir) = std::env::var("HAND") {
         let dir = std::path::PathBuf::from(dir);
@@ -184,21 +184,27 @@ fn main() {
         let grip_file = std::env::var("GRIP").unwrap_or_else(|_| "grip.txt".into());
         let grip = engine::hand::Grip::parse(&std::fs::read_to_string(dir.join(grip_file)).expect("grip")).expect("grip");
         let skin = std::env::var("SKIN").unwrap_or_else(|_| "hand_light.png".into());
-        let mut reader = png::Decoder::new(std::fs::File::open(dir.join(skin)).expect("skin")).read_info().expect("skin");
-        let mut px = vec![0u8; reader.output_buffer_size()];
-        let info = reader.next_frame(&mut px).expect("skin");
-        let rgba: Vec<u8> = match info.color_type {
-            png::ColorType::Rgba => px[..info.buffer_size()].to_vec(),
-            png::ColorType::Rgb => px[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-            other => panic!("skin is {other:?}, not RGB"),
+        let read = |name: &str| {
+            let mut reader = png::Decoder::new(std::fs::File::open(dir.join(name)).expect(name)).read_info().expect(name);
+            let mut px = vec![0u8; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut px).expect(name);
+            let rgba: Vec<u8> = match info.color_type {
+                png::ColorType::Rgba => px[..info.buffer_size()].to_vec(),
+                png::ColorType::Rgb => px[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+                other => panic!("{name} is {other:?}, not RGB"),
+            };
+            (rgba, info.width, info.height)
         };
+        let (rgba, width, height) = read(&skin);
+        let (detail, ..) = read("hand_detail.png");
         engine.set_hand(Some(engine::HandSetup {
             model: &model,
             grip: &grip,
             left: std::env::var("HAND_LEFT").is_ok(),
             skin_rgba: &rgba,
-            skin_width: info.width,
-            skin_height: info.height,
+            detail_rgba: &detail,
+            skin_width: width,
+            skin_height: height,
         }));
     }
     // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.
