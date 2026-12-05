@@ -17,6 +17,8 @@ enum Selection: Equatable {
     case deviceTrack(UUID)
     /// A mid-clip rotation marker on the primary device.
     case rotation(UUID)
+    /// A foldable iPhone Duo pose/fold keyframe on the timeline.
+    case fold(UUID)
     /// A caption cue on the timeline.
     case caption(UUID)
     /// The intro or outro card.
@@ -71,6 +73,13 @@ extension AppModel {
         }
     }
 
+    var selectedFold: UUID? {
+        get { if case .fold(let id) = selection { id } else { nil } }
+        set {
+            if let newValue { selection = .fold(newValue) } else if case .fold = selection { selection = nil }
+        }
+    }
+
     /// Index in `touches` of the tap that starts at `editedTime` on the edited timeline.
     func tapIndex(atEdited time: Double) -> Int? {
         touches.tracks.firstIndex { track in
@@ -105,6 +114,7 @@ extension AppModel {
         case .audio(let id): removeAudio(id)
         case .deviceTrack(let id): removeDeviceTrack(id)
         case .rotation(let id): removeRotationMarker(id)
+        case .fold(let id): removeFoldMarker(id)
         case .caption(let id): removeCaptionCue(id)
         case .card(let kind): setCard(kind, on: false)
         case .callout(let id): deleteCallout(id)

@@ -56,6 +56,10 @@ pub struct Style {
     pub device_color: DeviceColor,
     /// Which phone the procedural phone is.
     pub device_size: DeviceSize,
+    /// Foldable iPhone Duo posture (Open, Book, Closed, Tabletop, Tent).
+    pub duo_pose: DuoPose,
+    /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
+    pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
     /// The studio lighting the device and showing in its reflections.
@@ -90,6 +94,20 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// Background image: softening 0..1 and darkening 0..0.9.
+    #[uniffi(default = 0.0)]
+    pub bg_image_blur: f32,
+    #[uniffi(default = 0.0)]
+    pub bg_image_dim: f32,
+    /// Gradient shape (linear, radial, mesh) and angle in degrees (0 = top to bottom).
+    pub bg_gradient: GradientKind,
+    #[uniffi(default = 10.0)]
+    pub bg_gradient_angle_deg: f32,
+    /// Colour blend mode over media backgrounds (image, video, blurred video).
+    pub bg_blend: BackgroundBlend,
+    pub bg_blend_color: Rgb,
+    #[uniffi(default = 0.45)]
+    pub bg_blend_opacity: f32,
     /// The background alive (see `BackgroundMotion`), at `bg_motion_speed` (1: a cycle about
     /// every 10 s), looping over `bg_loop` output seconds (the host sets it: the whole video).
     pub bg_motion: BackgroundMotion,
@@ -129,6 +147,25 @@ pub struct Style {
     pub camera_pan_y: f32,
     pub camera_distance: f32,
     pub camera_lens: f32,
+}
+
+/// How a gradient background is shaped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum GradientKind {
+    Linear,
+    Radial,
+    Mesh,
+}
+
+/// How a colour tint is blended over a media background (image, video or blurred video).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum BackgroundBlend {
+    None,
+    Multiply,
+    Screen,
+    Overlay,
+    SoftLight,
+    Color,
 }
 
 /// How a background moves: soft colour fields drifting, a light sweeping across, orbs floating up.
@@ -285,6 +322,49 @@ pub enum DeviceSize {
     Android,
     /// A laptop: the screen in its lid, a base with a keyboard and trackpad.
     Laptop,
+    /// Foldable iPhone Duo: dual titanium halves, articulated hinge, inner + outer displays.
+    Duo,
+    /// A watch: the screen in a rounded case with a crown, on a band fastened in a loop.
+    Watch,
+    /// The larger watch: titanium, flat-sided, its crown in a guard.
+    WatchUltra,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum DuoPose {
+    Open,
+    Book,
+    Closed,
+    Tabletop,
+    Tent,
+}
+
+/// A timeline keyframe that smoothly folds and re-poses an iPhone Duo at `at` seconds.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct FoldMarker {
+    pub at: f64,
+    pub pose: DuoPose,
+    pub fold_deg: f32,
+    pub duration: f64,
+}
+
+fn map_duo_pose(p: DuoPose) -> engine::DuoPose {
+    match p {
+        DuoPose::Open => engine::DuoPose::Open,
+        DuoPose::Book => engine::DuoPose::Book,
+        DuoPose::Closed => engine::DuoPose::Closed,
+        DuoPose::Tabletop => engine::DuoPose::Tabletop,
+        DuoPose::Tent => engine::DuoPose::Tent,
+    }
+}
+
+fn map_fold(f: FoldMarker) -> engine::FoldMarker {
+    engine::FoldMarker {
+        at: f.at,
+        pose: map_duo_pose(f.pose),
+        fold_deg: f.fold_deg,
+        duration: f.duration,
+    }
 }
 
 fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
@@ -293,6 +373,9 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
+        DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
+        DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
+        DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
     }
 }
 
@@ -667,6 +750,8 @@ impl From<Style> for engine::Style {
             device_roll_deg: s.device_roll_deg,
             device_color: map_device_color(s.device_color),
             device_size: map_device_size(s.device_size),
+            duo_pose: map_duo_pose(s.duo_pose),
+            duo_fold_deg: s.duo_fold_deg,
             device_logo: s.device_logo,
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
@@ -694,6 +779,24 @@ impl From<Style> for engine::Style {
             pattern_rotation_deg: s.pattern_rotation_deg,
             bg_video_blur: s.bg_video_blur,
             bg_video_dim: s.bg_video_dim,
+            bg_image_blur: if s.bg_image_blur.is_finite() { s.bg_image_blur } else { 0.0 },
+            bg_image_dim: if s.bg_image_dim.is_finite() { s.bg_image_dim } else { 0.0 },
+            bg_gradient: match s.bg_gradient {
+                GradientKind::Linear => engine::GradientKind::Linear,
+                GradientKind::Radial => engine::GradientKind::Radial,
+                GradientKind::Mesh => engine::GradientKind::Mesh,
+            },
+            bg_gradient_angle_deg: if s.bg_gradient_angle_deg.is_finite() { s.bg_gradient_angle_deg } else { 10.0 },
+            bg_blend: match s.bg_blend {
+                BackgroundBlend::None => engine::BgBlend::None,
+                BackgroundBlend::Multiply => engine::BgBlend::Multiply,
+                BackgroundBlend::Screen => engine::BgBlend::Screen,
+                BackgroundBlend::Overlay => engine::BgBlend::Overlay,
+                BackgroundBlend::SoftLight => engine::BgBlend::SoftLight,
+                BackgroundBlend::Color => engine::BgBlend::Color,
+            },
+            bg_blend_color: [s.bg_blend_color.r, s.bg_blend_color.g, s.bg_blend_color.b],
+            bg_blend_opacity: if s.bg_blend_opacity.is_finite() { s.bg_blend_opacity } else { 0.0 },
             bg_motion: match s.bg_motion {
                 BackgroundMotion::None => engine::BgMotion::None,
                 BackgroundMotion::Aurora => engine::BgMotion::Aurora,
@@ -983,6 +1086,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_model: String::new(),
                 device_color: DeviceColor::Silver,
                 device_size: DeviceSize::Pro,
+                duo_pose: DuoPose::Open,
+                duo_fold_deg: 180.0,
                 device_logo: d.device_logo,
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
@@ -1002,6 +1107,13 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 pattern_rotation_deg: d.pattern_rotation_deg,
                 bg_video_blur: d.bg_video_blur,
                 bg_video_dim: d.bg_video_dim,
+                bg_image_blur: d.bg_image_blur,
+                bg_image_dim: d.bg_image_dim,
+                bg_gradient: GradientKind::Linear,
+                bg_gradient_angle_deg: d.bg_gradient_angle_deg,
+                bg_blend: BackgroundBlend::None,
+                bg_blend_color: Rgb { r: d.bg_blend_color[0], g: d.bg_blend_color[1], b: d.bg_blend_color[2] },
+                bg_blend_opacity: d.bg_blend_opacity,
                 bg_motion: BackgroundMotion::None,
                 bg_motion_speed: d.bg_motion_speed,
                 bg_loop: d.bg_loop,
@@ -1218,6 +1330,20 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_rotation_markers(list);
     }
 
+    /// Replaces timeline fold keyframes on a foldable iPhone Duo primary device.
+    pub fn set_fold_markers(&self, markers: Vec<FoldMarker>) {
+        let list = markers.into_iter().map(map_fold).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_fold_markers(list);
+    }
+
+    /// Sets the aspect ratio and display rotation of the paired outer cover video for iPhone Duo.
+    pub fn set_outer_screen_info(&self, screen_aspect: f32, input_quarter_turns: u32) {
+        self.engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_outer_screen_info(screen_aspect, input_quarter_turns);
+    }
+
     /// Sets world-space offset and scale for the primary device in multi-device scenes.
     pub fn set_primary_placement(&self, pos_x: f32, pos_y: f32, pos_z: f32, scale: f32) {
         self.engine
@@ -1327,8 +1453,30 @@ impl FrameRenderer {
         background_surface: u64,
         output_surface: u64,
     ) -> Result<(), RenderError> {
+        self.render_frame_multi_duo(t, frame_duration, max_samples, input_surface, 0, extra_surfaces, background_surface, output_surface)
+    }
+
+    /// Renders the primary device (with optional separate `outer_surface` for iPhone Duo's outer
+    /// cover screen, 0 = share `input_surface`) plus any extra devices in one 3D scene pass.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_multi_duo(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input_surface: u64,
+        outer_surface: u64,
+        extra_surfaces: Vec<u64>,
+        background_surface: u64,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
         let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         let input = unsafe { apple::wrap_surface(&engine, input_surface, false)? };
+        let outer = if outer_surface == 0 {
+            None
+        } else {
+            Some(unsafe { apple::wrap_surface(&engine, outer_surface, false)? })
+        };
         let mut extra_textures: Vec<Option<wgpu::Texture>> = Vec::with_capacity(extra_surfaces.len());
         for ptr in extra_surfaces {
             if ptr == 0 {
@@ -1354,12 +1502,14 @@ impl FrameRenderer {
             .map(|opt| opt.as_ref().map(|tex| tex.create_view(&Default::default())))
             .collect();
         let extra_refs: Vec<Option<&wgpu::TextureView>> = extra_views.iter().map(|v| v.as_ref()).collect();
+        let outer_view = outer.as_ref().map(|o| o.create_view(&Default::default()));
         let bg_view = background.as_ref().map(|b| b.create_view(&Default::default()));
-        let idx = engine.render_multi(
+        let idx = engine.render_multi_duo(
             t,
             frame_duration,
             max_samples,
             &input.create_view(&Default::default()),
+            outer_view.as_ref(),
             &extra_refs,
             bg_view.as_ref(),
             &output.create_view(&Default::default()),

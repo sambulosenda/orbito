@@ -230,11 +230,12 @@ struct ProjectCommands: Commands {
                     Divider()
                     AnimationItems(model: model)
                     Divider()
-                    Button("Make It for Me…") { model.showMakeVideo = true }
+                    Button("Auto-Create & Export…") { model.showMakeVideo = true }
                         .keyboardShortcut("m", modifiers: [.command, .shift])
                         .disabled(!model.canPolish)
-                    Button("Polish Whole Video") { model.switchMode(to: .edit); model.polishWholeVideo() }
+                    Button("Refine Current Video") { model.switchMode(to: .edit); model.polishWholeVideo() }
                         .disabled(!model.canPolish)
+                        .help("Adjust camera moves, remove pauses and improve title readability without exporting. Undo restores your edit.")
                     Button("Direct the Whole Video") { model.switchMode(to: .edit); model.directCamera() }
                     Button("Snap to the Beat") { model.switchMode(to: .edit); model.snapToBeat() }
                         .disabled(model.beatClip == nil)
@@ -243,7 +244,7 @@ struct ProjectCommands: Commands {
                 }
                 .disabled(model.input == nil)
             } else {
-                Button("Polish Whole Video") {}.disabled(true)
+                Button("Refine Current Video") {}.disabled(true)
             }
         }
         CommandMenu("Playback") {
@@ -290,7 +291,7 @@ struct ProjectCommands: Commands {
                 .disabled(model == nil)
             Divider()
             ForEach(AppMode.allCases) { mode in
-                Button(mode.rawValue) { model?.switchMode(to: mode) }
+                Button(mode.title) { model?.switchMode(to: mode) }
                     .keyboardShortcut(mode.shortcut, modifiers: [.command])
                     .disabled(!open)
             }

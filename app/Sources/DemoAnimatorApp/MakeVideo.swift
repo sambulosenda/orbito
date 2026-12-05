@@ -75,7 +75,7 @@ enum Destination: String, CaseIterable, Identifiable {
     var polished: String?
     /// All of it, in sentences.
     var summary: String {
-        [did.isEmpty ? nil : AppModel.sentence(did) + ".", polished.map { "Then Polish: " + $0.prefix(1).lowercased() + $0.dropFirst() + "." }]
+        [did.isEmpty ? nil : AppModel.sentence(did) + ".", polished.map { "Then refined: " + $0.prefix(1).lowercased() + $0.dropFirst() + "." }]
             .compactMap { $0 }.joined(separator: " ")
     }
     var files: [URL] = []
@@ -272,15 +272,19 @@ struct MakeVideoSheet: View {
     @State private var headline = ""
     @State private var appName = ""
     @State private var music: URL?
+    @State private var exportFolder: URL?
     @State private var working: String?
     @State private var made: MadeVideo?
     @State private var failure: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Make It for Me").font(.title2.weight(.semibold))
-            Text("Choose where the video is going. Orbito picks the best part of the recording, styles and directs it, fits it to your music, polishes it and exports every size it needs. One Undo takes it all back.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text(made.map { $0.files.isEmpty ? "No files exported" : "Export complete" } ?? "Auto-Create & Export")
+                .font(.title2.weight(.semibold))
+            if made == nil {
+                Text("Create and save a finished video automatically. Orbito chooses a section of your recording, applies a template, adjusts the camera and exports for your destination. This changes your current edit; Undo restores the edit but keeps exported files.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             if let made {
                 result(made)
             } else {
@@ -310,12 +314,29 @@ struct MakeVideoSheet: View {
                 Button(music == nil ? "Add Music…" : music!.lastPathComponent) { chooseMusic() }
                 if music != nil { Button("Remove") { music = nil }.buttonStyle(.borderless) }
             }
+            HStack {
+                Text("Save to").foregroundStyle(.secondary)
+                Button {
+                    let panel = NSOpenPanel()
+                    panel.canChooseDirectories = true
+                    panel.canChooseFiles = false
+                    panel.canCreateDirectories = true
+                    panel.allowsMultipleSelection = false
+                    panel.directoryURL = outputFolder
+                    panel.message = "Choose where to save the finished video"
+                    if panel.runModal() == .OK { exportFolder = panel.url }
+                } label: {
+                    Label(outputFolder.lastPathComponent, systemImage: "folder")
+                }
+                .help(outputFolder.path)
+                .disabled(working != nil)
+            }
             if let failure { Text(failure).foregroundStyle(.red).font(.callout) }
             HStack {
                 if let working { ProgressView().controlSize(.small); Text(working + "…").foregroundStyle(.secondary) }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
-                Button("Make Video") { make() }.keyboardShortcut(.defaultAction).disabled(working != nil)
+                Button("Create & Export") { make() }.keyboardShortcut(.defaultAction).disabled(working != nil)
             }
         }
     }
@@ -333,9 +354,17 @@ struct MakeVideoSheet: View {
                 if let first = made.files.first {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(made.files.isEmpty ? [first] : made.files) }
                 }
+                Button("Review Edit") {
+                    model.switchMode(to: .edit)
+                    dismiss()
+                }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
+    }
+
+    private var outputFolder: URL {
+        exportFolder ?? model.exportFolder ?? model.defaultExportURL().deletingLastPathComponent()
     }
 
     private func chooseMusic() {
@@ -352,8 +381,8 @@ struct MakeVideoSheet: View {
             let step = model.beginOneStep()
             do {
                 let result = try await model.makeVideo(for: destination, headline: headline, appName: appName.isEmpty ? nil : appName,
-                                                       music: music, folder: nil) { working = $0 }
-                if let change = model.endOneStep(from: step) { model.autoSteps.append((change.from, change.to, "Make It for Me")) }
+                                                       music: music, folder: outputFolder) { working = $0 }
+                if let change = model.endOneStep(from: step) { model.autoSteps.append((change.from, change.to, "Auto-Create & Export")) }
                 made = result
             } catch {
                 _ = model.endOneStep(from: step)

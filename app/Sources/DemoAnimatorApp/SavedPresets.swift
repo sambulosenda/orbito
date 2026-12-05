@@ -80,6 +80,15 @@ extension Style {
         patternSize = o.patternSize
         patternWeight = o.patternWeight
         patternRotationDeg = o.patternRotationDeg
+        bgVideoBlur = o.bgVideoBlur
+        bgVideoDim = o.bgVideoDim
+        bgImageBlur = o.bgImageBlur
+        bgImageDim = o.bgImageDim
+        bgGradient = o.bgGradient
+        bgGradientAngleDeg = o.bgGradientAngleDeg
+        bgBlend = o.bgBlend
+        bgBlendColor = o.bgBlendColor
+        bgBlendOpacity = o.bgBlendOpacity
         bgMotion = o.bgMotion
         bgMotionSpeed = o.bgMotionSpeed
         bgGrain = o.bgGrain

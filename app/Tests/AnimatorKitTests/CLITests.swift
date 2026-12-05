@@ -58,10 +58,23 @@ final class CLITests: XCTestCase {
         try writePNG(testImage(width: 600, height: 1300), to: shot)
         let size = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-size", "huge"])
         XCTAssertEqual(size.status, 2)
-        XCTAssertTrue(size.output.contains("pro, pro-max or android"), size.output)
+        XCTAssertTrue(size.output.contains("pro, pro-max, duo, android, laptop, watch or watch-ultra"), size.output)
         let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "pink"])
         XCTAssertEqual(colour.status, 2)
         XCTAssertTrue(colour.output.contains("silver, black, glacier, burgundy, blue or orange"), colour.output)
+    }
+
+    func testIPhoneDuoPosesAndOuterScreenRenderDistinctly() throws {
+        let folder = try scratchFolder(self)
+        let inner = folder.appendingPathComponent("inner.png")
+        let outer = folder.appendingPathComponent("outer.png")
+        try writePNG(testImage(width: 1335, height: 939), to: inner)
+        try writePNG(testImage(width: 699, height: 1017), to: outer)
+        let open = try still(inner, "duo-open", in: folder, ["--device-size", "duo", "--duo-pose", "open", "--outer-video", outer.path])
+        let closed = try still(inner, "duo-closed", in: folder, ["--device-size", "duo", "--duo-pose", "closed", "--outer-video", outer.path])
+        let tabletop = try still(inner, "duo-tabletop", in: folder, ["--device-size", "duo", "--duo-pose", "tabletop"])
+        XCTAssertGreaterThan(try difference(open, closed), 0.03, "open and closed Duo poses should look distinct")
+        XCTAssertGreaterThan(try difference(open, tabletop), 0.03, "open and tabletop Duo poses should look distinct")
     }
 
     func testListingDevicesPrintsTheIdsToUse() throws {

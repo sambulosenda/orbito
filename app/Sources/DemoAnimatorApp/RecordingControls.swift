@@ -106,6 +106,18 @@ final class RecordingControls: NSObject, NSMenuDelegate {
             let heading = NSMenuItem(title: "Recording \(name)", action: nil, keyEquivalent: "")
             heading.isEnabled = false
             menu.addItem(heading)
+            if model.screenRecording?.isDuo == true {
+                let poseMenu = NSMenu()
+                for pose in DuoPose.allCases {
+                    let pItem = NSMenuItem(title: "\(pose.title) (\(Int(pose.defaultFoldDeg))°)", action: #selector(triggerDuoPose(_:)), keyEquivalent: "")
+                    pItem.representedObject = (model, pose)
+                    pItem.target = self
+                    poseMenu.addItem(pItem)
+                }
+                let poseRoot = NSMenuItem(title: "Record Duo Pose", action: nil, keyEquivalent: "")
+                poseRoot.submenu = poseMenu
+                menu.addItem(poseRoot)
+            }
             // ⌘⇧2 is the first recording's, as the shortcut is.
             let stop = NSMenuItem(title: "Stop and Open", action: #selector(stopItem(_:)), keyEquivalent: i == 0 ? "2" : "")
             stop.keyEquivalentModifierMask = [.command, .shift]
@@ -117,6 +129,11 @@ final class RecordingControls: NSObject, NSMenuDelegate {
             cancel.target = self
             menu.addItem(cancel)
         }
+    }
+
+    @objc private func triggerDuoPose(_ sender: NSMenuItem) {
+        guard let (model, pose) = sender.representedObject as? (AppModel, DuoPose) else { return }
+        model.screenRecording?.triggerDuoPose(pose)
     }
 
     @objc private func stopItem(_ sender: NSMenuItem) {

@@ -13,6 +13,12 @@ pub const MAT_PBR: f32 = 3.0;
 /// A MAT_PBR part seen through a flat pane of glass (the inside of a camera): the pane's own
 /// sharp reflection is laid over it.
 pub const MAT_GLAZED: f32 = 4.0;
+/// Recessed camera optics: UV is a unit disc; PBR stores pupil radius and optical depth.
+pub const MAT_OPTIC: f32 = 5.0;
+/// Dielectric substrate under a satin glass coating.
+pub const MAT_COATED: f32 = 6.0;
+/// Absorbing display cutout under anti-reflective glass (Dynamic Island).
+pub const MAT_CUTOUT: f32 = 7.0;
 
 /// The finish of the procedural device's metal and back glass.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -40,6 +46,14 @@ pub enum DeviceSize {
     Android,
     /// A laptop (see `laptop.rs`): the screen in its lid, a base with a keyboard and trackpad.
     Laptop,
+    /// Foldable iPhone Duo (see `duo.rs`): dual titanium halves, articulated hinge, curved inner
+    /// 7.6" folding OLED display and 5.4" outer cover display.
+    Duo,
+    /// A watch (see `watch.rs`): the screen in a rounded case with a crown and a side button, on
+    /// a band fastened in a loop behind it.
+    Watch,
+    /// The larger watch: titanium, flat-sided, its crown in a guard (see `watch.rs`).
+    WatchUltra,
 }
 
 impl DeviceSize {
@@ -50,6 +64,8 @@ impl DeviceSize {
             DeviceSize::ProMax => 150.0 / 163.4,
             DeviceSize::Android => 150.0 / 152.8,
             DeviceSize::Laptop => 1.0,
+            DeviceSize::Duo => 1.0,
+            DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
         }
     }
 }
@@ -119,6 +135,13 @@ impl PhoneDims {
                 d.base = None;
             }
             return d;
+        }
+        if size == DeviceSize::Duo {
+            let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
+            return crate::duo::dims(&st, flat);
+        }
+        if matches!(size, DeviceSize::Watch | DeviceSize::WatchUltra) {
+            return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
         let tablet = is_tablet(screen_aspect);
         // The bezel, thickness and edge are the same in millimetres on every phone, so they are
@@ -202,10 +225,46 @@ pub(crate) fn squircle_span(half_w: f32, half_h: f32, r: f32) -> f32 {
 }
 
 /// Counter-clockwise continuous rounded-rectangle (squircle) outline: (point, outward normal).
+/// Sampled uniformly by arc length along each corner quadrant so chords never stretch near the
+/// straight-edge tangent transitions.
 pub(crate) fn squircle_outline(half_w: f32, half_h: f32, r: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
     let span = squircle_span(half_w, half_h, r);
     let alpha = 2.0 / SQUIRCLE_P;
     let beta = 2.0 - alpha;
+    // Build a fine cumulative arc-length table on the unit superellipse quadrant once per call
+    // and resample at uniform arc length. Because the shape is scale-invariant, concentric rings
+    // (body, front glass, screen) share identical corner angles and normals at every index.
+    const TABLE: usize = 256;
+    let mut table_a = [0.0f32; TABLE + 1];
+    let mut table_s = [0.0f32; TABLE + 1];
+    let mut prev = Vec2::new(1.0, 0.0);
+    for k in 1..=TABLE {
+        let a = k as f32 / TABLE as f32 * std::f32::consts::FRAC_PI_2;
+        let (ca, sa) = (a.cos().max(0.0), a.sin().max(0.0));
+        let p = Vec2::new(ca.powf(alpha), sa.powf(alpha));
+        table_a[k] = a;
+        table_s[k] = table_s[k - 1] + (p - prev).length();
+        prev = p;
+    }
+    let total_s = table_s[TABLE];
+    let mut angles = Vec::with_capacity(segs + 1);
+    let mut j = 0usize;
+    for s in 0..=segs {
+        if s == 0 {
+            angles.push(0.0);
+        } else if s == segs {
+            angles.push(std::f32::consts::FRAC_PI_2);
+        } else {
+            let target = total_s * (s as f32 / segs as f32);
+            while j + 1 < TABLE && table_s[j + 1] < target {
+                j += 1;
+            }
+            let ds = (table_s[j + 1] - table_s[j]).max(1e-7);
+            let t = ((target - table_s[j]) / ds).clamp(0.0, 1.0);
+            angles.push(table_a[j] + (table_a[j + 1] - table_a[j]) * t);
+        }
+    }
+
     let anchors = [
         Vec2::new(half_w - span, half_h - span),
         Vec2::new(-(half_w - span), half_h - span),
@@ -220,8 +279,7 @@ pub(crate) fn squircle_outline(half_w: f32, half_h: f32, r: f32, segs: usize) ->
     };
     let mut out = Vec::with_capacity(4 * (segs + 1));
     for (i, c) in anchors.iter().enumerate() {
-        for s in 0..=segs {
-            let a = s as f32 / segs as f32 * std::f32::consts::FRAC_PI_2;
+        for &a in &angles {
             let (ca, sa) = (a.cos().max(0.0), a.sin().max(0.0));
             let p = *c + rot(i, Vec2::new(ca.powf(alpha), sa.powf(alpha))) * span;
             let n = rot(i, Vec2::new(ca.powf(beta), sa.powf(beta))).normalize();
@@ -273,23 +331,30 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
 /// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
 /// phone pipeline. The flat look stays a plain slab.
 pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+    if d.model == DeviceSize::Duo {
+        let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
+        return crate::duo::body(&st, color, logo, d.flat);
+    }
     if d.flat {
         return flat_body(d);
     }
     if d.model == DeviceSize::Laptop {
         return crate::laptop::body(d, color);
     }
+    if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
+        return crate::watch::body(d, color);
+    }
     crate::hardware::detailed_body(d, color, logo)
 }
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.
 fn flat_body(d: &PhoneDims) -> Mesh {
-    let segs = 20;
+    let segs = 48;
     let ring = squircle_outline(d.half_w, d.half_h, d.corner_r, segs);
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
 
     // Edge profile from back to front: back quarter-arc, flat side, front quarter-arc.
-    let arc_steps = 6;
+    let arc_steps = 12;
     let e = d.edge_r;
     let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new(); // (inset, z, n_xy, n_z)
     for k in 0..=arc_steps {
@@ -327,12 +392,19 @@ fn flat_body(d: &PhoneDims) -> Mesh {
 
 /// Screen surface, just above the glass. UV (0,0) is the top-left of the video frame.
 pub fn phone_screen(d: &PhoneDims) -> Mesh {
+    if d.model == DeviceSize::Duo {
+        let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
+        return crate::duo::inner_screen(&st);
+    }
+    if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) && !d.flat {
+        return crate::watch::screen(d);
+    }
     let sh = d.screen_half();
     let r = d.screen_corner_r();
     let mut ring: Vec<Vec2> = if d.model == DeviceSize::Laptop {
-        outline(sh.x, sh.y, r, 24).into_iter().map(|(p, _)| p).collect()
+        outline(sh.x, sh.y, r, 32).into_iter().map(|(p, _)| p).collect()
     } else {
-        squircle_outline(sh.x, sh.y, r, 28).into_iter().map(|(p, _)| p).collect()
+        squircle_outline(sh.x, sh.y, r, 64).into_iter().map(|(p, _)| p).collect()
     };
     if d.model == DeviceSize::Laptop {
         // A MacBook's display is rounded at the top only: its bottom corners run square into

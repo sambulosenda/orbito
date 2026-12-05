@@ -1,0 +1,1232 @@
+//! Procedural foldable iPhone Duo: two thin Grade-5 titanium halves joined by an articulated
+//! central spine, a continuous 7.6-inch folding OLED inner display that bends smoothly across the
+//! hinge, a 5.4-inch outer cover display with a punch-hole camera on the front half, and a dual-lens
+//! Fusion camera plateau on the rear half.
+//!
+//! Concept dimensions:
+//! - Unfolded (180°): 164.6 mm wide × 117.8 mm tall × 5.2 mm thick
+//! - Folded (0°):      84.1 mm wide × 117.8 mm tall × 11.3 mm thick
+//! - Inner display:    2853 × 2007 px (~1.422:1 landscape)
+//! - Outer display:    1398 × 2034 px (~0.687:1 portrait)
+//!
+//! Normalized to height = 2.0 world units (`MM = 2.0 / 117.8`).
+
+use std::f32::consts::{FRAC_PI_2, PI};
+
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
+
+use crate::mesh::{
+    outline, squircle_outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_FRAME, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC, MAT_COATED,
+};
+
+/// Millimetres to world units: the Duo is 117.8 mm tall = 2.0 world units.
+const MM: f32 = 2.0 / 117.8;
+
+/// Width of each half-leaf (164.6 / 2 = 82.3 mm).
+const LEAF_W: f32 = 82.3 * MM;
+/// Half height (117.8 / 2 = 58.9 mm = 1.0 world unit).
+const HALF_H: f32 = 1.0;
+/// Thickness of a single unfolded leaf (5.2 mm).
+const LEAF_T: f32 = 5.2 * MM;
+/// Half-gap between inner faces at fold = 0° (total closed thickness ≈ 2 * 5.2 + 0.9 = 11.3 mm).
+const FOLD_GAP: f32 = 0.45 * MM;
+/// Outer corner radius (squircle).
+const OUTER_CORNER_R: f32 = 10.5 * MM;
+/// Bezel width around both displays (~3.0 mm).
+const BEZEL: f32 = 3.0 * MM;
+/// Half-width of the flexible crease zone on the inner display.
+const CREASE_HALF: f32 = 4.2 * MM;
+
+/// Aspect ratio of the inner folding display (width / height, landscape unfolded).
+pub const INNER_ASPECT: f32 = (2.0 * LEAF_W - 2.0 * BEZEL) / (2.0 * HALF_H - 2.0 * BEZEL);
+/// Aspect ratio of the outer cover display (width / height, portrait closed).
+pub const OUTER_ASPECT: f32 = (LEAF_W - 2.0 * BEZEL) / (2.0 * HALF_H - 2.0 * BEZEL);
+
+/// Foldable posture presets matching Matte's iPhone Duo workflow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DuoPose {
+    /// Flat unfolded (180°), showing the 7.6" inner display.
+    #[default]
+    Open,
+    /// Partially opened like a book (~132°), cupped toward the camera.
+    Book,
+    /// Folded shut (0°), showing the 5.4" outer cover display (hinge on the left).
+    Closed,
+    /// Half-folded horizontally (~108°), bottom half resting flat on the desk like a mini laptop.
+    Tabletop,
+    /// Folded into an inverted-V tent (~68°), resting on its edges with the outer display forward.
+    Tent,
+}
+
+impl DuoPose {
+    /// Natural fold angle in degrees for this pose.
+    pub fn default_fold_deg(self) -> f32 {
+        match self {
+            DuoPose::Open => 180.0,
+            DuoPose::Book => 132.0,
+            DuoPose::Closed => 0.0,
+            DuoPose::Tabletop => 108.0,
+            DuoPose::Tent => 68.0,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "open" | "unfolded" | "flat" => Some(DuoPose::Open),
+            "book" | "half" | "half-open" => Some(DuoPose::Book),
+            "closed" | "folded" | "cover" => Some(DuoPose::Closed),
+            "tabletop" | "laptop" | "flex" => Some(DuoPose::Tabletop),
+            "tent" | "stand" => Some(DuoPose::Tent),
+            _ => None,
+        }
+    }
+}
+
+/// A timeline keyframe that smoothly folds and re-poses the iPhone Duo at `at` seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FoldMarker {
+    /// Output-timeline seconds when the fold transition begins.
+    pub at: f64,
+    /// Target Duo posture.
+    pub pose: DuoPose,
+    /// Target hinge opening angle in degrees (0 = closed, 180 = flat open).
+    pub fold_deg: f32,
+    /// Transition duration in seconds.
+    pub duration: f64,
+}
+
+/// Evaluated Duo posture at a point in time: fold angle (0..180) and whole-device pose orientation
+/// quaternion + centering offset in device-local space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DuoState {
+    pub fold_deg: f32,
+    pub pose_rot: Quat,
+    pub center_offset: Vec3,
+    /// Approximate bounding half-extents (w, h, d) after pose transform for framing & shadows.
+    pub half_extents: Vec3,
+    /// Lowest Y coordinate of the posed body in local space (for floor shadow & reflection).
+    pub min_y: f32,
+    /// Quarter-turn progress into Tabletop pose: the inner display rotates 90° so the UI stays upright.
+    pub inner_rotation: f32,
+    /// Quarter-turn progress into Tent pose: the outer cover display rotates 90° so the UI stays upright.
+    pub outer_rotation: f32,
+}
+
+/// Smoothstep 0..1.
+fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Ease-in-out cubic for fold timeline transitions (matches `rotation_at`).
+fn ease_in_out_cubic(p: f32) -> f32 {
+    let p = p.clamp(0.0, 1.0);
+    if p < 0.5 { 4.0 * p * p * p } else { 1.0 - (-2.0 * p + 2.0).powi(3) / 2.0 }
+}
+
+/// Computes the exact orientation quaternion for a given `(pose, fold_deg)`.
+fn orientation_for(pose: DuoPose, fold_deg: f32) -> Quat {
+    let fold = fold_deg.clamp(0.0, 180.0);
+    let alpha = ((180.0 - fold) * 0.5).to_radians();
+    match pose {
+        DuoPose::Open | DuoPose::Book | DuoPose::Closed => {
+            // Smoothly pivot +90° around Y as the phone closes so the outer cover screen faces +Z
+            // with the hinge on the left, while open/book shows the inner display straight on.
+            let closed_k = smoothstep(100.0, 12.0, fold);
+            Quat::from_rotation_y(FRAC_PI_2 * closed_k)
+        }
+        DuoPose::Tabletop => {
+            // Hinge horizontal (R_z(+90°)): left leaf goes to bottom, right leaf to top.
+            // Tilt around X by (alpha - 90°) so the bottom leaf rests completely flat on the floor
+            // while the top leaf stands up facing the camera like a mini laptop.
+            Quat::from_rotation_x(alpha - FRAC_PI_2) * Quat::from_rotation_z(FRAC_PI_2)
+        }
+        DuoPose::Tent => {
+            // Hinge horizontal at the top, open edges resting evenly on the desk; left leaf's
+            // outer cover display faces forward and slightly upward toward the camera.
+            Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(-FRAC_PI_2)
+        }
+    }
+}
+
+/// Evaluates the Duo's fold angle and smooth pose orientation at output time `t`.
+pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoState {
+    let mut fold = base_fold_deg.clamp(0.0, 180.0);
+    let mut rot = orientation_for(base_pose, fold);
+    let mut inner_rotation = if base_pose == DuoPose::Tabletop { 1.0 } else { 0.0 };
+    let mut outer_rotation = if base_pose == DuoPose::Tent { 1.0 } else { 0.0 };
+
+    if !markers.is_empty() {
+        let mut sorted: Vec<FoldMarker> = markers.to_vec();
+        sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
+        for (index, m) in sorted.iter().enumerate() {
+            let sample_t = sorted.get(index + 1).map_or(t, |next| t.min(next.at));
+            let dur = m.duration.max(0.05);
+            let target_fold = m.fold_deg.clamp(0.0, 180.0);
+            let target_rot = orientation_for(m.pose, target_fold);
+            let target_inner = if m.pose == DuoPose::Tabletop { 1.0 } else { 0.0 };
+            let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
+            if t < m.at {
+                break;
+            }
+            if sample_t >= m.at + dur {
+                fold = target_fold;
+                rot = target_rot;
+                inner_rotation = target_inner;
+                outer_rotation = target_outer;
+            } else {
+                let e = ease_in_out_cubic(((sample_t - m.at) / dur) as f32);
+                fold = fold + (target_fold - fold) * e;
+                // Ensure shortest-arc quaternion slerp.
+                let q1 = if rot.dot(target_rot) < 0.0 { -target_rot } else { target_rot };
+                rot = rot.slerp(q1, e).normalize();
+                inner_rotation += (target_inner - inner_rotation) * e;
+                outer_rotation += (target_outer - outer_rotation) * e;
+                if sample_t >= t { break; }
+            }
+        }
+    }
+
+    // Compute exact bounding box of the two folded leaves under `rot` so we can keep the device
+    // centred at the origin across every fold angle and pose (no horizontal or vertical jumping).
+    let (left_xf, right_xf) = leaf_transforms(fold);
+    let mut lo = Vec3::splat(f32::INFINITY);
+    let mut hi = Vec3::splat(f32::NEG_INFINITY);
+    let corners_l = leaf_corners(false);
+    let corners_r = leaf_corners(true);
+    for p in corners_l.iter().map(|&c| left_xf.transform_point3(c)).chain(corners_r.iter().map(|&c| right_xf.transform_point3(c))) {
+        let q = rot * p;
+        lo = lo.min(q);
+        hi = hi.max(q);
+    }
+    let center = (lo + hi) * 0.5;
+    let half_extents = (hi - lo) * 0.5;
+    let min_y = lo.y - center.y;
+
+    DuoState {
+        fold_deg: fold,
+        pose_rot: rot,
+        center_offset: -center,
+        half_extents,
+        min_y,
+        inner_rotation,
+        outer_rotation,
+    }
+}
+
+/// Returns the `(left_leaf_transform, right_leaf_transform)` in pre-pose hinge space.
+/// In each leaf's local coordinates:
+/// - Inner display face lies on `z = 0`, facing `+Z`.
+/// - Outer face (cover screen on left leaf, rear cameras on right leaf) lies on `z = -LEAF_T`, facing `-Z`.
+/// - Hinge edge lies at `x = 0`; left leaf extends to `-LEAF_W`, right leaf to `+LEAF_W`.
+fn leaf_transforms(fold_deg: f32) -> (Mat4, Mat4) {
+    let fold = fold_deg.clamp(0.0, 180.0);
+    let alpha = ((180.0 - fold) * 0.5).to_radians();
+    // Subtle outward offset of the two hinge axes as the leaves close so the inner screens keep
+    // a clean 0.9 mm teardrop clearance at 0° instead of colliding.
+    let sep = FOLD_GAP * alpha.sin();
+    let left = Mat4::from_translation(Vec3::new(-sep, 0.0, 0.0)) * Mat4::from_rotation_y(alpha);
+    let right = Mat4::from_translation(Vec3::new(sep, 0.0, 0.0)) * Mat4::from_rotation_y(-alpha);
+    (left, right)
+}
+
+fn leaf_corners(right: bool) -> [Vec3; 8] {
+    let (x0, x1) = if right { (0.0, LEAF_W) } else { (-LEAF_W, 0.0) };
+    let (y0, y1) = (-HALF_H, HALF_H);
+    let (z0, z1) = (-LEAF_T, 0.0);
+    [
+        Vec3::new(x0, y0, z0), Vec3::new(x1, y0, z0), Vec3::new(x0, y1, z0), Vec3::new(x1, y1, z0),
+        Vec3::new(x0, y0, z1), Vec3::new(x1, y0, z1), Vec3::new(x0, y1, z1), Vec3::new(x1, y1, z1),
+    ]
+}
+
+/// Whole-device pose transform (rotation + bounding-box centering) applied to every Duo mesh vertex.
+fn pose_matrix(state: &DuoState) -> Mat4 {
+    Mat4::from_translation(state.center_offset) * Mat4::from_quat(state.pose_rot)
+}
+
+/// `PhoneDims` for an iPhone Duo (used by the camera framing, shadow plane and reflection).
+pub fn dims(state: &DuoState, flat: bool) -> PhoneDims {
+    // Account for 3D depth foreshortening in Tabletop / Tent poses so the nearer bottom edge
+    // stays comfortably framed with studio margin.
+    let depth_pad = (state.half_extents.z - 0.12).max(0.0) * 0.32;
+    let half_w = (state.half_extents.x + depth_pad * 0.45).max(0.45);
+    let half_h = (state.half_extents.y + depth_pad).max(0.45);
+    let half_depth = state.half_extents.z.max(LEAF_T * 0.5);
+    let screen_half_h = (HALF_H - BEZEL).max(0.1);
+    let screen_half_w = (LEAF_W - BEZEL).max(0.1);
+    PhoneDims {
+        half_w,
+        half_h,
+        corner_r: OUTER_CORNER_R,
+        half_depth,
+        edge_r: 1.5 * MM,
+        screen_inset: BEZEL,
+        screen: Vec2::new(screen_half_w, screen_half_h),
+        screen_z: half_depth + 0.001,
+        flat,
+        hardware_scale: 1.0,
+        model: DeviceSize::Duo,
+        base: None,
+    }
+}
+
+/// Computes `screen_uv` (`[sx, sy, ox, oy]`) that cover-fits a video of aspect `src_aspect`
+/// (with `crop = [cx, cy, cw, ch]`) onto a display of aspect `dst_aspect`.
+pub fn cover_screen_uv(src_aspect: f32, dst_aspect: f32, crop: [f32; 4], scroll: f32) -> [f32; 4] {
+    let [cx, cy, cw, ch] = crop;
+    let eff_src = (src_aspect * cw / ch.max(1e-3)).max(0.05);
+    let dst = dst_aspect.max(0.05);
+    let (fx, fy) = if dst > eff_src {
+        (1.0, (eff_src / dst).clamp(0.05, 1.0))
+    } else {
+        ((dst / eff_src).clamp(0.05, 1.0), 1.0)
+    };
+    let sx = cw * fx;
+    let sy = ch * fy;
+    [sx, sy, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + scroll]
+}
+
+// ---------------------------------------------------------------------------
+// Material Palette (Grade 5 Titanium: Night Sky, Star White & Orbito finishes)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct Finish {
+    kind: f32,
+    color: [f32; 3],
+    pbr: [f32; 2],
+    grain: f32,
+}
+
+const fn satin(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [0.92, rough], grain: -0.65 }
+}
+
+const fn metal(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [1.0, rough], grain: 0.0 }
+}
+
+const fn plain(color: [f32; 3], rough: f32) -> Finish {
+    Finish { kind: MAT_PBR, color, pbr: [0.0, rough], grain: 0.0 }
+}
+
+const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
+const LENS_BARREL: Finish = metal([0.015, 0.015, 0.019], 0.26);
+const LENS_SEAT: Finish = metal([0.024, 0.025, 0.030], 0.18);
+const TOUCH_ID_CAP: Finish = metal([0.045, 0.048, 0.058], 0.12);
+const FLASH_RING: Finish = plain([0.70, 0.66, 0.56], 0.44);
+const FLASH_DIFFUSER: Finish = plain([0.92, 0.89, 0.78], 0.48);
+const FLASH_LED: Finish = plain([0.95, 0.80, 0.38], 0.36);
+const FLASH_CORE: Finish = plain([0.98, 0.94, 0.82], 0.28);
+const HOLE: Finish = plain([0.004, 0.004, 0.004], 0.85);
+const PORT_TONGUE: Finish = plain([0.11, 0.11, 0.12], 0.5);
+const FRONT_CAM_CORE: Finish = metal([0.010, 0.016, 0.052], 0.08);
+
+#[derive(Clone, Copy)]
+struct DuoPalette {
+    frame: Finish,
+    hinge: Finish,
+    back_glass: Finish,
+    plateau: Finish,
+    button: Finish,
+    lens_ring: Finish,
+    antenna: Finish,
+    logo: Finish,
+}
+
+impl DuoPalette {
+    fn of(color: DeviceColor) -> Self {
+        // Concept finishes in linear colour space:
+        // - Black  -> Night Sky (deep blue-black Grade 5 titanium)
+        // - Silver -> Star White (bright warm-white titanium & frosted glass)
+        let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match color {
+            DeviceColor::Black => ([0.022, 0.028, 0.042], [0.026, 0.034, 0.050]),   // Night Sky
+            DeviceColor::Silver => ([0.43, 0.425, 0.405], [0.70, 0.695, 0.675]),    // Star White
+            DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
+            DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
+            DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
+            DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.82, 0.29, 0.10]),
+        };
+        let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
+        let grey = (frame_c[0] + frame_c[1] + frame_c[2]) / 3.0;
+        let antenna = frame_c.map(|v| (v * 0.55 + grey * 0.45) * 0.65 + 0.012);
+        DuoPalette {
+            frame: satin(frame_c, 0.43),
+            // Polished brushed titanium hinge spine — slightly glossier so it gleams along the fold.
+            hinge: Finish { kind: MAT_PBR, color: scaled(frame_c, 1.08), pbr: [0.96, 0.31], grain: -0.85 },
+            back_glass: Finish { kind: MAT_COATED, color: glass_c, pbr: [0.0, 0.44], grain: 0.12 },
+            plateau: Finish { kind: MAT_PBR, color: scaled(glass_c, 0.96), pbr: [0.18, 0.32], grain: 0.08 },
+            button: satin(scaled(frame_c, 1.04), 0.30),
+            lens_ring: metal(scaled(frame_c, 0.94), 0.20),
+            antenna: plain(antenna, 0.58),
+            logo: metal(glass_c.map(|c| (c * 1.25 + 0.045).min(1.0)), 0.045),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mesh Builder
+// ---------------------------------------------------------------------------
+
+struct Builder {
+    mesh: Mesh,
+    occ: f32,
+    glazed: bool,
+    xf: Mat4,
+}
+
+impl Builder {
+    fn new(xf: Mat4) -> Self {
+        Self { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, occ: 0.0, glazed: false, xf }
+    }
+
+    fn vert(&mut self, p: Vec3, n: Vec3, f: Finish) -> u32 {
+        let nm = Mat3::from_mat4(self.xf).inverse().transpose();
+        self.mesh.vertices.push(Vertex {
+            pos: self.xf.transform_point3(p).into(),
+            normal: (nm * n).normalize_or_zero().into(),
+            uv: [self.occ, f.grain],
+            material: if self.glazed && f.kind == MAT_PBR { MAT_GLAZED } else { f.kind },
+            color: f.color,
+            pbr: f.pbr,
+        });
+        self.mesh.vertices.len() as u32 - 1
+    }
+
+    fn tri(&mut self, a: u32, b: u32, c: u32) {
+        let v = |i: u32| &self.mesh.vertices[i as usize];
+        let (pa, pb, pc) = (Vec3::from(v(a).pos), Vec3::from(v(b).pos), Vec3::from(v(c).pos));
+        let face = (pb - pa).cross(pc - pa);
+        if face.length_squared() < 1e-16 {
+            return;
+        }
+        let facing = Vec3::from(v(a).normal) + Vec3::from(v(b).normal) + Vec3::from(v(c).normal);
+        if face.dot(facing) >= 0.0 {
+            self.mesh.indices.extend_from_slice(&[a, b, c]);
+        } else {
+            self.mesh.indices.extend_from_slice(&[a, c, b]);
+        }
+    }
+
+    fn cap(&mut self, ring: &[(Vec2, Vec2)], z: f32, normal: Vec3, f: Finish) {
+        let center = ring.iter().map(|(p, _)| *p).fold(Vec2::ZERO, |a, b| a + b) / ring.len().max(1) as f32;
+        let c = self.vert(Vec3::new(center.x, center.y, z), normal, f);
+        let ids: Vec<u32> = ring.iter().map(|(p, _)| self.vert(Vec3::new(p.x, p.y, z), normal, f)).collect();
+        let n = ids.len();
+        for i in 0..n {
+            self.tri(c, ids[i], ids[(i + 1) % n]);
+        }
+    }
+
+    fn slab(&mut self, ring: &[(Vec2, Vec2)], z_back: f32, z_front: f32, edge_r: f32, side: Finish, front: Finish, back: Finish) {
+        let half_t = ((z_front - z_back) * 0.5).max(1e-5);
+        let e = edge_r.min(half_t * 0.92);
+        let arc_steps = 8usize;
+        let mut profile: Vec<(f32, f32, f32, f32)> = Vec::new();
+        for k in 0..=arc_steps {
+            let phi = -FRAC_PI_2 + k as f32 / arc_steps as f32 * FRAC_PI_2;
+            profile.push((e - e * phi.cos(), z_back + e + e * phi.sin(), phi.cos(), phi.sin()));
+        }
+        for k in 0..=arc_steps {
+            let phi = k as f32 / arc_steps as f32 * FRAC_PI_2;
+            profile.push((e - e * phi.cos(), z_front - e + e * phi.sin(), phi.cos(), phi.sin()));
+        }
+        let n = ring.len() as u32;
+        let base = self.mesh.vertices.len() as u32;
+        for &(inset, z, nxy, nz) in &profile {
+            for &(p, rn) in ring {
+                let q = p - rn * inset;
+                // A narrow polished edge catches a controlled highlight above the satin rail.
+                let finish = if side.grain < 0.0 && nz.abs() > 0.92 {
+                    Finish { pbr: [0.96, 0.22], grain: 0.0, ..side }
+                } else { side };
+                self.vert(Vec3::new(q.x, q.y, z), Vec3::new(rn.x * nxy, rn.y * nxy, nz), finish);
+            }
+        }
+        for j in 0..(profile.len() as u32 - 1) {
+            for i in 0..n {
+                let a = base + j * n + i;
+                let b = base + j * n + (i + 1) % n;
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
+        }
+        let cap_ring: Vec<(Vec2, Vec2)> = ring.iter().map(|&(p, rn)| (p - rn * e, rn)).collect();
+        self.cap(&cap_ring, z_front, Vec3::Z, front);
+        self.cap(&cap_ring, z_back, -Vec3::Z, back);
+    }
+
+    fn disc(&mut self, center: Vec2, radius: f32, z: f32, normal: Vec3, segs: usize, f: Finish) {
+        let c = self.vert(Vec3::new(center.x, center.y, z), normal, f);
+        let mut ids = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let a = i as f32 / segs as f32 * 2.0 * PI;
+            ids.push(self.vert(Vec3::new(center.x + radius * a.cos(), center.y + radius * a.sin(), z), normal, f));
+        }
+        for i in 0..segs {
+            self.tri(c, ids[i], ids[(i + 1) % segs]);
+        }
+    }
+
+    fn ring_tube(&mut self, center: Vec2, radius: f32, z0: f32, z1: f32, segs: usize, outward: bool, f: Finish) {
+        let sign = if outward { 1.0 } else { -1.0 };
+        let base = self.mesh.vertices.len() as u32;
+        for z in [z0, z1] {
+            for i in 0..segs {
+                let a = i as f32 / segs as f32 * 2.0 * PI;
+                let (ca, sa) = (a.cos(), a.sin());
+                self.vert(Vec3::new(center.x + radius * ca, center.y + radius * sa, z), Vec3::new(ca * sign, sa * sign, 0.0), f);
+            }
+        }
+        let n = segs as u32;
+        for i in 0..n {
+            let a = base + i;
+            let b = base + (i + 1) % n;
+            self.tri(a, b, b + n);
+            self.tri(a, b + n, a + n);
+        }
+    }
+
+    /// One sapphire window over a shaded optical cavity. Disc UVs let the shader
+    /// evaluate the pupil and curved elements in the camera's own tangent frame.
+    fn optic(&mut self, center: Vec2, radius: f32, z: f32, pupil: f32, depth: f32) {
+        let start = self.mesh.vertices.len();
+        let finish = Finish { kind: MAT_OPTIC, color: [0.20, 0.38, 0.52], pbr: [pupil, depth], grain: 0.0 };
+        let c = self.vert(Vec3::new(center.x, center.y, z), Vec3::Z, finish);
+        self.mesh.vertices[start].uv = [0.0, 0.0];
+        let segments = 96u32;
+        for i in 0..segments {
+            let a = i as f32 / segments as f32 * 2.0 * PI;
+            let uv = Vec2::new(a.cos(), a.sin());
+            let id = self.vert(Vec3::new(center.x + uv.x * radius, center.y + uv.y * radius, z), Vec3::Z, finish);
+            self.mesh.vertices[id as usize].uv = uv.to_array();
+        }
+        for i in 0..segments { self.tri(c, c + 1 + i, c + 1 + (i + 1) % segments); }
+    }
+
+    /// Turned lens collar with a rounded shoulder and recessed inner lip.
+    fn lens_collar(&mut self, center: Vec2, radius: f32, z: f32, height: f32, finish: Finish) {
+        let bevel = 0.25 * MM;
+        let mut profile = vec![(radius, z, 1.0, 0.0)];
+        for k in 0..=8 {
+            let a = k as f32 / 8.0 * FRAC_PI_2;
+            profile.push((radius - bevel + bevel * a.cos(), z + height - bevel + bevel * a.sin(), a.cos(), a.sin()));
+        }
+        profile.push((radius * 0.83 + bevel, z + height, 0.0, 1.0));
+        for k in 0..=8 {
+            let a = k as f32 / 8.0 * FRAC_PI_2;
+            profile.push((radius * 0.83 + bevel - bevel * a.sin(), z + height - bevel + bevel * a.cos(), -a.sin(), a.cos()));
+        }
+        let segs = 64u32;
+        let base = self.mesh.vertices.len() as u32;
+        for &(r, zz, nr, nz) in &profile {
+            for i in 0..segs {
+                let a = i as f32 / segs as f32 * 2.0 * PI;
+                self.vert(Vec3::new(center.x + r * a.cos(), center.y + r * a.sin(), zz),
+                    Vec3::new(nr * a.cos(), nr * a.sin(), nz), finish);
+            }
+        }
+        for j in 0..profile.len() as u32 - 1 {
+            for i in 0..segs {
+                let a = base + j * segs + i;
+                let b = base + j * segs + (i + 1) % segs;
+                self.tri(a, b, b + segs);
+                self.tri(a, b + segs, a + segs);
+            }
+        }
+    }
+
+    fn annulus(&mut self, center: Vec2, r_inner: f32, r_outer: f32, z: f32, normal: Vec3, segs: usize, f: Finish) {
+        let base = self.mesh.vertices.len() as u32;
+        for r in [r_inner, r_outer] {
+            for i in 0..segs {
+                let a = i as f32 / segs as f32 * 2.0 * PI;
+                self.vert(Vec3::new(center.x + r * a.cos(), center.y + r * a.sin(), z), normal, f);
+            }
+        }
+        let n = segs as u32;
+        for i in 0..n {
+            let a = base + i;
+            let b = base + (i + 1) % n;
+            self.tri(a, b, b + n);
+            self.tri(a, b + n, a + n);
+        }
+    }
+}
+
+fn corner_sample(angle: f32) -> (Vec2, Vec2) {
+    let v = Vec2::new(angle.cos(), angle.sin());
+    let point = v.signum() * v.abs().powf(2.0 / 2.6);
+    let normal = (v.signum() * v.abs().powf(2.0 - 2.0 / 2.6)).normalize();
+    (point, normal)
+}
+
+/// Asymmetric leaf outline: squircle corners (`r_outer`) on the outer edge and tight chamfer
+/// corners (`r_hinge`) along the hinge edge `x = 0`.
+/// For `right == true`: `x ∈ [x_hinge, x_outer]`.
+/// For `right == false`: `x ∈ [-x_outer, -x_hinge]`.
+fn leaf_outline(right: bool, inset: f32, r_outer: f32, r_hinge: f32, segs: usize) -> Vec<(Vec2, Vec2)> {
+    let x_hi = LEAF_W - inset;
+    let x_lo = inset.min(0.6 * MM);
+    let y_hi = HALF_H - inset;
+    let (xmin, xmax) = if right { (x_lo, x_hi) } else { (-x_hi, -x_lo) };
+    let (r_tr, r_tl, r_bl, r_br) = if right {
+        (r_outer, r_hinge, r_hinge, r_outer)
+    } else {
+        (r_hinge, r_outer, r_outer, r_hinge)
+    };
+    let [r_tr, r_tl, r_bl, r_br] = [r_tr, r_tl, r_bl, r_br].map(|r| r * 1.2515);
+    let radii = [r_tr, r_tl, r_bl, r_br];
+    let anchors = [
+        Vec2::new(xmax - r_tr, y_hi - r_tr),
+        Vec2::new(xmin + r_tl, y_hi - r_tl),
+        Vec2::new(xmin + r_bl, -y_hi + r_bl),
+        Vec2::new(xmax - r_br, -y_hi + r_br),
+    ];
+    let mut out = Vec::with_capacity(4 * (segs + 1));
+    for i in 0..4 {
+        let a0 = i as f32 * FRAC_PI_2;
+        let r = radii[i].max(0.001);
+        let c = anchors[i];
+        for s in 0..=segs {
+            let a = a0 + s as f32 / segs as f32 * FRAC_PI_2;
+            let (p, n) = corner_sample(a);
+            out.push((c + p * r, n));
+        }
+    }
+    out
+}
+
+/// Builds the full procedural iPhone Duo body mesh at `state`.
+pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mesh {
+    let pal = DuoPalette::of(color);
+    let pose_xf = pose_matrix(state);
+    let (left_leaf, right_leaf) = leaf_transforms(state.fold_deg);
+    let mut b = Builder::new(Mat4::IDENTITY);
+
+    let frame_f = if flat { Finish { kind: MAT_FRAME, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 } } else { pal.frame };
+    let back_f = if flat { frame_f } else { pal.back_glass };
+    let hinge_f = if flat { frame_f } else { pal.hinge };
+    let edge_r = if flat { 0.8 * MM } else { 0.85 * MM };
+
+    // 1. Left leaf (cover screen half)
+    b.xf = pose_xf * left_leaf;
+    let left_ring = leaf_outline(false, 0.0, OUTER_CORNER_R, 1.2 * MM, 24);
+    // Front (+Z) is inner bezel glass, back (-Z) is outer cover glass!
+    b.slab(&left_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, BLACK_GLASS);
+
+    if !flat {
+        // Outer cover display pinhole selfie camera (real iPhone Duo uses side Touch ID instead of
+        // Face ID, so the cover screen has a clean punch-hole camera in the upper-right when viewed
+        // closed, plus an ultra-slim earpiece slit in the top bezel).
+        // Viewed from outside (-Z), `-LEAF_W` is the right edge and `0` is the left (hinge) edge.
+        // Where a recording of the cover screen has its own black cutout: 6 mm across, its
+        // centre 7.9 mm in from the screen's top and outer edges (measured on the Simulator's
+        // 1398×2034 screen: 110 px across, centred 144 px in from each).
+        let cam_cx = -LEAF_W + BEZEL + 7.86 * MM;
+        let cam_cy = HALF_H - BEZEL - 7.86 * MM;
+        b.disc(Vec2::new(cam_cx, cam_cy), 3.0 * MM, -LEAF_T - 0.0024, -Vec3::Z, 24, BLACK_GLASS);
+        b.disc(Vec2::new(cam_cx, cam_cy), 1.45 * MM, -LEAF_T - 0.0027, -Vec3::Z, 18, FRONT_CAM_CORE);
+        // Micro-slit earpiece tucked cleanly in the top bezel
+        let ear_ring = outline(6.2 * MM, 0.45 * MM, 0.42 * MM, 6);
+        let shifted_ear: Vec<(Vec2, Vec2)> = ear_ring
+            .into_iter()
+            .map(|(p, n)| (p + Vec2::new(-LEAF_W * 0.5, HALF_H - BEZEL * 0.48), n))
+            .collect();
+        b.cap(&shifted_ear, -LEAF_T - 0.0005, -Vec3::Z, HOLE);
+
+        // Volume buttons along left outer edge (-LEAF_W)
+        let edge_xf = b.xf * Mat4::from_cols(Vec3::Z.extend(0.0), Vec3::Y.extend(0.0), (-Vec3::X).extend(0.0), Vec3::new(-LEAF_W, 0.0, -LEAF_T * 0.5).extend(1.0));
+        let prev_xf = b.xf;
+        b.xf = edge_xf;
+        for y_mm in [22.0f32, 9.0] {
+            let btn_ring = outline(0.95 * MM, 4.6 * MM, 0.85 * MM, 6);
+            let shifted: Vec<(Vec2, Vec2)> = btn_ring.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
+            b.slab(&shifted, 0.0, 0.75 * MM, 0.35 * MM, pal.button, pal.button, pal.button);
+        }
+        // Subtle titanium antenna bands on the outer left rail
+        for y_mm in [44.0f32, -44.0] {
+            let band = outline(LEAF_T * 0.44, 0.75 * MM, 0.2 * MM, 3);
+            let shifted: Vec<(Vec2, Vec2)> = band.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
+            b.cap(&shifted, 0.0005, Vec3::Z, pal.antenna);
+        }
+        b.xf = prev_xf;
+    }
+
+    // 2. Right leaf (rear dual camera half)
+    b.xf = pose_xf * right_leaf;
+    let right_ring = leaf_outline(true, 0.0, OUTER_CORNER_R, 1.2 * MM, 24);
+    // Front (+Z) is inner bezel glass; back (-Z) is Grade-5 titanium perimeter rail with recessed
+    // colour-matched frosted Ceramic Shield back glass panel inset cleanly inside it.
+    b.slab(&right_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, if flat { back_f } else { pal.frame });
+
+    if !flat {
+        // Rear Dual Fusion camera plateau on the -Z back of the right leaf (top outer corner).
+        // Seen from behind (-Z), the outer edge of the right leaf is at +LEAF_W (which appears on
+        // the top-left when viewing the back of the closed phone!).
+        let prev_xf = b.xf;
+        // Local camera-back frame: +Z points out of the rear back glass (-Z in leaf space),
+        // +X points from outer edge toward hinge (-X in leaf space).
+        let back_xf = prev_xf * Mat4::from_cols((-Vec3::X).extend(0.0), Vec3::Y.extend(0.0), (-Vec3::Z).extend(0.0), Vec3::new(0.0, 0.0, -LEAF_T).extend(1.0));
+        b.xf = back_xf;
+
+        // Inset colour-matched frosted Ceramic Shield back glass panel with delicate seam occlusion
+        // so the brushed titanium perimeter frame reads distinctly around the glass edge.
+        let glass_inset = 1.85 * MM;
+        let glass_ring: Vec<(Vec2, Vec2)> = leaf_outline(false, glass_inset, (OUTER_CORNER_R - glass_inset).max(2.0 * MM), 1.0 * MM, 12);
+        b.occ = 0.22;
+        b.cap(&glass_ring, 0.0002, Vec3::Z, pal.frame);
+        b.occ = 0.0;
+        let glass_inner: Vec<(Vec2, Vec2)> = leaf_outline(false, glass_inset + 0.35 * MM, (OUTER_CORNER_R - glass_inset - 0.35 * MM).max(2.0 * MM), 0.9 * MM, 12);
+        b.cap(&glass_inner, 0.00045, Vec3::Z, pal.back_glass);
+
+        // Full-width horizontal Fusion camera plateau spanning across the upper back (matching the
+        // real Apple iPhone Duo / iPhone Air camera bar): dual 48MP lenses on the left, True Tone
+        // LED flash and rear microphone integrated into the right end of the bar.
+        let plat_cx = -LEAF_W * 0.5;
+        let plat_cy = HALF_H - 16.5 * MM;
+        let plat_hw = LEAF_W * 0.5 - 4.4 * MM;
+        let plat_hh = 10.6 * MM;
+        let plat_h = 2.2 * MM;
+        // Soft machined contact-shadow skirt under the plateau base (removes harsh razor crease).
+        let skirt_ring: Vec<(Vec2, Vec2)> = squircle_outline(plat_hw + 0.95 * MM, plat_hh + 0.95 * MM, 9.2 * MM, 12)
+            .into_iter()
+            .map(|(p, n)| (p + Vec2::new(plat_cx, plat_cy), n))
+            .collect();
+        b.occ = 0.26;
+        b.cap(&skirt_ring, 0.00055, Vec3::Z, pal.back_glass);
+        b.occ = 0.0;
+        let plat_ring: Vec<(Vec2, Vec2)> = squircle_outline(plat_hw, plat_hh, 8.6 * MM, 12)
+            .into_iter()
+            .map(|(p, n)| (p + Vec2::new(plat_cx, plat_cy), n))
+            .collect();
+        b.slab(&plat_ring, 0.0005, plat_h, 1.05 * MM, pal.plateau, pal.plateau, pal.plateau);
+
+        // Two flagship 48MP Fusion camera lenses side-by-side on the left end of the full-width bar
+        // with machined titanium bezel rings, recessed dark seats, aperture stops & AR optical tint.
+        let lens_r = 6.5 * MM;
+        let lens_h = 1.68 * MM;
+        let lx0 = plat_cx - plat_hw + 12.2 * MM;
+        let lx1 = lx0 + 16.4 * MM;
+        for (idx, lx) in [lx0, lx1].iter().enumerate() {
+            let c = Vec2::new(*lx, plat_cy);
+            // Soft ambient occlusion collar where each titanium ring rises from the plateau
+            b.occ = 0.24;
+            b.annulus(c, lens_r * 0.96, lens_r + 0.75 * MM, plat_h + 0.0003, Vec3::Z, 32, pal.plateau);
+            b.occ = 0.0;
+            // Outer machined titanium trim ring + chamfered lip
+            b.lens_collar(c, lens_r, plat_h, lens_h, pal.lens_ring);
+            b.annulus(c, lens_r * 0.77, lens_r * 0.83, plat_h + lens_h * 0.94, Vec3::Z, 32, LENS_SEAT);
+            // The dark recessed barrel surrounds a single optical window. Pupil
+            // depth and curvature differ between the wide and telephoto cameras.
+            b.ring_tube(c, lens_r * 0.77, plat_h + lens_h * 0.25, plat_h + lens_h * 0.94, 64, false, LENS_BARREL);
+            b.optic(c, lens_r * 0.77, plat_h + lens_h * 0.90,
+                if idx == 0 { 0.40 } else { 0.31 }, if idx == 0 { 0.20 } else { 0.30 });
+        }
+
+        // True Tone LED flash & rear mic integrated into the right end of the full-width bar
+        let fx = plat_cx + plat_hw - 10.8 * MM;
+        let flash_c = Vec2::new(fx, plat_cy + 3.2 * MM);
+        b.occ = 0.18;
+        b.disc(flash_c, 2.75 * MM, plat_h + 0.0004, Vec3::Z, 24, pal.lens_ring);
+        b.occ = 0.0;
+        b.disc(flash_c, 2.35 * MM, plat_h + 0.0006, Vec3::Z, 24, FLASH_RING);
+        b.disc(flash_c, 1.95 * MM, plat_h + 0.0008, Vec3::Z, 24, FLASH_DIFFUSER);
+        b.disc(flash_c, 1.25 * MM, plat_h + 0.0010, Vec3::Z, 20, FLASH_LED);
+        b.disc(flash_c, 0.75 * MM, plat_h + 0.0012, Vec3::Z, 16, FLASH_CORE);
+        let mic_c = Vec2::new(fx, plat_cy - 3.6 * MM);
+        b.annulus(mic_c, 0.95 * MM, 1.25 * MM, plat_h + 0.0005, Vec3::Z, 16, pal.lens_ring);
+        b.disc(mic_c, 0.95 * MM, plat_h + 0.0006, Vec3::Z, 16, HOLE);
+
+        // Optional logo centered on the back glass (ear-clipped so concave bite is crisp)
+        if logo {
+            let logo_cx = -LEAF_W * 0.5;
+            let logo_cy = -4.0 * MM;
+            let logo_scale = 20.0 * MM;
+            for outline in crate::logo::OUTLINES {
+                let pts: Vec<Vec2> = outline.iter().map(|p| Vec2::new(logo_cx + p[0] * logo_scale, logo_cy + p[1] * logo_scale)).collect();
+                let ids: Vec<u32> = pts.iter().map(|p| b.vert(Vec3::new(p.x, p.y, 0.0007), Vec3::Z, pal.logo)).collect();
+                for [i0, i1, i2] in crate::hardware::ears(&pts) {
+                    b.tri(ids[i0], ids[i1], ids[i2]);
+                }
+            }
+        }
+
+        // Side Touch ID power button along right outer edge (+LEAF_W): slightly recessed dark
+        // sapphire-crystal capacitive cap framed in titanium, just like Apple's Touch ID button.
+        b.xf = prev_xf * Mat4::from_cols((-Vec3::Z).extend(0.0), Vec3::Y.extend(0.0), Vec3::X.extend(0.0), Vec3::new(LEAF_W, 0.0, -LEAF_T * 0.5).extend(1.0));
+        let pwr_ring = outline(1.05 * MM, 7.2 * MM, 0.95 * MM, 6);
+        let pwr_shifted: Vec<(Vec2, Vec2)> = pwr_ring.into_iter().map(|(p, n)| (p + Vec2::new(0.0, 14.0 * MM), n)).collect();
+        b.slab(&pwr_shifted, 0.0, 0.55 * MM, 0.25 * MM, pal.button, TOUCH_ID_CAP, pal.button);
+        for y_mm in [44.0f32, -44.0] {
+            let band = outline(LEAF_T * 0.44, 0.75 * MM, 0.2 * MM, 3);
+            let shifted: Vec<(Vec2, Vec2)> = band.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
+            b.cap(&shifted, 0.0005, Vec3::Z, pal.antenna);
+        }
+
+        // Bottom edge: USB-C port & speaker grilles
+        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), Vec3::Z.extend(0.0), (-Vec3::Y).extend(0.0), Vec3::new(LEAF_W * 0.5, -HALF_H, -LEAF_T * 0.5).extend(1.0));
+        let usb_ring = outline(4.2 * MM, 1.35 * MM, 1.25 * MM, 6);
+        b.cap(&usb_ring, 0.0005, Vec3::Z, HOLE);
+        let tongue = outline(2.8 * MM, 0.35 * MM, 0.25 * MM, 4);
+        b.cap(&tongue, 0.0007, Vec3::Z, PORT_TONGUE);
+        for side_s in [-1.0f32, 1.0] {
+            for k in 0..5 {
+                let hx = side_s * (10.0 + k as f32 * 2.1) * MM;
+                b.disc(Vec2::new(hx, 0.0), 0.55 * MM, 0.0005, Vec3::Z, 10, HOLE);
+            }
+        }
+        b.xf = prev_xf;
+    }
+
+    // 3. Articulated titanium hinge spine bridging the two halves seamlessly at every fold angle.
+    // The two leaves' hinge edges meet along `x = ±sep, z = 0` on the inner side and extend to
+    // `x = ±(sep + LEAF_T * sin α), z = -LEAF_T * cos α` on the outer side. Placing the curved
+    // spine right across that outer span keeps it 100% flush from 0° (closed) through 180° (open).
+    b.xf = pose_xf;
+    let fold_rad = ((180.0 - state.fold_deg.clamp(0.0, 180.0)) * 0.5).to_radians();
+    let sep = FOLD_GAP * fold_rad.sin();
+    let outer_x = sep + (LEAF_T - edge_r * 0.4) * fold_rad.sin();
+    let outer_z = -LEAF_T * fold_rad.cos();
+    let spine_rx = outer_x.max(1.6 * MM);
+    // Protrudes smoothly behind the hinge when folded (making the iconic rounded titanium spine),
+    // and flattens nearly flush into the seam when fully unfolded at 180°.
+    let spine_rz = (LEAF_T * 0.48) * fold_rad.sin() + 0.35 * MM;
+    let spine_half_h = HALF_H - 0.95 * MM;
+    let end_round = 1.2 * MM;
+    let spine_segs = 48usize;
+    // Rounded terminal shoulders replace the old triangular caps. Each row
+    // is an elliptical section; the last rows roll inward into a flat end face.
+    let mut profile = Vec::new();
+    for sign in [-1.0f32, 1.0] {
+        for k in 0..=8 {
+            let t = if sign < 0.0 { 8 - k } else { k } as f32 / 8.0;
+            let angle = t * FRAC_PI_2;
+            let y = sign * (spine_half_h - end_round + end_round * angle.sin());
+            let inset = end_round * (1.0 - angle.cos());
+            profile.push((y, inset, angle.cos(), sign * angle.sin()));
+        }
+    }
+    let base = b.mesh.vertices.len() as u32;
+    for &(y, inset, radial_n, end_n) in &profile {
+        let rx = (spine_rx - inset).max(spine_rx * 0.25);
+        let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
+        for i in 0..=spine_segs {
+            let a = i as f32 / spine_segs as f32 * PI;
+            let (sa, ca) = a.sin_cos();
+            let radial = Vec3::new(ca / rx, 0.0, -sa / rz).normalize();
+            let n = (radial * radial_n + Vec3::Y * end_n).normalize();
+            b.vert(Vec3::new(ca * rx, y, outer_z - sa * rz), n, hinge_f);
+        }
+    }
+    let row = (spine_segs + 1) as u32;
+    for j in 0..profile.len() as u32 - 1 {
+        for i in 0..spine_segs as u32 {
+            let a = base + j * row + i;
+            b.tri(a, a + 1, a + row + 1);
+            b.tri(a, a + row + 1, a + row);
+        }
+    }
+    for &(y, inset, _, sign) in &[profile[0], profile[profile.len() - 1]] {
+        let rx = (spine_rx - inset).max(spine_rx * 0.25);
+        let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
+        let n = Vec3::Y * sign;
+        let c = b.vert(Vec3::new(0.0, y, outer_z), n, hinge_f);
+        let start = b.mesh.vertices.len() as u32;
+        for i in 0..=spine_segs {
+            let a = i as f32 / spine_segs as f32 * PI;
+            b.vert(Vec3::new(a.cos() * rx, y, outer_z - a.sin() * rz), n, hinge_f);
+        }
+        for i in 0..spine_segs as u32 { b.tri(c, start + i, start + i + 1); }
+    }
+    // Fine assembly seams near the two hinge bearings, flush with the shell.
+    if !flat {
+        for sign in [-1.0f32, 1.0] {
+            let y = sign * (spine_half_h - 3.0 * MM);
+            let base = b.mesh.vertices.len() as u32;
+            for yy in [y - 0.08 * MM, y + 0.08 * MM] {
+                for i in 0..=spine_segs {
+                    let a = i as f32 / spine_segs as f32 * PI;
+                    let n = Vec3::new(a.cos() / spine_rx, 0.0, -a.sin() / spine_rz).normalize();
+                    let p = Vec3::new(a.cos() * spine_rx, yy, outer_z - a.sin() * spine_rz) + n * (0.012 * MM);
+                    b.vert(p, n, plain(pal.hinge.color.map(|v| v * 0.25), 0.58));
+                }
+            }
+            for i in 0..spine_segs as u32 {
+                let a = base + i;
+                b.tri(a, a + 1, a + row + 1);
+                b.tri(a, a + row + 1, a + row);
+            }
+        }
+    }
+    // Flexible top and bottom bezel strips share the OLED bend, at every fold angle.
+    for &(y0, y1) in &[(HALF_H - BEZEL, HALF_H - edge_r), (-HALF_H + edge_r, -HALF_H + BEZEL)] {
+        let base = b.mesh.vertices.len() as u32;
+        let steps = 48;
+        for i in 0..=steps {
+            let s = -CREASE_HALF + 2.0 * CREASE_HALF * i as f32 / steps as f32;
+            for y in [y0, y1] {
+                let (p, n) = inner_surface_point(s, y, state.fold_deg);
+                b.vert(p, n, BLACK_GLASS);
+            }
+        }
+        for i in 0..steps {
+            let a = base + i * 2;
+            b.tri(a, a + 2, a + 3);
+            b.tri(a, a + 3, a + 1);
+        }
+    }
+
+    b.mesh
+}
+
+/// Evaluates a point `(s, y)` on the continuous inner folding OLED surface (where `s ∈ [-inner_hw, +inner_hw]`
+/// is the unfolded coordinate from the hinge center and `y ∈ [-inner_hh, +inner_hh]`) in pre-pose hinge space.
+/// Returns `(position, unit_normal)`.
+fn inner_surface_point(s: f32, y: f32, fold_deg: f32) -> (Vec3, Vec3) {
+    let fold = fold_deg.clamp(0.0, 180.0);
+    let alpha = ((180.0 - fold) * 0.5).to_radians();
+    let sep = FOLD_GAP * alpha.sin();
+    let z_lift = 0.0012;
+
+    if alpha < 1e-4 {
+        return (Vec3::new(s, y, z_lift), Vec3::Z);
+    }
+
+    // Smooth bend zone `|s| <= CREASE_HALF` joins the two flat hinged planes with C1 tangent continuity.
+    let c = CREASE_HALF;
+    let abs_s = s.abs();
+    let sign = if s >= 0.0 { 1.0 } else { -1.0 };
+
+    if abs_s >= c {
+        let (left_xf, right_xf) = leaf_transforms(fold);
+        let xf = if s >= 0.0 { right_xf } else { left_xf };
+        let p = xf.transform_point3(Vec3::new(s, y, z_lift));
+        let n = xf.transform_vector3(Vec3::Z).normalize_or_zero();
+        return (p, n);
+    }
+
+    // Symmetric Hermite bend: exact leaf endpoints and tangents. The normal comes
+    // from the actual derivative, including the narrowing of the closed hinge.
+    let t = abs_s / c;
+    let end_x = sep + c * alpha.cos() - z_lift * alpha.sin();
+    let end_z = c * alpha.sin() + z_lift * alpha.cos();
+    let end_dx = c * alpha.cos();
+    let end_dz = c * alpha.sin();
+    let cubic = (end_dx - end_x) * 0.5;
+    let linear = end_x - cubic;
+    let x = sign * (linear * t + cubic * t * t * t);
+    let z = end_z - 0.5 * end_dz * (1.0 - t * t);
+    let dx = linear + 3.0 * cubic * t * t;
+    let dz = end_dz * t;
+    let n = Vec3::new(-sign * dz, 0.0, dx).normalize();
+    (Vec3::new(x, y, z), n)
+}
+
+/// Builds the continuous 7.6" inner folding OLED display mesh (smoothly curved across the hinge,
+/// squircle-clipped at the 4 outer corners, UV `(0,0)` = top-left of inner video).
+pub fn inner_screen(state: &DuoState) -> Mesh {
+    let hw = LEAF_W - BEZEL;
+    let hh = HALF_H - BEZEL;
+    let corner_r = (OUTER_CORNER_R - BEZEL).max(0.01) * 1.2515;
+    let pose_xf = pose_matrix(state);
+    let nm = Mat3::from_mat4(pose_xf).inverse().transpose();
+
+    // X columns: dense across the hinge crease + clean spacing across left/right halves + corners.
+    let mut xs: Vec<f32> = Vec::new();
+    let push_span = |xs: &mut Vec<f32>, a: f32, b: f32, steps: usize| {
+        for i in 0..steps {
+            xs.push(a + (b - a) * (i as f32 / steps as f32));
+        }
+    };
+    push_span(&mut xs, -hw, -hw + corner_r, 6);
+    push_span(&mut xs, -hw + corner_r, -CREASE_HALF, 4);
+    push_span(&mut xs, -CREASE_HALF, CREASE_HALF, 48);
+    push_span(&mut xs, CREASE_HALF, hw - corner_r, 4);
+    push_span(&mut xs, hw - corner_r, hw, 6);
+    xs.push(hw);
+
+    let mut ys: Vec<f32> = Vec::new();
+    push_span(&mut ys, -hh, -hh + corner_r, 6);
+    push_span(&mut ys, -hh + corner_r, hh - corner_r, 4);
+    push_span(&mut ys, hh - corner_r, hh, 6);
+    ys.push(hh);
+
+    // Clamp each grid vertex onto the rounded rectangle boundary so corners are crisp squircles.
+    let clamp_to_rrect = |x: f32, y: f32| -> (f32, f32) {
+        let ax = x.abs() - (hw - corner_r);
+        let ay = y.abs() - (hh - corner_r);
+        if ax > 0.0 && ay > 0.0 {
+            let d = (ax.powf(2.6) + ay.powf(2.6)).powf(1.0 / 2.6);
+            if d > corner_r {
+                let s = corner_r / d;
+                return (x.signum() * (hw - corner_r + ax * s), y.signum() * (hh - corner_r + ay * s));
+            }
+        }
+        (x, y)
+    };
+
+    let cols = xs.len();
+    let rows = ys.len();
+    let mut mesh = Mesh { vertices: Vec::with_capacity(cols * rows), indices: Vec::with_capacity((cols - 1) * (rows - 1) * 6) };
+
+    for &raw_y in &ys {
+        for &raw_x in &xs {
+            let (sx, sy) = clamp_to_rrect(raw_x, raw_y);
+            let (p, n) = inner_surface_point(sx, sy, state.fold_deg);
+            let [u, v] = rotated_uv([(sx + hw) / (2.0 * hw), (hh - sy) / (2.0 * hh)], state.inner_rotation);
+            mesh.vertices.push(Vertex::new(
+                pose_xf.transform_point3(p).into(),
+                (nm * n).normalize_or_zero().into(),
+                [u, v],
+                MAT_GLASS,
+            ));
+        }
+    }
+
+    for r in 0..(rows - 1) {
+        for c in 0..(cols - 1) {
+            let a = (r * cols + c) as u32;
+            let b = a + 1;
+            let d = ((r + 1) * cols + c) as u32;
+            let e = d + 1;
+            mesh.indices.extend_from_slice(&[a, b, e, a, e, d]);
+        }
+    }
+
+    mesh
+}
+
+/// Rotate about the screen centre, retaining coverage throughout the transition.
+fn rotated_uv(uv: [f32; 2], turns: f32) -> [f32; 2] {
+    let (sin, cos) = (turns * FRAC_PI_2).sin_cos();
+    let extent = cos.abs() + sin.abs();
+    let x = uv[0] - 0.5;
+    let y = uv[1] - 0.5;
+    [0.5 + (cos * x + sin * y) / extent, 0.5 + (-sin * x + cos * y) / extent]
+}
+
+pub fn rotated_aspect(aspect: f32, turns: f32) -> f32 {
+    aspect.powf(1.0 - 2.0 * turns)
+}
+
+/// Builds the 5.4" outer cover display mesh on the `-Z` face of the left leaf.
+/// UV `(0,0)` is top-left when viewing the closed phone upright (hinge on the left!).
+pub fn outer_screen(state: &DuoState) -> Mesh {
+    let pose_xf = pose_matrix(state);
+    let (left_leaf, _) = leaf_transforms(state.fold_deg);
+    let xf = pose_xf * left_leaf;
+    let nm = Mat3::from_mat4(xf).inverse().transpose();
+
+    // Outer cover display sits on the -Z face of the left leaf (x ∈ [-LEAF_W + BEZEL, -BEZEL]).
+    let x_min = -LEAF_W + BEZEL;
+    let x_max = -BEZEL;
+    let hh = HALF_H - BEZEL;
+    let cx = (x_min + x_max) * 0.5;
+    let hw = (x_max - x_min) * 0.5;
+    let r_outer = (OUTER_CORNER_R - BEZEL).max(0.01) * 1.2515;
+    let r_hinge = 3.2 * MM * 1.2515;
+
+    // Build rounded outline with slightly tighter corners near the hinge edge (x_max) and full
+    // squircle corners on the outer edge (x_min).
+    let segs = 14usize;
+    let radii = [r_hinge, r_outer, r_outer, r_hinge];
+    let anchors = [
+        Vec2::new(x_max - r_hinge, hh - r_hinge),
+        Vec2::new(x_min + r_outer, hh - r_outer),
+        Vec2::new(x_min + r_outer, -hh + r_outer),
+        Vec2::new(x_max - r_hinge, -hh + r_hinge),
+    ];
+    let mut ring: Vec<Vec2> = Vec::with_capacity(4 * (segs + 1));
+    for i in 0..4 {
+        let a0 = i as f32 * FRAC_PI_2;
+        let r = radii[i];
+        let c = anchors[i];
+        for s in 0..=segs {
+            let a = a0 + s as f32 / segs as f32 * FRAC_PI_2;
+            ring.push(c + corner_sample(a).0 * r);
+        }
+    }
+
+    // Just outside the cover glass (-LEAF_T), facing -Z in leaf space (which points +Z toward camera when closed!).
+    let z = -LEAF_T - 0.0014;
+    let normal: [f32; 3] = (nm * (-Vec3::Z)).normalize_or_zero().into();
+    // When looking at the -Z face from outside: +X in leaf space (hinge, x_max) is on the LEFT (u = 0),
+    // and -X in leaf space (outer edge, x_min) is on the RIGHT (u = 1). In Tent pose, the hinge sits
+    // along the top horizontal edge so UVs rotate 90° to stay upright for the viewer.
+    let uv_of = |p: Vec2| -> [f32; 2] {
+        rotated_uv([(x_max - p.x) / (2.0 * hw), (hh - p.y) / (2.0 * hh)], -state.outer_rotation)
+    };
+
+    let mut mesh = Mesh { vertices: Vec::with_capacity(ring.len() + 1), indices: Vec::with_capacity(ring.len() * 3) };
+    mesh.vertices.push(Vertex::new(xf.transform_point3(Vec3::new(cx, 0.0, z)).into(), normal, uv_of(Vec2::new(cx, 0.0)), MAT_GLASS));
+    for p in &ring {
+        mesh.vertices.push(Vertex::new(xf.transform_point3(Vec3::new(p.x, p.y, z)).into(), normal, uv_of(*p), MAT_GLASS));
+    }
+    let n = ring.len() as u32;
+    for i in 0..n {
+        let a = 1 + i;
+        let b = 1 + (i + 1) % n;
+        // Flipped winding because normal faces -Z in leaf space.
+        mesh.indices.extend_from_slice(&[0, b, a]);
+    }
+    mesh
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detailed_meshes_remain_finite_and_consistently_wound_through_folds() {
+        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent] {
+            for fold in [0.0, 1.0, 25.0, 68.0, 90.0, 108.0, 120.0, 132.0, 179.0, 180.0] {
+                let state = state_at(pose, fold, &[], 0.0);
+                for flat in [false, true] {
+                    let mesh = body(&state, DeviceColor::Silver, true, flat);
+                    for v in &mesh.vertices {
+                        assert!(Vec3::from(v.pos).is_finite());
+                        assert!((Vec3::from(v.normal).length() - 1.0).abs() < 1e-4);
+                        assert!(v.color.iter().chain(v.pbr.iter()).all(|x| x.is_finite()));
+                    }
+                    for tri in mesh.indices.chunks_exact(3) {
+                        let a = &mesh.vertices[tri[0] as usize];
+                        let b = &mesh.vertices[tri[1] as usize];
+                        let c = &mesh.vertices[tri[2] as usize];
+                        let face = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos));
+                        let n = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
+                        assert!(face.dot(n) >= -1e-10, "inverted triangle at {pose:?}, {fold}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn closing_orientation_has_no_threshold_jump() {
+        let a = state_at(DuoPose::Closed, 24.999, &[], 0.0);
+        let b = state_at(DuoPose::Closed, 25.001, &[], 0.0);
+        assert!(a.pose_rot.dot(b.pose_rot).abs() > 0.999999);
+    }
+
+    #[test]
+    fn overlapping_markers_start_from_the_interrupted_pose() {
+        let markers = [
+            FoldMarker { at: 0.0, pose: DuoPose::Closed, fold_deg: 0.0, duration: 2.0 },
+            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0 },
+        ];
+        let before = state_at(DuoPose::Open, 180.0, &markers, 0.99999);
+        let after = state_at(DuoPose::Open, 180.0, &markers, 1.00001);
+        assert!((before.fold_deg - after.fold_deg).abs() < 0.01);
+        let end = state_at(DuoPose::Open, 180.0, &markers, 2.0);
+        assert!((end.fold_deg - 180.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn bend_matches_leaf_positions_and_geometric_normals_at_every_angle() {
+        for deg in 0..=180 {
+            for sign in [-1.0, 1.0] {
+                let edge = sign * CREASE_HALF;
+                let (p, n) = inner_surface_point(edge, 0.0, deg as f32);
+                let (inside, inside_n) = inner_surface_point(edge - sign * 1e-6, 0.0, deg as f32);
+                assert!(p.distance(inside) < 3e-6, "seam at {deg}");
+                assert!(n.dot(inside_n) > 0.9999, "normal seam at {deg}");
+                for i in 1..48 {
+                    let x = sign * CREASE_HALF * i as f32 / 48.0;
+                    let (_, normal) = inner_surface_point(x, 0.0, deg as f32);
+                    let (a, _) = inner_surface_point(x - 1e-5, 0.0, deg as f32);
+                    let (b, _) = inner_surface_point(x + 1e-5, 0.0, deg as f32);
+                    let tangent = (b - a).normalize();
+                    assert!(normal.dot(tangent).abs() < 0.003, "incorrect normal at {deg}");
+                    assert!(b.x >= a.x, "fold doubles back at {deg}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn display_orientation_is_continuous_across_transition_midpoint() {
+        for pose in [DuoPose::Tabletop, DuoPose::Tent] {
+            let markers = [FoldMarker { at: 0.0, pose, fold_deg: pose.default_fold_deg(), duration: 1.0 }];
+            let a = state_at(DuoPose::Open, 180.0, &markers, 0.4999);
+            let b = state_at(DuoPose::Open, 180.0, &markers, 0.5001);
+            for (ma, mb) in [(inner_screen(&a), inner_screen(&b)), (outer_screen(&a), outer_screen(&b))] {
+                for (va, vb) in ma.vertices.iter().zip(&mb.vertices) {
+                    assert!(Vec2::from(va.uv).distance(Vec2::from(vb.uv)) < 0.002);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bezel_topology_does_not_pop_at_120_degrees() {
+        let meshes: Vec<_> = [119.99, 120.0, 120.01].into_iter().map(|fold|
+            body(&state_at(DuoPose::Book, fold, &[], 0.0), DeviceColor::Black, true, false)
+        ).collect();
+        for pair in meshes.windows(2) {
+            assert_eq!(pair[0].indices, pair[1].indices);
+            for (a, b) in pair[0].vertices.iter().zip(&pair[1].vertices) {
+                assert!(Vec3::from(a.pos).distance(Vec3::from(b.pos)) < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn closed_outer_screen_faces_camera_with_hinge_on_left() {
+        let st = state_at(DuoPose::Closed, 0.0, &[], 0.0);
+        let outer = outer_screen(&st);
+        assert!(!outer.indices.is_empty());
+        // Center vertex normal must point directly toward +Z (the camera).
+        let n = Vec3::from(outer.vertices[0].normal);
+        assert!(n.z > 0.99, "closed outer screen normal should face +Z, got {n:?}");
+        // Left side of screen (u ≈ 0, hinge) must be at negative X; right side (u ≈ 1) at positive X.
+        let left_v = outer.vertices.iter().min_by(|a, b| a.uv[0].partial_cmp(&b.uv[0]).unwrap()).unwrap();
+        let right_v = outer.vertices.iter().max_by(|a, b| a.uv[0].partial_cmp(&b.uv[0]).unwrap()).unwrap();
+        assert!(left_v.pos[0] < -0.3 && right_v.pos[0] > 0.3, "u=0 at {:?}, u=1 at {:?}", left_v.pos, right_v.pos);
+    }
+
+    #[test]
+    fn open_inner_screen_faces_camera_and_spans_full_width() {
+        let st = state_at(DuoPose::Open, 180.0, &[], 0.0);
+        let inner = inner_screen(&st);
+        let n = Vec3::from(inner.vertices[inner.vertices.len() / 2].normal);
+        assert!(n.z > 0.99, "open inner screen should face +Z, got {n:?}");
+        let min_x = inner.vertices.iter().map(|v| v.pos[0]).fold(f32::INFINITY, f32::min);
+        let max_x = inner.vertices.iter().map(|v| v.pos[0]).fold(f32::NEG_INFINITY, f32::max);
+        let aspect = (max_x - min_x) / (2.0 * (HALF_H - BEZEL));
+        assert!((aspect - INNER_ASPECT).abs() < 0.02, "inner aspect {aspect} vs {INNER_ASPECT}");
+    }
+
+    #[test]
+    fn tabletop_and_tent_build_valid_centered_geometry() {
+        for pose in [DuoPose::Open, DuoPose::Book, DuoPose::Closed, DuoPose::Tabletop, DuoPose::Tent] {
+            let st = state_at(pose, pose.default_fold_deg(), &[], 0.0);
+            let b = body(&st, DeviceColor::Black, true, false);
+            let i = inner_screen(&st);
+            let o = outer_screen(&st);
+            assert!(!b.indices.is_empty() && !i.indices.is_empty() && !o.indices.is_empty());
+            // Outer screen in Tent pose should face forward (+Z) and slightly upward (+Y).
+            if pose == DuoPose::Tent {
+                let n = Vec3::from(o.vertices[0].normal);
+                assert!(n.z > 0.3 && n.y > 0.3, "tent outer screen should angle up toward camera, got {n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn fold_markers_smoothly_interpolate_between_poses() {
+        let markers = vec![
+            FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0 },
+            FoldMarker { at: 3.0, pose: DuoPose::Book, fold_deg: 132.0, duration: 0.8 },
+        ];
+        let s0 = state_at(DuoPose::Closed, 0.0, &markers, 0.5);
+        assert!((s0.fold_deg - 0.0).abs() < 1e-4);
+        let smid = state_at(DuoPose::Closed, 0.0, &markers, 1.5);
+        assert!((smid.fold_deg - 90.0).abs() < 1.0, "mid fold should be ~90°, got {}", smid.fold_deg);
+        let s1 = state_at(DuoPose::Closed, 0.0, &markers, 2.2);
+        assert!((s1.fold_deg - 180.0).abs() < 1e-4);
+        let s2 = state_at(DuoPose::Closed, 0.0, &markers, 4.0);
+        assert!((s2.fold_deg - 132.0).abs() < 1e-4);
+    }
+}

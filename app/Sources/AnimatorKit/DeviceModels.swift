@@ -72,10 +72,29 @@ extension DeviceSize {
         [640, 1136], [750, 1334], [828, 1792], [1080, 2340], [1125, 2436], [1170, 2532], [1179, 2556], [1206, 2622],
         [1242, 2208], [1242, 2688], [1260, 2736], [1284, 2778], [1290, 2796], [1320, 2868],
     ]
+    /// Foldable iPhone Duo inner (7.6", 2007×2853; 1878×2670 from before the Simulator had one) and outer (5.4", 1398×2034) screen pixel sizes.
+    private static let duoInnerScreens: Set<[Int]> = [[2007, 2853], [2006, 2852], [1878, 2670], [939, 1335], [1252, 1780]]
+    private static let duoOuterScreens: Set<[Int]> = [[1398, 2034], [699, 1017], [932, 1356]]
     /// Widths Android phones record at, which no iPhone shares at a tall shape.
     private static let androidWidths: Set<Int> = [720, 1008, 1080, 1116, 1200, 1220, 1240, 1264, 1280, 1344, 1440]
 
+    public static func isDuoInner(pixels: CGSize) -> Bool {
+        let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
+        return duoInnerScreens.contains([short, long])
+    }
+
+    public static func isDuoOuter(pixels: CGSize) -> Bool {
+        let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
+        return duoOuterScreens.contains([short, long])
+    }
+
+    public static func isDuo(pixels: CGSize) -> Bool {
+        isDuoInner(pixels: pixels) || isDuoOuter(pixels: pixels)
+    }
+
     /// The phone a recording most likely came from, by its pixel size.
+    /// - An iPhone Duo's inner (2007×2853; the Simulator records 2006×2852) or outer (1398×2034) display: `.duo`.
+    /// - A watch's small, nearly square screen: `.watch`, or at the larger watch's sizes `.watchUltra`.
     /// - An iPhone's exact size: the Pro Max at 2700 pixels or more on the long side (the larger
     ///   phones record at 2778 or more, the others at 2622 or less), the Pro otherwise.
     /// - A tall recording at a width Android phones use and no iPhone does: the Android phone.
@@ -86,10 +105,19 @@ extension DeviceSize {
     /// screen alone (`Style.screenOnly`).
     public static func isComputerScreen(pixels: CGSize) -> Bool {
         guard pixels.width > pixels.height, pixels.height > 0 else { return false }
+        if isDuo(pixels: pixels) { return false }
         let short = Int(pixels.height.rounded()), long = Int(pixels.width.rounded())
         guard !iPhoneScreens.contains([short, long]) else { return false }
         let aspect = pixels.width / pixels.height
         return aspect >= 1.45 && aspect <= 1.95
+    }
+
+    /// Whether a recording is of a watch's screen: upright, a little taller than wide (about 5:6,
+    /// from 272×340 to 422×514), and smaller than any phone or tablet records at.
+    public static func isWatch(pixels: CGSize) -> Bool {
+        guard pixels.height > pixels.width, pixels.width >= 200, pixels.height <= 560 else { return false }
+        let aspect = pixels.width / pixels.height
+        return aspect >= 0.78 && aspect <= 0.87
     }
 
     /// A whole display (a Mac's or a monitor's, so a laptop's screen can show it) rather than a
@@ -101,6 +129,9 @@ extension DeviceSize {
     }
 
     public static func matching(pixels: CGSize) -> DeviceSize {
+        if isDuo(pixels: pixels) { return .duo }
+        // (The larger watch's two sizes: 410×502 and 422×514.)
+        if isWatch(pixels: pixels) { return [410, 422].contains(Int(pixels.width.rounded())) ? .watchUltra : .watch }
         let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
         let tall = short > 0 && Double(long) / Double(short) >= 1.9
         if !iPhoneScreens.contains([short, long]) && tall && androidWidths.contains(short) { return .android }

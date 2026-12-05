@@ -93,11 +93,6 @@ struct ContentView: View {
                             .help(done)
                         if let issues = model.polishIssues {
                             if !issues.isEmpty { ReviewIssuesButton(issues: issues) }
-                        } else {
-                            Button("Polish") { model.switchMode(to: .edit); model.polishWholeVideo() }
-                                .buttonStyle(.borderless)
-                                .disabled(!model.canPolish)
-                                .help("Polish Whole Video: direct the camera, then cut where nothing happens and make every title readable")
                         }
                         if model.summaryUndoable {
                             Button("Undo") { model.undoFirstPass() }
@@ -137,11 +132,11 @@ struct ContentView: View {
                     Button {
                         model.showMakeVideo = true
                     } label: {
-                        Label("Make It for Me", systemImage: "wand.and.sparkles")
+                        Label("Auto-Create & Export…", systemImage: "wand.and.sparkles")
                             .labelStyle(.titleAndIcon)
                     }
                     .disabled(!model.canPolish)
-                    .help("A finished video for where it's going: the best part, styled, directed, polished and exported (⇧⌘M)")
+                    .help("Automatically rework this recording and export the result. Choose a destination first (⇧⌘M)")
                 }
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
@@ -150,7 +145,7 @@ struct ContentView: View {
                 Button {
                     model.switchMode(to: .share)
                 } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
+                    Label("Export…", systemImage: "square.and.arrow.up")
                         .labelStyle(.titleAndIcon)
                 }
                 .modifier(ProminentToolbarButton())

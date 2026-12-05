@@ -53,13 +53,40 @@ if let v = take("--device-color") {
     guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max|android: which built-in phone. Without it the phone is chosen from the
-// recording's pixel size, as in the app.
+// --device-size pro|pro-max|duo|android|laptop|watch|watch-ultra: which built-in device. Without it the device is
+// chosen from the recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max or android"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, duo, android, laptop, watch or watch-ultra"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
+}
+if let v = take("--duo-pose") {
+    guard let p = DuoPose.named(v) else { print("unknown --duo-pose \(v); use open, book, closed, tabletop or tent"); exit(2) }
+    options.style.deviceSize = .duo
+    options.style.duoPose = p
+    options.style.duoFoldDeg = p.defaultFoldDeg
+    deviceSizeGiven = true
+}
+if let v = float("--duo-fold") {
+    options.style.deviceSize = .duo
+    options.style.duoFoldDeg = min(180, max(0, v))
+    deviceSizeGiven = true
+}
+if let v = take("--outer-video") {
+    options.outerVideo = URL(fileURLWithPath: v)
+}
+// --duo-folds 9:open,15.3:closed: the foldable changes pose at those seconds of the video.
+if let v = take("--duo-folds") {
+    options.style.deviceSize = .duo
+    deviceSizeGiven = true
+    for part in v.split(separator: ",") {
+        let bits = part.split(separator: ":")
+        guard bits.count == 2, let at = Double(bits[0]), let pose = DuoPose.named(String(bits[1])) else {
+            print("unknown --duo-folds \(part); use SECONDS:POSE, with open, book, closed, tabletop or tent"); exit(2)
+        }
+        options.foldMarkers.append(DeviceFold(at: at, pose: pose))
+    }
 }
 if let i = args.firstIndex(of: "--no-logo") { options.style.deviceLogo = false; args.remove(at: i) }
 if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
@@ -70,6 +97,22 @@ if let v = take("--bg-motion") {
     options.style.bgMotion = m
 }
 if let v = float("--bg-speed") { options.style.bgMotionSpeed = min(3, max(0.25, v)) }
+if let v = take("--gradient-style") {
+    guard let g = GradientKind.named(v) else { print("unknown --gradient-style \(v); use linear, radial or mesh"); exit(2) }
+    options.style.bgGradient = g
+}
+if let v = float("--gradient-angle") { options.style.bgGradientAngleDeg = min(180, max(-180, v)) }
+if let v = float("--bg-image-blur") { options.style.bgImageBlur = min(1, max(0, v)) }
+if let v = float("--bg-image-dim") { options.style.bgImageDim = min(0.9, max(0, v)) }
+if let v = take("--bg-blend") {
+    guard let b = BackgroundBlend.named(v) else { print("unknown --bg-blend \(v); use none, multiply, screen, overlay, soft-light or color"); exit(2) }
+    options.style.bgBlend = b
+}
+if let v = take("--bg-blend-color") {
+    guard let c = Rgb(hex: v) else { print("--bg-blend-color needs #RRGGBB"); exit(2) }
+    options.style.bgBlendColor = c
+}
+if let v = float("--bg-blend-opacity") { options.style.bgBlendOpacity = min(1, max(0, v)) }
 if let v = float("--parallax") { options.style.bgParallax = min(1, max(0, v)) }
 if let v = float("--grain") { options.style.bgGrain = min(1, max(0, v)) }
 if let v = float("--speed") { options.style.motionSpeed = v }
@@ -325,6 +368,11 @@ do {
     if !deviceSizeGiven {
         let px = try await MediaInput.load(input).pixelSize()
         options.style.deviceSize = .matching(pixels: px)
+        // A foldable's cover screen plays on the closed phone, as in the app.
+        if DeviceSize.isDuoOuter(pixels: px) {
+            options.style.duoPose = .closed
+            options.style.duoFoldDeg = DuoPose.closed.defaultFoldDeg
+        }
         // A Mac app or a website shows as the screen alone, as the app does.
         options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
     }

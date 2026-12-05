@@ -60,7 +60,7 @@ extension AppModel {
             case .censor(let id): return censors.first { $0.id == id }.map(TimelineItem.censor)
             case .audio(let id): return audio.clips.first { $0.id == id }.map(TimelineItem.audio)
             case .caption(let id): return captions.cues.first { $0.id == id }.map(TimelineItem.caption)
-            case .tap, .music, .deviceTrack, .rotation, .card, .callout: return nil
+            case .tap, .music, .deviceTrack, .rotation, .fold, .card, .callout: return nil
             }
         }
     }
@@ -197,6 +197,7 @@ extension AppModel {
             case .music: audio.music = nil
             case .deviceTrack(let id): extraTracks.removeAll { $0.id == id }
             case .rotation(let id): rotationMarkers.removeAll { $0.id == id }
+            case .fold(let id): foldMarkers.removeAll { $0.id == id }
             case .caption(let id): captions.cues.removeAll { $0.id == id }
             case .card(let kind): if kind == .intro { cards.intro = false } else { cards.outro = false }
             case .callout(let id): callouts.removeAll { $0.id == id }

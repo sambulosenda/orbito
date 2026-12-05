@@ -1,4 +1,4 @@
-import AnimatorKit
+@testable import AnimatorKit
 import XCTest
 
 final class DeviceChoiceTests: XCTestCase {
@@ -18,6 +18,18 @@ final class DeviceChoiceTests: XCTestCase {
         for (w, h) in [(1080, 2400), (1440, 3120), (1280, 2856), (1344, 2992), (720, 1600), (2400, 1080)] {
             XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .android, "\(w)×\(h)")
         }
+    }
+
+    func testAnIPhoneDuoRecordingOpensOnIPhoneDuo() {
+        // Inner 7.6" display (portrait & landscape) and Outer 5.4" cover display.
+        // (2007×2853 is the inner screen; the Simulator records it as 2006×2852.)
+        for (w, h) in [(2007, 2853), (2852, 2006), (1878, 2670), (2670, 1878), (1398, 2034), (2034, 1398)] {
+            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .duo, "\(w)×\(h)")
+            XCTAssertTrue(DeviceSize.isDuo(pixels: CGSize(width: w, height: h)))
+            XCTAssertFalse(DeviceSize.isComputerScreen(pixels: CGSize(width: w, height: h)))
+        }
+        XCTAssertTrue(DeviceSize.isDuoInner(pixels: CGSize(width: 2670, height: 1878)))
+        XCTAssertTrue(DeviceSize.isDuoOuter(pixels: CGSize(width: 1398, height: 2034)))
     }
 
     func testAnythingElseGoesByItsLongSide() {
@@ -85,10 +97,42 @@ final class StyleCodingTests: XCTestCase {
         XCTAssertEqual(style.cornerRadius, defaultStyle.cornerRadius)
     }
 
+    /// A watch's screen (every size watches record at) plays on a watch; nothing a phone, a
+    /// tablet or a small window records at does.
+    func testAWatchRecordingPlaysOnAWatch() {
+        for (w, h) in [(272, 340), (312, 390), (324, 394), (352, 430), (368, 448), (374, 446), (396, 484), (416, 496)] {
+            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .watch, "\(w)×\(h)")
+        }
+        // The larger watch's own sizes.
+        for (w, h) in [(410, 502), (422, 514)] {
+            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .watchUltra, "\(w)×\(h)")
+        }
+        for (w, h) in [(496, 416), (1668, 2420), (2064, 2752), (886, 1920), (400, 400), (832, 992)] {
+            XCTAssertFalse([.watch, .watchUltra].contains(DeviceSize.matching(pixels: CGSize(width: w, height: h))), "\(w)×\(h)")
+        }
+    }
+
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop", "duo", "watch", "watch-ultra"])
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange"])
+        XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent"])
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }
+        for (name, value) in DuoPose.names { XCTAssertEqual(DuoPose.named(name), value) }
+    }
+
+    func testDuoStyleAndFoldMarkersSurviveCoding() throws {
+        var style = defaultStyle
+        style.deviceSize = .duo
+        style.duoPose = .tabletop
+        style.duoFoldDeg = 108
+        let back = try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style))
+        XCTAssertEqual(back.deviceSize, .duo)
+        XCTAssertEqual(back.duoPose, .tabletop)
+        XCTAssertEqual(back.duoFoldDeg, 108, accuracy: 0.01)
+        let fold = DeviceFold(at: 2.5, pose: .open, foldDeg: 180, duration: 0.8)
+        let backFold = try JSONDecoder().decode(DeviceFold.self, from: JSONEncoder().encode(fold))
+        XCTAssertEqual(backFold, fold)
+        XCTAssertEqual(backFold.marker(trimStart: 0.5).at, 2.0, accuracy: 1e-6)
     }
 
     /// A whole display plays on a laptop; a window (at a size no display has) floats as itself.
@@ -99,5 +143,44 @@ final class StyleCodingTests: XCTestCase {
         for (w, h) in [(800, 532), (1200, 700), (1300, 800), (1206, 2622)] {
             XCTAssertFalse(DeviceSize.isWholeScreen(pixels: CGSize(width: w, height: h)), "\(w)x\(h) is a window")
         }
+    }
+}
+
+/// Recording a foldable's Simulator, which has two screens.
+final class DuoSimulatorTests: XCTestCase {
+    func testTheLitScreenOfAFoldableIsTheOneRecorded() throws {
+        func displays(coverLit: Bool) -> Data {
+            Data("""
+            {"result":{"displays":[
+              {"displayId":1,"nativeSize":[1398,2034],"backlightState":"\(coverLit ? "activeOn" : "off")","active":\(coverLit),"type":{"integrated":{}}},
+              {"displayId":3,"nativeSize":[2007,2853],"backlightState":"\(coverLit ? "off" : "activeOn")","active":\(!coverLit),"type":{"integrated":{}}},
+              {"displayId":7,"nativeSize":[7680,4320],"backlightState":"activeOn","active":true,"type":{"external":{}}}
+            ]}}
+            """.utf8)
+        }
+        let closed = try XCTUnwrap(SimulatorRecording.duoScreen(listedIn: displays(coverLit: true)))
+        XCTAssertEqual(closed.id, "1")
+        XCTAssertFalse(closed.inner)
+        let open = try XCTUnwrap(SimulatorRecording.duoScreen(listedIn: displays(coverLit: false)))
+        XCTAssertEqual(open.id, "3")
+        XCTAssertTrue(open.inner)
+        XCTAssertNil(SimulatorRecording.duoScreen(listedIn: Data("{}".utf8)))
+    }
+
+    /// A real take of a booted foldable Simulator, when DUO_SIM names one (a diagnostic): the
+    /// screen that's lit is recorded.
+    func testAFoldableSimulatorIsRecorded() async throws {
+        guard let id = ProcessInfo.processInfo.environment["DUO_SIM"] else { throw XCTSkip("DUO_SIM not set") }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("duo-\(UUID().uuidString).mov")
+        let recording = try await SimulatorRecording.start(SimulatorDevice(id: id, name: "iPhone Duo"), to: url)
+        // (DUO_SECONDS: long enough to fold and unfold it by hand meanwhile.)
+        try await Task.sleep(for: .seconds(Double(ProcessInfo.processInfo.environment["DUO_SECONDS"] ?? "") ?? 4))
+        let made = try await recording.stop()
+        print("DUO folds \(recording.recordedFolds.map { "\($0.pose) at \(String(format: "%.2f", $0.at))" }) outer \(recording.outerURL?.path ?? "none")")
+        // Unfolded it's the inner screen, the right way up (wider than tall); closed, the cover.
+        let size = try await MediaInput.load(made).pixelSize()
+        XCTAssertTrue(DeviceSize.isDuo(pixels: size), "\(size)")
+        if DeviceSize.isDuoInner(pixels: size) { XCTAssertGreaterThan(size.width, size.height) }
+        print("DUO \(made.path) \(size)")
     }
 }

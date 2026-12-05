@@ -360,10 +360,10 @@ let guideSections: [(title: String, body: String)] = [
     - **The scene:** one recording (or several clips of it, back to back) plays on the screen of
       a 3D device in a studio: the device model and size, its finish and placement, the light,
       the background, a reflection. `set_style` changes the look; Orbito picks the device from
-      the recording's size: the iPhone or Android phone it was made on, a tablet, or for a Mac
+      the recording's size: the iPhone or Android phone it was made on, a tablet, a watch, or for a Mac
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
       recorded with Orbito's window recorder, or at a size no display has) floating as itself
-      (`set_style` device: screen shows the recording alone, laptop, or a phone). Keep a window
+      (`set_style` device: screen shows the recording alone, laptop, a phone, watch or watch-ultra). Keep a window
       floating: inside a laptop it plays as the laptop's whole screen and reads small.
     - **The timeline:** the clips (cut from the recording), then titles, captions, camera moves,
       music, voice and sound effects, each on its own row. The in and out points trim the whole.

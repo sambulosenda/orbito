@@ -186,6 +186,15 @@ final class AppModel {
     var primaryVisibleEnd: Double? = nil { didSet { preview.setPrimaryVisibleEnd(primaryVisibleEnd) } }
     /// Mid-clip rotation markers on the primary device (edited timeline seconds).
     var rotationMarkers: [DeviceRotation] = [] { didSet { preview.setPrimaryRotations(liveRotations) } }
+    /// Timeline fold keyframes on a foldable iPhone Duo (edited timeline seconds).
+    var foldMarkers: [DeviceFold] = [] { didSet { preview.setPrimaryFolds(liveFolds) } }
+    /// Optional paired outer cover display video/screenshot for a foldable iPhone Duo.
+    var outerVideo: URL? = nil { didSet { preview.setOuterVideo(outerVideo, offset: outerVideoOffset) } }
+    /// Time offset (seconds) for the paired outer cover video relative to the primary clip.
+    var outerVideoOffset: Double = 0 { didSet { preview.setOuterVideo(outerVideo, offset: outerVideoOffset) } }
+    /// Paired outer screen video and live fold keyframes from an iPhone Duo simulator recording.
+    static var recordedDuoOuter: [URL: URL] = [:]
+    static var recordedDuoFolds: [URL: [DeviceFold]] = [:]
     /// Timeline rows switched off: left out of the preview and the export (see TrackLanes.swift).
     var offLanes: Set<TrackLane> = [] { didSet { if offLanes != oldValue { pushLanes() } } }
     /// Timeline rows, and extra device tracks, locked against edits on the timeline. How the
@@ -266,6 +275,9 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
+    /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
+    /// round them to read until the tap itself. Found with `tapTargets`.
+    @ObservationIgnored var blankTaps: [Double] = []
     /// Steps made on the app's own initiative (Polish Whole Video, fitting text to a new shape),
     /// so the Edit menu can name each as a whole.
     @ObservationIgnored var autoSteps: [(from: Snapshot, to: Snapshot, name: String)] = []
@@ -275,9 +287,6 @@ final class AppModel {
     var polishing = false
     /// What Polish Whole Video couldn't fix, shown beside its summary (nil: the summary is the
     /// first pass's, or there's none).
-    /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
-    /// round them to read until the tap itself. Found with `tapTargets`.
-    @ObservationIgnored var blankTaps: [Double] = []
     var polishIssues: [ReviewIssue]?
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
@@ -762,6 +771,9 @@ final class AppModel {
                              primaryPlacement: file.primaryPlacement ?? PrimaryPlacement(),
                              primaryVisibleEnd: file.primaryVisibleEnd,
                              rotationMarkers: file.rotationMarkers ?? [],
+                             foldMarkers: file.foldMarkers ?? [],
+                             outerVideo: file.outerVideo,
+                             outerVideoOffset: file.outerVideoOffset ?? 0,
                              captions: file.captions ?? CaptionTrack(),
                              offLanes: Set(file.offLanes ?? []),
                              environmentImage: file.environmentImage,
@@ -1017,6 +1029,9 @@ final class AppModel {
         var primaryPlacement = PrimaryPlacement()
         var primaryVisibleEnd: Double? = nil
         var rotationMarkers: [DeviceRotation] = []
+        var foldMarkers: [DeviceFold] = []
+        var outerVideo: URL? = nil
+        var outerVideoOffset: Double = 0
         var captions = CaptionTrack()
         var offLanes: Set<TrackLane> = []
         var environmentImage: URL? = nil
@@ -1052,7 +1067,8 @@ final class AppModel {
                  shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
-                 rotationMarkers: rotationMarkers, captions: captions, offLanes: offLanes,
+                 rotationMarkers: rotationMarkers, foldMarkers: foldMarkers, outerVideo: outerVideo, outerVideoOffset: outerVideoOffset,
+                 captions: captions, offLanes: offLanes,
                  environmentImage: environmentImage, callouts: callouts)
     }
 
@@ -1175,7 +1191,10 @@ final class AppModel {
             (a.studio != b.studio || a.envIntensity != b.envIntensity || a.envYawDeg != b.envYawDeg || a.screenLight != b.screenLight, "Studio Light"),
             (a.pattern != b.pattern || a.patternColor != b.patternColor || a.patternOpacity != b.patternOpacity
                 || a.patternSize != b.patternSize || a.patternWeight != b.patternWeight || a.patternRotationDeg != b.patternRotationDeg, "Pattern"),
-            (a.bgVideoBlur != b.bgVideoBlur || a.bgVideoDim != b.bgVideoDim, "Background"),
+            (a.bgVideoBlur != b.bgVideoBlur || a.bgVideoDim != b.bgVideoDim
+                || a.bgImageBlur != b.bgImageBlur || a.bgImageDim != b.bgImageDim
+                || a.bgGradient != b.bgGradient || a.bgGradientAngleDeg != b.bgGradientAngleDeg
+                || a.bgBlend != b.bgBlend || a.bgBlendColor != b.bgBlendColor || a.bgBlendOpacity != b.bgBlendOpacity, "Background"),
             (a.bgMotion != b.bgMotion || a.bgMotionSpeed != b.bgMotionSpeed, "Background Motion"),
             (a.bgParallax != b.bgParallax || a.bgGrain != b.bgGrain, "Background Depth"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
@@ -1223,6 +1242,12 @@ final class AppModel {
         }
         if a.rotationMarkers != b.rotationMarkers {
             return a.rotationMarkers.count < b.rotationMarkers.count ? "Add Rotation" : a.rotationMarkers.count > b.rotationMarkers.count ? "Delete Rotation" : "Rotation Change"
+        }
+        if a.foldMarkers != b.foldMarkers {
+            return a.foldMarkers.count < b.foldMarkers.count ? "Add Fold" : a.foldMarkers.count > b.foldMarkers.count ? "Delete Fold" : "Fold Change"
+        }
+        if a.outerVideo != b.outerVideo || abs(a.outerVideoOffset - b.outerVideoOffset) > 0.005 {
+            return b.outerVideo == nil ? "Clear Outer Screen" : "Outer Screen Change"
         }
         if a.offLanes != b.offLanes {
             return a.offLanes.count < b.offLanes.count ? "Turn Off Track" : "Turn On Track"
@@ -1391,6 +1416,9 @@ final class AppModel {
         primaryPlacement = s.primaryPlacement
         primaryVisibleEnd = s.primaryVisibleEnd
         rotationMarkers = s.rotationMarkers
+        foldMarkers = s.foldMarkers
+        outerVideo = s.outerVideo
+        outerVideoOffset = s.outerVideoOffset
         captions = s.captions
         offLanes = s.offLanes
         let clipsChanged = !s.clips.isEmpty && s.clips != footage?.clips
@@ -1479,6 +1507,9 @@ final class AppModel {
         primaryPlacement = PrimaryPlacement()
         primaryVisibleEnd = nil
         rotationMarkers = []
+        foldMarkers = []
+        outerVideo = nil
+        outerVideoOffset = 0
         activeLayout = nil
         offLanes = []
         lockedLanes = []
@@ -1505,6 +1536,27 @@ final class AppModel {
             // A new recording starts on the phone it was made on (before history, so it's the
             // starting point, not a step to undo). The Model picker changes it from there.
             style.deviceSize = .matching(pixels: preview.videoSize)
+            if DeviceSize.isDuoOuter(pixels: preview.videoSize) {
+                style.duoPose = .closed
+                style.duoFoldDeg = 0
+            } else if DeviceSize.isDuoInner(pixels: preview.videoSize) {
+                style.duoPose = .open
+                style.duoFoldDeg = 180
+            }
+            if let pairedOuter = Self.recordedDuoOuter.removeValue(forKey: url) {
+                style.deviceSize = .duo
+                outerVideo = pairedOuter
+            }
+            if var recordedFolds = Self.recordedDuoFolds.removeValue(forKey: url), !recordedFolds.isEmpty {
+                style.deviceSize = .duo
+                // A fold at the very start is the pose the take began in (closed, then unfolded).
+                if let first = recordedFolds.first, first.at <= 0 {
+                    style.duoPose = first.pose
+                    style.duoFoldDeg = first.foldDeg
+                    recordedFolds.removeFirst()
+                }
+                foldMarkers = recordedFolds
+            }
             // A whole computer screen (a Mac app full screen, a website) plays on a laptop; a
             // window (one recorded in Orbito, or one at a size no display has) floats as itself,
             // which reads larger and truer than a window shown as a laptop's whole screen; a
@@ -1933,6 +1985,9 @@ final class AppModel {
         var markers = rotationMarkers
         for i in markers.indices { markers[i].at = mapAbsolute(markers[i].at) }
         if markers != rotationMarkers { rotationMarkers = markers }
+        var folds = foldMarkers
+        for i in folds.indices { folds[i].at = mapAbsolute(folds[i].at) }
+        if folds != foldMarkers { foldMarkers = folds }
         var tracks = extraTracks
         for i in tracks.indices {
             // A device's own rotations go with it.
@@ -2447,6 +2502,9 @@ final class AppModel {
                 if let touches = recording.recordedTouches { Self.recordedTouches[url] = touches }
                 let keys = recording.recordedKeys
                 if !keys.isEmpty { Self.recordedKeys[url] = keys }
+                if let outer = recording.outerURL { Self.recordedDuoOuter[url] = outer }
+                let folds = recording.recordedFolds
+                if !folds.isEmpty { Self.recordedDuoFolds[url] = folds }
                 open(url)
             } catch {
                 recordingStatus = "\(error)"
@@ -2720,7 +2778,7 @@ final class AppModel {
     var studioImageKey: String {
         let s = style
         let poster = preview.poster.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "none"
-        return "\(s.deviceModel)|\(s.deviceSize)|\(s.deviceColor)|\(s.flat)|\(s.screenOnly)|\(s.screenCorner)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
+        return "\(s.deviceModel)|\(s.deviceSize)|\(s.duoPose)|\(s.duoFoldDeg)|\(s.deviceColor)|\(s.flat)|\(s.screenOnly)|\(s.screenCorner)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
     }
 
     /// Renders the device under each studio light: turned, so its frame and glass catch the
@@ -2871,7 +2929,7 @@ final class AppModel {
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
-        let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : preview.deviceName
+        let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
         let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
@@ -2949,6 +3007,9 @@ final class AppModel {
         options.primaryPlacement = primaryPlacement
         options.primaryVisibleEnd = primaryVisibleEnd
         options.rotationMarkers = liveRotations
+        options.foldMarkers = liveFolds
+        options.outerVideo = outerVideo
+        options.outerVideoOffset = outerVideoOffset
         options.extraTracks = extraTracks
         options.start = preview.trimStart
         options.end = preview.trimEnd

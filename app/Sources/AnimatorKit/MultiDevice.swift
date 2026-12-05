@@ -59,6 +59,72 @@ public struct DeviceRotation: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
+extension DuoPose: CaseIterable, Identifiable {
+    public static var allCases: [DuoPose] { [.closed, .book, .open, .tabletop, .tent] }
+    public var id: String { title }
+
+    public var title: String {
+        switch self {
+        case .closed: return "Closed"
+        case .book: return "Book"
+        case .open: return "Open"
+        case .tabletop: return "Tabletop"
+        case .tent: return "Tent"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .closed: return "iphone.gen3"
+        case .book: return "book.pages"
+        case .open: return "ipad.landscape"
+        case .tabletop: return "laptopcomputer"
+        case .tent: return "triangle"
+        }
+    }
+
+    public var defaultFoldDeg: Float {
+        switch self {
+        case .closed: return 0
+        case .book: return 132
+        case .open: return 180
+        case .tabletop: return 108
+        case .tent: return 68
+        }
+    }
+}
+
+/// A timeline fold keyframe on a foldable iPhone Duo (e.g. Closed → Open, Book → Tabletop).
+public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
+    public var id = UUID()
+    /// Edited-timeline seconds when the fold transition begins.
+    public var at: Double
+    /// Target Duo posture.
+    public var pose: DuoPose = .open
+    /// Target hinge opening angle in degrees (0 = closed, 180 = flat open).
+    public var foldDeg: Float = 180
+    /// Length of the smooth fold animation in seconds.
+    public var duration: Double = 0.75
+
+    public init(id: UUID = UUID(), at: Double, pose: DuoPose = .open, foldDeg: Float? = nil, duration: Double = 0.75) {
+        self.id = id
+        self.at = at
+        self.pose = pose
+        self.foldDeg = foldDeg ?? pose.defaultFoldDeg
+        self.duration = duration
+    }
+
+    public var label: String {
+        let deg = Int(foldDeg.rounded())
+        return "\(pose.title) (\(deg)°)"
+    }
+
+    /// Converts to the renderer's `FoldMarker` in output time (shifted by `trimStart`).
+    public func marker(trimStart: Double) -> FoldMarker {
+        FoldMarker(at: at - trimStart, pose: pose, foldDeg: foldDeg, duration: max(0.05, duration))
+    }
+}
+
 /// A face cam: the presenter's video in a bubble in a corner of the frame, over everything (the
 /// cards too), unmoved by the camera. A track with one is drawn so rather than on a device.
 public struct FaceCam: Equatable, Sendable, Codable {

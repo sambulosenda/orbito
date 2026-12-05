@@ -8,7 +8,7 @@ extension TrackLane {
         case .caption: self = .captions
         case .camera: self = .camera
         case .device: self = .device
-        case .rotation: self = .rotation
+        case .rotation, .fold: self = .rotation
         case .blur: self = .blur
         }
     }
@@ -48,7 +48,7 @@ extension AppModel {
                 case .title: return lane != .titles
                 case .caption: return lane != .captions
                 case .shot(let id): return lane != (shots.first { $0.id == id }?.isDevice == true ? .device : .camera)
-                case .rotation: return lane != .rotation
+                case .rotation, .fold: return lane != .rotation
                 case .censor: return lane != .blur
                 case .audio(let id): return lane != audio.clips.first { $0.id == id }.map { TrackLane($0.lane) }
                 default: return true
@@ -73,7 +73,7 @@ extension AppModel {
         case .audio(let id): return audio.clips.first { $0.id == id }.map { TrackLane($0.lane) }
         case .music: return .music
         case .tap: return .taps
-        case .rotation: return .rotation
+        case .rotation, .fold: return .rotation
         case .deviceTrack, .card: return nil
         }
     }
@@ -115,6 +115,7 @@ extension AppModel {
     }
 
     var liveRotations: [DeviceRotation] { offLanes.contains(.rotation) ? [] : rotationMarkers }
+    var liveFolds: [DeviceFold] { offLanes.contains(.rotation) ? [] : foldMarkers }
 
     var liveAudio: AudioSettings {
         guard !offLanes.isDisjoint(with: [.music, .voice, .effects]) else { return audio }
@@ -130,6 +131,7 @@ extension AppModel {
         preview.setCallouts(liveCallouts)
         preview.setCameraShots(liveShots)
         preview.setPrimaryRotations(liveRotations)
+        preview.setPrimaryFolds(liveFolds)
         preview.setAudio(liveAudio)
     }
 }

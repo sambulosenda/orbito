@@ -210,6 +210,13 @@ let toolDefinitions: [[String: Any]] = [
                 "background": ["type": "string", "enum": ["auto", "gradient", "solid", "blur", "transparent"]],
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
+                "gradient_style": ["type": "string", "enum": ["linear", "radial", "mesh"], "description": "Shape of a gradient or automatic background: linear, radial (soft centre glow) or mesh (four blended colour fields)."],
+                "gradient_angle": ["type": "number", "description": "Angle in degrees (-180 to 180) for linear and mesh gradients (0 is top to bottom)."],
+                "background_blur": ["type": "number", "description": "0-1: softens an image or video background so the device stays the subject."],
+                "background_dim": ["type": "number", "description": "0-0.9: darkens an image or video background."],
+                "background_blend": ["type": "string", "enum": ["none", "multiply", "screen", "overlay", "soft-light", "color"], "description": "Blends a colour tint over a media background (image, wallpaper, video or blurred video)."],
+                "background_blend_color": ["type": "string", "description": "#RRGGBB tint colour for background_blend."],
+                "background_blend_opacity": ["type": "number", "description": "0-1: strength of the background_blend tint."],
                 "background_motion": ["type": "string", "enum": ["none", "aurora", "sweep", "orbs"], "description": "The background alive, looping over the whole video: aurora (soft fields of its colours drifting; on colour and gradient backgrounds), sweep (a band of light crossing now and then), orbs (out-of-focus orbs floating up). Calm: keep it behind the device, not competing with it."],
                 "background_speed": ["type": "number", "description": "Its pace, 0.25-3 (1: a cycle about every 10 s)."],
                 "parallax": ["type": "number", "description": "0-1: how far the background shifts as the camera turns, pans and pushes in, as a distant backdrop does (0 flat to the frame; new projects 0.6). Makes camera moves read as depth."],
@@ -228,7 +235,7 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "android"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), or a phone. A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "android", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone, or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
@@ -625,6 +632,8 @@ struct OpenedProject {
     var name: String
     /// What the app knows besides the file: the controls tapped (a project open in Orbito).
     var tapped: [[String: Any]] = []
+    /// And the shape of its music, when it has a beat (bars, how loud each is, drops).
+    var music: [String: Any]?
     /// When it was last changed (its file's date, or the window's revision): a renderer kept for
     /// it serves while this is the same.
     var stamp: String
@@ -632,8 +641,6 @@ struct OpenedProject {
     /// How results name it.
     var identity: [String: Any] {
         var d: [String: Any] = [:]
-    /// And the shape of its music, when it has a beat (bars, how loud each is, drops).
-    var music: [String: Any]?
         if let live { d["project"] = live }
         if let revision { d["revision"] = revision }
         if let url { d["projectPath"] = url.path }
@@ -870,7 +877,13 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["aspect"] = f.aspect.rawValue
     d["motion"] = motionPresets.first { $0.preset == f.motion }?.name ?? "\(f.motion)"
     d["background"] = f.backgroundMode.rawValue
-    d["device"] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
+    var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
+    if f.style.deviceSize == .duo {
+        devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
+        devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))
+        if let outer = f.outerVideo { devDict["outer_video"] = outer.path }
+    }
+    d["device"] = devDict
     d["video"] = ["length": secs(content), "in_point": secs(t0), "out_point": secs(f.trimEnd),
                   "intro_card": f.cards.intro, "outro_card": f.cards.outro, "total_with_cards": secs(timing.total)]
     if let e = f.edits {
@@ -925,6 +938,16 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
             return x
         }
     }
+    if let m = p.music {
+        // The music's shape: where a cut, a close-up or the payoff lands hardest.
+        var x: [String: Any] = [:]
+        if let bpm = m["bpm"] { x["bpm"] = bpm }
+        for key in ["bars", "drops"] { if let v = m[key] as? [NSNumber] { x[key] = v.map { secs($0.doubleValue) } } }
+        if let e = m["bar_energy"] { x["bar_energy"] = e }
+        if let q = m["quiet"] as? [[NSNumber]] { x["quiet"] = q.map { $0.map { secs($0.doubleValue) } } }
+        x["note"] = "bar_energy: a digit a bar, in the order of bars (0 quiet, 9 the loudest). drops: bar lines where the music hits after something quieter. quiet: [start, end] of an intro, a breakdown or a fade."
+        d["music"] = x
+    }
     if !f.off.isEmpty { d["rows_off"] = f.off.map(\.rawValue).sorted() }
     d["note"] = "Times are seconds of the video from its in point (the intro card not counted). Positions and sizes are fractions of the frame (x, y from its top left; a title's size of its shorter side)."
     return d
@@ -938,16 +961,6 @@ func picturePath(_ given: String?, name: String) throws -> URL {
     if let given, !given.isEmpty {
         url = URL(fileURLWithPath: given)
     } else {
-    if let m = p.music {
-        // The music's shape: where a cut, a close-up or the payoff lands hardest.
-        var x: [String: Any] = [:]
-        if let bpm = m["bpm"] { x["bpm"] = bpm }
-        for key in ["bars", "drops"] { if let v = m[key] as? [NSNumber] { x[key] = v.map { secs($0.doubleValue) } } }
-        if let e = m["bar_energy"] { x["bar_energy"] = e }
-        if let q = m["quiet"] as? [[NSNumber]] { x["quiet"] = q.map { $0.map { secs($0.doubleValue) } } }
-        x["note"] = "bar_energy: a digit a bar, in the order of bars (0 quiet, 9 the loudest). drops: bar lines where the music hits after something quieter. quiet: [start, end] of an intro, a breakdown or a fade."
-        d["music"] = x
-    }
         url = FileManager.default.temporaryDirectory.appendingPathComponent("orbito-mcp", isDirectory: true).appendingPathComponent(name)
     }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

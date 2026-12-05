@@ -47,7 +47,7 @@ extension AppModel {
     func polishWholeVideo() {
         guard input != nil, !polishing else { return }
         guard !detectingTaps else {
-            notify("Still looking for taps. Polish the video once that's done.")
+            notify("Still looking for taps. Refine the video once that's done.")
             return
         }
         polishing = true
@@ -280,7 +280,7 @@ extension AppModel {
         }
 
         let made = endOneStep(from: step)
-        if let made { autoSteps.append((made.from, made.to, "Polish Whole Video")) }
+        if let made { autoSteps.append((made.from, made.to, "Refine Current Video")) }
         let left = await fullReview()
         let stillOn = Set(left.compactMap { issue -> UUID? in
             if issue.kind == .titleOnDevice, case .title(let id) = issue.target { return id }

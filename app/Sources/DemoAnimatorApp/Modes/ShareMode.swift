@@ -65,6 +65,13 @@ private struct DestinationPanel: View {
             .padding([.horizontal, .top], 18)
             .padding(.bottom, 12)
 
+            Text("Export your current edit. Select one or more destinations, then choose where to save the files.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 18)
+                .padding(.bottom, 12)
+
             ScrollView {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                     ForEach(ExportPresetSpec.all) { spec in

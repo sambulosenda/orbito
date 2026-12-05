@@ -108,16 +108,16 @@ fn metal(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
     }
 }
 
-type Part = (f32, [f32; 3], [f32; 2]);
+pub(crate) type Part = (f32, [f32; 3], [f32; 2]);
 
-fn vertex(pos: Vec3, normal: Vec3, part: Part) -> Vertex {
+pub(crate) fn vertex(pos: Vec3, normal: Vec3, part: Part) -> Vertex {
     Vertex { pos: pos.into(), normal: normal.normalize_or_zero().into(), uv: [0.0, 0.0], material: part.0, color: part.1, pbr: part.2 }
 }
 
 /// A rounded slab placed by `xf`: its outline in x and y, its thickness along z; the front face
 /// (+z) `front`, the back `back`, the sides `side`.
 #[allow(clippy::too_many_arguments)]
-fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32, xf: Mat4, front: Part, back: Part, side: Part) {
+pub(crate) fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32, xf: Mat4, front: Part, back: Part, side: Part) {
     let plain = Finish { edges: (edge_r, edge_r), side_shade: &|_| 0.0, front_shade: &|_| 0.0, back_shade: 0.0 };
     shell(mesh, half, corner_r, half_depth, xf, (front, back, side), &plain);
 }

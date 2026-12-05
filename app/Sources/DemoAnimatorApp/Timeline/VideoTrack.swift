@@ -74,6 +74,9 @@ struct VideoTrack: View {
                     .contextMenu {
                         Button("Split at Playhead (⌘B)") { model.splitAtPlayhead() }
                         Button("Add Rotation Marker at Playhead") { model.addRotationMarker() }
+                        if model.style.deviceSize == .duo {
+                            Button("Add Duo Fold Keyframe at Playhead") { model.addFoldMarker() }
+                        }
                         Menu("Speed") {
                             ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { s in
                                 Button(String(format: "%g×", s)) { model.setClipSpeed(s) }

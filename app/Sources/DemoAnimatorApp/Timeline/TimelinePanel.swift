@@ -516,6 +516,7 @@ struct AnimationItems: View {
         }
         Button("Device Move") { model.switchMode(to: .edit); model.addDeviceMove() }
         Button("Rotation Marker") { model.addRotationMarker() }
+        Button("Duo Fold Keyframe") { model.addFoldMarker() }
     }
 }
 

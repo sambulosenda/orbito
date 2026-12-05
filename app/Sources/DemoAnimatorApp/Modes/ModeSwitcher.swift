@@ -4,6 +4,16 @@ import SwiftUI
 enum AppMode: String, CaseIterable, Identifiable {
     case style = "Style", edit = "Edit", share = "Share"
     var id: String { rawValue }
+    // Keep the stored value compatible with existing projects and preferences.
+    var title: String { self == .share ? "Export" : rawValue }
+
+    var guidance: String {
+        switch self {
+        case .style: return "Choose a template, then adjust the look. Edit only if you need to; export whenever you’re ready."
+        case .edit: return "Adjust timing, titles and audio on the timeline. When you’re ready, choose Export."
+        case .share: return "Preview your finished video, choose destinations and save the files to your Mac."
+        }
+    }
 
     var shortcut: KeyEquivalent {
         switch self {
@@ -22,14 +32,14 @@ struct ModeSwitcher: View {
             get: { model.mode },
             set: { model.switchMode(to: $0) })) {
             ForEach(AppMode.allCases) { mode in
-                Text(mode.rawValue).tag(mode)
+                Text(mode.title).tag(mode).help(mode.guidance)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize() // natural width: a forced width left the segments off-centre in the capsule
         .disabled(model.input == nil)
-        .help("Style the look, edit the timeline, then share (⌘1, ⌘2, ⌘3)")
+        .help("Style the look, edit the timeline, then export (⌘1, ⌘2, ⌘3)")
     }
 }
 

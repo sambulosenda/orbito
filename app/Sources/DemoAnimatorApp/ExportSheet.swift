@@ -285,7 +285,7 @@ struct ExportReviewNotice: View {
 
     @ViewBuilder private var buttons: some View {
         ReviewIssuesButton(issues: issues, label: "Show…", onShow: close)
-        Button("Polish Whole Video") {
+        Button("Refine Current Video") {
             close()
             model.switchMode(to: .edit)
             model.polishWholeVideo()

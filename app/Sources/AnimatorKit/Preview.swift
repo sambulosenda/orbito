@@ -83,6 +83,11 @@ public final class PreviewController {
     private var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device.
     private var primaryRotations: [DeviceRotation] = []
+    /// Timeline fold keyframes on a foldable iPhone Duo primary device.
+    private var primaryFolds: [DeviceFold] = []
+    /// Optional paired outer cover screen video/image for a foldable iPhone Duo.
+    @ObservationIgnored private var outerScreen: OuterScreenSource?
+    private var outerVideoOffset: Double = 0
     /// Optional time after which the primary device is hidden (for sequential device handoffs).
     private var primaryVisibleEnd: Double?
     /// Active extra device tracks in layer order.
@@ -452,6 +457,8 @@ public final class PreviewController {
         pushShots()
         pushTransitions()
         pushRotations()
+        pushFolds()
+        pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
         pushExtraDevices()
         pushOverlays()
@@ -671,6 +678,36 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    public func setPrimaryFolds(_ markers: [DeviceFold]) {
+        primaryFolds = markers
+        pushFolds()
+        renderCurrent()
+    }
+
+    public func setOuterVideo(_ url: URL?, offset: Double = 0) {
+        outerVideoOffset = offset
+        guard let url else {
+            outerScreen = nil
+            renderCurrent()
+            return
+        }
+        if outerScreen?.url == url {
+            renderCurrent()
+            return
+        }
+        Task {
+            do {
+                let src = try await OuterScreenSource.open(url)
+                self.outerScreen = src
+                self.pushOuterScreenInfo()
+                self.renderCurrent()
+            } catch {
+                self.outerScreen = nil
+                self.error = "Couldn't read outer screen \(url.lastPathComponent)"
+            }
+        }
+    }
+
     public func setPrimaryVisibleEnd(_ end: Double?) {
         primaryVisibleEnd = end
         pushPrimaryVisibleEnd()
@@ -680,6 +717,16 @@ public final class PreviewController {
 
     private func pushRotations() {
         renderer?.setRotationMarkers(markers: primaryRotations.map { $0.marker(trimStart: origin) })
+    }
+
+    private func pushFolds() {
+        renderer?.setFoldMarkers(markers: primaryFolds.map { $0.marker(trimStart: origin) })
+    }
+
+    private func pushOuterScreenInfo() {
+        if let src = outerScreen {
+            renderer?.setOuterScreenInfo(screenAspect: src.displayAspect, inputQuarterTurns: src.quarterTurns)
+        }
     }
 
     private func pushPrimaryVisibleEnd() {
@@ -876,6 +923,8 @@ public final class PreviewController {
         pushShots()
         pushTransitions()
         pushRotations()
+        pushFolds()
+        pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
         renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
                                       posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
@@ -1026,6 +1075,8 @@ public final class PreviewController {
         pushTouches()
         pushTransitions()
         pushRotations()
+        pushFolds()
+        pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
         pushExtraDevices()
         // The outro's place and the captions' follow the trim (titles are timed from it already).
@@ -1135,7 +1186,9 @@ public final class PreviewController {
             let t = outputTime(at: time)
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
-            if visibleExtras.isEmpty {
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, time + outerVideoOffset)) }
+            let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
+            if visibleExtras.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
                                                        inputSurface: ioSurfacePointer(input),
                                                        backgroundSurface: bgPtr,
@@ -1145,11 +1198,12 @@ public final class PreviewController {
                     guard let pb else { return 0 }
                     return try ioSurfacePointer(pb)
                 }
-                try renderer.renderFrameMulti(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
-                                              inputSurface: ioSurfacePointer(input),
-                                              extraSurfaces: extraPtrs,
-                                              backgroundSurface: bgPtr,
-                                              outputSurface: ioSurfacePointer(out))
+                try renderer.renderFrameMultiDuo(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
+                                                 inputSurface: ioSurfacePointer(input),
+                                                 outerSurface: outerPtr,
+                                                 extraSurfaces: extraPtrs,
+                                                 backgroundSurface: bgPtr,
+                                                 outputSurface: ioSurfacePointer(out))
             }
         } catch {
             self.error = describeError(error)

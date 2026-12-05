@@ -225,6 +225,12 @@ public struct ExportOptions: Sendable {
     public var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device (edited timeline seconds).
     public var rotationMarkers: [DeviceRotation] = []
+    /// Timeline fold keyframes on a foldable iPhone Duo (edited timeline seconds).
+    public var foldMarkers: [DeviceFold] = []
+    /// Optional paired outer cover screen video/screenshot for iPhone Duo.
+    public var outerVideo: URL? = nil
+    /// Seconds offset of `outerVideo` relative to the primary video.
+    public var outerVideoOffset: Double = 0
     /// Optional time after which the primary device hides (used for sequential device handoffs).
     public var primaryVisibleEnd: Double? = nil
     /// Additional 3D devices composited in the same scene.
@@ -323,7 +329,7 @@ public final class Exporter: @unchecked Sendable {
             defer { try? FileManager.default.removeItem(at: scratch) }
             let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
                           timing: timing, output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
-                          progress: progress, audio: audio, backgroundVideo: backgroundVideo)
+                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen)
             let stats: ExportStats
             switch kind {
             case .mp4: stats = try self.writeMovie(job)
@@ -356,6 +362,7 @@ public final class Exporter: @unchecked Sendable {
         let seconds: Double
         let timing: CardTiming
         let backgroundVideo: LoopingFrameSource?
+        let outerScreen: OuterScreenSource?
     }
 
     fileprivate static func load(footage: Footage, options: ExportOptions) async throws -> Scene {
@@ -379,8 +386,12 @@ public final class Exporter: @unchecked Sendable {
         if let cap = options.maxSeconds { seconds = min(seconds, cap) }
         var backgroundVideo: LoopingFrameSource?
         if let url = options.background.videoURL { backgroundVideo = try await LoopingFrameSource.open(url) }
+        var outerScreen: OuterScreenSource?
+        if options.style.deviceSize == .duo, let url = options.outerVideo {
+            outerScreen = try? await OuterScreenSource.open(url)
+        }
         return Scene(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
-                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo)
+                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo, outerScreen: outerScreen)
     }
 
     fileprivate struct Job {
@@ -398,6 +409,8 @@ public final class Exporter: @unchecked Sendable {
         let audio: AudioMix?
         /// Frames for a video background, looped from the output's start.
         let backgroundVideo: LoopingFrameSource?
+        /// Synchronized outer cover display media for a foldable iPhone Duo.
+        let outerScreen: OuterScreenSource?
 
         final class ExtraSources {
             private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
@@ -441,8 +454,10 @@ public final class Exporter: @unchecked Sendable {
                   extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, start + videoTime(t) + options.outerVideoOffset)) }
+            let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
             let samples: UInt32 = frameDuration > 0 ? Exporter.motionBlurSamples : 1
-            if extraMedia.isEmpty {
+            if extraMedia.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: frameDuration, maxSamples: samples,
                                                        inputSurface: ioSurfacePointer(input),
                                                        backgroundSurface: bgPtr,
@@ -452,11 +467,12 @@ public final class Exporter: @unchecked Sendable {
                     guard let pb else { return 0 }
                     return try ioSurfacePointer(pb)
                 }
-                try renderer.renderFrameMulti(t: t, frameDuration: frameDuration, maxSamples: samples,
-                                              inputSurface: ioSurfacePointer(input),
-                                              extraSurfaces: extraPtrs,
-                                              backgroundSurface: bgPtr,
-                                              outputSurface: ioSurfacePointer(output))
+                try renderer.renderFrameMultiDuo(t: t, frameDuration: frameDuration, maxSamples: samples,
+                                                 inputSurface: ioSurfacePointer(input),
+                                                 outerSurface: outerPtr,
+                                                 extraSurfaces: extraPtrs,
+                                                 backgroundSurface: bgPtr,
+                                                 outputSurface: ioSurfacePointer(output))
             }
         }
 
@@ -501,6 +517,10 @@ public final class Exporter: @unchecked Sendable {
             renderer.setPrimaryVisibleStart(start: shown.start)
             renderer.setPrimaryVisibleEnd(end: shown.end)
             renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
+            renderer.setFoldMarkers(markers: options.foldMarkers.map { $0.marker(trimStart: origin) })
+            if let outer = outerScreen {
+                renderer.setOuterScreenInfo(screenAspect: outer.displayAspect, inputQuarterTurns: outer.quarterTurns)
+            }
             if !extraMedia.isEmpty {
                 renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style,
                                                                                          frameAspect: Float(width) / Float(max(1, height))) })
@@ -801,7 +821,7 @@ public final class FrameStills: @unchecked Sendable {
         let scene = try await Exporter.load(footage: footage, options: options)
         job = Exporter.Job(media: scene.media, extraMedia: scene.extraMedia, background: scene.background, start: scene.start,
                            seconds: scene.seconds, timing: scene.timing, output: URL(fileURLWithPath: "/dev/null"),
-                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo)
+                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen)
     }
 
     /// The frames at `times` (seconds of the output, the cards included), each `width` × `height`.

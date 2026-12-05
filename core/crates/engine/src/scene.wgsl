@@ -12,7 +12,7 @@ struct Globals {
     shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
-    style: vec4<f32>,       // shadow blur scale, unused x3
+    style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), nano-texture matte (0..1), fold crease shading (0..1)
     mirror: mat4x4<f32>,    // model mirrored about the floor
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
@@ -29,7 +29,7 @@ struct Globals {
     post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
-    bg_video: vec4<f32>,     // blur radius (frame heights), dim 0..1, unused x2
+    bg_video: vec4<f32>,     // video blur, video dim, image blur, image dim
     clay: vec4<f32>,         // linear colour, 1 = clay mode
     shadow_tint: vec4<f32>,  // linear colour, 1 = tinted
     device_glow: vec4<f32>,  // the glow round the device: linear colour, strength
@@ -45,6 +45,8 @@ struct Globals {
     face: vec4<f32>,        // a face cam: centre x, y (frame), diameter (frame heights), opacity
     face_style: vec4<f32>,  // 1 rounded square, ring width (share of diameter)
     face_ring: vec4<f32>,   // the ring's linear colour
+    bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), unused
+    bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -274,6 +276,104 @@ fn bg_orbs(uv: vec2<f32>) -> vec3<f32> {
     return add;
 }
 
+// Smooth 16-tap Vogel-disk blur over `bg_tex` with radius `r` (frame heights) and dimming `dim`.
+fn sample_bg_media(b_uv: vec2<f32>, r: f32, dim: f32) -> vec3<f32> {
+    var c: vec3<f32>;
+    if (r <= 0.0001) {
+        c = textureSampleLevel(bg_tex, video_samp, b_uv, 0.0).rgb;
+    } else {
+        var acc = textureSampleLevel(bg_tex, video_samp, b_uv, 0.0).rgb;
+        var wsum = 1.0;
+        for (var k = 0; k < 16; k++) {
+            let fk = f32(k);
+            let rad = sqrt((fk + 0.5) / 16.0) * r;
+            let ang = fk * 2.3999632;
+            let w = exp(-2.0 * (fk + 0.5) / 16.0);
+            let off = vec2<f32>(cos(ang) / g.shadow.w, sin(ang)) * rad;
+            let suv = clamp(b_uv + off, vec2<f32>(0.001), vec2<f32>(0.999));
+            acc += textureSampleLevel(bg_tex, video_samp, suv, 0.0).rgb * w;
+            wsum += w;
+        }
+        c = acc / wsum;
+    }
+    return c * (1.0 - dim);
+}
+
+fn blend_soft_light_ch(b: f32, s: f32) -> f32 {
+    if (s <= 0.5) {
+        return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    }
+    let d = select(sqrt(max(b, 0.0)), ((16.0 * b - 12.0) * b + 4.0) * b, b <= 0.25);
+    return b + (2.0 * s - 1.0) * (d - b);
+}
+
+// Perceptual sRGB blend modes (Multiply, Screen, Overlay, Soft Light, Color) over a media backdrop.
+fn apply_bg_blend(lin_base: vec3<f32>, kind: u32, srgb_blend: vec3<f32>, opacity: f32) -> vec3<f32> {
+    if (kind == 0u || opacity <= 0.0001) { return lin_base; }
+    let b = clamp(to_srgb(max(lin_base, vec3<f32>(0.0))), vec3<f32>(0.0), vec3<f32>(1.0));
+    let s = clamp(srgb_blend, vec3<f32>(0.0), vec3<f32>(1.0));
+    var out = b;
+    if (kind == 1u) {
+        out = b * s;
+    } else if (kind == 2u) {
+        out = 1.0 - (1.0 - b) * (1.0 - s);
+    } else if (kind == 3u) {
+        let lo = 2.0 * b * s;
+        let hi = 1.0 - 2.0 * (1.0 - b) * (1.0 - s);
+        out = select(hi, lo, b < vec3<f32>(0.5));
+    } else if (kind == 4u) {
+        out = vec3<f32>(
+            blend_soft_light_ch(b.r, s.r),
+            blend_soft_light_ch(b.g, s.g),
+            blend_soft_light_ch(b.b, s.b),
+        );
+    } else if (kind == 5u) {
+        let lum_b = dot(b, vec3<f32>(0.299, 0.587, 0.114));
+        let lum_s = dot(s, vec3<f32>(0.299, 0.587, 0.114));
+        var col = s + vec3<f32>(lum_b - lum_s);
+        let mn = min(col.r, min(col.g, col.b));
+        let mx = max(col.r, max(col.g, col.b));
+        if (mn < 0.0) { col = lum_b + (col - lum_b) * (lum_b / max(lum_b - mn, 1e-4)); }
+        if (mx > 1.0) { col = lum_b + (col - lum_b) * ((1.0 - lum_b) / max(mx - lum_b, 1e-4)); }
+        out = clamp(col, vec3<f32>(0.0), vec3<f32>(1.0));
+    }
+    return to_linear(mix(b, out, clamp(opacity, 0.0, 1.0)));
+}
+
+// Static four-lobe mesh gradient derived from `bg_top` and `bg_bottom`, rotated by `angle`.
+fn bg_mesh(uv: vec2<f32>, angle: f32) -> vec3<f32> {
+    let aspect = g.shadow.w;
+    let p0 = (uv - 0.5) * vec2<f32>(aspect, 1.0);
+    let ca = cos(angle);
+    let sa = sin(angle);
+    let p = vec2<f32>(p0.x * ca - p0.y * sa, p0.x * sa + p0.y * ca);
+    let top = g.bg_top.rgb;
+    let bottom = g.bg_bottom.rgb;
+    let c0 = mix(top, vec3<f32>(1.0), 0.14);
+    let c1 = bottom;
+    let c2 = hue_turn(top, 0.55);
+    let c3 = hue_turn(mix(top, bottom, 0.45), -0.65);
+    let s = max(aspect, 1.0);
+    let pts = array<vec2<f32>, 4>(
+        vec2<f32>(-0.34 * s, -0.32),
+        vec2<f32>( 0.36 * s,  0.34),
+        vec2<f32>( 0.34 * s, -0.28),
+        vec2<f32>(-0.32 * s,  0.32),
+    );
+    let cols = array<vec3<f32>, 4>(c0, c1, c2, c3);
+    let radii = array<f32, 4>(0.68, 0.72, 0.58, 0.62);
+    var acc = mix(top, bottom, 0.5) * 0.18;
+    var wsum = 0.18;
+    for (var i = 0; i < 4; i++) {
+        let d = p - pts[i];
+        let r = radii[i] * sqrt(s);
+        let w = exp(-dot(d, d) / (r * r));
+        acc += cols[i] * w;
+        wsum += w;
+    }
+    return acc / wsum;
+}
+
 @fragment
 fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let uv = in.uv;
@@ -284,7 +384,6 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     let uvp = (uv - 0.5) / g.bg_view.z + 0.5 + g.bg_view.xy;
     let uvi = (uv - 0.5) / (g.bg_view.z * (1.0 + 0.12 * par)) + 0.5 + clamp(g.bg_view.xy * 0.3, vec2<f32>(-0.05), vec2<f32>(0.05));
     // Sample unconditionally (uniform control flow), then choose.
-    let img = textureSample(bg_tex, video_samp, cover(uvi, g.shadow.w, g.bg_params.y)).rgb;
     let buv = cover(uvi, g.shadow.w, g.bg_params.z);
     let o = vec2<f32>(0.035, 0.035 * g.shadow.w);
     var blur = textureSample(small_tex, video_samp, buv).rgb * 0.36;
@@ -293,35 +392,42 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     blur += textureSample(small_tex, video_samp, buv + vec2<f32>(0.0, o.y)).rgb * 0.16;
     blur += textureSample(small_tex, video_samp, buv - vec2<f32>(0.0, o.y)).rgb * 0.16;
     var c: vec3<f32>;
+    let blend_kind = u32(g.bg_grad.z + 0.5);
     if (mode == 0u) {
         c = g.bg_top.rgb;
     } else if (mode == 2u) {
-        c = img;
+        let img_uv = cover(uvi, g.shadow.w, g.bg_params.y);
+        c = sample_bg_media(img_uv, g.bg_video.z, g.bg_video.w);
+        c = apply_bg_blend(c, blend_kind, g.bg_blend_color.rgb, g.bg_blend_color.w);
     } else if (mode == 5u) {
         // A background video frame: cover-fitted, softened and dimmed by the style.
         let dims = vec2<f32>(textureDimensions(bg_tex));
         let vuv = cover(uvi, g.shadow.w, dims.x / max(dims.y, 1.0));
-        let r = g.bg_video.x;
-        var acc = textureSample(bg_tex, video_samp, vuv).rgb;
-        var n = 1.0;
-        for (var k = 0; k < 12; k++) {
-            let a = f32(k) * 0.5235988;
-            let rr = select(0.5, 1.0, k % 2 == 0) * r;
-            acc += textureSampleLevel(bg_tex, video_samp, vuv + vec2<f32>(cos(a) / g.shadow.w, sin(a)) * rr, 0.0).rgb;
-            n += 1.0;
-        }
-        c = acc / n * (1.0 - g.bg_video.y);
+        c = sample_bg_media(vuv, g.bg_video.x, g.bg_video.y);
+        c = apply_bg_blend(c, blend_kind, g.bg_blend_color.rgb, g.bg_blend_color.w);
     } else if (mode == 3u) {
         // Dim and slightly desaturate so the phone stays the subject.
         let luma = dot(blur, vec3<f32>(0.2126, 0.7152, 0.0722));
         c = mix(vec3<f32>(luma), blur, 0.85) * 0.55;
+        c = apply_bg_blend(c, blend_kind, g.bg_blend_color.rgb, g.bg_blend_color.w);
     } else {
-        c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, uvp.y * 0.85 + uvp.x * 0.15));
-        // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
-        // moving with the camera), a little above its middle and as wide as it is tall.
-        let glow = device_glow_centre();
-        let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
-        c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+        let gkind = u32(g.bg_grad.x + 0.5);
+        let gang = g.bg_grad.y;
+        if (gkind == 1u) {
+            let d = length((uvp - 0.5) * vec2<f32>(1.42, 1.42));
+            c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, d));
+        } else if (gkind == 2u) {
+            c = bg_mesh(uvp, gang);
+        } else {
+            let dir = vec2<f32>(sin(gang), cos(gang));
+            let t_grad = clamp(dot(uvp - 0.5, dir) + 0.5, 0.0, 1.0);
+            c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, t_grad));
+            // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
+            // moving with the camera), a little above its middle and as wide as it is tall.
+            let glow = device_glow_centre();
+            let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
+            c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+        }
     }
     // The glow round the device, over the background and under it.
     if (g.device_glow.w > 0.0) {
@@ -744,12 +850,24 @@ fn phone_color(in: VOut) -> vec3<f32> {
     // this is worked out here, before the materials part ways.
     let grain_cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
     let grain_fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(grain_cell)));
+    // Negative grain selects satin-brushed metal (currently the Duo rails).
+    // Evaluate derivatives before material branches to retain valid uniform control flow.
+    let brush_coord = dot(grain_cell.xz, vec2<f32>(0.81, 0.59));
+    let brush_filter = 1.0 - smoothstep(0.25, 0.75, fwidth(brush_coord));
     // Geometric specular anti-aliasing (Tokuyoshi / Kaplanyan): widen roughness where the normal
-    // curves sharply across a single pixel (thin lens collars, flash/LiDAR rings, button chamfers)
-    // so narrow metallic bevels filter cleanly instead of stair-stepping or sparkling.
+    // curves sharply across a single pixel (outer rail curves, lens collars, flash/LiDAR rings,
+    // button chamfers) so narrow bevels and diagonal silhouettes filter smoothly instead of
+    // stair-stepping or sparkling.
     let dndx = dpdx(n);
     let dndy = dpdy(n);
-    let spec_aa = min(2.0 * max(dot(dndx, dndx), dot(dndy, dndy)), 0.24);
+    let spec_aa = min(1.5 * (dot(dndx, dndx) + dot(dndy, dndy)), 0.45);
+    // Derivatives must be evaluated before branching by material. Optical UVs
+    // reconstruct a tangent frame which follows each folding leaf and reflection.
+    let world_dx = dpdx(in.world);
+    let world_dy = dpdy(in.world);
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+    let optic_aa = max(length(fwidth(in.uv)), 0.001);
 
     var c: vec3<f32>;
     if (g.clay.w > 0.5) {
@@ -761,6 +879,51 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // Flat device: matte near-black bezel with a faint rim so it reads on dark backgrounds.
         let rim = pow(1.0 - ndv, 3.0) * 0.06;
         c = select(vec3<f32>(0.006), vec3<f32>(0.03), in.material < 0.5) + vec3<f32>(rim) * 0.2 + vec3<f32>(0.004) * ndl;
+    } else if (in.material > 6.5) {
+        // Absorbing display mask with restrained AR glass, never a grey raised sticker.
+        let mask_f = fresnel(ndv, 0.008);
+        c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.018));
+    } else if (in.material > 4.5 && in.material < 5.5) {
+        let determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
+        let handedness = select(-1.0, 1.0, determinant >= 0.0);
+        let tx = normalize((world_dx * uv_dy.y - world_dy * uv_dx.y) * handedness);
+        let ty = normalize((world_dy * uv_dx.x - world_dx * uv_dy.x) * handedness);
+        let view_xy = vec2<f32>(dot(v, tx), dot(v, ty));
+        let ray = view_xy / max(ndv, 0.18);
+        let deep_uv = in.uv - ray * in.pbr.y;
+        let radius = length(deep_uv);
+        var pupil_radius = radius;
+        if (in.material > 5.15) {
+            // Rounded-square telephoto aperture, behind the same circular cover.
+            let q = abs(deep_uv);
+            pupil_radius = pow(pow(q.x, 6.0) + pow(q.y, 6.0), 1.0 / 6.0);
+        } else if (in.material > 5.05) {
+            // Six-sided main-camera iris. Keep its silhouette in the optical depth plane.
+            let q = abs(deep_uv);
+            pupil_radius = max(q.x, 0.5 * q.x + 0.8660254 * q.y);
+        }
+        let pupil = 1.0 - smoothstep(in.pbr.x - optic_aa, in.pbr.x + optic_aa, pupil_radius);
+        let cavity = 1.0 - smoothstep(0.75, 0.98, radius);
+        let curved = normalize(n + tx * deep_uv.x * 0.48 + ty * deep_uv.y * 0.48);
+        let rear_uv = in.uv - ray * (in.pbr.y + 0.14);
+        let rear_normal = normalize(n - tx * rear_uv.x * 0.32 - ty * rear_uv.y * 0.32);
+        let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
+        let at = (in.world - g.model[3].xyz) / size;
+        let room = 2.0;
+        let b = dot(at, r);
+        let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
+        // Dark absorbing barrel; coloured AR reflections are carried by curved
+        // elements rather than bright painted rings. A pupil lies behind them.
+        let element = env_lod_at(reflect(-v, curved), env_lod(0.07));
+        let rear = env_lod_at(reflect(-v, rear_normal), env_lod(0.11));
+        let coating = mix(in.color, vec3<f32>(0.38, 0.20, 0.52), pow(1.0 - ndv, 2.0));
+        var interior = vec3<f32>(0.0015, 0.002, 0.003) + element * coating * 0.085 * cavity;
+        interior += rear * vec3<f32>(0.16, 0.35, 0.24) * 0.035 * cavity;
+        interior *= mix(1.0, 0.12, pupil);
+        // Flat sapphire remains continuous across pupil and barrel, independent
+        // of the internal curved reflections; its normal is the actual leaf normal.
+        let cover_f = fresnel(ndv, 0.035);
+        c = interior * (1.0 - cover_f) + env_lod_at(near, env_lod(0.025)) * cover_f;
     } else if (in.material > 2.5) {
         // A loaded model's part: its own colour, metalness and roughness. Metals tint their
         // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
@@ -782,6 +945,20 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let b = dot(at, r);
         let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
         c = diffuse + env_lod_tinted(near, env_lod(rough), tint_k) * f;
+        // A broad directional reflection lobe gives brushed titanium a satin sweep.
+        // Other materials keep the existing isotropic shading path.
+        if (in.uv.y < 0.0) {
+            let axis = normalize(g.model[1].xyz);
+            let tangent_raw = axis - n * dot(axis, n);
+            let fallback = cross(n, normalize(g.model[0].xyz));
+            let tangent = normalize(select(fallback, tangent_raw, dot(tangent_raw, tangent_raw) > 0.01));
+            let spread = 0.18 * abs(in.uv.y);
+            let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), tint_k)
+                        + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), tint_k)) * 0.5;
+            c = diffuse + mix(env_lod_tinted(near, env_lod(rough), tint_k), streak, 0.65) * f;
+            let brush = sin(brush_coord * 6.2831853) * sin(brush_coord * 2.3999632);
+            c *= 1.0 + brush * 0.025 * brush_filter * abs(in.uv.y);
+        }
         // Light also falls off from the lit end of the device to the far one.
         let along = dot(in.world - g.model[3].xyz, l) / size;
         c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
@@ -796,7 +973,13 @@ fn phone_color(in: VOut) -> vec3<f32> {
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
         // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
         // unbroken sweep across the ring of cover glass and the opening inside it.
-        if (in.material > 3.5) {
+        if (in.material > 5.5) {
+            // Frosted glass: a soft substrate beneath a separate dielectric coat.
+            let coat_f = fresnel(ndv, 0.04);
+            let coat_rough = sqrt(0.16 * 0.16 + spec_aa);
+            c = c * (1.0 - coat_f) + env_lod_tinted(near, env_lod(coat_rough), tint_k) * coat_f;
+        }
+        if (in.material > 3.5 && in.material < 4.5) {
             var pane = normalize(g.model[2].xyz);
             if (dot(pane, v) < 0.0) { pane = -pane; }
             let ndp = max(dot(pane, v), 0.0);
@@ -819,19 +1002,23 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let albedo = vec3<f32>(0.62, 0.63, 0.66);
         c = albedo * env_lod_at(r, env_lod(0.32)) + albedo * irradiance(n) * 0.05;
     } else if (in.material < 1.5) {
-        // Black front Ceramic Shield glass (bezel & Dynamic Island): uses the same near-room
-        // studio reflection as the display so one continuous reflection sweeps across the front.
+        // Black front Ceramic Shield glass (bezel): uses the same near-room studio reflection as
+        // the display so one continuous reflection sweeps across the front without bright edge
+        // sparkles along the glass-to-rail join.
+        let front_axis = normalize(g.model[2].xyz);
+        let face_n = select(-front_axis, front_axis, dot(front_axis, v) >= 0.0);
+        let glass_n = normalize(mix(face_n, n, 0.35));
+        let glass_r = reflect(-v, glass_n);
+        let glass_ndv = max(dot(glass_n, v), 0.0);
         let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
         let at = (in.world - g.model[3].xyz) / size;
         let room = 2.0;
-        let b = dot(at, r);
-        let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-        let f = fresnel(ndv, 0.042);
-        let front_axis = normalize(g.model[2].xyz);
-        let glass_edge = clamp(1.0 - abs(dot(n, front_axis)), 0.0, 1.0);
-        let glass_rough = sqrt(clamp(0.03 * 0.03 + spec_aa, 0.0009, 1.0));
-        let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * (0.54 + glass_edge * 0.28);
-        c = vec3<f32>(0.0035) + min(glass_refl, vec3<f32>(0.34));
+        let b = dot(at, glass_r);
+        let near = normalize(at + glass_r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
+        let f = fresnel(glass_ndv, 0.036);
+        let glass_rough = sqrt(clamp(0.035 * 0.035 + spec_aa, 0.0012, 1.0));
+        let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * 0.48;
+        c = vec3<f32>(0.0035) + min(glass_refl, vec3<f32>(0.24));
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
@@ -1020,8 +1207,32 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let room = 2.0;
     let b = dot(at, r);
     let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-    c += min(env_lod_at(near, env_lod(0.035)) * fresnel(max(dot(n, v), 0.0), 0.018) * 0.42, vec3<f32>(0.24));
-    let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * 0.018;
+    let sleep = clamp(g.style.y, 0.0, 1.0);
+    let nano = clamp(g.style.z, 0.0, 1.0);
+    let crease = abs(g.style.w);
+    let crease_horiz = g.style.w < 0.0;
+    // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
+    c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
+    // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
+    if (crease > 0.001) {
+        let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
+        let valley = exp(-fold_axis * fold_axis / 0.0022);
+        c *= 1.0 - valley * crease * 0.11;
+    }
+    // Ceramic Shield 2 glossy outer glass vs. Apple Nano-Texture matte inner folding OLED:
+    // nano-texture scatters studio highlights into a wider, softer satin sheen with lower glare.
+    let rough = mix(0.035, 0.24, nano);
+    let f0 = mix(0.018, 0.013, nano);
+    let refl_gain = mix(0.42, 0.30, nano);
+    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(0.24));
+    c += spec_env;
+    // Soft diffused reflection roll across the curved crease when nano-texture inner OLED bends.
+    if (crease > 0.001) {
+        let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
+        let ridge = exp(-fold_axis * fold_axis / 0.00055);
+        c += vec3<f32>(ridge * crease * 0.018 * (0.4 + 0.6 * max(dot(n, v), 0.0)));
+    }
+    let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
     c += vec3<f32>(sheen);
     return c;
 }

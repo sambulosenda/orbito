@@ -96,6 +96,9 @@ extension AppModel {
         case .rotation(let id):
             guard rotationMarkers.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "rotation.\(id)", symbol: "rotate.right", name: "Rotation")
+        case .fold(let id):
+            guard foldMarkers.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "fold.\(id)", symbol: "book.pages", name: "Fold")
         case .callout(let id):
             guard callouts.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "callout.\(id)", symbol: "scope", name: "Callout")
@@ -184,7 +187,7 @@ struct InspectorFooter: View {
                     Button {
                         model.switchMode(to: .edit)
                     } label: {
-                        Text("Next: Edit").frame(maxWidth: .infinity)
+                        Text("Edit Timing & Titles").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
@@ -696,6 +699,8 @@ struct ItemPage: View {
             if let track = model.binding(deviceTrack: id) { DeviceTrackInspector(track: track, preview: preview) }
         case .rotation(let id):
             if let marker = model.binding(rotation: id) { RotationInspector(marker: marker, maxDuration: preview.duration) }
+        case .fold(let id):
+            if let marker = model.binding(fold: id) { FoldInspector(marker: marker, maxDuration: preview.duration) }
         case .caption(let id):
             if let cue = model.binding(caption: id) { CaptionCueInspector(cue: cue, maxDuration: preview.duration) }
         case .card(let kind):
@@ -1444,30 +1449,40 @@ struct DeviceModelPicker: View {
     let genericName: String?
 
     /// The built-in phones, by the tag the picker uses for them.
-    private static let phones: [(tag: String, name: String, size: DeviceSize)] =
-        [("pro", "iPhone 18 Pro", .pro), ("pro-max", "iPhone 18 Pro Max", .proMax), ("android", "Android Phone", .android)]
+    private static let phones: [(tag: String, name: String, size: DeviceSize)] = [
+        ("pro", "iPhone 18 Pro", .pro),
+        ("pro-max", "iPhone 18 Pro Max", .proMax),
+        ("duo", "iPhone Duo", .duo),
+        ("android", "Android Phone", .android),
+        ("watch", "Apple Watch", .watch),
+        ("watch-ultra", "Apple Watch Ultra", .watchUltra),
+    ]
 
     var body: some View {
         @Bindable var model = model
         let families = DeviceModels.installed
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
-        // A tablet-shaped recording has one built-in device, a computer's screen another; a
-        // phone-shaped one has the phones.
+        // A computer's screen uses Laptop; a tablet-shaped recording can be iPad Pro, the unfolded
+        // iPhone Duo or (a watch's screen is nearly as square) Apple Watch; a phone-shaped recording can be any phone (including Duo).
         if genericName == "Computer" && families.isEmpty {
             LabeledContent("Model", value: "Laptop")
-        } else if tablet && families.isEmpty {
-            LabeledContent("Model", value: "iPad Pro")
         } else {
             InspectorPicker("Model", selection: Binding(
                 get: {
                     if let current { return "file:" + current.family.id }
+                    if model.style.deviceSize == .duo { return "duo" }
+                    if model.style.deviceSize == .watch { return "watch" }
+                    if model.style.deviceSize == .watchUltra { return "watch-ultra" }
                     return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
                 },
                 set: { tag in
                     if let phone = Self.phones.first(where: { $0.tag == tag }) {
                         model.style.deviceModel = ""
                         model.style.deviceSize = phone.size
+                    } else if tag == "tablet" {
+                        model.style.deviceModel = ""
+                        model.style.deviceSize = .pro
                     } else if let family = families.first(where: { "file:" + $0.id == tag }) {
                         model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
                     } else {
@@ -1476,6 +1491,9 @@ struct DeviceModelPicker: View {
                 })) {
                 if tablet {
                     Text("iPad Pro").tag("tablet")
+                    Text("iPhone Duo").tag("duo")
+                    Text("Apple Watch").tag("watch")
+                    Text("Apple Watch Ultra").tag("watch-ultra")
                 } else {
                     ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
                 }

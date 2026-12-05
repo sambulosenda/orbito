@@ -83,6 +83,9 @@ struct BackgroundSection: View {
         if [.auto, .gradient, .solid].contains(model.backgroundMode) {
             PatternSection()
         }
+        if [.image, .video, .blur].contains(model.backgroundMode) {
+            BackgroundBlendSection(preview: preview)
+        }
         if model.backgroundMode != .transparent {
             BackgroundMotionSection()
         }
@@ -177,10 +180,19 @@ struct BackgroundSection: View {
             return false
         }, choose: { model.chooseBackgroundImage() })
         switch model.backgroundMode {
-        case .image where Wallpapers.name(of: model.backgroundImage) == nil:
-            LabeledContent("Image") {
-                Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
-                    .lineLimit(1).truncationMode(.middle)
+        case .image:
+            if Wallpapers.name(of: model.backgroundImage) == nil {
+                LabeledContent("Image") {
+                    Button(model.backgroundImage?.lastPathComponent ?? "Choose…") { model.chooseBackgroundImage() }
+                        .lineLimit(1).truncationMode(.middle)
+                }
+            }
+            InspectorPair {
+                ValueSlider("Soften", value: $model.style.bgImageBlur, in: 0...1, format: .percent,
+                            default: 0)
+                    .help("Blurs the background image so the device stays the subject")
+                ValueSlider("Darken", value: $model.style.bgImageDim, in: 0...0.9, format: .percent,
+                            default: 0)
             }
         case .video:
             LabeledContent("Video") {
@@ -290,6 +302,17 @@ struct BackgroundSection: View {
                 .accessibilityLabel("Swap gradient colours")
                 InspectorColorRow("Bottom", selection: $model.color2)
             }
+        }
+        InspectorSegmented("Style", selection: $model.style.bgGradient, items: [
+            SegmentItem(.linear, "Linear"),
+            SegmentItem(.radial, "Radial"),
+            SegmentItem(.mesh, "Mesh"),
+        ])
+        .help("Linear blends from one side to the other; Radial glows from the centre; Mesh blends four soft colour fields")
+        if model.style.bgGradient != .radial {
+            ValueSlider("Angle", value: $model.style.bgGradientAngleDeg, in: -180...180, format: .degrees,
+                        default: defaultStyle.bgGradientAngleDeg)
+                .help("Turns the gradient around the frame")
         }
     }
 
@@ -441,6 +464,104 @@ struct PatternArt: View {
             }
         }
         .padding(5)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Colour tint blended over a media background (image, wallpaper, video or blurred video).
+struct BackgroundBlendSection: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    private static let modes: [BackgroundBlend] = [.multiply, .screen, .overlay, .softLight, .color]
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Blend", isOn: Binding(
+            get: { model.style.bgBlend != .none },
+            set: { on in
+                if on {
+                    if model.style.bgBlend == .none { model.style.bgBlend = .multiply }
+                    if model.style.bgBlendOpacity < 0.05 { model.style.bgBlendOpacity = defaultStyle.bgBlendOpacity }
+                } else {
+                    model.style.bgBlend = .none
+                }
+            })) {
+            InspectorTiles(title: "Mode", selection: $model.style.bgBlend,
+                           items: Self.modes.map { m in
+                               TileItem(m, m.title, help: m.help) {
+                                   BlendModeArt(mode: m, tint: model.style.bgBlendColor.swiftUI)
+                               }
+                           }, columns: 5, height: 38, fills: true, onHover: { hovered in
+                               guard let hovered else { model.previewStyle(nil); return }
+                               var look = model.style
+                               look.bgBlend = hovered
+                               model.previewStyle(look, name: hovered.title)
+                           })
+            InspectorColorRow("Colour", spoken: "Blend colour", selection: Binding(
+                get: { model.color(model.style.bgBlendColor) },
+                set: { model.style.bgBlendColor = model.rgbColor($0) }))
+            if let accent = preview.palette.first {
+                Button("Match Video Colour") {
+                    model.style.bgBlendColor = accent
+                }
+                .buttonStyle(InspectorPillButtonStyle())
+                .help("Uses the recording's main colour as the tint")
+            }
+            ValueSlider("Strength", value: $model.style.bgBlendOpacity, in: 0.05...1, format: .percent,
+                        default: defaultStyle.bgBlendOpacity)
+        }
+        .help("Blends a colour over the background media for depth and colour grading")
+    }
+}
+
+extension BackgroundBlend {
+    var title: String {
+        switch self {
+        case .none: return "None"
+        case .multiply: return "Multiply"
+        case .screen: return "Screen"
+        case .overlay: return "Overlay"
+        case .softLight: return "Soft"
+        case .color: return "Colour"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .none: return "No colour blend"
+        case .multiply: return "Multiply: deepens the photo with a rich colour wash"
+        case .screen: return "Screen: lifts the shadows for an airy, pastel look"
+        case .overlay: return "Overlay: boosts contrast while tinting the midtones"
+        case .softLight: return "Soft Light: gentle studio colour grading"
+        case .color: return "Colour: monochrome duotone keeping the photo's light and dark"
+        }
+    }
+}
+
+/// A small visual tile previewing a blend mode over a greyscale gradient.
+struct BlendModeArt: View {
+    let mode: BackgroundBlend
+    let tint: Color
+
+    private var swiftUIBlend: BlendMode {
+        switch mode {
+        case .none: return .normal
+        case .multiply: return .multiply
+        case .screen: return .screen
+        case .overlay: return .overlay
+        case .softLight: return .softLight
+        case .color: return .color
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(white: 0.88), Color(white: 0.2)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            tint.blendMode(swiftUIBlend)
+        }
+        .compositingGroup()
         .accessibilityHidden(true)
     }
 }
@@ -766,6 +887,73 @@ struct DeviceLookSection: View {
             if !screenOnly {
                 DeviceModelPicker(genericName: model.input != nil ? (computer ? "Computer" : preview.deviceName) : nil)
             }
+            if !screenOnly && model.style.deviceModel.isEmpty && model.style.deviceSize == .duo {
+                InspectorSegmented("Pose", selection: Binding(
+                    get: { model.style.duoPose },
+                    set: { pose in
+                        model.style.duoPose = pose
+                        model.style.duoFoldDeg = pose.defaultFoldDeg
+                    }), items: DuoPose.allCases.map { SegmentItem($0, $0.title) })
+                    .help("Choose the iPhone Duo's resting posture. Add Fold Keyframes on the timeline to animate folding.")
+                ValueSlider("Fold angle", value: $model.style.duoFoldDeg, in: 0...180, format: .degrees,
+                            default: model.style.duoPose.defaultFoldDeg)
+                    .help("Continuous hinge opening angle: 0° closed (outer cover screen) to 180° flat open (inner display)")
+                HStack(spacing: 6) {
+                    Text("Outer screen")
+                    Spacer()
+                    if let outer = model.outerVideo {
+                        Text(outer.lastPathComponent)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button { model.chooseOuterVideo() } label: { Image(systemName: "arrow.triangle.2.circlepath").font(.caption) }
+                            .buttonStyle(.borderless)
+                            .help("Replace paired outer cover screen video")
+                        Button { model.clearOuterVideo() } label: { Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                            .help("Remove paired outer screen")
+                    } else {
+                        Button("Add Cover Video…") { model.chooseOuterVideo() }
+                            .controlSize(.small)
+                            .help("Attach a separate outer cover display recording or screenshot so both screens play in sync")
+                    }
+                }
+                if model.outerVideo != nil {
+                    ValueSlider("Outer sync", value: Binding(
+                        get: { Float(model.outerVideoOffset) },
+                        set: { model.outerVideoOffset = Double($0) }
+                    ), in: -10...10, format: .seconds, default: 0)
+                        .help("Shift the outer screen recording earlier or later to line up with the inner recording")
+                }
+                HStack {
+                    Text("Fold Animation")
+                    Spacer()
+                    Button {
+                        model.addFoldMarker()
+                    } label: {
+                        Label("Add at Playhead", systemImage: "book.pages")
+                    }
+                    .controlSize(.small)
+                    .help("Smoothly fold or unfold the iPhone Duo at the playhead")
+                }
+                if !model.foldMarkers.isEmpty {
+                    ForEach(model.foldMarkers) { m in
+                        HStack(spacing: 6) {
+                            Image(systemName: m.pose.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
+                            Text(m.label).font(.caption)
+                            Spacer()
+                            Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Button { model.select(.fold(m.id)) } label: { Image(systemName: "slider.horizontal.3").font(.caption) }
+                                .buttonStyle(.borderless)
+                                .help("Edit fold keyframe")
+                            Button { model.removeFoldMarker(m.id) } label: { Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary) }
+                                .buttonStyle(.borderless)
+                                .help("Remove fold keyframe")
+                        }
+                    }
+                }
+            }
             InspectorSegmented("Style", selection: Binding(
                 get: { DeviceLookKind.of(flat: model.style.flat, screenOnly: model.style.screenOnly) },
                 set: { kind in
@@ -807,7 +995,7 @@ struct DeviceLookSection: View {
                 })
             }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop
+                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop && ![.watch, .watchUltra].contains(model.style.deviceSize)
                     && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")

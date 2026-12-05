@@ -2,6 +2,8 @@
 //! cargo run -p engine --release --example still -- out_dir [width height]
 //! DEVICE_MODEL=<file.glb> renders a loaded device instead of the procedural phone.
 //! YAW=180 shows the back; PITCH, SCALE and CLAY=1 also apply.
+//! STUDIO=soft|strips|ring|rim|bright, BG=neutral and SCREEN_PATTERN=gradient
+//! provide repeatable material-review lighting. FOLD_DEMO=1 renders a 24 fps pose sequence.
 
 use engine::{Engine, EngineConfig};
 
@@ -18,6 +20,7 @@ fn main() {
         .ok()
         .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
         .unwrap_or((1206u32, 2622u32));
+    let gradient = std::env::var("SCREEN_PATTERN").as_deref() == Ok("gradient");
     let mut img = vec![0u8; (sw * sh * 4) as usize];
     for y in 0..sh {
         for x in 0..sw {
@@ -33,6 +36,15 @@ fn main() {
             }
             if x < 200 && y < 200 && ((x / 40 + y / 40) % 2 == 0) {
                 c = [255, 60, 60];
+            }
+            if gradient {
+                let u = x as f32 / sw as f32;
+                let v = y as f32 / sh as f32;
+                let ribbon = (-(v - 0.52 - 0.20 * (u * 4.0).sin()).powi(2) / 0.035).exp();
+                let glow = (-((u - 0.72).powi(2) + (v - 0.25).powi(2)) / 0.18).exp();
+                c = [(12.0 + ribbon * 54.0 + glow * 35.0) as u8,
+                     (18.0 + ribbon * 115.0 + glow * 38.0) as u8,
+                     (35.0 + ribbon * 165.0 + glow * 46.0).min(255.0) as u8];
             }
             img[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
@@ -74,13 +86,23 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: the Android phone. SIZE=laptop: the laptop.
+    // SIZE=max: the larger phone. SIZE=android: the Android phone. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
+        Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
+        Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
+        Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
         _ => {}
     }
+    if let Ok(p) = std::env::var("POSE") {
+        if let Some(pose) = engine::DuoPose::from_name(&p) {
+            cfg.style.duo_pose = pose;
+            cfg.style.duo_fold_deg = pose.default_fold_deg();
+        }
+    }
+    if let Some(v) = knob("FOLD") { cfg.style.duo_fold_deg = v; }
     // COLOR=silver|black|burgundy|glacier|blue|orange: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
@@ -98,6 +120,17 @@ fn main() {
         cfg.bg_bottom = [0.01, 0.01, 0.015];
         cfg.style.studio = engine::envmap::Studio::Rim;
     }
+    if std::env::var("BG").as_deref() == Ok("neutral") {
+        cfg.bg_top = [0.16, 0.17, 0.19];
+        cfg.bg_bottom = [0.035, 0.04, 0.05];
+    }
+    if let Ok(studio) = std::env::var("STUDIO") {
+        use engine::envmap::Studio;
+        cfg.style.studio = match studio.as_str() {
+            "soft" => Studio::Soft, "strips" => Studio::Strips, "ring" => Studio::Ring,
+            "rim" => Studio::Rim, "bright" => Studio::Bright, _ => panic!("unknown STUDIO"),
+        };
+    }
     let mut engine = Engine::new(cfg).expect("engine");
     // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.
     let mut times = vec![0.0, 0.3, 0.5, 0.8, 1.5, 4.0];
@@ -109,6 +142,14 @@ fn main() {
         let kind = match k.as_str() { "flip" => Flip, "tumble" => Tumble, "drop" => Drop, "push" => Push, _ => Slide };
         engine.set_transitions(vec![engine::DeviceTransition { at: 2.0, kind, duration: 1.0 }]);
         times = vec![1.6, 1.8, 1.95, 2.05, 2.2, 2.45];
+    }
+    if std::env::var("FOLD_DEMO").is_ok() {
+        use engine::{DuoPose, FoldMarker};
+        let poses = [DuoPose::Book, DuoPose::Closed, DuoPose::Open, DuoPose::Tabletop, DuoPose::Tent, DuoPose::Open];
+        engine.set_fold_markers(poses.into_iter().enumerate().map(|(i, pose)| FoldMarker {
+            at: 0.5 + i as f64 * 1.5, pose, fold_deg: pose.default_fold_deg(), duration: 1.2,
+        }).collect());
+        times = (0..240).map(|i| i as f64 / 24.0).collect();
     }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());

@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 
 use crate::mesh::{
-    is_tablet, outline, squircle_outline, squircle_span, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR,
+    is_tablet, outline, squircle_outline, squircle_span, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC, MAT_COATED, MAT_CUTOUT,
 };
 
 /// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
@@ -56,10 +56,6 @@ const IRIS_BLADE: Finish = Finish { kind: MAT_PBR, color: [0.020, 0.021, 0.025],
 const IRIS_EDGE: Finish = metal([0.078, 0.080, 0.092], 0.20);
 /// Coated front element: a deep mirror with a blue-violet cast.
 const LENS_COATING: Finish = metal([0.009, 0.013, 0.048], 0.055);
-/// Stealth front camera glass inside the Dynamic Island (dark obsidian with subtle optical tint).
-const FRONT_CAM_SURROUND: Finish = plain([0.003, 0.003, 0.004], 0.75);
-const FRONT_CAM_GLASS: Finish = metal([0.006, 0.007, 0.011], 0.05);
-const FRONT_CAM_CORE: Finish = metal([0.010, 0.016, 0.052], 0.08);
 const FLASH_DIFFUSER: Finish = plain([0.92, 0.89, 0.78], 0.50);
 const FLASH_RING: Finish = plain([0.70, 0.66, 0.56], 0.46);
 const FLASH_LED: Finish = plain([0.95, 0.80, 0.38], 0.36);
@@ -118,10 +114,14 @@ impl Palette {
 }
 
 /// How far the front glass stands proud of the frame.
-pub(crate) const GLASS_PROUD: f32 = 0.0022;
+pub(crate) const GLASS_PROUD: f32 = 0.0010;
 
 /// How far a decal (a flat mark with no depth of its own) sits above its surface.
 const DECAL: f32 = 0.0007;
+
+/// Flush decal lift for antenna bands wrapping the outer rail: enough to stay cleanly above the
+/// 32-bit depth buffer while remaining invisible on the phone's silhouette.
+const ANTENNA_LIFT: f32 = 0.00008;
 
 struct Builder {
     mesh: Mesh,
@@ -201,6 +201,38 @@ impl Builder {
             }
             for i in 0..n {
                 if normal.x > 0.999 && gaps.contains(&i) {
+                    continue;
+                }
+                let (a, b) = (base + i, base + (i + 1) % n);
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
+        }
+    }
+
+    /// Sweeps an outline along a profile with explicit analytic normals `(offset, z, n_out, n_z)`
+    /// at every sample, avoiding normal discontinuities where curved rails meet flat side panels
+    /// or front/back caps.
+    fn sweep_leaving_normals(&mut self, ring: &[(Vec2, Vec2)], path: &[(f32, f32, f32, f32)], f: Finish, gaps: &[u32]) {
+        let n = ring.len() as u32;
+        for w in path.windows(2) {
+            let (o0, z0, nx0, nz0) = w[0];
+            let (o1, z1, nx1, nz1) = w[1];
+            let (do_, dz) = (o1 - o0, z1 - z0);
+            if do_ * do_ + dz * dz <= 1e-14 {
+                continue;
+            }
+            let flat_wall = do_.abs() < 1e-6 && dz > 0.0 && nx0 > 0.999 && nx1 > 0.999;
+            let base = self.mesh.vertices.len() as u32;
+            for (o, z, nx, nz) in [(o0, z0, nx0, nz0), (o1, z1, nx1, nz1)] {
+                let pn = Vec2::new(nx, nz).normalize_or_zero();
+                for (p, rn) in ring {
+                    let q = *p + *rn * o;
+                    self.vert(Vec3::new(q.x, q.y, z), Vec3::new(rn.x * pn.x, rn.y * pn.x, pn.y), f);
+                }
+            }
+            for i in 0..n {
+                if flat_wall && gaps.contains(&i) {
                     continue;
                 }
                 let (a, b) = (base + i, base + (i + 1) % n);
@@ -294,7 +326,7 @@ impl Builder {
     fn pad(&mut self, ring: &[(Vec2, Vec2)], height: f32, fillet: f32, f: Finish) {
         let fillet = fillet.min(height);
         let mut path = vec![(0.0, 0.0)];
-        arc(&mut path, -fillet, height - fillet, fillet, 0.0, FRAC_PI_2, 6);
+        arc(&mut path, -fillet, height - fillet, fillet, 0.0, FRAC_PI_2, 12);
         self.sweep(ring, &path, f);
         self.cap(ring, -fillet, height, f);
     }
@@ -342,7 +374,7 @@ impl Builder {
 
 /// Cuts a simple closed outline into triangles (indices into `points`), clipping one ear at a
 /// time: a corner that turns the outline's way and has no other point inside it.
-fn ears(points: &[Vec2]) -> Vec<[usize; 3]> {
+pub(crate) fn ears(points: &[Vec2]) -> Vec<[usize; 3]> {
     let cross = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - a);
     let area: f32 = (0..points.len()).map(|i| points[i].perp_dot(points[(i + 1) % points.len()])).sum();
     let turn = area.signum();
@@ -393,12 +425,20 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
 }
 
 /// The edge profile of the body from the back face round to the front face: smooth contoured
-/// unibody rail with continuous highlights into the front glass and rear aluminium.
-fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32)> {
+/// unibody rail with exact analytic normals `(offset, z, n_out, n_z)` so highlights flow without
+/// a crease into the flat side walls, front glass and rear aluminium.
+fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
     let e = d.edge_r;
-    let mut path = Vec::new();
-    arc(&mut path, -e, -d.half_depth + e, e, -FRAC_PI_2, 0.0, 12);
-    arc(&mut path, -e, d.half_depth - e, e, 0.0, FRAC_PI_2, 12);
+    let steps = 24usize;
+    let mut path = Vec::with_capacity(2 * (steps + 1));
+    for k in 0..=steps {
+        let a = -FRAC_PI_2 + FRAC_PI_2 * k as f32 / steps as f32;
+        path.push((-e + e * a.cos(), -d.half_depth + e + e * a.sin(), a.cos(), a.sin()));
+    }
+    for k in 0..=steps {
+        let a = FRAC_PI_2 * k as f32 / steps as f32;
+        path.push((-e + e * a.cos(), d.half_depth - e + e * a.sin(), a.cos(), a.sin()));
+    }
     path
 }
 
@@ -406,6 +446,17 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     let mut pal = Palette::of(color);
     let tablet = is_tablet(d.screen.x / d.screen.y);
     let android = !tablet && d.model == DeviceSize::Android;
+    if !tablet && !android {
+        // Clean, smooth bead-blasted unibody aluminium and satin frosted back glass with zero
+        // blocky procedural grain so edges and rails stay crisp and smooth at every zoom level.
+        pal.body.pbr = [0.82, 0.39];
+        pal.body.grain = 0.0;
+        pal.button.pbr = [0.82, 0.34];
+        pal.button.grain = 0.0;
+        pal.back_glass.kind = MAT_COATED;
+        pal.back_glass.pbr = [0.0, 0.40];
+        pal.back_glass.grain = 0.0;
+    }
     if android {
         // Its frame is polished, where the others' is blasted.
         pal.body = metal(pal.body.color, 0.2);
@@ -417,7 +468,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     // On a phone or tablet the bottom edge's flat wall is left open: a panel with the port and speaker
     // openings cut in it goes there instead. (The outline runs right, top, left, bottom, each
     // corner SEGS + 1 points; a landscape phone's bottom is the outline's right-hand edge.)
-    const SEGS: usize = 28;
+    const SEGS: usize = 64;
     let ring = squircle_outline(d.half_w, d.half_h, d.corner_r, SEGS);
     // The same goes for the two long sides, where the buttons sit in cut recesses.
     let span = |corner: usize| (corner * (SEGS + 1) - 1) as u32;
@@ -432,15 +483,18 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
     } else {
         &[right_span, left_span, bottom_span]
     };
-    b.sweep_leaving(&ring, &shell_profile(d), pal.body, open);
-    // Front glass: it rises a hair proud of the frame on a rounded edge. (No gasket line
-    // between the two: anything that fine only shimmers at video sizes.)
-    let round = 0.003;
+    b.sweep_leaving_normals(&ring, &shell_profile(d), pal.body, open);
+    // Front glass: rises gently and cleanly from the exact inner edge of the rail with no
+    // sub-pixel 90° bevel or Z-overlap, keeping the bezel border smooth and free of edge sparkle.
     let glass_z = d.half_depth + GLASS_PROUD;
-    let mut edge = Vec::new();
-    arc(&mut edge, -d.edge_r - round, glass_z - round, round, 0.0, FRAC_PI_2, 6);
-    b.sweep(&ring, &edge, BLACK_GLASS);
-    b.cap(&ring, -d.edge_r - round, glass_z, BLACK_GLASS);
+    let bevel_w = 0.0024;
+    let glass_profile = [
+        (-d.edge_r, d.half_depth, 0.34, 0.94),
+        (-d.edge_r - bevel_w * 0.5, d.half_depth + GLASS_PROUD * 0.72, 0.16, 0.987),
+        (-d.edge_r - bevel_w, glass_z, 0.0, 1.0),
+    ];
+    b.sweep_leaving_normals(&ring, &glass_profile, BLACK_GLASS, &[]);
+    b.cap(&ring, -d.edge_r - bevel_w, glass_z, BLACK_GLASS);
     b.cap_facing(&ring, -d.edge_r, -d.half_depth, -Vec3::Z, pal.body);
 
     if tablet {
@@ -502,24 +556,29 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
                     .iter()
                     .map(|&(y, half_len, height, f)| (y.clamp(-side_run + half_len + 0.01, side_run - half_len - 0.01), half_len, height, f))
                     .collect();
-                let well = |half_len: f32| outline(half_len + gap, half_t + gap, (half_t + gap) * 0.98, 8);
+                let well = |half_len: f32| outline(half_len + gap, half_t + gap, (half_t + gap) * 0.98, 20);
                 let cut: Vec<(f32, Vec<Vec2>)> = placed
                     .iter()
                     .map(|&(x, half_len, _, _)| (x, well(half_len).iter().map(|(p, n)| Vec2::new(x, 0.0) + *p + *n * lip).collect()))
                     .collect();
                 b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_r)), Vec2::new(side_run, hd - d.edge_r), &cut, pal.body);
+                let soft_lip = Finish { pbr: [pal.body.pbr[0] * 0.75, 0.62], ..pal.body };
                 for &(x, half_len, height, f) in &placed {
                     let flush = height < 0.002;
                     b.at(translate(x, 0.0, 0.0), |b| {
-                        b.recess(&well(half_len), lip, depth, if flush { pal.lens_ring } else { pal.body }, pal.body);
+                        if flush {
+                            b.recess(&well(half_len), lip, depth, pal.lens_ring, pal.body);
+                        } else {
+                            b.shaded(0.42, |b| b.recess(&well(half_len), lip, depth, soft_lip, pal.body));
+                        }
                         b.at(translate(0.0, 0.0, -depth), |b| {
-                            let cap = outline(half_len, half_t, half_t * 0.98, 8);
+                            let cap = outline(half_len, half_t, half_t * 0.98, 20);
                             if flush {
                                 b.glazed = true;
                                 b.pad(&cap, depth + height, 0.0008, f);
                                 b.glazed = false;
                             } else {
-                                b.pad(&cap, depth + height, 0.0028, f);
+                                b.pad(&cap, depth + height, 0.0032, f);
                             }
                         });
                     });
@@ -546,15 +605,13 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
             // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
             let (half_w, half_h) = (0.205 * sw * k, 0.039 * sh * k);
             b.at(translate(0.0, sh * (1.0 - 0.068 * k), d.screen_z + 0.0012), |b| {
-                b.cap(&outline(half_w, half_h, half_h * 0.995, 16), 0.0, 0.0, BLACK_GLASS);
+                let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
+                b.cap(&outline(half_w, half_h, half_h * 0.995, 32), 0.0, 0.0, cutout);
                 // Stealth recessed front camera behind the pill's glass: stays deep obsidian head-on
                 // and catches only a subtle blue-violet optical glint at an angle.
                 b.at(translate(half_w * 0.50, 0.0, 0.0003), |b| {
-                    b.cap(&circle(half_h * 0.44, 24), 0.0, 0.0, FRONT_CAM_SURROUND);
-                    b.glazed = true;
-                    b.cap(&circle(half_h * 0.34, 24), 0.0, 0.0002, FRONT_CAM_GLASS);
-                    b.cap(&circle(half_h * 0.17, 20), 0.0, 0.0004, FRONT_CAM_CORE);
-                    b.glazed = false;
+                    b.cap(&circle(half_h * 0.34, 32), 0.0, 0.0002,
+                        Finish { color: [0.001, 0.0017, 0.003], ..cutout });
                 });
             });
         }
@@ -579,19 +636,15 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
 }
 
 /// A band across the frame at `at` (a point on the outline, mid-depth): `out` is the outline's
-/// outward direction there and `half` half the band, along the edge.
-fn antenna_band(b: &mut Builder, profile: &[(f32, f32)], at: Vec3, out: Vec3, half: Vec3) {
+/// outward direction there and `half` half the band, along the edge. Uses the exact analytic
+/// shell profile normals and a flush lift so it never breaks the silhouette.
+fn antenna_band(b: &mut Builder, profile: &[(f32, f32, f32, f32)], at: Vec3, out: Vec3, half: Vec3) {
     let pal = b.pal;
     let rows: Vec<(u32, u32)> = profile
         .iter()
-        .enumerate()
-        .map(|(k, &(o, z))| {
-            // Normal from the neighbouring profile points (the profile is one smooth curve).
-            let prev = profile[k.saturating_sub(1)];
-            let next = profile[(k + 1).min(profile.len() - 1)];
-            let n2 = Vec2::new(next.1 - prev.1, prev.0 - next.0).normalize();
-            let normal = out * n2.x + Vec3::Z * n2.y;
-            let p = at + out * o + Vec3::Z * z + normal * DECAL;
+        .map(|&(o, z, no, nz)| {
+            let normal = (out * no + Vec3::Z * nz).normalize();
+            let p = at + out * o + Vec3::Z * z + normal * ANTENNA_LIFT;
             (b.vert(p - half, normal, pal.antenna), b.vert(p + half, normal, pal.antenna))
         })
         .collect();
@@ -614,7 +667,7 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     let plat_r = (corner - margin).clamp(0.06, plat_h * 0.9);
     let plat_z = 0.0325;
     b.at(translate(0.0, plat_y, 0.0), |b| {
-        let ring = squircle_outline(plat_w, plat_h, plat_r, 28);
+        let ring = squircle_outline(plat_w, plat_h, plat_r, 48);
         // Smooth S-curve profile: sweeps gently out of the backplane (foot) and rolls cleanly
         // into the plateau top (shoulder) in one continuous pass with zero normal seam.
         let (foot, shoulder) = (0.015, 0.011);
@@ -640,7 +693,7 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     let glass_w = w - 0.048;
     b.at(translate(0.0, (top + bottom) * 0.5, 0.0), |b| {
         let r = (corner - 0.048).clamp(0.05, glass_w * 0.6);
-        let ring = squircle_outline(glass_w, (top - bottom) * 0.5, r, 28);
+        let ring = squircle_outline(glass_w, (top - bottom) * 0.5, r, 48);
         // Soft, pixel-wide seam shadow and gentle flush edge so the glass join reads cleanly
         // without sub-pixel aliasing or dashed specular lines at video resolutions.
         b.skirt(&ring, 0.0055, DECAL, pal.body, 0.20);
@@ -672,14 +725,16 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
 
     // Flash, microphone and enlarged LiDAR scanner in a column at the right.
     let aux_x = plat_w - 0.034 - lens_r * 0.62;
+    let aux_trim = Finish { pbr: [pal.body.pbr[0], 0.46], ..pal.body };
     b.at(translate(aux_x, plat_y + stack, plat_z), |b| {
         let r = lens_r * 0.36;
-        let ring = circle(r, 40);
-        b.skirt(&ring, 0.006, DECAL, pal.body, 0.28);
-        b.pad(&ring, 0.0022, 0.0020, pal.button);
+        let ring = circle(r, 64);
+        b.skirt(&ring, 0.0045, DECAL, pal.body, 0.16);
+        let z = 0.0006 + DECAL;
+        let rim = [(0.0, DECAL, 0.28, 0.96), (-r * 0.14, z, 0.0, 1.0)];
+        b.sweep_leaving_normals(&ring, &rim, aux_trim, &[]);
         // Adaptive True Tone diffuser with moulded Fresnel rings over the dual-tone LED.
-        let z = 0.0022 + DECAL;
-        b.cap(&ring, -r * 0.18, z, FLASH_DIFFUSER);
+        b.cap(&ring, -r * 0.14, z, FLASH_DIFFUSER);
         for at in [0.30, 0.46, 0.60] {
             b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.045), z + DECAL)], FLASH_RING);
         }
@@ -687,15 +742,15 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
         b.cap(&ring, -r * 0.84, z + 3.0 * DECAL, FLASH_CORE);
     });
     b.at(translate(aux_x, plat_y - stack, plat_z), |b| {
-        // LiDAR scanner: larger transmitter window in a thin machined trim bezel, behind glass.
+        // LiDAR scanner: larger transmitter window flush in a smooth machined trim bezel, behind glass.
         let r = lens_r * 0.37;
-        let ring = circle(r, 44);
-        b.skirt(&ring, 0.0055, DECAL, pal.body, 0.26);
-        b.pad(&ring, 0.0018, 0.0016, pal.button);
-        let z = 0.0018 + DECAL;
-        b.sweep(&ring, &[(-r * 0.14, z), (-r * 0.22, z)], pal.lens_ring);
+        let ring = circle(r, 64);
+        b.skirt(&ring, 0.0045, DECAL, pal.body, 0.16);
+        let z = 0.0006 + DECAL;
+        let rim = [(0.0, DECAL, 0.28, 0.96), (-r * 0.16, z, 0.0, 1.0)];
+        b.sweep_leaving_normals(&ring, &rim, aux_trim, &[]);
         b.glazed = true;
-        b.cap(&ring, -r * 0.22, z, SENSOR);
+        b.cap(&ring, -r * 0.16, z, SENSOR);
         b.cap(&ring, -r * 0.56, z + DECAL, SENSOR_CORE);
         b.glazed = false;
     });
@@ -751,6 +806,24 @@ fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, kind: LensKind, grou
     b.shaded(0.35, |b| {
         b.sweep(&ring, &[(-wall * 0.88, h - 0.0012), (-wall, glass_z)], LENS_SEAT);
     });
+
+    if pal.back_glass.kind == MAT_COATED {
+        let pupil = match kind { LensKind::VariableAperture => 0.37, LensKind::Tetraprism => 0.30, LensKind::Standard => 0.43 };
+        let depth = match kind { LensKind::Tetraprism => 0.32, _ => 0.21 };
+        let material = match kind { LensKind::VariableAperture => MAT_OPTIC + 0.1, LensKind::Tetraprism => MAT_OPTIC + 0.2, LensKind::Standard => MAT_OPTIC };
+        let finish = Finish { kind: material, color: [0.20, 0.38, 0.52], pbr: [pupil, depth], grain: 0.0 };
+        let radius = r - wall;
+        let center = b.vert(Vec3::new(0.0, 0.0, glass_z), Vec3::Z, finish);
+        b.mesh.vertices[center as usize].uv = [0.0, 0.0];
+        for i in 0..96u32 {
+            let a = i as f32 / 96.0 * 2.0 * PI;
+            let uv = Vec2::new(a.cos(), a.sin());
+            let id = b.vert(Vec3::new(uv.x * radius, uv.y * radius, glass_z), Vec3::Z, finish);
+            b.mesh.vertices[id as usize].uv = uv.to_array();
+        }
+        for i in 0..96u32 { b.tri(center, center + 1 + i, center + 1 + (i + 1) % 96); }
+        return;
+    }
 
     // Cover glass out to a thin machined trim ring at the mouth of the barrel.
     let (barrel_r, element_r) = (r * barrel, r * element);
@@ -1240,6 +1313,38 @@ mod tests {
             let face = (Vec3::from(b.pos) - Vec3::from(a.pos)).cross(Vec3::from(c.pos) - Vec3::from(a.pos));
             let facing = Vec3::from(a.normal) + Vec3::from(b.normal) + Vec3::from(c.normal);
             assert!(face.dot(facing) >= 0.0);
+        }
+    }
+
+    #[test]
+    fn optical_windows_have_valid_tangent_frames_in_both_orientations() {
+        for model in [DeviceSize::Pro, DeviceSize::ProMax] {
+            for aspect in [1206.0 / 2622.0, 2622.0 / 1206.0] {
+                let dims = PhoneDims::for_device(aspect, 0.134, false, model);
+                let mesh = detailed_body(&dims, DeviceColor::Black, true);
+                assert_sound(&mesh);
+                let mut optical_triangles = 0;
+                for tri in mesh.indices.chunks_exact(3) {
+                    let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| &mesh.vertices[i as usize]);
+                    if (MAT_OPTIC..MAT_COATED).contains(&a.material) {
+                        let u = Vec2::from(b.uv) - Vec2::from(a.uv);
+                        let v = Vec2::from(c.uv) - Vec2::from(a.uv);
+                        let determinant = u.perp_dot(v);
+                        assert!(determinant.abs() > 1e-5, "singular optical UV frame");
+                        let tangent = ((Vec3::from(b.pos) - Vec3::from(a.pos)) * v.y
+                            - (Vec3::from(c.pos) - Vec3::from(a.pos)) * u.y) / determinant;
+                        assert!(tangent.is_finite() && tangent.length() > 0.01);
+                        optical_triangles += 1;
+                    }
+                }
+                assert!(optical_triangles > 0);
+            }
+        }
+        // These material changes are specific to the iPhone hardware.
+        for (model, aspect) in [(DeviceSize::Android, 0.46), (DeviceSize::Pro, 0.75)] {
+            let dims = PhoneDims::for_device(aspect, 0.134, false, model);
+            let mesh = detailed_body(&dims, DeviceColor::Black, true);
+            assert!(mesh.vertices.iter().all(|v| v.material < MAT_OPTIC));
         }
     }
 

@@ -111,6 +111,19 @@ extension BackgroundMotion: NamedEnumCodable {
     }
 }
 
+extension GradientKind: NamedEnumCodable {
+    public static var names: [(String, GradientKind)] {
+        [("linear", .linear), ("radial", .radial), ("mesh", .mesh)]
+    }
+}
+
+extension BackgroundBlend: NamedEnumCodable {
+    public static var names: [(String, BackgroundBlend)] {
+        [("none", .none), ("multiply", .multiply), ("screen", .screen), ("overlay", .overlay),
+         ("soft-light", .softLight), ("color", .color)]
+    }
+}
+
 extension Studio: NamedEnumCodable {
     public static var names: [(String, Studio)] {
         [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
@@ -124,17 +137,22 @@ extension DeviceColor: NamedEnumCodable {
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("laptop", .laptop)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra)] }
+}
+
+extension DuoPose: NamedEnumCodable {
+    public static var names: [(String, DuoPose)] { [("open", .open), ("book", .book), ("closed", .closed), ("tabletop", .tabletop), ("tent", .tent)] }
 }
 
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, deviceLogo,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, deviceLogo,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
-             bgVideoBlur, bgVideoDim, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
+             bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens
     }
@@ -168,6 +186,8 @@ extension Style: Codable {
         s.deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel) ?? s.deviceModel
         s.deviceColor = try c.decodeIfPresent(DeviceColor.self, forKey: .deviceColor) ?? s.deviceColor
         s.deviceSize = try c.decodeIfPresent(DeviceSize.self, forKey: .deviceSize) ?? s.deviceSize
+        s.duoPose = try c.decodeIfPresent(DuoPose.self, forKey: .duoPose) ?? s.duoPose
+        if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
         s.deviceLogo = try c.decodeIfPresent(Bool.self, forKey: .deviceLogo) ?? s.deviceLogo
         s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
         s.envIntensity = try f(.envIntensity) ?? s.envIntensity
@@ -187,6 +207,15 @@ extension Style: Codable {
         s.patternRotationDeg = try f(.patternRotationDeg) ?? s.patternRotationDeg
         s.bgVideoBlur = try f(.bgVideoBlur) ?? s.bgVideoBlur
         s.bgVideoDim = try f(.bgVideoDim) ?? s.bgVideoDim
+        s.bgImageBlur = min(1, max(0, try f(.bgImageBlur) ?? 0))
+        s.bgImageDim = min(0.9, max(0, try f(.bgImageDim) ?? 0))
+        s.bgGradient = try c.decodeIfPresent(GradientKind.self, forKey: .bgGradient) ?? .linear
+        if let ang = try f(.bgGradientAngleDeg), ang.isFinite {
+            s.bgGradientAngleDeg = min(180, max(-180, ang))
+        }
+        s.bgBlend = try c.decodeIfPresent(BackgroundBlend.self, forKey: .bgBlend) ?? .none
+        s.bgBlendColor = try c.decodeIfPresent(Rgb.self, forKey: .bgBlendColor) ?? s.bgBlendColor
+        s.bgBlendOpacity = min(1, max(0, try f(.bgBlendOpacity) ?? s.bgBlendOpacity))
         // Missing in projects from before the background moved: still, and flat to the camera.
         s.bgMotion = try c.decodeIfPresent(BackgroundMotion.self, forKey: .bgMotion) ?? .none
         s.bgMotionSpeed = min(4, max(0.1, try f(.bgMotionSpeed) ?? 1))
@@ -244,6 +273,8 @@ extension Style: Codable {
         if !deviceModel.isEmpty { try c.encode(deviceModel, forKey: .deviceModel) }
         if deviceColor != .silver { try c.encode(deviceColor, forKey: .deviceColor) }
         if deviceSize != .pro { try c.encode(deviceSize, forKey: .deviceSize) }
+        if duoPose != .open { try c.encode(duoPose, forKey: .duoPose) }
+        if abs(duoFoldDeg - defaultStyle.duoFoldDeg) > 0.01 { try c.encode(duoFoldDeg, forKey: .duoFoldDeg) }
         if !deviceLogo { try c.encode(deviceLogo, forKey: .deviceLogo) }
         try c.encode(studio, forKey: .studio)
         try c.encode(envIntensity, forKey: .envIntensity)
@@ -265,6 +296,17 @@ extension Style: Codable {
         }
         try c.encode(bgVideoBlur, forKey: .bgVideoBlur)
         try c.encode(bgVideoDim, forKey: .bgVideoDim)
+        if bgImageBlur > 0 { try c.encode(bgImageBlur, forKey: .bgImageBlur) }
+        if bgImageDim > 0 { try c.encode(bgImageDim, forKey: .bgImageDim) }
+        if bgGradient != .linear { try c.encode(bgGradient, forKey: .bgGradient) }
+        if abs(bgGradientAngleDeg - defaultStyle.bgGradientAngleDeg) > 0.01 {
+            try c.encode(bgGradientAngleDeg, forKey: .bgGradientAngleDeg)
+        }
+        if bgBlend != .none {
+            try c.encode(bgBlend, forKey: .bgBlend)
+            try c.encode(bgBlendColor, forKey: .bgBlendColor)
+            try c.encode(bgBlendOpacity, forKey: .bgBlendOpacity)
+        }
         if bgMotion != .none {
             try c.encode(bgMotion, forKey: .bgMotion)
             try c.encode(bgMotionSpeed, forKey: .bgMotionSpeed)

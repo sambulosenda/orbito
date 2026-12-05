@@ -41,6 +41,50 @@ final class BackgroundMotionTests: XCTestCase {
         XCTAssertEqual(style.bgParallax, 0)
         XCTAssertEqual(style.bgGrain, 1)
     }
+
+    /// Gradient styles, angle, image softening/darkening and media blend modes round-trip by name
+    /// and default cleanly for older projects.
+    func testGradientAndMediaBlendSettingsRoundTrip() throws {
+        var style = defaultStyle
+        style.bgGradient = .mesh
+        style.bgGradientAngleDeg = -45
+        style.bgImageBlur = 0.6
+        style.bgImageDim = 0.35
+        style.bgBlend = .softLight
+        style.bgBlendColor = Rgb(r: 0.9, g: 0.25, b: 0.4)
+        style.bgBlendOpacity = 0.7
+
+        let data = try JSONEncoder().encode(style)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["bgGradient"] as? String, "mesh")
+        XCTAssertEqual(json["bgBlend"] as? String, "soft-light")
+
+        let back = try JSONDecoder().decode(Style.self, from: data)
+        XCTAssertEqual(back.bgGradient, .mesh)
+        XCTAssertEqual(back.bgGradientAngleDeg, -45)
+        XCTAssertEqual(back.bgImageBlur, 0.6)
+        XCTAssertEqual(back.bgImageDim, 0.35)
+        XCTAssertEqual(back.bgBlend, .softLight)
+        XCTAssertEqual(back.bgBlendColor.r, 0.9)
+        XCTAssertEqual(back.bgBlendOpacity, 0.7)
+
+        // Older projects omit these keys and decode cleanly with no blur/blend and linear gradient.
+        let older = try JSONDecoder().decode(Style.self, from: Data(#"{"deviceScale": 0.8}"#.utf8))
+        XCTAssertEqual(older.bgGradient, .linear)
+        XCTAssertEqual(older.bgImageBlur, 0)
+        XCTAssertEqual(older.bgImageDim, 0)
+        XCTAssertEqual(older.bgBlend, .none)
+
+        // Out-of-range values are clamped.
+        let clamped = try JSONDecoder().decode(
+            Style.self,
+            from: Data(#"{"bgGradientAngleDeg": 999, "bgImageBlur": 5, "bgImageDim": 5, "bgBlendOpacity": -3}"#.utf8)
+        )
+        XCTAssertEqual(clamped.bgGradientAngleDeg, 180)
+        XCTAssertEqual(clamped.bgImageBlur, 1)
+        XCTAssertEqual(clamped.bgImageDim, 0.9)
+        XCTAssertEqual(clamped.bgBlendOpacity, 0)
+    }
 }
 
 final class AccentTests: XCTestCase {

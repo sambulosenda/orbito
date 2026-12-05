@@ -79,6 +79,62 @@ extension AppModel {
         )
     }
 
+    func binding(fold id: UUID) -> Binding<DeviceFold>? {
+        guard let current = foldMarkers.first(where: { $0.id == id }) else { return nil }
+        return Binding(
+            get: { self.foldMarkers.first { $0.id == id } ?? current },
+            set: { v in
+                if let i = self.foldMarkers.firstIndex(where: { $0.id == id }) {
+                    self.foldMarkers[i] = v
+                }
+            }
+        )
+    }
+
+    /// Adds a smooth fold transition keyframe at the playhead for a foldable iPhone Duo.
+    /// Automatically toggles between Open and Closed (or steps through poses) for instant results.
+    func addFoldMarker(pose: DuoPose? = nil, foldDeg: Float? = nil) {
+        guard input != nil, !refuseLocked(.rotation) else { return }
+        checkpoint()
+        if style.deviceSize != .duo { style.deviceSize = .duo }
+        let at = max(0, min(preview.time, preview.duration))
+        let prev = foldMarkers.filter { $0.at <= at }.sorted { $0.at < $1.at }.last?.pose ?? style.duoPose
+        let targetPose = pose ?? (prev == .closed ? .open : prev == .open ? .closed : .open)
+        let marker = DeviceFold(at: at, pose: targetPose, foldDeg: foldDeg ?? targetPose.defaultFoldDeg, duration: 0.75)
+        foldMarkers.append(marker)
+        foldMarkers.sort { $0.at < $1.at }
+        switchMode(to: .edit)
+        selection = .fold(marker.id)
+        showInspector = true
+    }
+
+    func removeFoldMarker(_ id: UUID) {
+        guard foldMarkers.contains(where: { $0.id == id }) else { return }
+        checkpoint()
+        foldMarkers.removeAll { $0.id == id }
+        if case .fold(id) = selection { selection = nil }
+        alsoSelected.removeAll { $0 == .fold(id) }
+    }
+
+    func chooseOuterVideo() {
+        guard input != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.message = "Choose an outer cover screen recording or screenshot for iPhone Duo"
+        if panel.runModal() == .OK, let url = panel.url {
+            checkpoint()
+            outerVideo = url
+            outerVideoOffset = 0
+        }
+    }
+
+    func clearOuterVideo() {
+        guard outerVideo != nil else { return }
+        checkpoint()
+        outerVideo = nil
+        outerVideoOffset = 0
+    }
+
     func chooseDeviceTrack() {
         guard input != nil else { return }
         let panel = NSOpenPanel()
@@ -475,13 +531,16 @@ struct DeviceTrackInspector: View {
             if track.screenOnly == true {
                 // The screen alone: no model to choose.
             } else if deviceName == "Tablet" {
-                LabeledContent("Model", value: "iPad Pro")
+                LabeledContent("Model", value: track.deviceSize == .watch ? "Apple Watch" : track.deviceSize == .watchUltra ? "Apple Watch Ultra" : "iPad Pro")
             } else {
                 InspectorPicker("Model", selection: $track.deviceSize) {
                     Text("iPhone 18 Pro").tag(DeviceSize.pro)
                     Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
+                    Text("iPhone Duo").tag(DeviceSize.duo)
                     Text("Android Phone").tag(DeviceSize.android)
                     Text("Laptop").tag(DeviceSize.laptop)
+                    Text("Apple Watch").tag(DeviceSize.watch)
+                    Text("Apple Watch Ultra").tag(DeviceSize.watchUltra)
                 }
             }
             let screenOnly = track.screenOnly ?? false
@@ -520,7 +579,7 @@ struct DeviceTrackInspector: View {
                         }
                     }
                 })
-            if !track.flat && !track.clay && (track.deviceSize != .android || deviceName == "Tablet") {
+            if !track.flat && !track.clay && ![.watch, .watchUltra].contains(track.deviceSize) && (track.deviceSize != .android || deviceName == "Tablet") {
                 Toggle("Logo", isOn: $track.deviceLogo)
             }
             }
@@ -658,6 +717,38 @@ struct RotationInspector: View {
         }
         InspectorDeleteButton("Delete Rotation Marker") {
             model.removeRotationMarker(marker.id)
+        }
+    }
+}
+
+// MARK: - Fold Marker Inspector (iPhone Duo)
+
+struct FoldInspector: View {
+    @Environment(AppModel.self) private var model
+    @Binding var marker: DeviceFold
+    let maxDuration: Double
+
+    var body: some View {
+        InspectorSection("iPhone Duo Fold", id: "fold") {
+            InspectorSegmented("Pose", selection: Binding(
+                get: { marker.pose },
+                set: { pose in
+                    marker.pose = pose
+                    marker.foldDeg = pose.defaultFoldDeg
+                }), items: DuoPose.allCases.map { SegmentItem($0, $0.title) })
+            ValueSlider("Fold angle", value: $marker.foldDeg, in: 0...180, format: .degrees, default: marker.pose.defaultFoldDeg)
+                .help("Hinge opening angle: 0° closed (outer display), 180° flat open (inner display)")
+            ValueSlider("At", value: Binding(
+                get: { Float(marker.at) },
+                set: { marker.at = Double($0) }
+            ), in: 0...Float(max(0.2, maxDuration)), format: .seconds)
+            ValueSlider("Fold speed", value: Binding(
+                get: { Float(marker.duration) },
+                set: { marker.duration = Double($0) }
+            ), in: 0.2...2.5, format: .seconds)
+        }
+        InspectorDeleteButton("Delete Fold Keyframe") {
+            model.removeFoldMarker(marker.id)
         }
     }
 }

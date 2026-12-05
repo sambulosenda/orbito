@@ -213,3 +213,37 @@ public final class LoopingFrameSource: @unchecked Sendable {
 
     deinit { source?.finish() }
 }
+
+/// Synchronized video or still-image frame source for the iPhone Duo's outer cover display.
+public final class OuterScreenSource: @unchecked Sendable {
+    public let url: URL
+    public let displayAspect: Float
+    public let quarterTurns: UInt32
+    private let looping: LoopingFrameSource?
+    private let stillBuffer: CVPixelBuffer?
+
+    public static func open(_ url: URL) async throws -> OuterScreenSource {
+        let media = try await MediaInput.load(url)
+        switch media.kind {
+        case .still:
+            let pb = try media.makeSource(start: 0, seconds: media.duration).frame(at: 0)
+            return OuterScreenSource(url: url, displayAspect: media.displayAspect, quarterTurns: media.quarterTurns, looping: nil, stillBuffer: pb)
+        case .video:
+            let src = try await LoopingFrameSource.open(url)
+            return OuterScreenSource(url: url, displayAspect: media.displayAspect, quarterTurns: media.quarterTurns, looping: src, stillBuffer: nil)
+        }
+    }
+
+    private init(url: URL, displayAspect: Float, quarterTurns: UInt32, looping: LoopingFrameSource?, stillBuffer: CVPixelBuffer?) {
+        self.url = url
+        self.displayAspect = displayAspect
+        self.quarterTurns = quarterTurns
+        self.looping = looping
+        self.stillBuffer = stillBuffer
+    }
+
+    public func frame(at t: Double) throws -> CVPixelBuffer {
+        if let pb = stillBuffer { return pb }
+        return try looping!.frame(at: t)
+    }
+}

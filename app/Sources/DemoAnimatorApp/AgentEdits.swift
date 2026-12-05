@@ -369,7 +369,10 @@ extension AgentBridge {
             }
         }
         // The background alive, and how far it answers the camera.
-        if args["background_motion"] != nil || args["background_speed"] != nil || args["parallax"] != nil || args["grain"] != nil {
+        if args["background_motion"] != nil || args["background_speed"] != nil || args["parallax"] != nil || args["grain"] != nil
+            || args["gradient_style"] != nil || args["gradient_angle"] != nil
+            || args["background_blur"] != nil || args["background_dim"] != nil
+            || args["background_blend"] != nil || args["background_blend_color"] != nil || args["background_blend_opacity"] != nil {
             var motion: BackgroundMotion?
             if let name = args["background_motion"] as? String {
                 guard let m = BackgroundMotion.names.first(where: { $0.0 == name })?.1 else {
@@ -377,13 +380,50 @@ extension AgentBridge {
                 }
                 motion = m
             }
+            var gradient: GradientKind?
+            if let name = args["gradient_style"] as? String {
+                guard let g = GradientKind.named(name) else {
+                    throw Refusal("BAD_REQUEST", "gradient_style is linear, radial or mesh")
+                }
+                gradient = g
+            }
+            var blend: BackgroundBlend?
+            if let name = args["background_blend"] as? String {
+                guard let b = BackgroundBlend.named(name) else {
+                    throw Refusal("BAD_REQUEST", "background_blend is none, multiply, screen, overlay, soft-light or color")
+                }
+                blend = b
+            }
+            var blendColor: Rgb?
+            if let hex = args["background_blend_color"] as? String {
+                guard let c = Rgb(hex: hex) else { throw Refusal("BAD_REQUEST", "background_blend_color needs #RRGGBB") }
+                blendColor = c
+            }
             let speed = Self.number(args["background_speed"]), parallax = Self.number(args["parallax"]), grain = Self.number(args["grain"])
-            parts.append("Background Motion")
+            let gradAngle = Self.number(args["gradient_angle"])
+            let bgBlur = Self.number(args["background_blur"]), bgDim = Self.number(args["background_dim"])
+            let blendOpacity = Self.number(args["background_blend_opacity"])
+            parts.append("Background")
             changes.append {
                 if let motion { model.style.bgMotion = motion }
                 if let speed { model.style.bgMotionSpeed = Float(min(3, max(0.25, speed))) }
                 if let parallax { model.style.bgParallax = Float(min(1, max(0, parallax))) }
                 if let grain { model.style.bgGrain = Float(min(1, max(0, grain))) }
+                if let gradient { model.style.bgGradient = gradient }
+                if let gradAngle { model.style.bgGradientAngleDeg = Float(min(180, max(-180, gradAngle))) }
+                if let bgBlur {
+                    let v = Float(min(1, max(0, bgBlur)))
+                    model.style.bgImageBlur = v
+                    model.style.bgVideoBlur = v
+                }
+                if let bgDim {
+                    let v = Float(min(0.9, max(0, bgDim)))
+                    model.style.bgImageDim = v
+                    model.style.bgVideoDim = v
+                }
+                if let blend { model.style.bgBlend = blend }
+                if let blendColor { model.style.bgBlendColor = blendColor }
+                if let blendOpacity { model.style.bgBlendOpacity = Float(min(1, max(0, blendOpacity))) }
             }
         }
         // The intro and outro cards: the app's name, a line under it, its icon.
@@ -431,10 +471,11 @@ extension AgentBridge {
             // The device the recording plays on.
             let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
                 "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
-                "iphone-pro-max": (.proMax, false), "android": (.android, false),
+                "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
+                "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
             ]
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max or android.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, android, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
@@ -443,6 +484,24 @@ extension AgentBridge {
                     model.style.deviceSize = size
                     model.style.deviceModel = ""
                 }
+            }
+        }
+        if let poseName = args["duo_pose"] as? String {
+            guard let pose = DuoPose.named(poseName) else {
+                throw Refusal("BAD_REQUEST", "duo_pose is open, book, closed, tabletop or tent.")
+            }
+            parts.append("Duo Pose")
+            changes.append {
+                model.style.deviceSize = .duo
+                model.style.duoPose = pose
+                model.style.duoFoldDeg = pose.defaultFoldDeg
+            }
+        }
+        if let deg = Self.number(args["duo_fold_deg"]) {
+            parts.append("Duo Fold")
+            changes.append {
+                model.style.deviceSize = .duo
+                model.style.duoFoldDeg = Float(min(max(deg, 0), 180))
             }
         }
         if let scale = Self.number(args["device_scale"]) {
@@ -470,7 +529,11 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "android": "android", "laptop": "laptop"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "android", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+        if model.style.deviceSize == .duo {
+            r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
+            r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
+        }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         return r
     }

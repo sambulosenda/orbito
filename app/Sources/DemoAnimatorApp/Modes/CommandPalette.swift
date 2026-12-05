@@ -20,8 +20,9 @@ extension AppModel {
         func add(_ title: String, _ group: String, _ symbol: String, _ shortcut: String = "", enabled: Bool = true, _ run: @escaping () -> Void) {
             c.append(PaletteCommand(title: title, group: group, symbol: symbol, shortcut: shortcut, enabled: enabled, run: run))
         }
+        add("Auto-Create & Export…", "Create", "wand.and.sparkles", "⇧⌘M", enabled: hasVideo && canPolish) { self.showMakeVideo = true }
         let editing = hasVideo
-        add("Polish Whole Video", "Edit", "sparkles", enabled: editing && canPolish) { self.switchMode(to: .edit); self.polishWholeVideo() }
+        add("Refine Current Video", "Edit", "sparkles", enabled: editing && canPolish) { self.switchMode(to: .edit); self.polishWholeVideo() }
         add("Add Title at Playhead", "Edit", "textformat", enabled: editing) { self.switchMode(to: .edit); self.addTitle() }
         add("Add Picture at Playhead…", "Edit", "photo", enabled: editing) { self.switchMode(to: .edit); self.addPicture() }
         add("Auto-Generate Captions (On-Device)", "Captions", "waveform.badge.mic", enabled: editing && !transcribingCaptions) { self.generateCaptions() }
@@ -35,6 +36,15 @@ extension AppModel {
         add("Add Device Move at Playhead", "Camera", "iphone.motion", enabled: editing) { self.switchMode(to: .edit); self.addDeviceMove() }
         add("Add Device Track…", "Multi-Device", "plus.rectangle.on.rectangle", "⇧⌘D", enabled: editing) { self.chooseDeviceTrack() }
         add("Add Rotation Marker at Playhead", "Multi-Device", "rotate.right", enabled: editing) { self.addRotationMarker() }
+        add("Add Duo Fold Keyframe at Playhead", "iPhone Duo", "book.pages", enabled: editing) { self.addFoldMarker() }
+        for pose in DuoPose.allCases {
+            add("Duo Pose: \(pose.title)", "iPhone Duo", pose.symbol, enabled: editing) {
+                self.checkpoint()
+                self.style.deviceSize = .duo
+                self.style.duoPose = pose
+                self.style.duoFoldDeg = pose.defaultFoldDeg
+            }
+        }
         if hasMultipleDevices {
             for layout in MultiDeviceLayout.allCases {
                 add("Layout: \(layout.title)", "Multi-Device", layout.symbol) { self.applyMultiDeviceLayout(layout) }
@@ -59,7 +69,7 @@ extension AppModel {
         add("Add Music…", "Audio", "music.note", enabled: hasVideo) { self.chooseMusic() }
         add("Play or Pause", "Playback", "playpause", "Space", enabled: hasVideo) { self.preview.togglePlay() }
         for mode in AppMode.allCases {
-            add("Go to \(mode.rawValue)", "Mode", mode == .style ? "paintpalette" : mode == .edit ? "timeline.selection" : "square.and.arrow.up",
+            add("Go to \(mode.title)", "Mode", mode == .style ? "paintpalette" : mode == .edit ? "timeline.selection" : "square.and.arrow.up",
                 "⌘\(mode.shortcut.character)", enabled: hasVideo) { self.switchMode(to: mode) }
         }
         for (aspect, label) in [(OutputAspect.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"),
@@ -72,7 +82,7 @@ extension AppModel {
         for look in Look.all {
             add("Look: \(look.name)", "Look", "sparkles.rectangle.stack", enabled: hasVideo) { self.apply(look) }
         }
-        add("Export…", "Share", "square.and.arrow.up", "⌘E", enabled: hasVideo) { self.switchMode(to: .share) }
+        add("Export…", "Export", "square.and.arrow.up", "⌘E", enabled: hasVideo) { self.switchMode(to: .share) }
         add("Zoom Timeline to Fit", "View", "arrow.left.and.right", "⌘0", enabled: hasVideo) { self.timelineZoom = 1 }
         add(showInspector ? "Hide Inspector" : "Show Inspector", "View", "sidebar.trailing", "⌥⌘I", enabled: hasVideo && mode == .edit) { self.showInspector.toggle() }
         add(undoTitle, "Edit", "arrow.uturn.backward", "⌘Z", enabled: canUndo) { self.undo() }

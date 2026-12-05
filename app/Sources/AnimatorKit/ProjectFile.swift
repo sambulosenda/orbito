@@ -95,6 +95,12 @@ public struct ProjectFile: Codable, Sendable {
     public var primaryPlacement: PrimaryPlacement? = nil
     public var primaryVisibleEnd: Double? = nil
     public var rotationMarkers: [DeviceRotation]? = nil
+    /// Timeline fold keyframes for a foldable iPhone Duo.
+    public var foldMarkers: [DeviceFold]? = nil
+    /// Optional paired outer cover screen recording or screenshot for iPhone Duo.
+    public var outerVideo: URL? = nil
+    /// Seconds offset for the paired outer screen recording relative to the primary video.
+    public var outerVideoOffset: Double? = nil
     public var captions: CaptionTrack? = nil
     /// Callouts pointing at controls on the screen (none before they existed).
     public var callouts: [Callout]? = nil
@@ -119,7 +125,8 @@ public struct ProjectFile: Codable, Sendable {
                 style: Style, audio: AudioSettings, titles: [Title], cards: CardSettings, shots: [CameraShot], crop: CropSettings,
                 censors: [Censor], touches: TouchSet, edits: EditList?, trimStart: Double, trimEnd: Double, stillDuration: Double? = nil,
                 extraTracks: [DeviceTrack]? = nil, extraTrackRelatives: [String: String]? = nil, primaryPlacement: PrimaryPlacement? = nil,
-                primaryVisibleEnd: Double? = nil, rotationMarkers: [DeviceRotation]? = nil, captions: CaptionTrack? = nil,
+                primaryVisibleEnd: Double? = nil, rotationMarkers: [DeviceRotation]? = nil, foldMarkers: [DeviceFold]? = nil,
+                outerVideo: URL? = nil, outerVideoOffset: Double? = nil, captions: CaptionTrack? = nil,
                 offLanes: [TrackLane]? = nil, lockedLanes: [TrackLane]? = nil, lockedDeviceTracks: [UUID]? = nil,
                 environmentImage: URL? = nil) {
         self.video = video
@@ -149,6 +156,9 @@ public struct ProjectFile: Codable, Sendable {
         self.primaryPlacement = primaryPlacement
         self.primaryVisibleEnd = primaryVisibleEnd
         self.rotationMarkers = rotationMarkers
+        self.foldMarkers = foldMarkers
+        self.outerVideo = outerVideo
+        self.outerVideoOffset = outerVideoOffset
         self.captions = captions
         self.offLanes = offLanes
         self.lockedLanes = lockedLanes
@@ -160,7 +170,7 @@ public struct ProjectFile: Codable, Sendable {
     public var files: [URL] {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
-        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music].compactMap { $0 }
+        let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music, outerVideo].compactMap { $0 }
         return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url) + titles.compactMap(\.image)
     }
 
@@ -169,6 +179,7 @@ public struct ProjectFile: Codable, Sendable {
     /// project doesn't show leaves with it.
     public var filesInUse: [URL] {
         var shown: [URL?] = [environmentImage, audio.music]
+        if style.deviceSize == .duo { shown.append(outerVideo) }
         if backgroundMode == .image { shown.append(backgroundImage) }
         if backgroundMode == .video { shown.append(backgroundVideo) }
         if cards.intro || cards.outro { shown.append(cards.logo) }
@@ -339,6 +350,8 @@ extension ProjectFile {
 
     public var liveRotations: [DeviceRotation] { off.contains(.rotation) ? [] : (rotationMarkers ?? []) }
 
+    public var liveFolds: [DeviceFold] { off.contains(.rotation) ? [] : (foldMarkers ?? []) }
+
     public var liveAudio: AudioSettings {
         guard !off.isDisjoint(with: [.music, .voice, .effects]) else { return audio }
         var a = audio
@@ -386,6 +399,9 @@ extension ProjectFile {
         o.primaryPlacement = primaryPlacement ?? PrimaryPlacement()
         o.primaryVisibleEnd = primaryVisibleEnd
         o.rotationMarkers = liveRotations
+        o.foldMarkers = liveFolds
+        o.outerVideo = outerVideo
+        o.outerVideoOffset = outerVideoOffset ?? 0
         o.extraTracks = extraTracks ?? []
         o.start = trimStart
         o.end = trimEnd

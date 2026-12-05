@@ -15,11 +15,23 @@ public protocol ScreenRecording: AnyObject, Sendable {
     var recordedTouches: TouchSet? { get }
     /// The keyboard shortcuts pressed while recording, when the recording knows them (a Mac window's).
     var recordedKeys: [Keystroke] { get }
+    /// The paired outer cover screen recording, when recording a dual-screen iPhone Duo simulator.
+    var outerURL: URL? { get }
+    /// Timestamped Duo fold poses recorded live during a foldable simulator take.
+    var recordedFolds: [DeviceFold] { get }
+    /// Whether this active recording is an iPhone Duo simulator (for live pose controls).
+    var isDuo: Bool { get }
+    /// Logs a live fold pose transition while recording an iPhone Duo.
+    func triggerDuoPose(_ pose: DuoPose)
 }
 
 public extension ScreenRecording {
     var recordedTouches: TouchSet? { nil }
     var recordedKeys: [Keystroke] { [] }
+    var outerURL: URL? { nil }
+    var recordedFolds: [DeviceFold] { [] }
+    var isDuo: Bool { false }
+    func triggerDuoPose(_ pose: DuoPose) {}
 }
 
 extension SimulatorRecording: ScreenRecording {

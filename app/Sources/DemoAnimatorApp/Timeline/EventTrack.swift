@@ -2,7 +2,7 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, callout, caption, camera, device, rotation, blur
+    case title, callout, caption, camera, device, rotation, fold, blur
 
     /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
     /// brightest thing on the timeline; names are in the text colour.
@@ -14,12 +14,13 @@ enum EventKind {
         case .camera: return Color(red: 0.62, green: 0.48, blue: 1.0)
         case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
         case .rotation: return Color(red: 0.93, green: 0.40, blue: 0.64) // not Captions' orange
+        case .fold: return Color(red: 0.46, green: 0.58, blue: 0.98)
         case .blur: return Color(red: 0.60, green: 0.60, blue: 0.64)
         }
     }
 
     /// Top to bottom on the timeline.
-    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .blur]
+    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .fold, .blur]
 
     var lane: String {
         switch self {
@@ -29,6 +30,7 @@ enum EventKind {
         case .camera: return "Camera"
         case .device: return "Device"
         case .rotation: return "Rotation"
+        case .fold: return "Fold"
         case .blur: return "Blur"
         }
     }
@@ -41,6 +43,7 @@ enum EventKind {
         case .camera: return "video.fill"
         case .device: return "iphone.gen3"
         case .rotation: return "rotate.right"
+        case .fold: return "book.pages"
         case .blur: return "eye.slash.fill"
         }
     }
@@ -108,6 +111,10 @@ struct EventTrack: View {
         for m in model.rotationMarkers {
             out.append(TimelineEvent(id: "r" + m.id.uuidString, kind: .rotation, modelID: m.id,
                                      start: m.at, end: m.at + m.duration, label: "\(Int(m.angleDeg.rounded()))°"))
+        }
+        for m in model.foldMarkers {
+            out.append(TimelineEvent(id: "f" + m.id.uuidString, kind: .fold, modelID: m.id,
+                                     start: m.at, end: m.at + m.duration, label: m.pose.title, symbol: m.pose.symbol))
         }
         out += blurBars(model.censors, edits: model.edits, duration: preview.duration)
         out.sort { $0.start < $1.start }
@@ -286,6 +293,7 @@ struct EventTrack: View {
         case .caption: return .caption(e.modelID)
         case .camera, .device: return .shot(e.modelID)
         case .rotation: return .rotation(e.modelID)
+        case .fold: return .fold(e.modelID)
         case .blur: return .censor(e.modelID)
         }
     }
@@ -432,6 +440,10 @@ struct EventTrack: View {
             // The bar is the turn: where it starts, and how long it takes (the inspector's Turn speed).
             model.rotationMarkers[i].at = max(0, s)
             model.rotationMarkers[i].duration = min(2, max(0.15, en - s))
+        case .fold:
+            guard let i = model.foldMarkers.firstIndex(where: { $0.id == e.modelID }) else { return }
+            model.foldMarkers[i].at = max(0, s)
+            model.foldMarkers[i].duration = min(2.5, max(0.2, en - s))
         case .blur:
             guard let i = model.censors.firstIndex(where: { $0.id == e.modelID }) else { return }
             // Censors are kept in recording time; the bar is in edited time.
@@ -466,7 +478,7 @@ struct EventTrack: View {
         let n = isSelected(e) ? model.allSelected.count : selections(for: e).count
         // A turn or a callout isn't something the timeline's clipboard carries: no Copy or
         // Duplicate for it.
-        if e.kind != .rotation && e.kind != .callout {
+        if e.kind != .rotation && e.kind != .fold && e.kind != .callout {
             Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
             Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
         }
@@ -510,6 +522,17 @@ struct EventTrack: View {
             }
             Divider()
             Button("Delete Rotation", role: .destructive) { model.removeRotationMarker(e.modelID) }
+        case .fold:
+            ForEach(DuoPose.allCases) { pose in
+                Button("\(pose.title) (\(Int(pose.defaultFoldDeg))°)") {
+                    guard let i = model.foldMarkers.firstIndex(where: { $0.id == e.modelID }) else { return }
+                    model.checkpoint()
+                    model.foldMarkers[i].pose = pose
+                    model.foldMarkers[i].foldDeg = pose.defaultFoldDeg
+                }
+            }
+            Divider()
+            Button("Delete Fold Keyframe", role: .destructive) { model.removeFoldMarker(e.modelID) }
         case .blur:
             if e.members.count <= 1 {
                 Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }

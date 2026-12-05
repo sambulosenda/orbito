@@ -4,10 +4,12 @@
 //! and an output texture, and a time `t`. Rendering is a pure function of `t` and the input frame.
 
 pub mod camera;
+pub mod duo;
 pub mod envmap;
 mod hardware;
 mod keyfont;
 pub mod laptop;
+pub mod watch;
 mod logo;
 pub mod mesh;
 pub mod model;
@@ -25,6 +27,7 @@ use wgpu::util::DeviceExt;
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
+pub use duo::{DuoPose, FoldMarker};
 pub use overlay::{Anim, Depth, OverlayLayer, Piece};
 pub use touch::{TouchPoint, TouchTrack};
 pub use transition::{DeviceTransition, TransitionKind};
@@ -118,6 +121,10 @@ pub struct Style {
     pub device_color: mesh::DeviceColor,
     /// Which phone the procedural device is (a loaded model, a tablet and the flat look ignore it).
     pub device_size: mesh::DeviceSize,
+    /// Foldable iPhone Duo posture (Open, Book, Closed, Tabletop, Tent).
+    pub duo_pose: DuoPose,
+    /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
+    pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
     /// The studio that lights the device and shows in its reflections (unless an HDR file is set
@@ -157,6 +164,17 @@ pub struct Style {
     /// Background video: softening 0..1 and darkening 0..0.9, so the device stays the subject.
     pub bg_video_blur: f32,
     pub bg_video_dim: f32,
+    /// Background image: softening 0..1 and darkening 0..0.9.
+    pub bg_image_blur: f32,
+    pub bg_image_dim: f32,
+    /// Gradient shape (linear, radial, mesh) and angle in degrees (0 = top to bottom).
+    pub bg_gradient: GradientKind,
+    pub bg_gradient_angle_deg: f32,
+    /// Colour blend mode over media backgrounds (image, video, blurred video).
+    pub bg_blend: BgBlend,
+    /// sRGB tint colour for `bg_blend`, and its strength 0..1.
+    pub bg_blend_color: [f32; 3],
+    pub bg_blend_opacity: f32,
     /// The background alive: soft colour fields drifting, a light sweeping across, or orbs
     /// floating up (from the background's own colours), at `bg_motion_speed` (1: a cycle about
     /// every 10 s). It loops over `bg_loop` seconds (the host's: the whole video), so a looping
@@ -212,6 +230,48 @@ pub enum Pattern {
     Checks,
     Diagonal,
     Waves,
+}
+
+/// How a gradient background is shaped (see `Style::bg_gradient`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GradientKind {
+    Linear,
+    Radial,
+    Mesh,
+}
+
+impl GradientKind {
+    fn code(self) -> f32 {
+        match self {
+            GradientKind::Linear => 0.0,
+            GradientKind::Radial => 1.0,
+            GradientKind::Mesh => 2.0,
+        }
+    }
+}
+
+/// How a colour tint is blended over a media background (image, video or blurred video).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BgBlend {
+    None,
+    Multiply,
+    Screen,
+    Overlay,
+    SoftLight,
+    Color,
+}
+
+impl BgBlend {
+    fn code(self) -> f32 {
+        match self {
+            BgBlend::None => 0.0,
+            BgBlend::Multiply => 1.0,
+            BgBlend::Screen => 2.0,
+            BgBlend::Overlay => 3.0,
+            BgBlend::SoftLight => 4.0,
+            BgBlend::Color => 5.0,
+        }
+    }
 }
 
 /// How a background moves (see `Style::bg_motion`).
@@ -279,6 +339,8 @@ impl Default for Style {
             device_roll_deg: 0.0,
             device_color: mesh::DeviceColor::Silver,
             device_size: mesh::DeviceSize::Pro,
+            duo_pose: DuoPose::Open,
+            duo_fold_deg: 180.0,
             device_logo: true,
             studio: envmap::Studio::Soft,
             env_intensity: 1.0,
@@ -298,6 +360,13 @@ impl Default for Style {
             pattern_rotation_deg: 0.0,
             bg_video_blur: 0.25,
             bg_video_dim: 0.2,
+            bg_image_blur: 0.0,
+            bg_image_dim: 0.0,
+            bg_gradient: GradientKind::Linear,
+            bg_gradient_angle_deg: 10.0,
+            bg_blend: BgBlend::None,
+            bg_blend_color: [0.36, 0.42, 0.98],
+            bg_blend_opacity: 0.45,
             bg_motion: BgMotion::None,
             bg_motion_speed: 1.0,
             bg_loop: 0.0,
@@ -334,6 +403,9 @@ impl Style {
     fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
         if self.screen_only {
             mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
+        } else if self.device_size == mesh::DeviceSize::Duo {
+            let st = duo::state_at(self.duo_pose, self.duo_fold_deg, &[], 0.0);
+            duo::dims(&st, self.flat)
         } else {
             mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
         }
@@ -431,7 +503,7 @@ struct Globals {
     pattern: [f32; 4],
     /// linear colour, opacity
     pattern_color: [f32; 4],
-    /// background video: blur radius (frame heights), dim, unused x2
+    /// background media: video blur, video dim, image blur, image dim
     bg_video: [f32; 4],
     /// clay: linear colour, 1 when on
     clay: [f32; 4],
@@ -465,6 +537,10 @@ struct Globals {
     face_style: [f32; 4],
     /// the ring's linear colour
     face_ring: [f32; 4],
+    /// gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), media blend kind (0..5), unused
+    bg_grad: [f32; 4],
+    /// media blend colour (sRGB) and opacity (0..1)
+    bg_blend_color: [f32; 4],
 }
 
 struct GpuMesh {
@@ -616,6 +692,9 @@ impl ExtraDeviceConfig {
     fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
         if self.screen_only {
             mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
+        } else if self.device_size == mesh::DeviceSize::Duo {
+            let st = duo::state_at(DuoPose::Open, 180.0, &[], 0.0);
+            duo::dims(&st, self.flat)
         } else {
             mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
         }
@@ -650,6 +729,13 @@ struct GpuExtraDevice {
     globals_bg: wgpu::BindGroup,
 }
 
+struct DuoGpuMeshes {
+    key: (i32, [i32; 4], i32, i32, mesh::DeviceColor, bool, bool),
+    body: GpuMesh,
+    inner_screen: GpuMesh,
+    outer_screen: GpuMesh,
+}
+
 pub struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -661,6 +747,12 @@ pub struct Engine {
     base_aspect: f32,
     globals: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    outer_globals: wgpu::Buffer,
+    outer_globals_bg: wgpu::BindGroup,
+    outer_screen_aspect: f32,
+    outer_input_quarter_turns: u32,
+    fold_markers: Vec<FoldMarker>,
+    duo_gpu: std::sync::Mutex<Option<DuoGpuMeshes>>,
     video_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     bg_pipe: wgpu::RenderPipeline,
@@ -938,6 +1030,12 @@ impl Engine {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let outer_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("outer globals"),
+            size: std::mem::size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
             entries: &[
@@ -980,6 +1078,7 @@ impl Engine {
         });
         let env_view = env_texture(&device, &queue, &envmap::studio(cfg.style.studio));
         let globals_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler);
+        let outer_globals_bg = globals_group(&device, &globals_layout, &outer_globals, &env_view, &env_sampler);
         let video_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("video"),
             entries: &[
@@ -1390,6 +1489,12 @@ impl Engine {
             base_aspect,
             globals,
             globals_bg,
+            outer_globals,
+            outer_globals_bg,
+            outer_screen_aspect: duo::OUTER_ASPECT,
+            outer_input_quarter_turns: 0,
+            fold_markers: Vec::new(),
+            duo_gpu: std::sync::Mutex::new(None),
             video_layout,
             sampler,
             bg_pipe,
@@ -1448,18 +1553,85 @@ impl Engine {
             || style.screen_corner != self.cfg.style.screen_corner
             || style.device_color != self.cfg.style.device_color
             || style.device_size != self.cfg.style.device_size
+            || style.duo_pose != self.cfg.style.duo_pose
+            || (style.duo_fold_deg - self.cfg.style.duo_fold_deg).abs() > 1e-3
             || style.device_logo != self.cfg.style.device_logo;
-        if changed && self.cfg.device_model.is_none() {
-            self.dims = style.dims(self.cfg.screen_aspect);
-            self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
-            self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
-        }
         let studio_changed = style.studio != self.env_studio;
         self.cfg.style = style;
+        if changed && self.cfg.device_model.is_none() {
+            self.dims = self.compute_duo_framing_dims();
+            if !self.is_duo() {
+                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
+                self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
+            }
+            if let Ok(mut guard) = self.duo_gpu.lock() {
+                *guard = None;
+            }
+        }
         if studio_changed && self.env_custom.is_none() {
             self.env_studio = style.studio;
             self.bind_env(&envmap::studio(style.studio));
         }
+    }
+
+    fn is_duo(&self) -> bool {
+        self.cfg.device_model.is_none() && !self.cfg.style.screen_only && self.cfg.style.device_size == mesh::DeviceSize::Duo
+    }
+
+    fn compute_duo_framing_dims(&self) -> mesh::PhoneDims {
+        if !self.is_duo() {
+            return self.cfg.style.dims(self.cfg.screen_aspect);
+        }
+        let mut d = duo::dims(&duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &[], 0.0), self.cfg.style.flat);
+        // When fold animations are present, keep framing wide enough for the largest pose so the
+        // camera stays rock-steady as the Duo opens and closes.
+        for m in &self.fold_markers {
+            let md = duo::dims(&duo::state_at(m.pose, m.fold_deg, &[], 0.0), self.cfg.style.flat);
+            d.half_w = d.half_w.max(md.half_w);
+            d.half_h = d.half_h.max(md.half_h);
+            d.half_depth = d.half_depth.max(md.half_depth);
+        }
+        d
+    }
+
+    /// Sets timeline fold keyframes for an animated foldable iPhone Duo.
+    pub fn set_fold_markers(&mut self, markers: Vec<FoldMarker>) {
+        self.fold_markers = markers;
+        if self.is_duo() {
+            self.dims = self.compute_duo_framing_dims();
+        }
+    }
+
+    /// Sets the aspect ratio and display rotation of the optional paired outer cover video for iPhone Duo.
+    pub fn set_outer_screen_info(&mut self, screen_aspect: f32, input_quarter_turns: u32) {
+        self.outer_screen_aspect = screen_aspect.max(0.1);
+        self.outer_input_quarter_turns = input_quarter_turns % 4;
+    }
+
+    /// Rebuilds the cached Duo GPU meshes if the fold angle, pose orientation or look changed.
+    fn sync_duo_meshes(&self, t: f64) {
+        if !self.is_duo() {
+            return;
+        }
+        let st = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+        let q = st.pose_rot;
+        let key = (
+            (st.fold_deg * 20.0).round() as i32,
+            [(q.x * 1000.0).round() as i32, (q.y * 1000.0).round() as i32, (q.z * 1000.0).round() as i32, (q.w * 1000.0).round() as i32],
+            (st.inner_rotation * 10000.0).round() as i32,
+            (st.outer_rotation * 10000.0).round() as i32,
+            self.cfg.style.device_color,
+            self.cfg.style.device_logo,
+            self.cfg.style.flat,
+        );
+        let mut guard = self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.as_ref().is_some_and(|g| g.key == key) {
+            return;
+        }
+        let body = upload_mesh(&self.device, &duo::body(&st, self.cfg.style.device_color, self.cfg.style.device_logo, self.cfg.style.flat), "duo body");
+        let inner_screen = upload_mesh(&self.device, &duo::inner_screen(&st), "duo inner screen");
+        let outer_screen = upload_mesh(&self.device, &duo::outer_screen(&st), "duo outer screen");
+        *guard = Some(DuoGpuMeshes { key, body, inner_screen, outer_screen });
     }
 
     /// Lights the scene with a loaded HDR environment instead of a studio (None: back to the
@@ -1478,6 +1650,7 @@ impl Engine {
     fn bind_env(&mut self, env: &envmap::EnvMap) {
         let view = env_texture(&self.device, &self.queue, env);
         self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler);
+        self.outer_globals_bg = globals_group(&self.device, &self.globals_layout, &self.outer_globals, &view, &self.env_sampler);
         for dev in &mut self.extra_devices {
             dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler);
         }
@@ -2231,7 +2404,11 @@ impl Engine {
         } else {
             ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
         };
-        let floor_y = self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002);
+        let floor_y = if self.is_duo() {
+            duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t).min_y - FLOOR_GAP
+        } else {
+            self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002)
+        };
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
         let highlights = self.highlight_uniforms(t);
@@ -2242,7 +2419,11 @@ impl Engine {
             light_dir: [light.x, light.y, light.z, 0.0],
             bg_top: lin4(self.cfg.bg_top),
             bg_bottom: lin4(self.cfg.bg_bottom),
-            screen_uv: {
+            screen_uv: if self.is_duo() {
+                let st = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let dst = duo::rotated_aspect(duo::INNER_ASPECT, st.inner_rotation);
+                duo::cover_screen_uv(self.cfg.screen_aspect, dst, self.cfg.crop, self.scroll_offset(t))
+            } else {
                 let [cx, cy, cw, ch] = self.cfg.crop;
                 [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + self.scroll_offset(t)]
             },
@@ -2255,8 +2436,24 @@ impl Engine {
                 1.0 / self.cfg.height as f32,
             ],
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
-            // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse).
-            style: [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse), plus iPhone Duo inner screen
+            // physics: Hall-effect sleep (0 awake..1 off), nano-texture matte (1.0), fold crease
+            // (negative when hinge is horizontal in Tabletop pose).
+            style: if self.is_duo() {
+                let dst = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let sleep = if dst.outer_rotation >= 1.0 {
+                    1.0 // Tent pose: inner screen powered off so it never glows behind the open edge
+                } else {
+                    let s = ((70.0 - dst.fold_deg) / 35.0).clamp(0.0, 1.0);
+                    let folded_sleep = s * s * (3.0 - 2.0 * s);
+                    folded_sleep + (1.0 - folded_sleep) * dst.outer_rotation
+                };
+                let crease_mag = ((180.0 - dst.fold_deg) / 100.0).clamp(0.0, 1.0) * (1.0 - sleep);
+                let crease = crease_mag * (1.0 - 2.0 * dst.inner_rotation);
+                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), sleep, 1.0, crease]
+            } else {
+                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0]
+            },
             // Mirrored in the floor; a laptop in the plane its base stands on.
             mirror: match self.dims.base {
                 Some(b) => model * b.floor_mirror(),
@@ -2296,7 +2493,12 @@ impl Engine {
                 let c = lin4(st.pattern_color);
                 [c[0], c[1], c[2], st.pattern_opacity.clamp(0.0, 1.0)]
             },
-            bg_video: [st.bg_video_blur.clamp(0.0, 1.0) * 0.03, st.bg_video_dim.clamp(0.0, 0.9), 0.0, 0.0],
+            bg_video: [
+                st.bg_video_blur.clamp(0.0, 1.0) * 0.03,
+                st.bg_video_dim.clamp(0.0, 0.9),
+                st.bg_image_blur.clamp(0.0, 1.0) * 0.055,
+                st.bg_image_dim.clamp(0.0, 0.9),
+            ],
             clay: {
                 let c = lin4(st.clay_color);
                 [c[0], c[1], c[2], if st.clay { 1.0 } else { 0.0 }]
@@ -2350,6 +2552,18 @@ impl Engine {
             face: [0.0; 4],
             face_style: [0.0; 4],
             face_ring: [0.0; 4],
+            bg_grad: [
+                st.bg_gradient.code(),
+                st.bg_gradient_angle_deg.to_radians(),
+                st.bg_blend.code(),
+                0.0,
+            ],
+            bg_blend_color: [
+                st.bg_blend_color[0].clamp(0.0, 1.0),
+                st.bg_blend_color[1].clamp(0.0, 1.0),
+                st.bg_blend_color[2].clamp(0.0, 1.0),
+                st.bg_blend_opacity.clamp(0.0, 1.0),
+            ],
         };
         (g, group_mat, view_proj, cam, target)
     }
@@ -2442,7 +2656,11 @@ impl Engine {
         let device_z = model.w_axis.z;
         let (shadow_z, _) = self.shadow_planes();
         let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
-        let floor_y = self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002);
+        let floor_y = if self.is_duo() {
+            duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t).min_y - FLOOR_GAP
+        } else {
+            self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002)
+        };
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         g.model = model.to_cols_array_2d();
@@ -2542,9 +2760,55 @@ impl Engine {
         background: Option<&wgpu::TextureView>,
         output: &wgpu::TextureView,
     ) -> wgpu::SubmissionIndex {
+        self.render_multi_duo(t, frame_duration, max_samples, input, None, extras, background, output)
+    }
+
+    /// As [`render_multi`](Self::render_multi), with an optional `outer_input` video texture for
+    /// the iPhone Duo's 5.4" outer cover display (when None, the cover display shares `input`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_multi_duo(
+        &self,
+        t: f64,
+        frame_duration: f64,
+        max_samples: u32,
+        input: &wgpu::TextureView,
+        outer_input: Option<&wgpu::TextureView>,
+        extras: &[Option<&wgpu::TextureView>],
+        background: Option<&wgpu::TextureView>,
+        output: &wgpu::TextureView,
+    ) -> wgpu::SubmissionIndex {
         let write_all_globals = |ti: f64| {
             let (primary, group, vp, cam, target) = self.scene_state_at(ti);
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
+            if self.is_duo() {
+                self.sync_duo_meshes(ti);
+                let st = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti);
+                let mut outer = primary;
+                let (o_aspect, o_crop, o_turns) = if outer_input.is_some() {
+                    (self.outer_screen_aspect, [0.0, 0.0, 1.0, 1.0], self.outer_input_quarter_turns)
+                } else {
+                    (self.cfg.screen_aspect, self.cfg.crop, self.cfg.input_quarter_turns)
+                };
+                let dst = duo::rotated_aspect(duo::OUTER_ASPECT, st.outer_rotation);
+                outer.screen_uv = duo::cover_screen_uv(o_aspect, dst, o_crop, self.scroll_offset(ti));
+                outer.shadow[1] = o_turns as f32;
+                // Outer cover display uses glossy Ceramic Shield 2 (nano = 0, crease = 0), and
+                // powers off when unfolded unless a separate paired outer cover video is attached.
+                let outer_sleep = if outer_input.is_some() {
+                    0.0
+                } else {
+                    let s = ((st.fold_deg - 75.0) / 35.0).clamp(0.0, 1.0);
+                    s * s * (3.0 - 2.0 * s) * (1.0 - st.outer_rotation)
+                };
+                outer.style[1] = outer_sleep;
+                outer.style[2] = 0.0;
+                outer.style[3] = 0.0;
+                if outer_input.is_some() {
+                    outer.touch_params[2] = 0.0;
+                    outer.censor_params[0] = 0.0;
+                }
+                self.queue.write_buffer(&self.outer_globals, 0, bytemuck::bytes_of(&outer));
+            }
             for dev in &self.extra_devices {
                 if dev.cfg.is_active(ti) {
                     let eg = self.extra_globals_at(dev, ti, &primary, group, vp, cam, target);
@@ -2558,7 +2822,7 @@ impl Engine {
             write_all_globals(t);
             let visible = self.update_overlays(t);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-            self.encode_scene(&mut enc, t, input, extras, background, &self.linear, &visible);
+            self.encode_scene(&mut enc, t, input, outer_input, extras, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible, t, extras) { &self.front } else { &self.black_view };
             self.encode_post(&mut enc, t, &self.linear, front, output);
             return self.queue.submit([enc.finish()]);
@@ -2570,7 +2834,7 @@ impl Engine {
             write_all_globals(ti);
             let visible = self.update_overlays(ti);
             let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("sub-frame") });
-            self.encode_scene(&mut enc, ti, input, extras, background, &self.linear, &visible);
+            self.encode_scene(&mut enc, ti, input, outer_input, extras, background, &self.linear, &visible);
             let front = if self.encode_front(&mut enc, &visible, ti, extras) { &self.front } else { &self.black_view };
             self.fullscreen(&mut enc, &mb.accum_pipe, [&self.linear, &self.black_view, &self.black_view], &mb.accum, Some((i == 0, w)));
             self.fullscreen(&mut enc, &mb.accum_pipe, [front, &self.black_view, &self.black_view], &mb.front_accum, Some((i == 0, w)));
@@ -2724,6 +2988,8 @@ impl Engine {
         (n, if travel > reach { shutter * (reach / travel) as f64 } else { shutter })
     }
 
+    const BLUR_GAP: f32 = 2.0;
+
     fn target(&self, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
         self.device
             .create_texture(&wgpu::TextureDescriptor {
@@ -2831,6 +3097,7 @@ impl Engine {
         enc: &mut wgpu::CommandEncoder,
         t: f64,
         input: &wgpu::TextureView,
+        outer_input: Option<&wgpu::TextureView>,
         extras: &[Option<&wgpu::TextureView>],
         background: Option<&wgpu::TextureView>,
         target: &wgpu::TextureView,
@@ -2872,6 +3139,9 @@ impl Engine {
         }
         let bg_tex = background.unwrap_or(&self.bg_view);
         let video_bg = video_group(input, bg_tex, &self.blur.0);
+        let outer_video_bg = outer_input.map(|v| video_group(v, bg_tex, &self.blur.0));
+        let duo_guard = if self.is_duo() { Some(self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
+        let duo_meshes = duo_guard.as_ref().and_then(|g| g.as_ref());
         // Bind groups for active extra devices that have a live frame texture.
         let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
             .extra_devices
@@ -2947,14 +3217,25 @@ impl Engine {
                 if draw_primary {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &video_bg, &[]);
+                    let (pb, ps) = match duo_meshes {
+                        Some(d) => (&d.body, &d.inner_screen),
+                        None => (&self.body, &self.screen),
+                    };
                     pass.set_pipeline(&self.reflect_body_pipe);
-                    pass.set_vertex_buffer(0, self.body.vertices.slice(..));
-                    pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..self.body.count, 0, 0..1);
+                    pass.set_vertex_buffer(0, pb.vertices.slice(..));
+                    pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..pb.count, 0, 0..1);
                     pass.set_pipeline(&self.reflect_screen_pipe);
-                    pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
-                    pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..self.screen.count, 0, 0..1);
+                    pass.set_vertex_buffer(0, ps.vertices.slice(..));
+                    pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..ps.count, 0, 0..1);
+                    if let Some(d) = duo_meshes {
+                        pass.set_bind_group(0, &self.outer_globals_bg, &[]);
+                        pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                        pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
+                        pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
+                    }
                 }
                 for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
                     if let Some(evbg) = vbg {
@@ -2981,16 +3262,25 @@ impl Engine {
             if draw_primary {
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_bind_group(1, &video_bg, &[]);
+                let (pb, ps) = match duo_meshes {
+                    Some(d) => (&d.body, &d.inner_screen),
+                    None => (&self.body, &self.screen),
+                };
                 pass.set_pipeline(&self.phone_pipe);
-                pass.set_vertex_buffer(0, self.body.vertices.slice(..));
-                pass.set_index_buffer(self.body.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.body.count, 0, 0..1);
+                pass.set_vertex_buffer(0, pb.vertices.slice(..));
+                pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..pb.count, 0, 0..1);
                 pass.set_pipeline(&self.screen_pipe);
-                pass.set_vertex_buffer(0, self.screen.vertices.slice(..));
-    const BLUR_GAP: f32 = 2.0;
-
-                pass.set_index_buffer(self.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.screen.count, 0, 0..1);
+                pass.set_vertex_buffer(0, ps.vertices.slice(..));
+                pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..ps.count, 0, 0..1);
+                if let Some(d) = duo_meshes {
+                    pass.set_bind_group(0, &self.outer_globals_bg, &[]);
+                    pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                    pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
+                    pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
+                }
             }
             for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
                 if let Some(evbg) = vbg {
@@ -3015,6 +3305,24 @@ impl Engine {
     /// Blocks until the given submission has finished on the GPU.
     pub fn wait(&self, submission: wgpu::SubmissionIndex) {
         let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
+    }
+
+    /// Renders one frame with an optional separate Duo outer screen texture to RGBA8.
+    pub fn render_to_rgba_duo(&self, t: f64, input: &wgpu::TextureView, outer_input: Option<&wgpu::TextureView>) -> Vec<u8> {
+        let (w, h) = (self.cfg.width, self.cfg.height);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("still duo"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.cfg.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let idx = self.render_multi_duo(t, 0.0, 1, input, outer_input, &[], None, &target.create_view(&Default::default()));
+        self.wait(idx);
+        self.read_back(&target)
     }
 
     /// Renders one frame into an internal texture and returns tightly packed RGBA8 (sRGB) pixels.
@@ -3712,6 +4020,111 @@ mod multi_device_tests {
         assert!(centre[0] > 180 && centre[1] < 80, "the video in the bubble: {centre:?}");
         let away = px((0.85 * 320.0) as usize, (0.2 * 180.0) as usize);
         assert!(!(away[0] > 180 && away[1] < 80), "the scene outside it: {away:?}");
+    }
+
+    /// Linear angle turns the gradient; radial glows from the centre; mesh produces a distinct
+    /// four-lobe field.
+    #[test]
+    fn gradient_styles_and_angle_shape_the_backdrop() {
+        let render = |kind: GradientKind, angle: f32| {
+            let mut cfg = EngineConfig::new(160, 90, 0.46);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.bg_top = [0.95, 0.15, 0.15];
+            cfg.bg_bottom = [0.1, 0.15, 0.9];
+            cfg.style.device_scale = 0.01; // tiny phone in middle so background fills corners/edges
+            cfg.style.shadow_opacity = 0.0;
+            cfg.style.bg_gradient = kind;
+            cfg.style.bg_gradient_angle_deg = angle;
+            let engine = Engine::new(cfg).ok()?;
+            let grey = engine.texture_from_rgba(16, 32, &[128, 128, 128, 255].repeat(16 * 32));
+            Some(engine.render_to_rgba(1.0, &grey.create_view(&Default::default())))
+        };
+        let px = |rgba: &[u8], x: usize, y: usize| {
+            let i = (y * 160 + x) * 4;
+            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
+        };
+        let (Some(lin0), Some(lin90), Some(rad), Some(mesh)) = (
+            render(GradientKind::Linear, 0.0),
+            render(GradientKind::Linear, 90.0),
+            render(GradientKind::Radial, 0.0),
+            render(GradientKind::Mesh, 0.0),
+        ) else {
+            return;
+        };
+        // At 0 deg (top to bottom): top-left is red, bottom-left is blue.
+        assert!(px(&lin0, 8, 4)[0] > px(&lin0, 8, 4)[2] + 60, "top red: {:?}", px(&lin0, 8, 4));
+        assert!(px(&lin0, 8, 85)[2] > px(&lin0, 8, 85)[0] + 60, "bottom blue: {:?}", px(&lin0, 8, 85));
+        // At 90 deg (left to right): left is red, right is blue.
+        assert!(px(&lin90, 4, 45)[0] > px(&lin90, 4, 45)[2] + 60, "left red: {:?}", px(&lin90, 4, 45));
+        assert!(px(&lin90, 155, 45)[2] > px(&lin90, 155, 45)[0] + 60, "right blue: {:?}", px(&lin90, 155, 45));
+        // Radial: near-centre is redder than the four corners.
+        let near_center = px(&rad, 70, 45);
+        let corner = px(&rad, 2, 2);
+        assert!(near_center[0] > corner[0] + 40, "radial centre vs corner: {near_center:?} vs {corner:?}");
+        // Mesh differs meaningfully from linear across the left strip.
+        let diff: i32 = (0..90)
+            .map(|y| {
+                let a = px(&lin0, 10, y);
+                let b = px(&mesh, 10, y);
+                (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
+            })
+            .max()
+            .unwrap_or(0);
+        assert!(diff > 30, "mesh differs from linear: {diff}");
+    }
+
+    /// Background image softening blurs sharp edges, darkening dims it, and Multiply tints it.
+    #[test]
+    fn background_image_blur_dim_and_blend_work() {
+        // High-contrast vertical stripes (black and white) as the background image.
+        let (w, h) = (64usize, 36usize);
+        let mut img = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let v = if (x / 2) % 2 == 0 { 240 } else { 20 };
+                let i = (y * w + x) * 4;
+                img[i] = v;
+                img[i + 1] = v;
+                img[i + 2] = v;
+                img[i + 3] = 255;
+            }
+        }
+        let render = |blur: f32, dim: f32, blend: BgBlend| {
+            let mut cfg = EngineConfig::new(160, 90, 0.46);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.background = Background::Image { rgba: img.clone(), width: w as u32, height: h as u32 };
+            cfg.style.device_scale = 0.01;
+            cfg.style.shadow_opacity = 0.0;
+            cfg.style.bg_image_blur = blur;
+            cfg.style.bg_image_dim = dim;
+            cfg.style.bg_blend = blend;
+            cfg.style.bg_blend_color = [1.0, 0.0, 0.0];
+            cfg.style.bg_blend_opacity = 1.0;
+            let engine = Engine::new(cfg).ok()?;
+            let grey = engine.texture_from_rgba(16, 32, &[128, 128, 128, 255].repeat(16 * 32));
+            Some(engine.render_to_rgba(1.0, &grey.create_view(&Default::default())))
+        };
+        let (Some(crisp), Some(soft), Some(dimmed), Some(tinted)) = (
+            render(0.0, 0.0, BgBlend::None),
+            render(0.8, 0.0, BgBlend::None),
+            render(0.0, 0.6, BgBlend::None),
+            render(0.8, 0.0, BgBlend::Multiply),
+        ) else {
+            return;
+        };
+        let row_range = |rgba: &[u8]| {
+            let vals: Vec<i32> = (4..40).map(|x| rgba[(45 * 160 + x) * 4] as i32).collect();
+            vals.iter().max().unwrap() - vals.iter().min().unwrap()
+        };
+        let row_avg = |rgba: &[u8], ch: usize| {
+            (4..40).map(|x| rgba[(45 * 160 + x) * 4 + ch] as i32).sum::<i32>() / 36
+        };
+        assert!(row_range(&crisp) > 100, "crisp stripes: {}", row_range(&crisp));
+        assert!(row_range(&soft) < row_range(&crisp) / 2, "blurred stripes: {} vs {}", row_range(&soft), row_range(&crisp));
+        assert!(row_avg(&dimmed, 0) < row_avg(&crisp, 0) - 30, "dimmed: {} vs {}", row_avg(&dimmed, 0), row_avg(&crisp, 0));
+        assert!(row_avg(&tinted, 0) > 100 && row_avg(&tinted, 1) < 15, "multiply red: r={} g={}", row_avg(&tinted, 0), row_avg(&tinted, 1));
     }
 }
 
