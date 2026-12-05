@@ -6,7 +6,7 @@
 //! worked out on the CPU (a few thousand vertices), so the hand draws with the device's own
 //! vertex layout and needs nothing new from the GPU.
 
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 use crate::mesh::{Mesh, Vertex};
 use crate::touch::TouchTrack;
@@ -132,6 +132,16 @@ impl Grip {
 }
 
 impl Grip {
+    /// The grip's rotations with the thumb's joints turned to `thumb`.
+    fn with_thumb(&self, thumb: Option<[Quat; 3]>) -> Vec<(String, Quat)> {
+        let mut rotations = self.rotations.clone();
+        if let Some(thumb) = thumb {
+            rotations.retain(|(n, _)| !THUMB.contains(&n.as_str()));
+            rotations.extend(THUMB.iter().zip(thumb).map(|(n, q)| (n.to_string(), q)));
+        }
+        rotations
+    }
+
     /// The thumb's joints as the grip rests them.
     fn thumb_rest(&self, model: &HandModel) -> [Quat; 3] {
         THUMB.map(|name| {
@@ -209,7 +219,235 @@ impl Grip {
     }
 }
 
+/// A second hand, pointing: its index finger out to press what the thumb can't reach.
+#[derive(Clone, Debug)]
+pub struct Pointer {
+    /// The fingertip's pad in the hand's space (metres), the way the finger points and the way
+    /// the pad faces.
+    pub tip: Vec3,
+    pub axis: Vec3,
+    pub pad: Vec3,
+    pub rotations: Vec<(String, Quat)>,
+}
+
+impl Pointer {
+    /// From the text `tools/hands/point.py` writes: `tip`, `axis` and `pad` lines of three
+    /// numbers, then `joint` lines as a grip's.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new() };
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            let Some(kind) = words.next() else { continue };
+            let name = if kind == "joint" { words.next().ok_or("a joint with no name")?.to_string() } else { String::new() };
+            let n: Vec<f32> = words.map(|w| w.parse::<f32>().map_err(|e| format!("{w}: {e}"))).collect::<Result<_, _>>()?;
+            match (kind, n.len()) {
+                ("tip", 3) => p.tip = Vec3::new(n[0], n[1], n[2]),
+                ("axis", 3) => p.axis = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
+                ("pad", 3) => p.pad = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
+                ("joint", 4) => p.rotations.push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
+                _ => return Err(format!("not a pointer line: {line}")),
+            }
+        }
+        if p.axis == Vec3::ZERO || p.pad == Vec3::ZERO {
+            return Err("the pointer has no finger axis or pad".into());
+        }
+        Ok(p)
+    }
+}
+
+/// Where the pointing hand is at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerPose {
+    /// The screen point under its fingertip: across and down, 0..1.
+    pub at: [f32; 2],
+    /// How far the fingertip is off the glass: 0 pressing, 1 hovering, more as it arcs across.
+    pub lift: f32,
+    /// How far it has drawn back out of the picture: 0 here, 1 gone.
+    pub away: f32,
+}
+
+/// The pointing hand stays over the screen when the next touch is this soon; else it leaves and
+/// comes back.
+const P_STAY: f64 = 1.7;
+const P_IN: f64 = 0.62;
+const P_OUT: f64 = 0.74;
+const P_PRESS: f64 = 0.075;
+const P_LIFT: f64 = 0.13;
+const P_LINGER: f64 = 0.16;
+/// A hovering fingertip is this far off the glass, in the device's units (2 to its height).
+const P_HOVER: f32 = 0.13;
+
+/// A reach is quick off the mark and slow to arrive.
+fn settle(x: f64) -> f32 {
+    let x = x.clamp(0.0, 1.0) as f32;
+    1.0 - (1.0 - x).powi(3)
+}
+
+/// The pointing hand at `t` as it plays the touches the thumb leaves it (all of them with no
+/// `grip`): it reaches in for the first, hovers from one to the next while they come close
+/// together, and draws back out when there is a wait. None while it is out of the picture.
+pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f64, aspect: f32) -> Option<PointerPose> {
+    let thumbs = |tr: &TouchTrack| {
+        grip.is_some_and(|(g, left)| {
+            let p = tr.position(tr.begin());
+            g.thumb_at(if left { [1.0 - p[0], p[1]] } else { p }, aspect).is_some()
+        })
+    };
+    let mut mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && !thumbs(tr)).collect();
+    mine.sort_by(|a, b| a.begin().total_cmp(&b.begin()));
+    // One finger: a touch that starts while another is down is not played.
+    let mut kept: Vec<&TouchTrack> = Vec::new();
+    for tr in mine {
+        if kept.last().is_none_or(|k| tr.begin() > k.end()) {
+            kept.push(tr);
+        }
+    }
+    let prev = kept.iter().rev().find(|tr| tr.begin() <= t);
+    let next = kept.iter().find(|tr| tr.begin() > t);
+    if let Some(p) = prev {
+        if t <= p.end() {
+            return Some(PointerPose { at: p.position(t), lift: 0.0, away: 0.0 });
+        }
+    }
+    if let (Some(p), Some(n)) = (prev, next) {
+        let gap = n.begin() - p.end();
+        if gap < P_STAY {
+            let (since, until) = (t - p.end(), n.begin() - t);
+            let (from, to) = (p.position(p.end()), n.position(n.begin()));
+            let k = ease((since - P_LIFT * 0.4) / (gap - P_LIFT * 0.4 - P_PRESS).max(1e-3));
+            let far = (((to[0] - from[0]) * aspect).powi(2) + (to[1] - from[1]).powi(2)).sqrt();
+            // It lifts, crosses in an arc that is higher the further it has to go, and comes down.
+            let up = ease(since / P_LIFT).min(ease(until / P_PRESS));
+            let lift = up * (1.0 + 1.4 * far.min(1.0) * (std::f32::consts::PI * k).sin());
+            return Some(PointerPose { at: [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k], lift, away: 0.0 });
+        }
+    }
+    if let Some(n) = next {
+        let until = n.begin() - t;
+        if until < P_IN {
+            return Some(PointerPose { at: n.position(n.begin()), lift: ease(until / P_PRESS), away: 1.0 - settle((P_IN - until) / (P_IN - P_PRESS)) });
+        }
+    }
+    if let Some(p) = prev {
+        let since = t - p.end();
+        if since < P_LIFT + P_LINGER + P_OUT {
+            let out = ((since - P_LIFT - P_LINGER) / P_OUT).clamp(0.0, 1.0) as f32;
+            return Some(PointerPose { at: p.position(p.end()), lift: ease(since / P_LIFT), away: out * out * out });
+        }
+    }
+    None
+}
+
+/// Where the pointing hand goes for `pose`: its own space (see `HandModel::pointing`) to the
+/// device's. `screen` is the screen's half size and `screen_z` its glass, in the device's units;
+/// `unit` is those units to a metre. A left hand comes in from the left.
+pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f32, left: bool) -> Mat4 {
+    // Worked out for a right hand, which comes up from the lower right, and mirrored for a left.
+    let side = if left { -1.0 } else { 1.0 };
+    let target = Vec3::new(side * (pose.at[0] - 0.5) * 2.0 * screen.x, (0.5 - pose.at[1]) * 2.0 * screen.y, screen_z + pose.lift * P_HOVER);
+    // The finger comes down onto the glass at a slant, a little flatter while it hovers.
+    let d = (Vec3::new(-0.40, 0.56, -0.80) + Vec3::Z * 0.10 * pose.lift.min(1.5)).normalize();
+    let m = (-Vec3::Z - d * (-Vec3::Z).dot(d)).normalize();
+    let back = Vec3::new(-d.x, -d.y, 0.0).normalize() * 5.5 + Vec3::Z * 0.6;
+    let place = Mat4::from_translation(target + back * pose.away) * Mat4::from_mat3(Mat3::from_cols(d, m, d.cross(m))) * Mat4::from_scale(Vec3::splat(unit));
+    if left { Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place } else { place }
+}
+
+/// A finger bone as a round limb, for the shadows it casts: from `a` to `b`, `r` thick.
+#[derive(Clone, Copy, Debug)]
+pub struct Limb {
+    pub a: Vec3,
+    pub b: Vec3,
+    pub r: f32,
+}
+
+impl Limb {
+    pub fn transformed(&self, m: &Mat4, scale: f32) -> Limb {
+        Limb { a: m.transform_point3(self.a), b: m.transform_point3(self.b), r: self.r * scale }
+    }
+}
+
+/// `mesh` moved by `m`; `flip` turns its faces over, for a mirroring `m`.
+pub fn moved(mesh: &Mesh, m: &Mat4, flip: bool) -> Mesh {
+    let normal_m = Mat3::from_mat4(*m).inverse().transpose();
+    let vertices = mesh
+        .vertices
+        .iter()
+        .map(|v| {
+            let mut out = *v;
+            out.pos = m.transform_point3(Vec3::from(v.pos)).into();
+            out.normal = (normal_m * Vec3::from(v.normal)).normalize_or_zero().into();
+            out
+        })
+        .collect();
+    let mut indices = mesh.indices.clone();
+    if flip {
+        indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+    }
+    Mesh { vertices, indices }
+}
+
 impl HandModel {
+    /// The fingers' bones as limbs, in the hand's space (metres), for joints placed as `globals`.
+    /// Drawn a little thinner than the flesh, so skin never sits inside its own limb.
+    pub fn limbs(&self, globals: &[Mat4]) -> Vec<Limb> {
+        let mut out = Vec::new();
+        for finger in 1..=5 {
+            let (radii, tip) = match finger {
+                1 => ([0.0125, 0.0100, 0.0088], 0.026),
+                5 => ([0.0074, 0.0064, 0.0056], 0.018),
+                _ => ([0.0086, 0.0075, 0.0065], 0.021),
+            };
+            let at: Vec<Option<usize>> = (1..=3).map(|k| self.joints.iter().position(|j| j.name == format!("finger{finger}-{k}.R"))).collect();
+            for k in 0..3 {
+                let Some(i) = at[k] else { continue };
+                let a = globals[i].w_axis.truncate();
+                let b = match at.get(k + 1).copied().flatten() {
+                    Some(n) => globals[n].w_axis.truncate(),
+                    None => a + globals[i].y_axis.truncate().normalize_or_zero() * tip,
+                };
+                out.push(Limb { a, b, r: radii[k] * 0.86 });
+            }
+        }
+        out
+    }
+
+    /// The hand pointing, in the pointer's own space: metres, the fingertip's pad at the origin,
+    /// x the way the finger points, y the way the pad faces. With its fingers' limbs.
+    pub fn pointing(&self, pointer: &Pointer) -> (Mesh, Vec<Limb>) {
+        let globals = self.globals(&pointer.rotations);
+        let skin: Vec<Mat4> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
+        let basis = Mat3::from_cols(pointer.axis, pointer.pad, pointer.axis.cross(pointer.pad));
+        let to_own = Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-pointer.tip);
+        let normal_m = Mat3::from_mat4(to_own).inverse().transpose();
+        let vertices = self
+            .vertices
+            .iter()
+            .map(|v| {
+                let mut m = Mat4::ZERO;
+                for k in 0..4 {
+                    if v.weights[k] > 0.0 {
+                        m += skin[v.joints[k] as usize] * v.weights[k];
+                    }
+                }
+                let pos = to_own.transform_point3(m.transform_point3(v.pos));
+                let normal = (normal_m * Mat3::from_mat4(m) * v.normal).normalize_or_zero();
+                Vertex::new(pos.into(), normal.into(), v.uv, 0.0)
+            })
+            .collect();
+        let limbs = self.limbs(&globals).iter().map(|l| l.transformed(&to_own, 1.0)).collect();
+        (Mesh { vertices, indices: self.indices.clone() }, limbs)
+    }
+
+    /// The holding hand's fingers as limbs in the device's space, its thumb turned to `thumb`.
+    pub fn held_limbs(&self, grip: &Grip, thumb: Option<[Quat; 3]>, half_h: f32, left: bool) -> Vec<Limb> {
+        let unit = 2.0 * half_h / grip.device_height;
+        let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
+        let to_device = Mat4::from_scale(mirror * unit) * grip.device_in_hand.inverse();
+        let globals = self.globals(&grip.with_thumb(thumb));
+        self.limbs(&globals).iter().map(|l| l.transformed(&to_device, unit)).collect()
+    }
+
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         Self::from_glb(&bytes)
@@ -366,12 +604,7 @@ impl HandModel {
 
     /// As `posed`, with the thumb's joints turned to `thumb` (see `Grip::thumb_playing`).
     pub fn posed_with(&self, grip: &Grip, thumb: Option<[Quat; 3]>, half_h: f32, left: bool) -> Mesh {
-        let mut rotations = grip.rotations.clone();
-        if let Some(thumb) = thumb {
-            rotations.retain(|(n, _)| !THUMB.contains(&n.as_str()));
-            rotations.extend(THUMB.iter().zip(thumb).map(|(n, q)| (n.to_string(), q)));
-        }
-        let globals = self.globals(&rotations);
+        let globals = self.globals(&grip.with_thumb(thumb));
         let skin: Vec<Mat4> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * grip.device_in_hand.inverse();
@@ -522,6 +755,46 @@ mod tests {
         let tracks = vec![tap(2.0, 0.1, 0.5)];
         assert!(g.thumb_playing(&h, &tracks, 2.05, 0.46, true).is_some());
         assert!(g.thumb_playing(&h, &tracks, 2.05, 0.46, false).is_none());
+    }
+
+    #[test]
+    fn the_pointer_takes_what_the_thumb_leaves() {
+        let g = thumb_grip();
+        let tracks = vec![tap(2.0, 0.9, 0.5), tap(5.0, 0.1, 0.5)];
+        let at = |t: f64| pointer_playing(Some((&g, false)), &tracks, t, 0.46);
+        assert_eq!(at(2.05), None);                                              // the thumb's
+        assert_eq!(at(5.05), Some(PointerPose { at: [0.1, 0.5], lift: 0.0, away: 0.0 }));
+        assert_eq!(at(3.0), None);                                               // not yet in the picture
+        let coming = at(5.0 - 0.3).unwrap();
+        assert!(coming.away > 0.0 && coming.away < 0.5 && coming.lift == 1.0, "{coming:?}");
+        let hover = at(5.1 + P_LIFT + 0.05).unwrap();
+        assert!(hover.away == 0.0 && hover.lift == 1.0, "{hover:?}");
+        assert_eq!(at(5.1 + P_LIFT + P_LINGER + P_OUT + 0.01), None);            // gone again
+        // With no hand holding, every touch is the pointer's.
+        assert!(pointer_playing(None, &tracks, 2.05, 0.46).is_some());
+    }
+
+    #[test]
+    fn the_pointer_hovers_between_touches_close_together() {
+        let tracks = vec![tap(2.0, 0.2, 0.3), tap(3.0, 0.8, 0.7)];
+        let mid = pointer_playing(None, &tracks, 2.55, 0.46).unwrap();
+        assert!(mid.away == 0.0 && mid.lift > 1.0, "{mid:?}");                    // arcing across, still here
+        assert!(mid.at[0] > 0.3 && mid.at[0] < 0.7);
+        let down = pointer_playing(None, &tracks, 3.0 - 0.001, 0.46).unwrap();
+        assert!(down.lift < 0.05 && (down.at[0] - 0.8).abs() < 1e-3, "{down:?}");
+    }
+
+    #[test]
+    fn the_pointing_fingertip_lands_on_the_touch() {
+        let pose = PointerPose { at: [0.25, 0.75], lift: 0.0, away: 0.0 };
+        let (screen, z) = (Vec2::new(0.45, 0.96), 0.06);
+        let right = pointer_placement(pose, screen, z, 13.0, false).transform_point3(Vec3::ZERO);
+        assert!((right - Vec3::new(-0.225, -0.48, 0.06)).length() < 1e-5, "{right}");
+        // A left hand lands on the same point, coming from the other side.
+        let m = pointer_placement(pose, screen, z, 13.0, true);
+        assert!((m.transform_point3(Vec3::ZERO) - right).length() < 1e-5);
+        let wrist_side = |m: Mat4| m.transform_point3(Vec3::new(-0.1, 0.0, 0.0)).x - right.x;
+        assert!(wrist_side(m) < 0.0 && wrist_side(pointer_placement(pose, screen, z, 13.0, false)) > 0.0);
     }
 
     fn m_y(m: &Mesh) -> f32 {

@@ -208,16 +208,21 @@ fn main() {
             };
             (rgba, info.width, info.height)
         };
-        let (rgba, width, height) = read(&skin);
+        let (rgba, width, height_px) = read(&skin);
         let (detail, ..) = read("hand_detail.png");
+        // POINTER=1: a second hand (pointer.txt) presses what the thumb can't reach; POINTER=only: no hand holds.
+        let pointer = std::env::var("POINTER").ok();
+        let left = std::env::var("HAND_LEFT").is_ok();
+        let height = grip.device_height;
         engine.set_hand(Some(engine::HandSetup {
             model: std::sync::Arc::new(model),
-            grip,
-            left: std::env::var("HAND_LEFT").is_ok(),
+            hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
+            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
+            device_height: height,
             skin_rgba: &rgba,
             detail_rgba: &detail,
             skin_width: width,
-            skin_height: height,
+            skin_height: height_px,
         }));
     }
     // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.

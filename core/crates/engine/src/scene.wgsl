@@ -49,6 +49,9 @@ struct Globals {
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
     hand_limbs: array<vec4<f32>, 4>, // a hand's shadow: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
     hand_widths: vec4<f32>,  // and each one's half width (0: none)
+    limb_a: array<vec4<f32>, 24>, // the hands' finger bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 24>, // to xyz
+    limb_n: vec4<f32>,       // how many (x)
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -1028,6 +1031,56 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
 @group(1) @binding(1) var hand_samp: sampler;
 // height (0.5 flat, a millimetre either way), ambient occlusion, how thin the flesh is, fingernail
 @group(1) @binding(2) var hand_detail: texture_2d<f32>;
+// The video averaged small: the screen's light on the fingers over it.
+@group(1) @binding(3) var hand_screen: texture_2d<f32>;
+
+// How near the ray from `p` along `l` (a unit vector) comes to finger bone `i`: the gap between
+// them (negative: it goes through), and how far along the ray that is.
+fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
+    let a = g.limb_a[i].xyz;
+    let ab = g.limb_b[i].xyz - a;
+    let ao = p - a;
+    let abab = max(dot(ab, ab), 1e-8);
+    let abl = dot(ab, l);
+    let aol = dot(ao, l);
+    let aoab = dot(ao, ab);
+    let den = abab - abl * abl;
+    var s = 0.0;
+    if (den > 1e-7) { s = clamp((aoab - aol * abl) / den, 0.0, 1.0); }
+    var t = max(s * abl - aol, 0.0);
+    s = clamp((aoab + t * abl) / abab, 0.0, 1.0);
+    t = max(s * abl - aol, 0.0);
+    return vec2<f32>(length(ao + l * t - ab * s) - g.limb_a[i].w, t);
+}
+
+// How much of a light along `l` reaches `p` past the fingers: 1 all of it. The shadow's edge is
+// sharp where the finger is close and soft where it is far.
+fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
+    var lit = 1.0;
+    let n = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 24; i++) {
+        if (i >= n) { break; }
+        let h = limb_ray(p, l, i);
+        let soft = 0.004 + 0.16 * h.y;
+        lit = min(lit, smoothstep(-soft, soft, h.x));
+    }
+    return lit;
+}
+
+// How closed in `p` is by the fingers near it: 0 open, 1 touched.
+fn limb_near(p: vec3<f32>, reach: f32) -> f32 {
+    var near = 0.0;
+    let n = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 24; i++) {
+        if (i >= n) { break; }
+        let a = g.limb_a[i].xyz;
+        let ab = g.limb_b[i].xyz - a;
+        let s = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+        let d = length(p - a - ab * s) - g.limb_a[i].w;
+        near = max(near, 1.0 - smoothstep(0.0, reach, d));
+    }
+    return near;
+}
 
 fn hash2(p: vec2<f32>) -> vec2<f32> {
     let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
@@ -1094,18 +1147,30 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let lit = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b);
     // The key light models the hand: the studio alone lights it evenly from all round.
     let l = g.light_dir.xyz;
-    let key = vec3<f32>(0.78) + 0.5 * vec3<f32>(max(dot(n_red, l), 0.0), max(dot(n_green, l), 0.0), max(dot(n, l), 0.0));
+    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let n_own = normalize((g.inv_model * vec4<f32>(ng, 0.0)).xyz);
+    let l_own = normalize((g.inv_model * vec4<f32>(l, 0.0)).xyz);
+    // A finger in the way of it casts a shadow on the next, and on the palm.
+    let reached = limb_light(p + n_own * 0.012, l_own);
+    let key = vec3<f32>(0.74) + 0.58 * reached * vec3<f32>(max(dot(n_red, l), 0.0), max(dot(n_green, l), 0.0), max(dot(n, l), 0.0));
+    // The screen lights what is over it and turned towards it, in its own colours.
+    let over = p.z - g.dof.z;
+    let beside = max(abs(p.x) - g.phone.x, abs(p.y) - g.phone.y);
+    let screen_d = (vec2<f32>(p.x / g.phone.x, -p.y / g.phone.y) * 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    let screen_light = textureSampleLevel(hand_screen, hand_samp, video_uv(clamp(screen_d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb;
+    let glow = screen_light * (1.0 - clamp(g.style.y, 0.0, 1.0)) * smoothstep(-0.02, 0.03, over) * exp(-max(over, 0.0) / 0.42)
+        * (1.0 - smoothstep(-0.05, 0.3, beside)) * pow(clamp(0.5 - 0.5 * n_own.z, 0.0, 1.0), 1.5) * 0.62;
     // Thin flesh (fingers, their tips) glows with what falls on its far side.
     let through = irradiance(-ng) * vec3<f32>(1.0, 0.36, 0.24) * (0.10 + 0.32 * det.b);
     // Shadow in skin is warm: where little light reaches (between fingers, in creases, against
     // the device) red is lost last.
-    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
     let q = abs(p) - vec3<f32>(g.phone.x, g.phone.y, g.dof.z);
     let gap = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
-    let open = smoothstep(-0.01, 0.16, gap);
+    // Over the glass there is the screen's own light: only what all but touches it is closed in.
+    let open = max(smoothstep(-0.01, 0.16, gap), smoothstep(0.0, 0.035, over) * (1.0 - smoothstep(-0.04, 0.02, beside)));
     let shade = mix(0.38, 1.0, open) * mix(1.0, det.g, 0.85);
     let occl = pow(vec3<f32>(shade), vec3<f32>(0.72, 1.0, 1.12));
-    let diffuse = base * (lit * key + through) * occl;
+    let diffuse = base * ((lit * key + through) * occl + glow);
     // The surface: a film of oil over skin, a polished plate on a nail.
     let rough = mix(0.46, 0.16, nail);
     let f0 = mix(0.028, 0.05, nail);
@@ -1594,7 +1659,23 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let rough = mix(mix(0.035, 0.24, nano), 0.8, bend);
     let f0 = mix(0.018, 0.013, nano);
     let refl_gain = mix(0.42, 0.30, nano);
-    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
+    var spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
+    if (g.limb_n.x > 0.5) {
+        let p_own = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+        // A fingertip close to the glass shades it: tight and dark where it touches.
+        let close = limb_near(p_own, 0.11);
+        c *= 1.0 - 0.30 * close * close;
+        // And the glass mirrors the finger in place of the room behind it.
+        var seen = 0.0;
+        let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
+        let count = i32(g.limb_n.x + 0.5);
+        for (var i = 0; i < 24; i++) {
+            if (i >= count) { break; }
+            let h = limb_ray(p_own, r_own, i);
+            seen = max(seen, 1.0 - smoothstep(-0.006, 0.006 + 0.08 * h.y + 0.1 * nano, h.x));
+        }
+        spec_env = mix(spec_env, irradiance(-n) * vec3<f32>(0.62, 0.42, 0.34) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain * glass, seen);
+    }
     c += spec_env;
     let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
     c += vec3<f32>(sheen * glass);
