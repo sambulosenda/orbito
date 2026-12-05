@@ -329,6 +329,9 @@ public enum CalloutRenderer {
             let end = min(length, time + 0.3)
             defer { free = max(free, time + 0.35) }
             guard end - start >= 0.9 else { continue }
+            // (And its words read: a tap too soon after the video starts, or after the last,
+            // for that is left without rather than flashed.)
+            if let words, end - start - 0.3 < Review.readingTime(words) - 0.05 { continue }
             var c = Callout(text: words ?? "", rect: target.rect, start: start, duration: end - start,
                             style: words == nil ? .outline : .label)
             c.clamp()

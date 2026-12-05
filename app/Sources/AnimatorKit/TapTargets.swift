@@ -86,7 +86,14 @@ public enum TapTargets {
             let b = o.boundingBox
             return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), words)
         }
-        let wide = CGFloat(image.width) / CGFloat(max(1, image.height))
+        return control(at: point, among: lines, wide: CGFloat(image.width) / CGFloat(max(1, image.height)))
+    }
+
+    /// The control at `point` among the lines of words read off a screen `wide` times as wide
+    /// as it's tall (boxes 0...1 from its top left). One of a row of choices (a segmented
+    /// picker's "20 40 60 90") is that choice alone; a row of a list is the whole row, named by
+    /// its title (the "Anning Street" of "Anning Street 40 min 3.2 km new").
+    static func control(at point: CGPoint, among lines: [(rect: CGRect, text: String)], wide: CGFloat) -> (rect: CGRect, text: String?)? {
         // How far a box is from the finger, in screen heights.
         func distance(_ r: CGRect) -> CGFloat {
             let dx = max(r.minX - point.x, 0, point.x - r.maxX) * wide
@@ -101,13 +108,35 @@ public enum TapTargets {
         // Its row: every line whose middle is level with it.
         let band = near.rect.insetBy(dx: 0, dy: -near.rect.height * 0.6)
         let row = lines.filter { $0.rect.midY >= band.minY && $0.rect.midY <= band.maxY }.sorted { $0.rect.minX < $1.rect.minX }
+        // A row of choices: three or more words of a size, evenly apart. The one tapped, with
+        // the room round it that's its own (half way to its neighbours).
+        if row.count >= 3, distance(near.rect) < 0.05, let i = row.firstIndex(where: { $0.rect == near.rect }) {
+            let widths = row.map(\.rect.width), heights = row.map(\.rect.height)
+            let steps = zip(row.dropFirst(), row).map { $0.rect.midX - $1.rect.midX }
+            if widths.max()! <= widths.min()! * 1.8, heights.max()! <= heights.min()! * 1.4, steps.max()! <= steps.min()! * 1.25 {
+                let half = steps.min()! / 2
+                let left = i > 0 ? near.rect.midX - half : max(0, near.rect.midX - half)
+                let right = min(1, near.rect.midX + half)
+                let tall = max(0.012, near.rect.height * 0.8)
+                let rect = CGRect(x: left, y: near.rect.minY - tall, width: right - left, height: near.rect.height + tall * 2)
+                    .insetBy(dx: half * 0.08, dy: 0).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+                return (rect, near.text)
+            }
+        }
         var rect = row.reduce(near.rect) { $0.union($1.rect) }.union(CGRect(origin: point, size: .zero))
         // Tapped away from its words: the whole row, edge to edge.
         if distance(near.rect) >= 0.05 { rect = CGRect(x: 0.03, y: rect.minY, width: 0.94, height: rect.height) }
         rect = rect.insetBy(dx: -0.04 / wide, dy: -max(0.012, near.rect.height * 0.8))
         rect = rect.intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
         guard !rect.isNull, rect.width > 0, rect.height > 0 else { return nil }
-        return (rect, row.map(\.text).joined(separator: " "))
+        // A row with a lot on it (a title, a detail, a value, a badge) is named by its title:
+        // the first of its largest words.
+        let all = row.map(\.text).joined(separator: " ")
+        if row.count > 2 || all.count > 28, let tallest = row.map(\.rect.height).max(),
+           let title = row.first(where: { $0.rect.height >= tallest * 0.85 }) {
+            return (rect, title.text)
+        }
+        return (rect, all)
     }
 }
 
