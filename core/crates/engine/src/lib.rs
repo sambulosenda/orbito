@@ -7,6 +7,7 @@ pub mod camera;
 pub mod duo;
 pub mod envmap;
 pub mod frames;
+pub mod hand;
 mod hardware;
 mod keyfont;
 pub mod laptop;
@@ -548,6 +549,23 @@ struct Globals {
     bg_blend_color: [f32; 4],
 }
 
+/// A hand to hold the main device (see `hand.rs`).
+pub struct HandSetup<'a> {
+    pub model: &'a hand::HandModel,
+    pub grip: &'a hand::Grip,
+    /// The left hand: the right one mirrored, holding from the device's other side.
+    pub left: bool,
+    /// The skin: sRGB pixels, rows from the top, four bytes each.
+    pub skin_rgba: &'a [u8],
+    pub skin_width: u32,
+    pub skin_height: u32,
+}
+
+struct GpuHand {
+    mesh: GpuMesh,
+    skin: wgpu::BindGroup,
+}
+
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -777,6 +795,10 @@ pub struct Engine {
     shadow_pipe: wgpu::RenderPipeline,
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
+    hand_layout: wgpu::BindGroupLayout,
+    hand_pipe: wgpu::RenderPipeline,
+    /// The hand holding the main device, if one is.
+    hand: Option<GpuHand>,
     reflect_body_pipe: wgpu::RenderPipeline,
     reflect_screen_pipe: wgpu::RenderPipeline,
     /// The resolved linear scene, the Front titles layer, and a 1x1 transparent placeholder.
@@ -1293,6 +1315,41 @@ impl Engine {
             None,
             depth_state(true, wgpu::CompareFunction::LessEqual),
         );
+        let hand_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hand"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let layout_hand = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("globals + hand"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&hand_layout)],
+            immediate_size: 0,
+        });
+        let hand_pipe = pipeline(
+            "hand",
+            &layout_hand,
+            "vs_phone",
+            "fs_hand",
+            &[Some(vertex_layout.clone())],
+            None,
+            depth_state(true, wgpu::CompareFunction::Less),
+        );
         // Mirrored geometry flips winding, so culling front faces keeps the visible side.
         let reflect_body_pipe = pipeline_with(
             "reflection body",
@@ -1627,6 +1684,9 @@ impl Engine {
             shadow_pipe,
             phone_pipe,
             screen_pipe,
+            hand_layout,
+            hand_pipe,
+            hand: None,
             body,
             screen,
             msaa_view,
@@ -1823,6 +1883,24 @@ impl Engine {
         }
         self.picture = model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
         self.cfg.device_model = model;
+    }
+
+    /// Puts a hand round the main device, or takes it away. The hand is fitted to the device as
+    /// it is now: set it again after changing the device.
+    pub fn set_hand(&mut self, setup: Option<HandSetup>) {
+        self.hand = setup.map(|s| {
+            let mesh = upload_mesh(&self.device, &s.model.posed(s.grip, self.dims.half_h, s.left), "hand");
+            let view = rgba_texture(&self.device, &self.queue, s.skin_width, s.skin_height, s.skin_rgba).create_view(&Default::default());
+            let skin = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("hand"),
+                layout: &self.hand_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                ],
+            });
+            GpuHand { mesh, skin }
+        });
     }
 
     /// Sets the touches to draw ripples for (and zoom towards). Track times are seconds of the
@@ -3577,6 +3655,14 @@ impl Engine {
                     pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
                     pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
+                }
+                if let Some(h) = &self.hand {
+                    pass.set_bind_group(0, &self.globals_bg, &[]);
+                    pass.set_bind_group(1, &h.skin, &[]);
+                    pass.set_pipeline(&self.hand_pipe);
+                    pass.set_vertex_buffer(0, h.mesh.vertices.slice(..));
+                    pass.set_index_buffer(h.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..h.mesh.count, 0, 0..1);
                 }
             }
             for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {

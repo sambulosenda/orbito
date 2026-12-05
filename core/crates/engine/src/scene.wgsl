@@ -1001,6 +1001,35 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
     return vec4<f32>(to_linear(encoded), a);
 }
 
+// ---------- a hand holding the device ----------
+
+@group(1) @binding(0) var hand_tex: texture_2d<f32>;
+@group(1) @binding(1) var hand_samp: sampler;
+
+@fragment
+fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
+    let n = normalize(in.normal);
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let ndv = max(dot(n, v), 0.0);
+    let base = textureSample(hand_tex, hand_samp, in.uv).rgb;
+    // Skin lets light through: a side turned from the light keeps a warm share of what falls
+    // on the far side, so a hand never goes to the flat grey of a plastic one.
+    let through = irradiance(-n) * vec3<f32>(1.0, 0.42, 0.30);
+    // The key light models the hand: the studio alone lights it evenly from all round.
+    let key = 0.78 + 0.5 * max(dot(n, g.light_dir.xyz), 0.0);
+    // Where skin meets the device no light gets in: fingers and palm darken, warmly, towards
+    // where they touch it.
+    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let q = abs(p) - vec3<f32>(g.phone.x, g.phone.y, g.dof.z);
+    let gap = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+    let open = smoothstep(-0.01, 0.16, gap);
+    let contact = mix(vec3<f32>(0.42, 0.30, 0.27), vec3<f32>(1.0), open);
+    let diffuse = base * (irradiance(n) * key + through * 0.18) * contact;
+    let f = 0.028 + 0.5 * pow(1.0 - ndv, 5.0);
+    let spec = env_lod_at(reflect(-v, n), env_lod(0.5)) * f * open;
+    return vec4<f32>(shoulder(diffuse + spec), 1.0);
+}
+
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
     let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;

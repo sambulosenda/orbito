@@ -1,0 +1,299 @@
+//! A hand holding the device: a skinned mesh loaded from a glTF binary (.glb), posed by a grip
+//! and drawn in the device's own space, so it turns and moves with the device.
+//!
+//! The model is a right hand and forearm in metres. A grip says where the device sits in the
+//! hand and how each joint is turned; `tools/hands` fits one to a device's size. The skin is
+//! worked out on the CPU (a few thousand vertices), so the hand draws with the device's own
+//! vertex layout and needs nothing new from the GPU.
+
+use glam::{Mat3, Mat4, Quat, Vec3};
+
+use crate::mesh::{Mesh, Vertex};
+
+pub struct Joint {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub translation: Vec3,
+    pub rotation: Quat,
+    pub scale: Vec3,
+    /// Mesh space to this joint's space, at rest.
+    pub inverse_bind: Mat4,
+}
+
+struct SkinVertex {
+    pos: Vec3,
+    normal: Vec3,
+    uv: [f32; 2],
+    joints: [u16; 4],
+    weights: [f32; 4],
+}
+
+pub struct HandModel {
+    /// Parents before children.
+    pub joints: Vec<Joint>,
+    /// What the skeleton's root hangs from in the file (the armature's own transform).
+    root: Mat4,
+    vertices: Vec<SkinVertex>,
+    indices: Vec<u32>,
+}
+
+impl std::fmt::Debug for HandModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HandModel")
+            .field("joints", &self.joints.len())
+            .field("vertices", &self.vertices.len())
+            .field("triangles", &(self.indices.len() / 3))
+            .finish()
+    }
+}
+
+/// How a hand holds one device.
+#[derive(Clone, Debug)]
+pub struct Grip {
+    /// The device in the hand's space (metres): its centre, with x to its right, y up and z out
+    /// of its screen.
+    pub device_in_hand: Mat4,
+    /// The height of the device the grip was fitted to, in metres.
+    pub device_height: f32,
+    /// Each turned joint's rotation against its parent, by name. Joints not named stay at rest.
+    pub rotations: Vec<(String, Quat)>,
+}
+
+impl Grip {
+    /// Reads a grip as `tools/hands/grip.py` writes it: a line `height <metres>`, a line `device`
+    /// with the sixteen numbers of the matrix row by row, and a line `joint <name> x y z w` for
+    /// each turned joint.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut grip = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new() };
+        for line in text.lines() {
+            let mut words = line.split_whitespace();
+            let Some(kind) = words.next() else { continue };
+            let name = if kind == "joint" { words.next().ok_or("a joint with no name")?.to_string() } else { String::new() };
+            let n: Vec<f32> = words.map(|w| w.parse::<f32>().map_err(|e| format!("{w}: {e}"))).collect::<Result<_, _>>()?;
+            match (kind, n.len()) {
+                ("height", 1) => grip.device_height = n[0],
+                ("device", 16) => grip.device_in_hand = Mat4::from_cols_slice(&n).transpose(),
+                ("joint", 4) => grip.rotations.push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
+                _ => return Err(format!("not a grip line: {line}")),
+            }
+        }
+        if grip.device_height <= 0.0 {
+            return Err("the grip has no device height".into());
+        }
+        Ok(grip)
+    }
+}
+
+impl HandModel {
+    pub fn load(path: &std::path::Path) -> Result<Self, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::from_glb(&bytes)
+    }
+
+    pub fn from_glb(bytes: &[u8]) -> Result<Self, String> {
+        let gltf = gltf::Gltf::from_slice(bytes).map_err(|e| format!("not a readable glTF: {e}"))?;
+        let blob = gltf.blob.as_deref();
+        let buffer = |b: gltf::Buffer| match b.source() {
+            gltf::buffer::Source::Bin => blob,
+            gltf::buffer::Source::Uri(_) => None,
+        };
+        let skin = gltf.document.skins().next().ok_or("the file has no skin")?;
+        let nodes: Vec<gltf::Node> = skin.joints().collect();
+        let index_of = |node: usize| nodes.iter().position(|n| n.index() == node);
+        // Each node's parent, and its transform in the scene.
+        let mut parent_of = std::collections::HashMap::new();
+        let mut world_of = std::collections::HashMap::new();
+        let scene = gltf.document.default_scene().or_else(|| gltf.document.scenes().next()).ok_or("the file has no scene")?;
+        let mut stack: Vec<(gltf::Node, Mat4)> = scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
+        while let Some((node, above)) = stack.pop() {
+            let world = above * Mat4::from_cols_array_2d(&node.transform().matrix());
+            world_of.insert(node.index(), (above, world));
+            for child in node.children() {
+                parent_of.insert(child.index(), node.index());
+                stack.push((child, world));
+            }
+        }
+        let inverse_binds: Vec<Mat4> = skin
+            .reader(buffer)
+            .read_inverse_bind_matrices()
+            .ok_or("the skin has no inverse bind matrices")?
+            .map(|m| Mat4::from_cols_array_2d(&m))
+            .collect();
+        let mut root = Mat4::IDENTITY;
+        let mut joints = Vec::with_capacity(nodes.len());
+        for (i, node) in nodes.iter().enumerate() {
+            let parent = parent_of.get(&node.index()).and_then(|p| index_of(*p));
+            if parent.is_none() {
+                root = world_of.get(&node.index()).map(|w| w.0).unwrap_or(Mat4::IDENTITY);
+            }
+            if parent.is_some_and(|p| p >= i) {
+                return Err("the skin lists a joint before its parent".into());
+            }
+            let (t, r, s) = node.transform().decomposed();
+            joints.push(Joint {
+                name: node.name().unwrap_or("").to_string(),
+                parent,
+                translation: Vec3::from(t),
+                rotation: Quat::from_array(r),
+                scale: Vec3::from(s),
+                inverse_bind: inverse_binds.get(i).copied().unwrap_or(Mat4::IDENTITY),
+            });
+        }
+
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        for node in gltf.document.nodes().filter(|n| n.skin().is_some()) {
+            let Some(mesh) = node.mesh() else { continue };
+            for prim in mesh.primitives() {
+                if prim.mode() != gltf::mesh::Mode::Triangles {
+                    continue;
+                }
+                let reader = prim.reader(buffer);
+                let Some(positions) = reader.read_positions() else { continue };
+                let positions: Vec<[f32; 3]> = positions.collect();
+                let normals: Vec<[f32; 3]> = reader.read_normals().ok_or("the hand has no normals")?.collect();
+                let uvs: Vec<[f32; 2]> = reader.read_tex_coords(0).ok_or("the hand has no texture coordinates")?.into_f32().collect();
+                let js: Vec<[u16; 4]> = reader.read_joints(0).ok_or("the hand has no joints")?.into_u16().collect();
+                let ws: Vec<[f32; 4]> = reader.read_weights(0).ok_or("the hand has no weights")?.into_f32().collect();
+                let base = vertices.len() as u32;
+                for i in 0..positions.len() {
+                    let mut w = ws[i];
+                    let sum: f32 = w.iter().sum();
+                    if sum > 0.0 {
+                        w.iter_mut().for_each(|x| *x /= sum);
+                    }
+                    if js[i].iter().any(|j| *j as usize >= joints.len()) {
+                        return Err("a vertex names a joint the skin doesn't have".into());
+                    }
+                    vertices.push(SkinVertex { pos: positions[i].into(), normal: normals[i].into(), uv: uvs[i], joints: js[i], weights: w });
+                }
+                match reader.read_indices() {
+                    Some(idx) => indices.extend(idx.into_u32().map(|i| base + i)),
+                    None => indices.extend(base..base + positions.len() as u32),
+                }
+            }
+        }
+        if vertices.is_empty() {
+            return Err("the file has no skinned mesh".into());
+        }
+        Ok(HandModel { joints, root, vertices, indices })
+    }
+
+    /// Each joint's place in the hand's space, with `rotations` in place of the rest pose.
+    fn globals(&self, rotations: &[(String, Quat)]) -> Vec<Mat4> {
+        let mut out: Vec<Mat4> = Vec::with_capacity(self.joints.len());
+        for j in &self.joints {
+            let r = rotations.iter().find(|(n, _)| *n == j.name).map(|(_, q)| *q).unwrap_or(j.rotation);
+            let local = Mat4::from_scale_rotation_translation(j.scale, r, j.translation);
+            out.push(match j.parent {
+                Some(p) => out[p] * local,
+                None => self.root * local,
+            });
+        }
+        out
+    }
+
+    /// The hand in `grip`, as a mesh in the device's space: `half_h` is half the device's height
+    /// there. `left` gives the other hand, holding the device from its other side.
+    pub fn posed(&self, grip: &Grip, half_h: f32, left: bool) -> Mesh {
+        let globals = self.globals(&grip.rotations);
+        let skin: Vec<Mat4> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
+        let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
+        let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * grip.device_in_hand.inverse();
+        let normal_m = Mat3::from_mat4(to_device).inverse().transpose();
+        let vertices = self
+            .vertices
+            .iter()
+            .map(|v| {
+                let mut m = Mat4::ZERO;
+                for k in 0..4 {
+                    if v.weights[k] > 0.0 {
+                        m += skin[v.joints[k] as usize] * v.weights[k];
+                    }
+                }
+                let pos = to_device.transform_point3(m.transform_point3(v.pos));
+                let normal = (normal_m * Mat3::from_mat4(m) * v.normal).normalize_or_zero();
+                Vertex::new(pos.into(), normal.into(), v.uv, 0.0)
+            })
+            .collect();
+        let mut indices = self.indices.clone();
+        if left {
+            indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+        }
+        Mesh { vertices, indices }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_joint_hand() -> HandModel {
+        // A joint at the origin and a child one unit up it; one vertex riding the child.
+        let joint = |name: &str, parent, y: f32, bind_y: f32| Joint {
+            name: name.into(),
+            parent,
+            translation: Vec3::new(0.0, y, 0.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+            inverse_bind: Mat4::from_translation(Vec3::new(0.0, -bind_y, 0.0)),
+        };
+        HandModel {
+            joints: vec![joint("a", None, 0.0, 0.0), joint("b", Some(0), 1.0, 1.0)],
+            root: Mat4::IDENTITY,
+            vertices: vec![SkinVertex { pos: Vec3::new(0.0, 2.0, 0.0), normal: Vec3::Z, uv: [0.0; 2], joints: [1, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }],
+            indices: vec![0, 0, 0],
+        }
+    }
+
+    fn grip(rotations: Vec<(String, Quat)>) -> Grip {
+        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations }
+    }
+
+    #[test]
+    fn rest_pose_leaves_the_mesh_where_it_was() {
+        let m = two_joint_hand().posed(&grip(vec![]), 1.0, false);
+        assert!((Vec3::from(m.vertices[0].pos) - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_turned_joint_carries_its_vertices() {
+        // The child turns a quarter about z: the vertex one unit past it swings from +y to -x.
+        let q = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let m = two_joint_hand().posed(&grip(vec![("b".into(), q)]), 1.0, false);
+        assert!((Vec3::from(m.vertices[0].pos) - Vec3::new(-1.0, 1.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn the_hand_is_sized_to_the_device() {
+        // A device 0.15 m tall is 2 units here: a point 0.15 m up the hand lands 2 units up.
+        let mut h = two_joint_hand();
+        h.vertices[0].pos = Vec3::new(0.0, 0.15, 0.0);
+        h.vertices[0].joints = [0; 4];
+        let g = Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.15, rotations: vec![] };
+        assert!((m_y(&h.posed(&g, 1.0, false)) - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_left_hand_is_the_right_mirrored() {
+        let mut h = two_joint_hand();
+        h.vertices[0].pos = Vec3::new(0.5, 2.0, 0.0);
+        h.indices = vec![0, 1, 2];
+        let m = h.posed(&grip(vec![]), 1.0, true);
+        assert!((m.vertices[0].pos[0] + 0.5).abs() < 1e-5);
+        assert_eq!(m.indices, vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn a_grip_reads_back() {
+        let g = Grip::parse("height 0.15\ndevice 1 0 0 0.01  0 1 0 0.02  0 0 1 0.03  0 0 0 1\njoint wrist.R 0 0 0.7071068 0.7071068\n").unwrap();
+        assert_eq!(g.device_height, 0.15);
+        assert!((g.device_in_hand.transform_point3(Vec3::ZERO) - Vec3::new(0.01, 0.02, 0.03)).length() < 1e-6);
+        assert_eq!(g.rotations[0].0, "wrist.R");
+        assert!(Grip::parse("device 1 2 3").is_err());
+    }
+
+    fn m_y(m: &Mesh) -> f32 {
+        m.vertices[0].pos[1]
+    }
+}
