@@ -261,6 +261,18 @@ extension AgentBridge {
             throw Refusal("FAILED", "The take didn't open.")
         }
         say("recorded a take of \(steps.count) steps")
+        // A recording opens with its pauses shortened (the first pass). This take's pauses are
+        // already the time each screen needs, and Make It for Me fits each video to its own
+        // length: undone, or an App Store preview (15 s at least) can't be made from it.
+        // (The taps are found first, then the pass runs; with first pass turned off, nothing comes.)
+        var waited = 0
+        while model.detectingTaps, waited < 300 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
+        waited = 0
+        while model.directedSummary == nil, waited < 30 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
+        if model.directedSummary != nil {
+            model.undoFirstPass()
+            say("kept the take whole (undid the pauses shortened as it opened)")
+        }
 
         // A video for each destination, each made from the whole take.
         let wanted = (args["destinations"] as? [String])?.compactMap(Destination.init(rawValue:)) ?? [.reels, .appStore, .website]
