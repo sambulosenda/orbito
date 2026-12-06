@@ -166,7 +166,18 @@ extension AppModel {
         // A wide screen (a laptop's, a window, a website) is half a wide frame already: edge to
         // edge is hardly a close-up. Past it, so a section of the page fills the frame and reads.
         let close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : screenWide > 1 ? min(3, edgeToEdge * 1.8) : min(2.1, edgeToEdge)
-        return (Float(max(1.25, close)), (Float(width), Float(height)))
+        let most = min(Float(max(1.25, close)), sharpest(screenWidth: width))
+        return (most, (Float(width), Float(height)))
+    }
+
+    /// The closest the camera goes and stays sharp: until the screen is a tenth wider in the
+    /// video (1080 across) than it was recorded. Past it, a close-up magnifies the recording's
+    /// own pixels (a Simulator's 1206 across, a 2.8x close-up with its punch at 3.5x: blurred).
+    func sharpest(screenWidth: CGFloat) -> Float {
+        let recorded = preview.videoSize.width
+        guard recorded > 0, screenWidth > 0 else { return .infinity }
+        let across = CGFloat(aspect.size(.hd1080).width) * screenWidth
+        return Float(1.1 * recorded / across)
     }
 
     /// The screen's height as a share of the device's at `t` (video seconds), from their outlines'
@@ -270,6 +281,7 @@ extension AppModel {
         // Measured without the moves it replaces.
         shots.removeAll { !$0.isDevice }
         let (close, onScreen) = directorZoom()
+        let sharp = sharpest(screenWidth: CGFloat(onScreen.w))
         let t0 = preview.trimStart
         let start = 0.0, end = max(1, preview.trimEnd - t0)
         let aspect = preview.videoSize.height > 0 ? Float(preview.videoSize.width / preview.videoSize.height) : 0.46
@@ -312,7 +324,7 @@ extension AppModel {
         // device's edge well past the frame's, would crop what it frames.
         let most: [Float] = beats.map { b in
             guard let r = target(b) else { return .infinity }
-            return min(1 / (Float(r.width) * onScreen.w), 1 / (Float(r.height) * onScreen.h))
+            return min(1 / (Float(r.width) * onScreen.w), 1 / (Float(r.height) * onScreen.h), max(1, sharp))
         }
         var zooms = beats.map { b -> Float in
             var fitW = b.spread.x > 0.01 ? 0.6 / (b.spread.x * onScreen.w) : .infinity
@@ -400,7 +412,10 @@ extension AppModel {
             let c = b.focus
             let w = CGFloat(min(1, 1 / (zooms[i] * onScreen.w))), h = CGFloat(min(1, 1 / (zooms[i] * onScreen.h)))
             let view = CGRect(x: min(max(0, CGFloat(c.x) - w / 2), 1 - w), y: min(max(0, CGFloat(c.y) - h / 2), 1 - h), width: w, height: h)
-            return tapOutcomes.contains { $0.sourceTime > from - 0.25 && $0.sourceTime < to + 0.25 && TapOutcomes.leavesOut($0.rect, view: view) }
+            // A new screen (half of it or so changed) is always shown whole: a close-up only ever
+            // has a corner of it.
+            return tapOutcomes.contains { $0.sourceTime > from - 0.25 && $0.sourceTime < to + 0.25
+                && ($0.rect.width * $0.rect.height >= 0.4 || TapOutcomes.leavesOut($0.rect, view: view)) }
         }
         func move() -> CameraShot {
             let first = sides.first ?? 1
@@ -467,7 +482,7 @@ extension AppModel {
                         keys.append(key(p, now, ease: .custom))
                         keys[keys.count - 1].curve = [0.2, 0.9, 0.3, 1]
                         var punched = now
-                        punched.zoom *= 1.25
+                        punched.zoom = min(punched.zoom * 1.25, max(punched.zoom, sharp))
                         keys.append(key(p + 0.2, punched, ease: .linear))
                         now = punched
                         at = p + 0.2

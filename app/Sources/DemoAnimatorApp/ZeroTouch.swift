@@ -271,6 +271,12 @@ extension AgentBridge {
         while model.directedSummary == nil, waited < 30 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
         if model.directedSummary != nil {
             model.undoFirstPass()
+            // What each tap did is read off the footage as edited; the shortened take had lost
+            // the end of it (the last tap's new screen), so read again from the whole take, once
+            // the undo has rebuilt it (before, edited times point into the old one's frames).
+            waited = 0
+            while model.restoring, waited < 100 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
+            await model.findTapTargets()
             say("kept the take whole (undid the pauses shortened as it opened)")
         }
 

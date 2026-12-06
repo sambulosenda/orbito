@@ -77,8 +77,9 @@ extension AppModel {
         // Dead air goes first: everything after it is placed on the shorter video.
         if canEdit, !isLocked(.video) {
             let input = reviewInput()
-            // An App Store preview can't be shorter than 15 s.
-            let budget = aspect.isAppStore ? max(0, input.timing.total - Review.previewLengths.lowerBound) : .infinity
+            // An App Store preview can't be shorter than 15 s: cut to a quarter second over it, or
+            // rounding leaves it at 14.999 and it isn't exported.
+            let budget = aspect.isAppStore ? max(0, input.timing.total - Review.previewLengths.lowerBound - 0.25) : .infinity
             let cuts = Review.deadAirCuts(input, budget: budget)
             let before = workingEdits, t0 = preview.trimStart
             var after = before
