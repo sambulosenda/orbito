@@ -344,6 +344,8 @@ final class AppModel {
 
     /// Shows `preset` on the canvas without changing the project; nil puts the saved motion back.
     func previewMotion(_ preset: MotionPreset?, name: String? = nil) {
+        // Nothing plays before there's a recording: a click still chooses.
+        guard input != nil else { return }
         if let preset {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = name
@@ -358,6 +360,7 @@ final class AppModel {
 
     /// Shows `look` on the canvas without changing the project; nil puts the saved look back.
     func previewLook(_ look: Look?) {
+        guard input != nil else { return }
         if let look {
             livePreviewName = look.name
             preview.setStyle(look.style(from: style))
@@ -380,6 +383,7 @@ final class AppModel {
     /// device rests, its headline and (for a headline template) no zooms, played from the start.
     /// nil puts the project back. The output shape, the ending and the cards aren't previewed.
     func previewTemplate(_ template: Template?) {
+        guard input != nil else { return }
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name

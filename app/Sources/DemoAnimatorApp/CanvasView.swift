@@ -145,205 +145,116 @@ struct EmptyCanvas: View {
     let targeted: Bool
     @State private var showRecordTips = false
 
-    static let welcomeURL: URL? = Bundle.main.url(forResource: "Welcome", withExtension: "mp4")
+    @Environment(ZeroTouchRun.self) private var run
 
-    /// The last few files opened that are still where they were.
-    private var recents: [URL] {
-        Array(model.recentFiles.filter { FileManager.default.fileExists(atPath: $0.path) }.prefix(6))
-    }
-
+    /// As Matte's empty project: the editor round it, and in the middle one dashed card to drop a
+    /// recording on, with the two ways to get one; under it, an app Orbito can play by itself.
     var body: some View {
-        GeometryReader { geo in
-            let split = !recents.isEmpty && geo.size.width >= 820
-            ZStack {
-                // Soft ambient studio glow harmonising with the welcome clip.
-                RadialGradient(
-                    colors: [
-                        Color(red: 0.24, green: 0.26, blue: 0.56).opacity(0.16),
-                        Color(red: 0.16, green: 0.17, blue: 0.28).opacity(0.06),
-                        .clear,
-                    ],
-                    center: split ? UnitPoint(x: 0.36, y: 0.44) : UnitPoint(x: 0.5, y: 0.38),
-                    startRadius: 20,
-                    endRadius: min(geo.size.width, geo.size.height) * 0.65
-                )
-                .allowsHitTesting(false)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    Group {
-                        if split {
-                            HStack(alignment: .center, spacing: 28) {
-                                heroColumn(centered: false)
-                                    .frame(maxWidth: 480)
-                                recentCard
-                                    .frame(width: 316)
-                            }
-                            .frame(maxWidth: 840)
-                        } else {
-                            VStack(spacing: 24) {
-                                heroColumn(centered: true)
-                                    .frame(maxWidth: 490)
-                                if !recents.isEmpty {
-                                    recentCard
-                                        .frame(maxWidth: 490)
-                                }
-                            }
-                        }
+        ZStack {
+          EmptyStage()
+          VStack(spacing: 0) {
+            VStack(spacing: 10) {
+                Image(systemName: "plus.rectangle.on.rectangle")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("Start with a recording")
+                    .font(.title3.weight(.bold))
+                    .padding(.top, 4)
+                Text("Drop a video, screenshot or project here, or record a Simulator, an iPhone or a Mac window.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+                HStack(spacing: 8) {
+                    Button("Import a File…") { model.chooseVideo() }
+                    if !FileAccess.sandboxed { RecordScreenButton() }
+                }
+                .controlSize(.large)
+                .padding(.top, 8)
+                if !model.recordingStatus.isEmpty {
+                    Label(model.recordingStatus, systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.orange.opacity(0.9))
+                        .multilineTextAlignment(.center)
+                }
+                HStack(spacing: 4) {
+                    if let sample = AppModel.sampleURL {
+                        Text("New here?").foregroundStyle(.tertiary)
+                        Button("Open the sample project") { model.open(sample) }.buttonStyle(.link)
+                        Text("·").foregroundStyle(.quaternary)
                     }
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 32)
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .center)
+                    Button("How to record") { showRecordTips.toggle() }
+                        .buttonStyle(.link)
+                        .popover(isPresented: $showRecordTips, arrowEdge: .bottom) { recordingTipsPopover }
                 }
+                .font(.caption)
+                .padding(.top, 10)
+            }
+            .padding(.horizontal, 40)
+            .padding(.vertical, 36)
+            .frame(width: 560)
+            .background {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    // Solid enough to read over the look shown behind it.
+                    .fill(Color(white: 0.1).opacity(targeted ? 0 : 0.9))
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.white.opacity(targeted ? 0 : 0.22), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+            }
+                if let spotted = run.spotted, !FileAccess.sandboxed { madeForYou(spotted) }
+          }
+          .padding(32)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                // Drop overlay floats above without shifting the layout.
-                if targeted {
-                    dropOverlay
-                        .transition(.opacity)
-                }
+            if targeted {
+                dropOverlay
+                    .transition(.opacity)
             }
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: targeted)
         .accessibilityElement(children: .contain)
+        .onAppear { run.look() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in run.look() }
     }
 
-    @ViewBuilder
-    private func heroColumn(centered: Bool) -> some View {
-        VStack(alignment: centered ? .center : .leading, spacing: 18) {
-            heroPreview
-
-            VStack(alignment: centered ? .center : .leading, spacing: 5) {
-                Text("Start with a recording or screenshot")
-                    .font(.title2.weight(.semibold))
-                    .tracking(-0.2)
-                Text("Drop a video, screenshot, or Orbito project anywhere to begin.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(centered ? .center : .leading)
-            }
-
-            HStack(spacing: 10) {
-                Button {
-                    model.chooseVideo()
-                } label: {
-                    Label("Choose File…", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut("o")
-                .help("Open a recording, a screenshot or a project (⌘O)")
-
-                // Recording a Simulator runs Xcode's own tool, which can't see the Simulators from
-                // inside the sandbox: the App Store's copy doesn't offer it.
-                if !FileAccess.sandboxed { RecordScreenButton() }
-
-                if let sample = AppModel.sampleURL {
-                    Button {
-                        model.open(sample)
-                    } label: {
-                        Label("Try Sample", systemImage: "play.fill")
-                    }
-                    .help("Open a short recording that comes with the app")
-                }
-            }
-            .controlSize(.large)
-
-            if !model.recordingStatus.isEmpty {
-                Label(model.recordingStatus, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.orange.opacity(0.9))
-                    .multilineTextAlignment(centered ? .center : .leading)
-            }
-
-            HStack(spacing: 8) {
-                Text("MOV · MP4 · PNG · HEIC · .orbito")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                Text("·")
-                    .font(.caption)
-                    .foregroundStyle(.quaternary)
-                Button {
-                    showRecordTips.toggle()
-                } label: {
-                    Label("How to record", systemImage: "questionmark.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showRecordTips, arrowEdge: .bottom) {
-                    recordingTipsPopover
-                }
-            }
-            .padding(.top, 2)
-        }
-    }
-
-    @ViewBuilder
-    private var heroPreview: some View {
-        if let welcome = Self.welcomeURL {
-            FilePreview(url: welcome)
-                .frame(maxWidth: .infinity)
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(
-                            LinearGradient(
-                                colors: [Color.white.opacity(0.22), Color.white.opacity(0.05)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1
-                        )
-                }
-                .shadow(color: .black.opacity(0.45), radius: 28, y: 14)
-                .allowsHitTesting(false)
+    /// "Unwalked is open on iPhone 18 Pro" with the button that has Orbito make its videos.
+    private func madeForYou(_ spotted: SpottedApp) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: "iphone")
+                .font(.system(size: 18))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.3)))
                 .accessibilityHidden(true)
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.04))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                    }
-                Image(systemName: "iphone.gen3")
-                    .font(.system(size: 48, weight: .light))
-                    .foregroundStyle(.secondary)
-                    .symbolRenderingMode(.hierarchical)
-            }
-            .aspectRatio(16 / 9, contentMode: .fit)
-        }
-    }
-
-    private var recentCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Recent")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary.opacity(0.85))
-                Spacer()
-                Text("Click to open")
+            VStack(alignment: .leading, spacing: 1) {
+                Text("\(spotted.app.name) is open on \(spotted.device.name)").font(.callout.weight(.semibold))
+                Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Orbito can play it and make the videos for you")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(run.failed ? Color.orange : .secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: 300, alignment: .leading)
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 2)
-            .padding(.bottom, 4)
-
-            VStack(spacing: 3) {
-                ForEach(recents, id: \.self) { url in
-                    RecentRow(url: url)
-                }
+            Button {
+                run.start()
+            } label: {
+                if run.busy { ProgressView().controlSize(.small).padding(.horizontal, 30) } else { Text("Make Videos of It").fontWeight(.semibold) }
             }
+            .buttonStyle(.borderedProminent)
+            .tint(.orange)
+            .disabled(run.busy)
+            .help("Orbito plays \(spotted.app.name) by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video.")
         }
-        .padding(12)
+        .padding(.vertical, 10)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
         .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(0.035))
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(white: 0.1).opacity(0.9))
         }
         .overlay {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color(red: 0.33, green: 0.35, blue: 0.9).opacity(0.6), lineWidth: 1)
         }
+        .padding(.top, 20)
     }
 
     private var dropOverlay: some View {
@@ -525,7 +436,7 @@ struct RecordingSourceItems: View {
 
 /// Generates and caches small thumbnails for recent recordings and screenshots.
 @MainActor
-private enum RecentThumbCache {
+enum RecentThumbCache {
     private static var images: [URL: NSImage] = [:]
 
     static func cached(_ url: URL) -> NSImage? { images[url] }
@@ -545,97 +456,6 @@ private enum RecentThumbCache {
         let img = rep.nsImage
         images[url] = img
         return img
-    }
-}
-
-/// A recently opened recording or project in the empty window: thumbnail, name, kind & folder.
-private struct RecentRow: View {
-    @Environment(AppModel.self) private var model
-    let url: URL
-    @State private var hovering = false
-    @State private var thumb: NSImage?
-
-    private var kindLabel: String {
-        if AppModel.isProject(url) { return "Project" }
-        let type = UTType(filenameExtension: url.pathExtension)
-        if type?.conforms(to: .image) == true { return "Screenshot" }
-        return "Recording"
-    }
-
-    private var fallbackSymbol: String {
-        if AppModel.isProject(url) { return "cube.transparent" }
-        let type = UTType(filenameExtension: url.pathExtension)
-        if type?.conforms(to: .image) == true { return "photo" }
-        return "film"
-    }
-
-    var body: some View {
-        Button {
-            model.open(url)
-        } label: {
-            HStack(spacing: 11) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(AppModel.isProject(url) ? Color.accentColor.opacity(0.16) : Color.white.opacity(0.06))
-                    if let thumb {
-                        Image(nsImage: thumb)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 44, height: 30)
-                            .clipped()
-                    } else {
-                        Image(systemName: fallbackSymbol)
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(AppModel.isProject(url) ? Color.accentColor : .secondary)
-                    }
-                }
-                .frame(width: 44, height: 30)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.75)
-                }
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(url.deletingPathExtension().lastPathComponent)
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Text("\(kindLabel) · \(url.deletingLastPathComponent().lastPathComponent)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer(minLength: 4)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .opacity(hovering ? 1 : 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.white.opacity(hovering ? 0.08 : 0))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .task(id: url) {
-            if let hit = RecentThumbCache.cached(url) {
-                thumb = hit
-            } else {
-                thumb = await RecentThumbCache.load(url)
-            }
-        }
-        .help(url.path)
-        .accessibilityLabel("Open \(url.lastPathComponent)")
     }
 }
 
@@ -784,5 +604,59 @@ struct PlaybackBar: View {
         .padding(.bottom, 10)
         .background(Color(white: 0.13))
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Before there's a recording, the stage shows the background chosen for it (its colours,
+/// pattern, moving orbs or light, grain) in the format the recording will open with. No phone:
+/// a stand-in screen under the drop card only looks broken.
+struct EmptyStage: View {
+    @Environment(AppModel.self) private var model
+    @State private var image: CGImage?
+
+    private var palette: [Rgb] {
+        switch model.background {
+        case .gradient(let top, let bottom): return [top, bottom]
+        case .solid(let c): return [c, c]
+        default: return []
+        }
+    }
+
+    private var size: (width: Int, height: Int) {
+        let (w, h) = model.aspect.size(.hd1080)
+        let scale = 900.0 / Double(max(w, h))
+        return (Int(Double(w) * scale), Int(Double(h) * scale))
+    }
+
+    var body: some View {
+        let key = "\(model.style)|\(model.aspect)|\(palette)"
+        // (A Color, not a Group: an empty Group has no view for the task to run on.)
+        ZStack {
+            Color.clear
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .padding(28)
+                    .transition(.opacity)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .task(id: key) {
+            // Coalesces a slider being dragged.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let (w, h) = size
+            let renderer = ThumbnailRenderer(width: w, height: h)
+            // The device moved out of the frame, with nothing it casts.
+            var style = model.style
+            style.deviceX = 40
+            style.shadowOpacity = 0
+            style.reflection = 0
+            renderer.configure(poster: nil, palette: palette, style: style)
+            withAnimation(.easeOut(duration: 0.2)) { image = renderer.image(.static, at: 2, cached: false) }
+        }
     }
 }

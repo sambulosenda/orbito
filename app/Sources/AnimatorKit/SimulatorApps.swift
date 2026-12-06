@@ -143,6 +143,22 @@ public enum SimulatorApps {
         return listed.out.contains("UIKitApplication:\(bundleID)[")
     }
 
+    /// The bundle IDs of the apps running on `device`, as launchd lists them.
+    public static func running(on device: SimulatorDevice) async -> [String] {
+        let listed = await run("/usr/bin/xcrun", ["simctl", "spawn", device.id, "launchctl", "list"], within: 30)
+        return runningIDs(listed: listed.out)
+    }
+
+    /// "… UIKitApplication:com.example.app[1a2b][rb-legacy]" → "com.example.app".
+    static func runningIDs(listed: String) -> [String] {
+        listed.split(separator: "\n").compactMap { line -> String? in
+            guard let start = line.range(of: "UIKitApplication:") else { return nil }
+            let rest = line[start.upperBound...]
+            guard let end = rest.firstIndex(of: "[") else { return nil }
+            return String(rest[..<end])
+        }
+    }
+
     /// Puts `device`'s status bar back as the simulator shows it.
     public static func unstage(_ device: SimulatorDevice) async {
         _ = await run("/usr/bin/xcrun", ["simctl", "status_bar", device.id, "clear"], within: 30)

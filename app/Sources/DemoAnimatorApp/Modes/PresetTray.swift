@@ -60,7 +60,7 @@ struct PresetTray: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.07)))
                 }
                 Spacer()
-                Text(tab == "Templates" ? "A template sets the look, motion, placement and ending together. Rest the pointer on one to preview it."
+                Text(model.input == nil ? "Choose how it looks now: your recording opens with it" : tab == "Templates" ? "A template sets the look, motion, placement and ending together. Rest the pointer on one to preview it."
                                         : "Rest the pointer on a card to preview it on your recording")
                     .font(.callout)
                     .foregroundStyle(.secondary)

@@ -19,7 +19,8 @@ struct ContentView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if model.mode == .style && model.input != nil {
+            // An empty project is the Style editor too, with a card to drop a recording on.
+            if model.mode == .style || model.input == nil {
                 StyleMode(preview: model.preview)
             } else if model.mode == .share && model.input != nil {
                 ShareMode(preview: model.preview)
@@ -126,8 +127,15 @@ struct ContentView: View {
             // timer and Stop where it was pressed. A spacer starts the next glass.
             ToolbarItemGroup(placement: .primaryAction) {
                 // (The App Store's copy can't record: see the start screen.)
-                if model.input != nil && !FileAccess.sandboxed { RecordScreenButton(compact: true) }
-                if model.input != nil { ImportButton() }
+                if !FileAccess.sandboxed { RecordScreenButton(compact: true) }
+                if model.input != nil {
+                    ImportButton()
+                } else {
+                    Button { model.chooseVideo() } label: {
+                        Label("Import", systemImage: "square.and.arrow.down").labelStyle(.titleAndIcon)
+                    }
+                    .help("Open a recording, a screenshot or a project (⌘O)")
+                }
                 if model.mode != .share && model.input != nil {
                     Button {
                         model.showMakeVideo = true

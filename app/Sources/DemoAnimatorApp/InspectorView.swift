@@ -28,7 +28,8 @@ struct InspectorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.input == nil {
-                        NeedsVideo()
+                        // The look, background and format a recording opens with.
+                        CanvasPage(preview: preview)
                     } else {
                         switch tab {
                         case .canvas: CanvasPage(preview: preview)
@@ -42,7 +43,8 @@ struct InspectorView: View {
             }
             // A new tab or a new selection starts at the top.
             .id(tab == .item ? item?.key ?? "item" : "\(tab)")
-            InspectorFooter()
+            // Its next steps all need a recording.
+            if model.input != nil { InspectorFooter() }
         }
         .toggleStyle(InspectorToggleStyle())
         .labeledContentStyle(InspectorLabeledContentStyle())

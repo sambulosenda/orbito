@@ -8,7 +8,7 @@
 3. Open Orbito. macOS asks once whether to open an app downloaded from the internet; choose Open.
 
 ## Make your first video
-1. Drop a screen recording or a screenshot onto the window, or click Choose File.
+1. Drop a screen recording or a screenshot onto the window, or click Import a File…. Orbito opens with its Welcome window (Window › Welcome to Orbito, ⇧⌘1).
 2. Orbito makes a first pass: long pauses shrink to a second and zooms go where you tapped. The toolbar says what it changed, and Undo takes it back.
 3. Under **Style**, pick a template, a motion or a look. Under **Edit**, add titles, music and blurs.
 4. Click **Export**, choose the shapes you need, and export them together.

@@ -129,6 +129,11 @@ struct ProjectCommands: Commands {
         }
         // The document's own commands, as in every Mac app that keeps documents: changes are
         // saved as you go (autosave), Save marks a version, and Revert To goes back to one.
+        CommandGroup(before: .windowList) {
+            Button("Welcome to \(AppInfo.name)") { WelcomeWindow.shared.show() }
+                .keyboardShortcut("1", modifiers: [.command, .shift])
+            Divider()
+        }
         CommandGroup(replacing: .saveItem) {
             // Settings or a panel in front (Colours, Fonts) closes on its own; a project's window
             // asks about a running export, then the document about unsaved work.
@@ -387,7 +392,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         guard !openedFiles else { return }
-        controller.ensureWindow()
+        // The welcome window, as Xcode opens with; the screenshot harness and unsaved work left
+        // from a 1.0 run want a project window.
+        if AppModel.harness || AppModel.hasLegacyRecovery { controller.ensureWindow() } else { WelcomeWindow.shared.show() }
         if AppModel.hasLegacyRecovery, let empty = controller.emptyFrontProject() {
             // Once the window has finished coming up: an alert put up while it does is taken
             // down again within moments, unanswered.
@@ -408,7 +415,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             let controller = ProjectDocumentController.current
             guard !flag, controller.projects.isEmpty else { return true }
-            controller.ensureWindow()
+            WelcomeWindow.shared.show()
             return false
         }
     }

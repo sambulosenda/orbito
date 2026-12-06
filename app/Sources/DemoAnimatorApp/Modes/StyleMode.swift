@@ -17,8 +17,11 @@ struct StyleMode: View {
                 InspectorView(preview: preview)
                     .frame(width: 340)
             }
+            // Before a recording, the cards show a stand-in screen, and choosing one sets the look,
+            // motion and format the recording opens with.
             PresetTray()
         }
+        .onAppear { if model.input == nil { model.refreshThumbnails() } }
     }
 }
 

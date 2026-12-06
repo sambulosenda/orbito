@@ -276,6 +276,14 @@ extension AppModel {
     func apply(_ template: Template, cardName: String? = nil) {
         checkpoint()
         endTemplatePreview()
+        // Before there's a recording, what carries over to it: the format, look and motion.
+        if input == nil {
+            if let shape = template.aspect { aspect = shape }
+            if let look = template.builtInLook { apply(look) }
+            motion = template.motion
+            style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
+            return
+        }
         // The director's shots, framed for the layout before: framed again for this one.
         let directed = hasDirectorMove
         if let shape = template.aspect { aspect = shape }

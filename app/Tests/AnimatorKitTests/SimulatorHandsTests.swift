@@ -96,6 +96,16 @@ final class SimulatorHandsTests: XCTestCase {
 }
 
 final class SimulatorAppsTests: XCTestCase {
+    func testRunningAppsAreReadFromLaunchd() {
+        let listed = """
+        PID\tStatus\tLabel
+        4021\t0\tUIKitApplication:app.unwalked.ios[8d1c][rb-legacy]
+        -\t0\tcom.apple.backboardd
+        3990\t0\tUIKitApplication:com.apple.springboard[1a2b][rb-legacy]
+        """
+        XCTAssertEqual(SimulatorApps.runningIDs(listed: listed), ["app.unwalked.ios", "com.apple.springboard"])
+    }
+
     func testTheSchemeBuiltIsTheProjectsOwnElseItsFirstApp() {
         func listed(_ schemes: [String]) -> Data {
             try! JSONSerialization.data(withJSONObject: ["project": ["name": "Unwalked", "schemes": schemes]])

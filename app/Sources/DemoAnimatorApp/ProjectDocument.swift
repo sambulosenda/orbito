@@ -342,7 +342,7 @@ final class ProjectWindowController: NSWindowController, NSWindowDelegate {
 
     init(model: AppModel) {
         self.model = model
-        let host = NSHostingController(rootView: ContentView().environment(model))
+        let host = NSHostingController(rootView: ContentView().environment(model).environment(ZeroTouchRun.shared))
         // The toolbar (and the subtitle) come from ContentView; the title is the document's.
         host.sceneBridgingOptions = [.toolbars]
         host.sizingOptions = [.minSize]
