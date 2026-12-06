@@ -6,16 +6,18 @@ import AppKit
 /// records a clean take of that, and makes a finished video of the take for each destination.
 extension AgentBridge {
     /// What a run found and made, step by step, for whoever asked.
-    struct ZeroTouchRun {
+    struct ZeroTouchLog {
         var log: [String] = []
         var files: [String] = []
         var notes: [String] = []
     }
 
-    func makeForApp(_ args: [String: Any], agent: String) async throws -> [String: Any] {
+    func makeForApp(_ args: [String: Any], agent: String, progress: ((String) -> Void)? = nil) async throws -> [String: Any] {
         guard recorder == nil else { throw Refusal("ALREADY_RECORDING", "Something is being recorded: stop or cancel it first.") }
         let device = try await simulator(args["source"] as? String)
-        var run = ZeroTouchRun()
+        var run = ZeroTouchLog()
+        /// What it did, for the reply. (`progress` tells the app, as it happens, in its words.)
+        func say(_ line: String) { run.log.append(line) }
 
         // The app: built from its project, installed from its .app, or already there.
         let bundle: String
@@ -28,10 +30,10 @@ extension AgentBridge {
                                                         into: caches.appendingPathComponent(key), log: caches.appendingPathComponent(key + ".log"))
                 bundle = try await SimulatorApps.install(app, on: device)
             } catch { throw Refusal("BUILD_FAILED", "\(error)") }
-            run.log.append("built and installed \(bundle)")
+            say("built and installed \(bundle)")
         } else if let path = args["app_path"] as? String, !path.isEmpty {
             do { bundle = try await SimulatorApps.install(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), on: device) } catch { throw Refusal("FAILED", "\(error)") }
-            run.log.append("installed \(bundle)")
+            say("installed \(bundle)")
         } else if let id = args["bundle_id"] as? String, !id.isEmpty {
             bundle = id
         } else {
@@ -53,9 +55,10 @@ extension AgentBridge {
             let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             if parts.count == 2 { location = (parts[0], parts[1]) }
         }
+        progress?("Getting \(app.name) ready on \(device.name)")
         await SimulatorApps.stage(device, for: bundle, location: location)
         defer { Task { await SimulatorApps.unstage(device) } }
-        run.log.append("set the status bar to 9:41 and granted \(app.name) its permissions")
+        say("set the status bar to 9:41 and granted \(app.name) its permissions")
 
         func open() async throws -> SimulatorTree {
             do { try await SimulatorApps.launch(bundle, on: device) } catch { throw Refusal("FAILED", "\(error)") }
@@ -76,11 +79,12 @@ extension AgentBridge {
         }
 
         // Exploring, not recorded: past its first run, then what each thing tried leads to.
+        progress?("Finding what \(app.name) does")
         var home = try await open()
         for _ in 0..<6 {
             guard TakePlanner.wall(in: home, app: bundle) == nil, let onward = TakePlanner.onwardButton(in: home) else { break }
             try await tap(onward, noted: false)
-            run.log.append("tapped “\(onward.label ?? "")” to get past the first run")
+            say("tapped “\(onward.label ?? "")” to get past the first run")
             try await Task.sleep(for: .seconds(1.2))
             home = try await read()
         }
@@ -117,7 +121,7 @@ extension AgentBridge {
             if usable(after) {
                 steps.append(.tap(label: label))
                 current = after
-                run.log.append("will choose “\(label)”")
+                say("will choose “\(label)”")
             } else {
                 current = try await replay(steps)
             }
@@ -129,13 +133,14 @@ extension AgentBridge {
         for _ in 0..<7 where deep < 3 {
             guard let main = TakePlanner.mainButton(in: current, tried: tried), let label = main.label else { break }
             tried.insert(label)
+            progress?("Trying “\(label)” in \(app.name)")
             try await tap(main, noted: false)
             try await Task.sleep(for: .seconds(1.8))
             let after = try await read()
             if usable(after) && !TakePlanner.same(current, after) {
                 steps.append(.tap(label: label))
                 if after.below > 0 { steps.append(.scroll) }
-                run.log.append("will show “\(label)”")
+                say("will show “\(label)”")
                 deep += 1
                 current = after
             } else {
@@ -156,7 +161,7 @@ extension AgentBridge {
             if after.below > 0 { steps.append(.scroll) }
             shownTabs += 1
         }
-        if shownTabs > 0, let first = tabs.first?.label { steps.append(.tap(label: first)); run.log.append("will show \(shownTabs) of its tabs") }
+        if shownTabs > 0, let first = tabs.first?.label { steps.append(.tap(label: first)); say("will show \(shownTabs) of its tabs") }
         if steps.isEmpty, home.below > 0 { steps.append(.scroll) }
         guard !steps.isEmpty else {
             throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Orbito may go by itself (it never buys, deletes or signs out). Play it with gesture and record instead.")
@@ -164,6 +169,9 @@ extension AgentBridge {
         let headline = (args["headline"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ownHeadline
 
         // The take: from the app's start, each step found again by its words, time to see each.
+        progress?("Recording \(app.name)")
+        // Started from the welcome window there's no project yet to record into.
+        ProjectDocumentController.current.ensureWindow()
         _ = try await open()
         _ = try await record(["op": "start", "source": device.id, "name": app.name])
         try await Task.sleep(for: .seconds(1.2))
@@ -194,7 +202,7 @@ extension AgentBridge {
               let model = models.first(where: { $0.input?.standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL }) else {
             throw Refusal("FAILED", "The take didn't open.")
         }
-        run.log.append("recorded a take of \(steps.count) steps")
+        say("recorded a take of \(steps.count) steps")
 
         // A video for each destination, each made from the whole take.
         let wanted = (args["destinations"] as? [String])?.compactMap(Destination.init(rawValue:)) ?? [.reels, .appStore, .website]
@@ -207,12 +215,14 @@ extension AgentBridge {
                 model.restore(start)
                 for _ in 0..<100 where model.restoring || model.detectingTaps { try await Task.sleep(for: .milliseconds(100)) }
             }
+            let named = [Destination.reels: "reel", .appStore: "App Store preview", .website: "website video"][destination] ?? destination.title
+            progress?("Making the \(named) (\(i + 1) of \(wanted.count))")
             var made = MadeVideo()
             _ = try await model.agentStep("Make It for Me", agent: agent) {
                 made = try await model.makeVideo(for: destination, headline: headline, appName: app.name, music: nil, folder: folder)
             }
             run.files += made.files.map(\.path)
-            results.append(["destination": destination.rawValue, "did": made.summary, "exported": made.files.map(\.path),
+            results.append(["destination": destination.rawValue, "did": made.summary, "notes": made.notes, "exported": made.files.map(\.path),
                             "left_to_check": made.left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] }])
         }
         return describe(model).merging([

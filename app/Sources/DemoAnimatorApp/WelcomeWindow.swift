@@ -79,8 +79,16 @@ struct SpottedApp: Equatable {
 final class ZeroTouchRun {
     static let shared = ZeroTouchRun()
 
-    /// The app in front on a running Simulator, when there is one.
-    private(set) var spotted: SpottedApp?
+    /// The apps (not Apple's) open on the running Simulators, one per Simulator.
+    private(set) var choices: [SpottedApp] = []
+    /// The one Make Videos plays: the only one, else the one chosen. With several open and none
+    /// chosen, none: Orbito never guesses whose Simulator to drive.
+    var spotted: SpottedApp? {
+        choices.count == 1 ? choices[0] : choices.first { $0.device.id == chosenDevice }
+    }
+    /// The Simulator chosen from several, by its ID (the list is read again each time Orbito
+    /// comes to the front).
+    var chosenDevice: String?
     private(set) var busy = false
     /// The last run's outcome, to say beside the button.
     private(set) var status: String?
@@ -89,28 +97,39 @@ final class ZeroTouchRun {
     /// Looks for an app (not Apple's) open on a running Simulator.
     func look() {
         Task {
-            var found: SpottedApp?
+            var found: [SpottedApp] = []
             for device in await SimulatorRecording.booted() {
                 let running = Set(await SimulatorApps.running(on: device))
                 guard !running.isEmpty, let apps = try? await SimulatorApps.installed(on: device) else { continue }
-                if let app = apps.first(where: { running.contains($0.bundleID) }) { found = SpottedApp(app: app, device: device); break }
+                if let app = apps.first(where: { running.contains($0.bundleID) }) { found.append(SpottedApp(app: app, device: device)) }
             }
-            if found != spotted { spotted = found }
+            if found != choices { choices = found }
         }
     }
 
     /// Plays `spotted` and makes its videos; Finder shows them when they're made.
     func start() {
         guard let spotted, !busy else { return }
+        NSLog("Zero touch: %@ on %@ (%@)", spotted.app.bundleID, spotted.device.name, spotted.device.id)
         busy = true
         failed = false
         status = "Playing \(spotted.app.name) on \(spotted.device.name)…"
         Task {
             defer { busy = false }
             do {
-                let made = try await AgentBridge.shared.makeForApp(["bundle_id": spotted.app.bundleID, "source": spotted.device.id], agent: AppInfo.name)
+                let made = try await AgentBridge.shared.makeForApp(["bundle_id": spotted.app.bundleID, "source": spotted.device.id], agent: AppInfo.name) { [weak self] step in
+                    self?.status = step + "…"
+                }
                 let files = (made["exported"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
-                status = files.isEmpty ? "The take is open, but no video came out of it." : "Made \(files.count) video\(files.count == 1 ? "" : "s") of \(spotted.app.name)."
+                // Each destination that made nothing, with why (the App Store's 15 s minimum…).
+                let missed = (made["videos"] as? [[String: Any]] ?? []).filter { ($0["exported"] as? [String])?.isEmpty ?? true }
+                    .compactMap { v -> String? in
+                        guard let d = (v["destination"] as? String).flatMap(Destination.init(rawValue:)) else { return nil }
+                        // Why, as Make Video said it ("an App Store preview is 15–30 s, and this is 9.0 s").
+                        let why = (v["notes"] as? [String])?.first.map { ": " + $0.replacingOccurrences(of: #"^Not exported in [^:]*: "#, with: "", options: .regularExpression) } ?? ""
+                        return "no \(d.title)" + why
+                    }
+                status = files.isEmpty ? "The take is open, but no video came out of it." : "Made \(files.count) video\(files.count == 1 ? "" : "s") of \(spotted.app.name)" + (missed.isEmpty ? "." : "; " + missed.joined(separator: "; ") + ".")
                 if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
             } catch let refusal as AgentBridge.Refusal {
                 failed = true
@@ -189,16 +208,30 @@ struct WelcomeView: View {
 
     /// Make Videos of My App: the app open on a Simulator, else how to get one there.
     @ViewBuilder private var makeRow: some View {
+        // With several apps open the line under the title is the menu that picks one, laid over it
+        // (a menu inside the row's button wouldn't open), and what the run says goes under the row.
+        let picking = run.choices.count > 1
         let detail: String = {
-            if let status = run.status, run.busy || run.failed { return status }
+            if picking { return " " }
+            if let status = run.status { return status }
             if let spotted = run.spotted { return "\(spotted.app.name) is open on \(spotted.device.name)" }
             return "Open your app on a Simulator: Orbito plays it and makes the videos"
         }()
-        WelcomeRow(symbol: "wand.and.stars", title: run.busy ? "Making Videos…" : "Make Videos of My App", detail: detail,
-                   shortcut: nil, prominent: true, busy: run.busy, warning: run.failed && !run.busy) { run.start() }
-            .disabled(run.spotted == nil || run.busy || FileAccess.sandboxed)
-            .help(run.spotted.map { "Orbito plays \($0.app.name) by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video." }
-                  ?? "Run your app on a Simulator from Xcode first.")
+        VStack(alignment: .leading, spacing: 4) {
+            WelcomeRow(symbol: "wand.and.stars", title: run.busy ? "Making Videos…" : "Make Videos of My App", detail: detail,
+                       shortcut: nil, prominent: true, busy: run.busy, warning: run.failed && !run.busy) { run.start() }
+                .disabled(run.spotted == nil || run.busy || FileAccess.sandboxed)
+                .overlay(alignment: .bottomLeading) { if picking { SpottedMenu().disabled(run.busy).padding(.leading, 54).padding(.bottom, 7) } }
+                .help(run.spotted.map { "Orbito plays \($0.app.name) by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video." }
+                      ?? (picking ? "Several Simulators have an app open: choose one first." : "Run your app on a Simulator from Xcode first."))
+            if picking, let status = run.status {
+                Text(status)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(run.failed ? Color.orange : .secondary)
+                    .lineLimit(2)
+                    .padding(.horizontal, 12)
+            }
+        }
     }
 
     private var recent: some View {
@@ -358,6 +391,23 @@ private struct WelcomeRecentRow: View {
         .onHover { hovering = $0 }
         .help(url.path)
         .task(id: url) { thumb = await RecentThumbCache.load(url) }
+    }
+}
+
+/// Which open app Make Videos plays, when several Simulators have one: "Unwalked on iPhone 18 ⌄".
+struct SpottedMenu: View {
+    @Environment(ZeroTouchRun.self) private var run
+    var body: some View {
+        Menu {
+            ForEach(run.choices, id: \.device.id) { choice in
+                Button("\(choice.app.name) on \(choice.device.name)") { run.chosenDevice = choice.device.id }
+            }
+        } label: {
+            Text(run.spotted.map { "\($0.app.name) on \($0.device.name)" } ?? "Choose which app…").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Several Simulators have an app open: choose the one to make videos of")
     }
 }
 

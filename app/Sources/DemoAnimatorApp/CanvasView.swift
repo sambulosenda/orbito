@@ -201,7 +201,7 @@ struct EmptyCanvas: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(Color.white.opacity(targeted ? 0 : 0.22), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
             }
-                if let spotted = run.spotted, !FileAccess.sandboxed { madeForYou(spotted) }
+                if !run.choices.isEmpty, !FileAccess.sandboxed { madeForYou(run.spotted) }
           }
           .padding(32)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -218,7 +218,7 @@ struct EmptyCanvas: View {
     }
 
     /// "Unwalked is open on iPhone 18 Pro" with the button that has Orbito make its videos.
-    private func madeForYou(_ spotted: SpottedApp) -> some View {
+    private func madeForYou(_ spotted: SpottedApp?) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "iphone")
                 .font(.system(size: 18))
@@ -227,7 +227,11 @@ struct EmptyCanvas: View {
                 .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.black.opacity(0.3)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(spotted.app.name) is open on \(spotted.device.name)").font(.callout.weight(.semibold))
+                if run.choices.count > 1 && !run.busy {
+                    SpottedMenu().font(.callout.weight(.semibold))
+                } else {
+                    Text(spotted.map { "\($0.app.name) is open on \($0.device.name)" } ?? "").font(.callout.weight(.semibold))
+                }
                 Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Orbito can play it and make the videos for you")
                     .font(.caption)
                     .foregroundStyle(run.failed ? Color.orange : .secondary)
@@ -241,8 +245,8 @@ struct EmptyCanvas: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(.orange)
-            .disabled(run.busy)
-            .help("Orbito plays \(spotted.app.name) by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video.")
+            .disabled(run.busy || spotted == nil)
+            .help("Orbito plays \(spotted?.app.name ?? "the app") by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video.")
         }
         .padding(.vertical, 10)
         .padding(.leading, 12)
