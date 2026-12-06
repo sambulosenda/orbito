@@ -450,6 +450,7 @@ let toolDefinitions: [[String: Any]] = [
                 "source": ["type": "string", "description": "The Simulator (from list_simulators); with one booted it can be left out."],
                 "headline": ["type": "string", "description": "The video's words (default: the app's first heading, if it has one of 2-7 words)."],
                 "location": ["type": "string", "description": "\"latitude,longitude\" for an app with a map or nearby places."],
+                "fresh": ["type": "boolean", "description": "Wipe the app's data first so it opens as on first install: onboarding, free uses not yet spent. Signs it out and loses what's in it: only for a test copy, never an app someone uses."],
                 "destinations": ["type": "array", "items": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"]], "description": "Default reels, appStore, website."],
                 "folder": ["type": "string", "description": "Absolute path of the folder to export into."]
             ]

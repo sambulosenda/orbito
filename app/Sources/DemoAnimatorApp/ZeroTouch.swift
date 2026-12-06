@@ -17,7 +17,7 @@ extension AgentBridge {
         let device = try await simulator(args["source"] as? String)
         var run = ZeroTouchLog()
         /// What it did, for the reply. (`progress` tells the app, as it happens, in its words.)
-        func say(_ line: String) { run.log.append(line) }
+        func say(_ line: String) { run.log.append(line); NSLog("Zero touch: %@", line) }
 
         // The app: built from its project, installed from its .app, or already there.
         let bundle: String
@@ -55,18 +55,56 @@ extension AgentBridge {
             let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
             if parts.count == 2 { location = (parts[0], parts[1]) }
         }
+        // An app that uses where it is waits for a place: with none given, a city centre with
+        // streets, shops and transit round it (Union Square, San Francisco). (Apple Park, the
+        // Simulator's own, is a campus: a walking app found no route there.)
+        if location == nil, SimulatorApps.usesLocation(app) {
+            location = (37.7880, -122.4075)
+            run.log.append("put \(device.name) in central San Francisco: \(app.name) uses its location (give location to choose)")
+        }
         progress?("Getting \(app.name) ready on \(device.name)")
         await SimulatorApps.stage(device, for: bundle, location: location)
         defer { Task { await SimulatorApps.unstage(device) } }
         say("set the status bar to 9:41 and granted \(app.name) its permissions")
 
+        // `fresh`: its data wiped once, before exploring, so it opens as on its first launch (its
+        // free uses, onboarding). Asked for only: it signs the app out and loses what's in it.
+        var wipe = args["fresh"] as? Bool ?? false
         func open() async throws -> SimulatorTree {
-            do { try await SimulatorApps.launch(bundle, on: device) } catch { throw Refusal("FAILED", "\(error)") }
+            do { try await SimulatorApps.launch(bundle, on: device, fresh: wipe) } catch { throw Refusal("FAILED", "\(error)") }
+            if wipe {
+                wipe = false
+                say("started \(app.name) with its data wiped")
+                // Wiping took its permissions too: granted again (which reopens it).
+                await SimulatorApps.stage(device, for: bundle, location: location)
+            }
             try await Task.sleep(for: .seconds(1.5))
             return try await read()
         }
+        /// The screen now. A system alert over the app (a permission it asks for, though granted)
+        /// is answered Allow first: it's not the app, and nothing in a take should be an alert.
         func read() async throws -> SimulatorTree {
+            for _ in 0..<3 {
+                let tree: SimulatorTree
+                do { tree = try await hands.tree() } catch { throw Refusal("FAILED", "\(error)") }
+                guard tree.app != bundle, let allow = TakePlanner.allowButton(in: tree) else { return tree }
+                say("answered “\(allow.label ?? "")” to an alert")
+                try await tap(allow, noted: false)
+                try await Task.sleep(for: .seconds(1))
+            }
             do { return try await hands.tree() } catch { throw Refusal("FAILED", "\(error)") }
+        }
+        /// The screen once it has finished loading ("Finding loops…", its main button greyed out),
+        /// for at most 8 s.
+        func settled() async throws -> SimulatorTree {
+            var now = try await read()
+            var waited = 0.0
+            while TakePlanner.isLoading(now), waited < 8 {
+                try await Task.sleep(for: .seconds(0.6))
+                waited += 0.6
+                now = try await read()
+            }
+            return now
         }
         func tap(_ e: SimulatorTree.Element, noted: Bool) async throws {
             let c = e.center
@@ -75,7 +113,7 @@ extension AgentBridge {
             do { try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) } } catch { throw Refusal("FAILED", "\(error)") }
         }
         func usable(_ tree: SimulatorTree) -> Bool {
-            TakePlanner.wall(in: tree, app: bundle) == nil && !TakePlanner.sells(tree)
+            TakePlanner.wall(in: tree, app: bundle) == nil && !TakePlanner.sells(tree) && !TakePlanner.failed(tree)
         }
 
         // Exploring, not recorded: past its first run, then what each thing tried leads to.
@@ -105,8 +143,8 @@ extension AgentBridge {
             for step in played {
                 if case .tap(let label) = step, let found = TakePlanner.find(label, in: now) {
                     try await tap(found, noted: false)
-                    try await Task.sleep(for: .seconds(1.4))
-                    now = try await read()
+                    try await Task.sleep(for: .seconds(1))
+                    now = try await settled()
                 }
             }
             return now
@@ -135,15 +173,31 @@ extension AgentBridge {
             tried.insert(label)
             progress?("Trying “\(label)” in \(app.name)")
             try await tap(main, noted: false)
-            try await Task.sleep(for: .seconds(1.8))
-            let after = try await read()
+            try await Task.sleep(for: .seconds(1))
+            let after = try await settled()
             if usable(after) && !TakePlanner.same(current, after) {
                 steps.append(.tap(label: label))
                 if after.below > 0 { steps.append(.scroll) }
                 say("will show “\(label)”")
                 deep += 1
                 current = after
+                // A choice on the new screen (another route, another plan): the app answering.
+                if let choice = TakePlanner.choice(in: after), let picked = choice.label, !tried.contains(picked) {
+                    tried.insert(picked)
+                    try await tap(choice, noted: false)
+                    try await Task.sleep(for: .seconds(1))
+                    let chose = try await settled()
+                    if usable(chose) {
+                        steps.append(.tap(label: picked))
+                        say("will choose “\(picked)”")
+                        current = chose
+                    } else {
+                        current = try await replay(steps)
+                    }
+                }
             } else {
+                let why = TakePlanner.wall(in: after, app: bundle).map { "\($0)" } ?? (TakePlanner.sells(after) ? "sells" : TakePlanner.failed(after) ? "an error or nothing found" : "same screen")
+                say("left out “\(label)”: \(why) (\(after.app), \(after.elements.count) elements: \(after.elements.prefix(8).compactMap(\.label).joined(separator: " | ")))")
                 current = try await replay(steps)
             }
         }
@@ -186,7 +240,10 @@ extension AgentBridge {
                 }
                 guard let found else { run.notes.append("“\(label)” wasn't on screen in the take, so it was left out."); continue }
                 try await tap(found, noted: true)
-                try await Task.sleep(for: .seconds(2.2))
+                // Time to see it land, then what it shows once loaded.
+                try await Task.sleep(for: .seconds(1))
+                _ = try await settled()
+                try await Task.sleep(for: .seconds(1.4))
             case .scroll:
                 let made = SimulatorGesture.swipe(x1: 0.5, y1: 0.72, x2: 0.5, y2: 0.36, seconds: 0.7, flick: false)
                 let recording = recorder?.simulatorRecording
@@ -196,7 +253,8 @@ extension AgentBridge {
                 break
             }
         }
-        try await Task.sleep(for: .seconds(1.5))
+        // The last screen held, to end on it.
+        try await Task.sleep(for: .seconds(3))
         let stopped = try await record(["op": "stop"])
         guard let path = stopped["recording"] as? String,
               let model = models.first(where: { $0.input?.standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL }) else {

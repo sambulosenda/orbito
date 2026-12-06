@@ -77,6 +77,37 @@ public enum TakePlanner {
         return nil
     }
 
+    /// On a system alert over the app (a permission, a notification prompt), the button that lets
+    /// it go on: Allow While Using App, else Allow, Allow Once, OK. Nil when there's none.
+    public static func allowButton(in tree: SimulatorTree) -> SimulatorTree.Element? {
+        let buttons = tree.elements.filter { $0.isTappable && $0.label != nil }
+        for words in ["allow while using app", "allow", "allow once", "ok", "continue"] {
+            if let found = buttons.first(where: { $0.label!.lowercased().trimmingCharacters(in: .whitespaces) == words }) { return found }
+        }
+        return nil
+    }
+
+    /// Whether a screen is still loading: words that trail off ("Finding loops…", "Loading"), or
+    /// its wide main button greyed out until it's ready.
+    public static func isLoading(_ tree: SimulatorTree) -> Bool {
+        tree.elements.contains { e in
+            let label = (e.label ?? "").trimmingCharacters(in: .whitespaces)
+            if label.hasSuffix("…") || label.hasSuffix("...") || label.lowercased().hasPrefix("loading") { return true }
+            return e.isButton && e.isDisabled && e.frame.width > 0.5 && e.frame.minY > 0.5
+        }
+    }
+
+    /// Whether a screen says something went wrong or nothing was found ("Couldn't find a walking
+    /// loop from here", "No results", "Try again"): nothing to show off in a video.
+    public static func failed(_ tree: SimulatorTree) -> Bool {
+        let phrases = ["couldn't", "couldn’t", "could not", "something went wrong", "try again", "no results", "nothing found",
+                       "not found", "unable to", "failed to", "no connection", "you're offline", "you’re offline"]
+        return tree.elements.contains { e in
+            let words = ((e.label ?? "") + " " + (e.value ?? "")).lowercased()
+            return phrases.contains { words.contains($0) } || (e.isHeader && words.hasPrefix("no ") && words.hasSuffix(" yet"))
+        }
+    }
+
     /// Why the app can't be played from here: it's asking to be signed into (a password field,
     /// or a sign-in button with no tab bar), or it isn't the app in front.
     public static func wall(in tree: SimulatorTree, app: String) -> Wall? {
@@ -122,17 +153,23 @@ public enum TakePlanner {
     }
 
     /// A choice to make on the screen, which shows the app answering: in a row of two to six
-    /// buttons alike (a segmented control, chips of times or sizes) with one chosen, the one after
-    /// it (else the one before). Not the tab bar. Nil when there's no such row.
+    /// buttons alike (a segmented control, chips of times or sizes) or a column of them (routes,
+    /// plans to pick from) with one chosen, the one after it (else the one before). Not the tab
+    /// bar. Nil when there's none.
     public static func choice(in tree: SimulatorTree) -> SimulatorTree.Element? {
         let tabs = Set(tabBar(in: tree).compactMap(\.label))
         let buttons = tree.elements.filter { $0.isButton && !$0.isDisabled && !$0.isKeyboardKey && $0.label.map { !$0.isEmpty && !tabs.contains($0) && isSafe($0) } == true
             && $0.frame.minY > 0.08 && $0.frame.maxY < 0.95 }
         for chosen in buttons where chosen.isSelected {
+            // Side by side (chips, a segmented control), else one above another (a list to pick from).
             let row = buttons.filter { abs($0.frame.midY - chosen.frame.midY) < 0.01 && abs($0.frame.height - chosen.frame.height) < 0.01
                 && abs($0.frame.width - chosen.frame.width) < 0.05 }.sorted { $0.frame.minX < $1.frame.minX }
-            guard (2...6).contains(row.count), row.filter(\.isSelected).count == 1, let at = row.firstIndex(of: chosen) else { continue }
-            return at + 1 < row.count ? row[at + 1] : row[at - 1]
+            let column = buttons.filter { abs($0.frame.minX - chosen.frame.minX) < 0.01 && abs($0.frame.height - chosen.frame.height) < 0.015
+                && abs($0.frame.width - chosen.frame.width) < 0.02 }.sorted { $0.frame.minY < $1.frame.minY }
+            for line in [row, column] {
+                guard (2...6).contains(line.count), line.filter(\.isSelected).count == 1, let at = line.firstIndex(of: chosen) else { continue }
+                return at + 1 < line.count ? line[at + 1] : line[at - 1]
+            }
         }
         return nil
     }

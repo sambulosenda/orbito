@@ -20,6 +20,45 @@ final class TakePlannerTests: XCTestCase {
         ])
     }
 
+    func testAPermissionAlertIsAnsweredAllowWhileUsingTheApp() {
+        let alert = SimulatorTree(app: "com.apple.springboard", size: .zero, elements: [
+            el("Allow “Unwalked” to use your location?", text, 0.1, 0.4, 0.8, 0.05),
+            el("Allow Once", button, 0.1, 0.55, 0.8, 0.05),
+            el("Allow While Using App", button, 0.1, 0.6, 0.8, 0.05),
+            el("Don’t Allow", button, 0.1, 0.65, 0.8, 0.05),
+        ])
+        XCTAssertEqual(TakePlanner.allowButton(in: alert)?.label, "Allow While Using App")
+        XCTAssertNil(TakePlanner.allowButton(in: walkHome))
+    }
+
+    func testAScreenStillLoadingIsWaitedFor() {
+        let finding = SimulatorTree(app: "com.unwalked.app", size: .zero, elements: [
+            el("Finding loops…", header, 0.05, 0.5, 0.4, 0.03),
+            el("Start walk", button | 256, 0.05, 0.858, 0.9, 0.064),
+        ])
+        XCTAssertTrue(TakePlanner.isLoading(finding))
+        XCTAssertFalse(TakePlanner.isLoading(walkHome))
+    }
+
+    func testAnErrorOrEmptyScreenIsNothingToShow() {
+        let none = SimulatorTree(app: "com.unwalked.app", size: .zero, elements: [
+            el("No loops yet", header, 0.05, 0.6, 0.4, 0.03),
+            el("Couldn't find a walking loop from here. Try a different time.", text, 0.05, 0.65, 0.8, 0.04),
+        ])
+        XCTAssertTrue(TakePlanner.failed(none))
+        XCTAssertFalse(TakePlanner.failed(walkHome))
+    }
+
+    func testAChoiceCanBeAListOfRoutesOneAboveAnother() {
+        let loops = SimulatorTree(app: "com.unwalked.app", size: .zero, elements: [
+            el("Powell St, 62 min · 4.9 km", button | selected, 0.05, 0.62, 0.9, 0.06),
+            el("Pine St, 59 min", button, 0.05, 0.69, 0.9, 0.06),
+            el("Powell St, 60 min", button, 0.05, 0.76, 0.9, 0.06),
+            el("Go", button, 0.05, 0.86, 0.9, 0.065),
+        ])
+        XCTAssertEqual(TakePlanner.choice(in: loops)?.label, "Pine St, 59 min")
+    }
+
     func testTheTabBarIsTheRowOfButtonsAlongTheBottom() {
         XCTAssertEqual(TakePlanner.tabBar(in: walkHome).compactMap(\.label), ["Deals", "Map", "Journal", "Profile"])
         let noTabs = SimulatorTree(app: "a", size: .zero, elements: [el("Continue", button, 0.05, 0.88, 0.9, 0.06)])

@@ -25,6 +25,13 @@ public enum SimulatorApps {
         }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// Whether `app` asks to use where the device is (it says why in its Info.plist).
+    public static func usesLocation(_ app: SimulatorApp) -> Bool {
+        guard let path = app.path, let info = NSDictionary(contentsOf: URL(fileURLWithPath: path).appendingPathComponent("Info.plist")) else { return false }
+        return ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationUsageDescription"]
+            .contains { info[$0] != nil }
+    }
+
     /// The bundle ID of the .app at `url`.
     public static func bundleID(of url: URL) -> String? {
         Bundle(url: url)?.bundleIdentifier

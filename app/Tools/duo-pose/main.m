@@ -230,6 +230,24 @@ static NSString *tree(void) {
     if (!loaded) loaded = dlopen("/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime", RTLD_NOW) != NULL;
     Class Element = NSClassFromString(@"AXElement");
     if (!loaded || !Element) return nil;
+    // Apps only publish what's on screen to accessibility clients while app accessibility and
+    // automation are on. A Simulator that VoiceOver, Xcode's inspector or a test tool never
+    // touched has them off, and then no app is ever listed: turned on here, once.
+    static BOOL switchedOn;
+    if (!switchedOn) {
+        switchedOn = YES;
+        void *ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW);
+        void (*app)(int) = ax ? (void (*)(int))dlsym(ax, "_AXSApplicationAccessibilitySetEnabled") : NULL;
+        void (*automation)(int) = ax ? (void (*)(int))dlsym(ax, "_AXSAutomationSetEnabled") : NULL;
+        int (*isOn)(void) = ax ? (int (*)(void))dlsym(ax, "_AXSApplicationAccessibilityEnabled") : NULL;
+        if (getenv("DUO_POSE_DEBUG")) fprintf(stderr, "ax %p app %p automation %p on %d\n", ax, app, automation, isOn ? isOn() : -1);
+        if (isOn && !isOn()) {
+            if (app) app(1);
+            if (automation) automation(1);
+            // (Apps hear of it and start answering within moments.)
+            usleep(800000);
+        }
+    }
     id system = ((id (*)(id, SEL))objc_msgSend)(Element, NSSelectorFromString(@"systemApplication"));
     NSArray *apps = [system valueForKey:@"currentApplications"];
     id app = apps.firstObject;
