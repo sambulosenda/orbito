@@ -73,4 +73,37 @@ final class SimulatorHandsTests: XCTestCase {
         XCTAssertLessThan(abs(path[n - 1].y - path[n - 2].y), abs(path[n / 2].y - path[n / 2 - 1].y))
         XCTAssertEqual(SimulatorGesture.tap(x: 0.1, y: 0.2).path.count, 2)
     }
+
+    func testATreeIsReadWithEachElementsRoleAndPlace() throws {
+        let json = Data("""
+        {"app":"com.example.walk","width":402,"height":874,"elements":[
+          {"label":"Start walk","traits":8589934593,"frame":[0.1,0.8,0.8,0.06]},
+          {"label":"Journal","traits":8589934601,"frame":[0.75,0.9,0.25,0.08]},
+          {"label":"Today","traits":65600,"frame":[0.05,0.1,0.5,0.05]},
+          {"label":"Search","value":"park","traits":1024,"frame":[0.05,0.2,0.9,0.05]},
+          {"label":"Locked","traits":257,"frame":[0,0,0.1,0.1]}]}
+        """.utf8)
+        let tree = try XCTUnwrap(SimulatorTree(json: json))
+        XCTAssertEqual(tree.app, "com.example.walk")
+        XCTAssertEqual(tree.size, CGSize(width: 402, height: 874))
+        XCTAssertEqual(tree.elements.map(\.role), ["button", "button", "header", "field", "button"])
+        XCTAssertEqual(tree.elements[0].center.y, 0.83, accuracy: 1e-9)
+        XCTAssertTrue(tree.elements[1].isSelected)
+        XCTAssertEqual(tree.elements[3].value, "park")
+        XCTAssertEqual(tree.elements.map(\.isTappable), [true, true, false, true, false])
+        XCTAssertNil(SimulatorTree(json: Data("{}".utf8)))
+    }
+}
+
+final class SimulatorAppsTests: XCTestCase {
+    func testTheSchemeBuiltIsTheProjectsOwnElseItsFirstApp() {
+        func listed(_ schemes: [String]) -> Data {
+            try! JSONSerialization.data(withJSONObject: ["project": ["name": "Unwalked", "schemes": schemes]])
+        }
+        XCTAssertEqual(SimulatorApps.defaultScheme(listed: listed(["UnwalkedWidgets", "Unwalked", "UnwalkedTests"]), named: "Unwalked"), "Unwalked")
+        XCTAssertEqual(SimulatorApps.defaultScheme(listed: listed(["AppTests", "WalkWidget", "Walk"]), named: "Unwalked"), "Walk")
+        let workspace = try! JSONSerialization.data(withJSONObject: ["workspace": ["name": "W", "schemes": ["Pods-App", "App"]]])
+        XCTAssertEqual(SimulatorApps.defaultScheme(listed: workspace, named: "App"), "App")
+        XCTAssertNil(SimulatorApps.defaultScheme(listed: Data("{}".utf8), named: "X"))
+    }
 }

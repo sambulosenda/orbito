@@ -44,6 +44,80 @@ public enum SimulatorGesture: Equatable, Sendable {
     }
 }
 
+/// What an app on a simulator's screen shows, as VoiceOver reads it: its elements, each with
+/// where it is (0-1 of the screen as it's seen, from its top left).
+public struct SimulatorTree: Equatable, Sendable {
+    public struct Element: Equatable, Sendable {
+        public var label: String?
+        public var value: String?
+        public var id: String?
+        public var traits: UInt64
+        /// x, y, width, height: 0-1 of the screen.
+        public var frame: CGRect
+
+        public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+        public var isButton: Bool { traits & 1 != 0 }
+        public var isLink: Bool { traits & 2 != 0 }
+        public var isImage: Bool { traits & 4 != 0 }
+        public var isSelected: Bool { traits & 8 != 0 }
+        public var isKeyboardKey: Bool { traits & 32 != 0 }
+        public var isText: Bool { traits & 64 != 0 }
+        public var isDisabled: Bool { traits & 256 != 0 }
+        public var isSearchField: Bool { traits & 1024 != 0 }
+        public var isAdjustable: Bool { traits & 4096 != 0 }
+        public var isHeader: Bool { traits & 65536 != 0 }
+        /// A text field (UIKit's private text-entry trait).
+        public var isTextEntry: Bool { traits & (1 << 18) != 0 }
+
+        /// What a person would call it: button, link, field, header, text, image or element.
+        public var role: String {
+            if isTextEntry || isSearchField { return "field" }
+            if isKeyboardKey { return "key" }
+            if isAdjustable { return "adjustable" }
+            if isButton { return "button" }
+            if isLink { return "link" }
+            if isHeader { return "header" }
+            if isText { return "text" }
+            if isImage { return "image" }
+            return "element"
+        }
+
+        /// Something a tap does something to.
+        public var isTappable: Bool { !isDisabled && (isButton || isLink || isTextEntry || isSearchField || isAdjustable) && !isKeyboardKey }
+    }
+
+    /// The app in front's bundle ID (SpringBoard's on the home screen).
+    public var app: String
+    /// The screen's size in points.
+    public var size: CGSize
+    public var elements: [Element]
+    /// How many elements there are below the screen, to scroll to.
+    public var below: Int = 0
+
+    /// Reads duo-pose's `tree` JSON; nil if it isn't that.
+    public init?(json: Data) {
+        guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+              let width = (root["width"] as? NSNumber)?.doubleValue, let height = (root["height"] as? NSNumber)?.doubleValue,
+              let list = root["elements"] as? [[String: Any]] else { return nil }
+        app = root["app"] as? String ?? ""
+        below = (root["below"] as? NSNumber)?.intValue ?? 0
+        size = CGSize(width: width, height: height)
+        elements = list.compactMap { e in
+            guard let f = e["frame"] as? [NSNumber], f.count == 4 else { return nil }
+            return Element(label: e["label"] as? String, value: e["value"] as? String, id: e["id"] as? String,
+                           traits: (e["traits"] as? NSNumber)?.uint64Value ?? 0,
+                           frame: CGRect(x: f[0].doubleValue, y: f[1].doubleValue, width: f[2].doubleValue, height: f[3].doubleValue))
+        }
+    }
+
+    public init(app: String, size: CGSize, elements: [Element], below: Int = 0) {
+        self.below = below
+        self.app = app
+        self.size = size
+        self.elements = elements
+    }
+}
+
 /// Touches a simulator's screens, and looks at them, with no mouse and no Simulator window:
 /// duo-pose (app/Tools/duo-pose), run inside the simulator, posts each touch as the simulator's
 /// own touchscreen would. It's started once, so a touch lands as it's asked for.
@@ -187,6 +261,46 @@ public final class SimulatorHands: @unchecked Sendable {
             throw SimulatorError.failed("The picture of \(device.name)'s screen couldn't be made.")
         }
         return png
+    }
+
+    /// What the app in front shows, as VoiceOver reads it. (A foldable's inner screen isn't
+    /// turned upright as its picture is.)
+    public func tree() async throws -> SimulatorTree {
+        // An app still opening has nothing to read for a moment.
+        let until = Date().addingTimeInterval(4)
+        while true {
+            do { return try await readTree() } catch {
+                if Date() > until || !process.isRunning { throw error }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func readTree() async throws -> SimulatorTree {
+        guard process.isRunning else { throw SimulatorError.failed("\(device.name) can't be read any more. Is it still running?") }
+        lock.withLock { heard = "\n" }
+        guard (try? input.fileHandleForWriting.write(contentsOf: Data("tree\n".utf8))) != nil else {
+            throw SimulatorError.failed("\(device.name) can't be read any more. Is it still running?")
+        }
+        let until = Date().addingTimeInterval(8)
+        while Date() < until, process.isRunning {
+            let found: (json: String?, done: Bool) = lock.withLock {
+                guard let end = heard.range(of: "ok tree\n") ?? heard.range(of: "error tree\n") else { return (nil, false) }
+                let before = heard[..<end.lowerBound]
+                let json: String? = before.range(of: "\ntree ", options: .backwards)
+                    .map { String(before[$0.upperBound...]).trimmingCharacters(in: .newlines) }
+                heard.removeSubrange(heard.startIndex..<end.upperBound)
+                return (json, true)
+            }
+            if found.done {
+                guard let json = found.json, let tree = SimulatorTree(json: Data(json.utf8)) else {
+                    throw SimulatorError.failed("What \(device.name) shows couldn't be read. Is an app open?")
+                }
+                return tree
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        throw SimulatorError.failed("What \(device.name) shows couldn't be read in time.")
     }
 
     /// `image` scaled to `longest`, and turned a quarter clockwise with `turn`.

@@ -13,5 +13,5 @@ if ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
 fi
 mkdir -p "$(dirname "$OUT")"
 xcrun --sdk iphonesimulator clang -arch arm64 -arch x86_64 -mios-simulator-version-min=17.0 \
-    -fobjc-arc -O2 -framework Foundation "$REPO_ROOT/app/Tools/duo-pose/main.m" -o "$OUT"
+    -fobjc-arc -O2 -framework Foundation -framework CoreGraphics "$REPO_ROOT/app/Tools/duo-pose/main.m" -o "$OUT"
 codesign --force --sign - "$OUT" >/dev/null 2>&1 || true

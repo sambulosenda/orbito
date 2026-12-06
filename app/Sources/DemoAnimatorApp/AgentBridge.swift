@@ -126,6 +126,8 @@ final class AgentBridge {
             return try await record(args)
         case "gesture":
             return try await gesture(args)
+        case "make_for_app":
+            return try await makeForApp(args, agent: agent)
         case "undo", "redo":
             let model = try window(args, change: true)
             let count = min(max((args["steps"] as? NSNumber)?.intValue ?? 1, 1), 20)

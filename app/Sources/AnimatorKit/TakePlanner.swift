@@ -1,0 +1,161 @@
+import Foundation
+
+/// How Orbito plays an app by itself, with no one to say what to show: rules over what a screen
+/// shows (a `SimulatorTree`) that find its tab bar, its main button, the buttons that get past
+/// onboarding, and what mustn't be tapped (a purchase, a deletion, signing out) or can't be got
+/// past (a sign-in).
+public enum TakePlanner {
+    /// One thing done in a take, found again on the screen by its words when it's played.
+    public enum Step: Equatable, Sendable {
+        /// A tap on the element with this label (a tab, a button).
+        case tap(label: String)
+        /// A finger drawn up the screen, to show what's below.
+        case scroll
+        /// Back to the screen before: the back button, else a swipe from the left edge.
+        case back
+    }
+
+    /// Why an app can't be played by itself from where it is.
+    public enum Wall: Equatable, Sendable {
+        case signIn
+        case notInFront
+    }
+
+    // MARK: Reading a screen
+
+    /// The tab bar's tabs, left to right: two to six buttons along the bottom of the screen, in a
+    /// row of the same height. Empty when there's none.
+    public static func tabBar(in tree: SimulatorTree) -> [SimulatorTree.Element] {
+        let low = tree.elements.filter { ($0.isButton || $0.isSelected) && !$0.isKeyboardKey && $0.frame.midY > 0.84 && $0.frame.height < 0.12 && $0.label?.isEmpty == false }
+        // The row with the most of them, sharing a middle.
+        var best: [SimulatorTree.Element] = []
+        for one in low {
+            let row = low.filter { abs($0.frame.midY - one.frame.midY) < 0.02 && abs($0.frame.height - one.frame.height) < 0.03 }
+            if row.count > best.count { best = row }
+        }
+        guard (2...6).contains(best.count) else { return [] }
+        // Spread across the screen, not a cluster of buttons in one corner.
+        let xs = best.map(\.frame.midX)
+        guard (xs.max() ?? 0) - (xs.min() ?? 0) > 0.4 else { return [] }
+        return best.sorted { $0.frame.midX < $1.frame.midX }
+    }
+
+    /// Words a button mustn't have to be tapped by itself: it spends, deletes, leaves, reports or
+    /// sends something somewhere, or opens what isn't the app.
+    static let unsafe = ["buy", "purchase", "subscribe", "subscription", "pay", "checkout", "check out", "order",
+                         "delete", "remove", "erase", "reset", "clear all", "discard", "sign out", "log out", "logout", "sign off",
+                         "report", "block", "unfollow", "cancel subscription", "call", "send", "post", "publish", "share",
+                         "rate", "review", "restore purchases", "upgrade", "try free", "free trial", "start trial", "unlock",
+                         "privacy policy", "terms", "website", "learn more", "help", "support", "feedback", "contact"]
+
+    /// Whether a button with `label` may be tapped by itself.
+    public static func isSafe(_ label: String) -> Bool {
+        let lower = label.lowercased()
+        if ["$", "£", "€", "/month", "/year"].contains(where: lower.contains) { return false }
+        // Whole words: "order" stops "Order now", not "Reorder".
+        let words = " " + lower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
+        return !unsafe.contains { words.contains(" " + $0 + " ") }
+    }
+
+    /// Buttons that are only furniture: a screen's own controls round its edge, not its content.
+    static let furniture = ["back", "close", "cancel", "done", "dismiss", "settings", "more", "menu", "edit", "search", "filter",
+                            "sort", "info", "about", "account", "profile", "notifications", "hide", "show", "minus", "plus",
+                            "decrement", "increment"]
+
+    /// The words that get past onboarding and a first-run prompt, best first.
+    static let onward = ["get started", "start", "continue", "next", "let's go", "lets go", "begin", "skip", "not now", "maybe later",
+                         "later", "ok", "okay", "got it", "allow", "allow while using app", "allow once", "dismiss", "close", "done"]
+
+    /// The button that moves a first-run screen on (Continue, Get started, Not now…); nil when
+    /// there's none, or when the app is past its first run (it has a tab bar).
+    public static func onwardButton(in tree: SimulatorTree) -> SimulatorTree.Element? {
+        guard tabBar(in: tree).isEmpty else { return nil }
+        let buttons = tree.elements.filter { $0.isTappable && $0.label != nil }
+        for words in onward {
+            if let found = buttons.first(where: { $0.label!.lowercased().trimmingCharacters(in: .whitespaces) == words }) { return found }
+        }
+        return nil
+    }
+
+    /// Why the app can't be played from here: it's asking to be signed into (a password field,
+    /// or a sign-in button with no tab bar), or it isn't the app in front.
+    public static func wall(in tree: SimulatorTree, app: String) -> Wall? {
+        if tree.app != app { return .notInFront }
+        let words = tree.elements.compactMap { $0.label?.lowercased() }
+        let password = tree.elements.contains { $0.isTextEntry && ($0.label?.lowercased().contains("password") ?? false) }
+        let signIn = words.contains { ["sign in", "log in", "login", "sign in with apple", "continue with apple", "continue with google", "create account", "sign up"].contains($0) }
+        if password || (signIn && tabBar(in: tree).isEmpty) { return .signIn }
+        return nil
+    }
+
+    /// Whether a screen sells something (a paywall): it names a price or a trial.
+    public static func sells(_ tree: SimulatorTree) -> Bool {
+        tree.elements.contains { e in
+            let words = ((e.label ?? "") + " " + (e.value ?? "")).lowercased()
+            return words.contains("$") || words.contains("£") || words.contains("€") || words.contains("free trial")
+                || words.contains("/month") || words.contains("/year") || words.contains("per month") || words.contains("restore purchases")
+        }
+    }
+
+    /// The screen's main button: what a person would tap first to see the app do its thing. The
+    /// largest safe button in the content (not the tab bar, not a screen's own furniture), wide
+    /// buttons first (a call to action), then low on the screen (where they sit).
+    public static func mainButton(in tree: SimulatorTree, tried: Set<String> = []) -> SimulatorTree.Element? {
+        let tabs = Set(tabBar(in: tree).compactMap(\.label))
+        let candidates = tree.elements.filter { e in
+            guard e.isButton, !e.isDisabled, !e.isKeyboardKey, let label = e.label?.trimmingCharacters(in: .whitespaces), !label.isEmpty,
+                  !tabs.contains(label), !tried.contains(label), isSafe(label) else { return false }
+            // In the content: below the navigation bar, above the tab bar.
+            guard e.frame.minY > 0.08, e.frame.maxY < 0.95 else { return false }
+            let lower = label.lowercased()
+            if furniture.contains(where: { lower == $0 || lower.hasPrefix($0 + " ") }) { return false }
+            // Long labels are rows of a list or descriptions, not buttons with a verb.
+            return label.split(separator: " ").count <= 6
+        }
+        return candidates.max { a, b in score(a) < score(b) }
+    }
+
+    static func score(_ e: SimulatorTree.Element) -> Double {
+        let area = e.frame.width * e.frame.height
+        let wide = e.frame.width > 0.5 ? 1.0 : 0
+        return wide * 10 + Double(area) * 40 + Double(e.frame.midY)
+    }
+
+    /// A choice to make on the screen, which shows the app answering: in a row of two to six
+    /// buttons alike (a segmented control, chips of times or sizes) with one chosen, the one after
+    /// it (else the one before). Not the tab bar. Nil when there's no such row.
+    public static func choice(in tree: SimulatorTree) -> SimulatorTree.Element? {
+        let tabs = Set(tabBar(in: tree).compactMap(\.label))
+        let buttons = tree.elements.filter { $0.isButton && !$0.isDisabled && !$0.isKeyboardKey && $0.label.map { !$0.isEmpty && !tabs.contains($0) && isSafe($0) } == true
+            && $0.frame.minY > 0.08 && $0.frame.maxY < 0.95 }
+        for chosen in buttons where chosen.isSelected {
+            let row = buttons.filter { abs($0.frame.midY - chosen.frame.midY) < 0.01 && abs($0.frame.height - chosen.frame.height) < 0.01
+                && abs($0.frame.width - chosen.frame.width) < 0.05 }.sorted { $0.frame.minX < $1.frame.minX }
+            guard (2...6).contains(row.count), row.filter(\.isSelected).count == 1, let at = row.firstIndex(of: chosen) else { continue }
+            return at + 1 < row.count ? row[at + 1] : row[at - 1]
+        }
+        return nil
+    }
+
+    /// The element labelled `label` on the screen now (exactly, else the first that starts with it).
+    public static func find(_ label: String, in tree: SimulatorTree) -> SimulatorTree.Element? {
+        tree.elements.first { $0.label == label } ?? tree.elements.first { $0.label?.hasPrefix(label) == true }
+    }
+
+    /// A headline from the app's own words on its first screen: its first heading of two to
+    /// seven words (most apps open on one that says what they do). Nil when it has none.
+    public static func headline(in tree: SimulatorTree) -> String? {
+        let headers = tree.elements.filter { $0.isHeader && $0.frame.minY > 0.08 }.compactMap(\.label)
+        return headers.first { label in
+            let n = label.split(separator: " ").count
+            return (2...7).contains(n) && label.count <= 48
+        }
+    }
+
+    /// Whether two screens are the same screen: most of what's on them is.
+    public static func same(_ a: SimulatorTree, _ b: SimulatorTree) -> Bool {
+        let la = Set(a.elements.compactMap(\.label)), lb = Set(b.elements.compactMap(\.label))
+        guard !la.isEmpty || !lb.isEmpty else { return true }
+        return Double(la.intersection(lb).count) / Double(max(la.union(lb).count, 1)) > 0.7
+    }
+}

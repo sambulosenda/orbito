@@ -26,7 +26,7 @@ extension AgentBridge {
             }
             // Its hands first, so the first touch of the take isn't late.
             _ = await hands(for: device)
-            model.recordSimulator(device)
+            model.recordSimulator(device, named: (args["name"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             for _ in 0..<200 where model.startingRecording { try await Task.sleep(for: .milliseconds(100)) }
             guard model.simulatorRecording != nil else {
                 throw Refusal("FAILED", model.recordingStatus.isEmpty ? "\(device.name) didn't start recording." : model.recordingStatus)
@@ -147,13 +147,19 @@ extension AgentBridge {
         }
         let made: SimulatorGesture
         switch op {
-        case "look":
+        case "look", "read":
             do {
-                let png = try await hands.look(at: screen)
-                result["png"] = png.base64EncodedString()
-                result["note"] = "x and y are 0-1 of this picture, from its top left."
+                if op == "look" { result["png"] = try await hands.look(at: screen).base64EncodedString() }
+                // What's on it by name, when it can be read (a foldable's inner screen isn't).
+                if !(device.isDuo && screen.inner), let tree = try? await hands.tree() {
+                    result["app"] = tree.app
+                    result["elements"] = Self.listed(tree)
+                } else if op == "read" {
+                    throw Refusal("FAILED", "What \(device.name) shows couldn't be read: look at it instead.")
+                }
+                result["note"] = "x and y are 0-1 of the screen, from its top left; tap an element at its center."
                 return result
-            } catch { throw Refusal("FAILED", "\(error)") }
+            } catch let refusal as Refusal { throw refusal } catch { throw Refusal("FAILED", "\(error)") }
         case "tap":
             made = .tap(x: try number("x"), y: try number("y"))
         case "long-press":
@@ -163,7 +169,7 @@ extension AgentBridge {
             let seconds = min(max((args["seconds"] as? NSNumber)?.doubleValue ?? (flick ? 0.22 : 0.45), 0.08), 10)
             made = .swipe(x1: try number("from_x"), y1: try number("from_y"), x2: try number("to_x"), y2: try number("to_y"), seconds: seconds, flick: flick)
         default:
-            throw Refusal("BAD_REQUEST", "op is look, tap, long-press, swipe, type or key.")
+            throw Refusal("BAD_REQUEST", "op is look, read, tap, long-press, swipe, type or key.")
         }
         do {
             try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) }
@@ -175,10 +181,25 @@ extension AgentBridge {
         return result
     }
 
+    /// A tree's elements as agents read them: role, words, and where (0-1, rounded).
+    static func listed(_ tree: SimulatorTree) -> [[String: Any]] {
+        func r(_ v: CGFloat) -> Double { (Double(v) * 1000).rounded() / 1000 }
+        return tree.elements.map { e in
+            var one: [String: Any] = ["role": e.role, "center": [r(e.center.x), r(e.center.y)],
+                                      "frame": [r(e.frame.minX), r(e.frame.minY), r(e.frame.width), r(e.frame.height)]]
+            if let label = e.label { one["label"] = label }
+            if let value = e.value { one["value"] = value }
+            if let id = e.id { one["id"] = id }
+            if e.isSelected { one["selected"] = true }
+            if e.isDisabled { one["disabled"] = true }
+            return one
+        }
+    }
+
     // MARK: -
 
     /// The window recording a screen, if one is.
-    private var recorder: AppModel? { models.first { $0.isRecordingScreen } }
+    var recorder: AppModel? { models.first { $0.isRecordingScreen } }
 
     private func recordingStatus() -> [String: Any] {
         guard let model = recorder else { return ["recording": false] }
@@ -192,7 +213,7 @@ extension AgentBridge {
     }
 
     /// The running simulator `named` (its source, UDID or name); the only one when none is named.
-    private func simulator(_ named: String?) async throws -> SimulatorDevice {
+    func simulator(_ named: String?) async throws -> SimulatorDevice {
         let sims = await SimulatorRecording.booted()
         guard !sims.isEmpty else { throw Refusal("NO_SIMULATOR", "No Simulator is running: start one in Xcode or the Simulator app.") }
         guard let named, !named.isEmpty else {
@@ -210,7 +231,7 @@ extension AgentBridge {
     }
 
     /// The hands on `device`, started the first time they're wanted.
-    private func hands(for device: SimulatorDevice) async -> SimulatorHands? {
+    func hands(for device: SimulatorDevice) async -> SimulatorHands? {
         if let have = hands[device.id], have.isRunning { return have }
         let made = await SimulatorHands(device)
         hands[device.id] = made

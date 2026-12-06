@@ -1087,7 +1087,7 @@ final class AppModel {
     /// Goes up with every step made, undone or redone: what an agent checks to see the project
     /// is as it last saw it (see AgentBridge).
     @ObservationIgnored private(set) var revision = 0
-    @ObservationIgnored private var restoring = false
+    @ObservationIgnored private(set) var restoring = false
     /// Counts restores, so one overtaken by the next leaves the finishing to it.
     @ObservationIgnored private var restoreCount = 0
     @ObservationIgnored private var checkpointTask: Task<Void, Never>?
@@ -2470,9 +2470,10 @@ final class AppModel {
     }
 
 
-    /// Starts recording `device`'s screen into Movies/Orbito. Stopping opens the recording.
-    func recordSimulator(_ device: SimulatorDevice) {
-        startRecording(named: device.name) { try await SimulatorRecording.start(device, to: $0) }
+    /// Starts recording `device`'s screen into Movies/Orbito, named for it (or for `name`: the
+    /// app filmed). Stopping opens the recording.
+    func recordSimulator(_ device: SimulatorDevice, named name: String? = nil) {
+        startRecording(named: name ?? device.name) { try await SimulatorRecording.start(device, to: $0) }
     }
 
     /// Starts recording a connected iPhone's or iPad's screen and sound into Movies/Orbito.

@@ -438,6 +438,43 @@ let toolDefinitions: [[String: Any]] = [
         "inputSchema": ["type": "object", "properties": [:]]
     ],
     [
+        "name": "make_videos_for_app",
+        "description": "Zero touch: finished videos of an iOS app from nothing but the app, in one call. Orbito builds it (project) or installs it (app_path) or takes it installed (bundle_id) on a booted Simulator, sets the status bar to Apple's 9:41 and grants its permissions, opens it, gets past its first-run screens (Continue, Get started, Not now), and reads its screens to find what to show: its main button (never one that buys, deletes, signs out or leaves the app; never a paywall) and up to three of its tabs, scrolling where there's more below. Then it records a clean take of that from the app's start, opens it as a project and makes a finished video of it for each destination (default reels, appStore and website, each exported in its shapes), titled with the headline given or else the app's own first heading, ending on the app's name. Takes a few minutes. Stops with SIGN_IN if the app wants signing into first (sign in once on the Simulator, then run it again). Needs Orbito running (orbito_status) with a window open. For more control, do the same by hand: simulator_app, record, gesture, make_video.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "bundle_id": ["type": "string", "description": "An app installed on the Simulator (simulator_app list)."],
+                "project": ["type": "string", "description": "Or: a .xcodeproj or .xcworkspace to build and install."],
+                "scheme": ["type": "string"],
+                "app_path": ["type": "string", "description": "Or: a .app built for the Simulator."],
+                "source": ["type": "string", "description": "The Simulator (from list_simulators); with one booted it can be left out."],
+                "headline": ["type": "string", "description": "The video's words (default: the app's first heading, if it has one of 2-7 words)."],
+                "location": ["type": "string", "description": "\"latitude,longitude\" for an app with a map or nearby places."],
+                "destinations": ["type": "array", "items": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"]], "description": "Default reels, appStore, website."],
+                "folder": ["type": "string", "description": "Absolute path of the folder to export into."]
+            ]
+        ]
+    ],
+    [
+        "name": "simulator_app",
+        "description": "Get the app to film onto a booted iOS Simulator and ready for a take, with no Orbito window needed. list: the apps installed that aren't Apple's. build: builds an Xcode project or workspace (project, optional scheme) for that simulator and installs it, returning its bundle_id (a first build can take minutes). install: installs a built .app (app_path). launch: opens bundle_id from its start (closed first); fresh wipes its data first so it opens as on first launch (onboarding included). stage: the status bar as Apple's own pictures show it (9:41, full bars and battery, no carrier) and bundle_id given every permission it asks for, so no alert comes up mid-take (granting closes the app: an open one is opened again), and with location (\"latitude,longitude\") where the simulator is, for an app with a map or nearby places; unstage puts the status bar back. Order: build or install, stage, launch, read. Name the Simulator with source (from list_simulators or record sources: a UDID, name or simulator:<udid>); with one booted it can be left out.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "op": ["type": "string", "enum": ["list", "build", "install", "launch", "stage", "unstage"]],
+                "source": ["type": "string"],
+                "project": ["type": "string", "description": "build: path to a .xcodeproj or .xcworkspace."],
+                "scheme": ["type": "string", "description": "build: the scheme (default: the one named like the project, else its first app scheme)."],
+                "app_path": ["type": "string", "description": "install: path to a .app built for the simulator."],
+                "bundle_id": ["type": "string"],
+                "fresh": ["type": "boolean", "description": "launch: wipe the app's data first (default false)."],
+                "grant": ["type": "boolean", "description": "stage: grant the app every permission (default true)."],
+                "location": ["type": "string", "description": "stage: where the simulator is, \"latitude,longitude\" (e.g. \"51.5246,-0.0786\" for a London street)."]
+            ],
+            "required": ["op"]
+        ]
+    ],
+    [
         "name": "record",
         "description": "Record a running iOS Simulator from Orbito, as its Record menu does, and open the take as a project. sources lists the Simulators; start begins recording one (nothing else may be recording); stop finishes it and opens it in a window, returning that project (\"live:<id>\") with the still time between touches already cut (Orbito's first pass: its Undo is the first step); cancel abandons it; status says what's being recorded. Play the take yourself with gesture: each tap and swipe is noted where and when it landed, so the video's tap rings and zooms follow them. An iPhone Duo is folded and turned with pose (closed, book, open, …) like the pose buttons in Orbito's menu bar: during a take each fold is marked on the timeline, and before one (name the Duo with source) it sets the starting pose. A fold takes a moment, seconds on a simulator just started: gesture look shows when it's made. Needs Orbito running (orbito_status).",
         "inputSchema": [
@@ -452,11 +489,11 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "gesture",
-        "description": "Look at a running iOS Simulator's screen and touch it, with no mouse and no Simulator window. look returns a picture of the screen; tap, long-press and swipe land at x, y given as 0-1 of that picture from its top left. A swipe is a finger drawn from one point to another that eases to a stop (a list stays where it's let go); with flick it's lifted at speed and the list runs on. While record is recording that Simulator, each touch is noted in the take where and when it landed; otherwise name the Simulator with source, to set the app up before a take. Look again after each touch: the app may still be moving. An iPhone Duo takes screen inner or outer (default: the one that's lit); touches on its cover aren't drawn in the video, which shows the inner screen. type types text into the field that has the keyboard (tap the field first), a key at a time as a person would; key presses one key (return to submit, delete, tab, escape, arrows). Only what a US keyboard has can be typed: no accents or emoji.",
+        "description": "Look at a running iOS Simulator's screen and touch it, with no mouse and no Simulator window. look returns a picture of the screen and, by name, what's on it as VoiceOver reads it (elements: role, label, value, id, selected, frame and center as 0-1 of the screen); read returns only the elements, faster, with no picture. tap, long-press and swipe land at x, y given as 0-1 of the screen from its top left: tap an element at its center. A swipe is a finger drawn from one point to another that eases to a stop (a list stays where it's let go); with flick it's lifted at speed and the list runs on. While record is recording that Simulator, each touch is noted in the take where and when it landed; otherwise name the Simulator with source, to set the app up before a take. Look again after each touch: the app may still be moving. An iPhone Duo takes screen inner or outer (default: the one that's lit); touches on its cover aren't drawn in the video, which shows the inner screen. type types text into the field that has the keyboard (tap the field first), a key at a time as a person would; key presses one key (return to submit, delete, tab, escape, arrows). Only what a US keyboard has can be typed: no accents or emoji.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "op": ["type": "string", "enum": ["look", "tap", "long-press", "swipe", "type", "key"]],
+                "op": ["type": "string", "enum": ["look", "read", "tap", "long-press", "swipe", "type", "key"]],
                 "text": ["type": "string", "description": "type: what to type. A line break presses return."],
                 "key": ["type": "string", "enum": ["return", "tab", "delete", "escape", "space", "up", "down", "left", "right"], "description": "key: the key to press."],
                 "source": ["type": "string", "description": "The Simulator, when it isn't being recorded: its source from record sources (simulator:<udid>) or its name. May be left out when only one is running."],
@@ -1169,6 +1206,10 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             }
             return toolResult(try AgentLink.call("board", args: a, agent: agentName, timeout: 600))
 
+        case "make_videos_for_app":
+            try await ensureOrbitoRunning()
+            return toolResult(try AgentLink.call("make_for_app", args: args, agent: agentName, timeout: 3600))
+
         case "make_video":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
@@ -1222,6 +1263,14 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard args["op"] is String else { return toolResult("missing required parameter: op", isError: true) }
             try await ensureOrbitoRunning()
             var seen = try AgentLink.call("gesture", args: args, agent: agentName, timeout: 60)
+            // Places as 0.07, not 0.07000000000000001.
+            if let elements = seen["elements"] as? [[String: Any]] {
+                func short(_ v: Any) -> Any {
+                    guard let list = v as? [NSNumber] else { return v }
+                    return list.map { NSDecimalNumber(string: String(format: "%.3f", $0.doubleValue)) }
+                }
+                seen["elements"] = elements.map { e in e.merging(["frame": short(e["frame"] ?? []), "center": short(e["center"] ?? [])]) { _, new in new } }
+            }
             // A look's picture, as a picture.
             guard let png = seen.removeValue(forKey: "png") as? String else { return toolResult(seen) }
             var result = toolResult(seen)
@@ -1229,6 +1278,64 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
                 result["content"] = [["type": "image", "data": png, "mimeType": "image/png"]] + text
             }
             return result
+
+        case "simulator_app":
+            let sims = await SimulatorRecording.booted()
+            let named = ((args["source"] as? String) ?? "").replacingOccurrences(of: "simulator:", with: "")
+            let device: SimulatorDevice
+            if named.isEmpty {
+                guard sims.count == 1, let only = sims.first else {
+                    return toolResult(sims.isEmpty ? "no Simulator is booted: boot one in Xcode or with simctl boot" : "several Simulators are booted: name one with source (\(sims.map(\.name).joined(separator: ", ")))", isError: true)
+                }
+                device = only
+            } else {
+                guard let found = sims.first(where: { $0.id == named || $0.name == named }) else {
+                    return toolResult("no booted Simulator is \(named): \(sims.map(\.name).joined(separator: ", "))", isError: true)
+                }
+                device = found
+            }
+            let source = "simulator:\(device.id)"
+            do {
+                switch args["op"] as? String ?? "" {
+                case "list":
+                    let apps = try await SimulatorApps.installed(on: device)
+                    return toolResult(["source": source, "apps": apps.map { ["bundle_id": $0.bundleID, "name": $0.name] }])
+                case "build":
+                    guard let path = args["project"] as? String, !path.isEmpty else { return toolResult("project is needed: a .xcodeproj or .xcworkspace", isError: true) }
+                    let project = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+                    let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Orbito/Builds")
+                    let key = project.deletingPathExtension().lastPathComponent + "-" + String(project.path.utf8.reduce(UInt64(14_695_981_039_346_656_037)) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 } % 1_000_000)
+                    let app = try await SimulatorApps.build(project, scheme: args["scheme"] as? String, for: device,
+                                                            into: caches.appendingPathComponent(key), log: caches.appendingPathComponent(key + ".log"))
+                    let id = try await SimulatorApps.install(app, on: device)
+                    return toolResult(["source": source, "bundle_id": id, "app_path": app.path, "note": "Installed. launch it (fresh for a first-run take), stage the simulator, then record."])
+                case "install":
+                    guard let path = args["app_path"] as? String, !path.isEmpty else { return toolResult("app_path is needed: a .app built for the simulator", isError: true) }
+                    let id = try await SimulatorApps.install(URL(fileURLWithPath: (path as NSString).expandingTildeInPath), on: device)
+                    return toolResult(["source": source, "bundle_id": id])
+                case "launch":
+                    guard let id = args["bundle_id"] as? String, !id.isEmpty else { return toolResult("bundle_id is needed (list shows them)", isError: true) }
+                    try await SimulatorApps.launch(id, on: device, fresh: args["fresh"] as? Bool ?? false)
+                    try? await Task.sleep(for: .seconds(1.5))
+                    return toolResult(["source": source, "bundle_id": id, "launched": true, "note": "gesture read shows what it opened on."])
+                case "stage":
+                    var location: (Double, Double)?
+                    if let text = args["location"] as? String, !text.isEmpty {
+                        let parts = text.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+                        guard parts.count == 2, abs(parts[0]) <= 90, abs(parts[1]) <= 180 else { return toolResult("location is \"latitude,longitude\", e.g. \"51.5246,-0.0786\"", isError: true) }
+                        location = (parts[0], parts[1])
+                    }
+                    await SimulatorApps.stage(device, for: args["bundle_id"] as? String, grant: args["grant"] as? Bool ?? true, location: location)
+                    return toolResult(["source": source, "staged": true])
+                case "unstage":
+                    await SimulatorApps.unstage(device)
+                    return toolResult(["source": source, "staged": false])
+                default:
+                    return toolResult("op is list, build, install, launch, stage or unstage", isError: true)
+                }
+            } catch {
+                return toolResult("\(error)", isError: true)
+            }
 
         case "list_simulators":
             let sims = await SimulatorRecording.booted()

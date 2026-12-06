@@ -20,6 +20,11 @@
 //                                   `seconds` apart (0.06); what a US keyboard has, and return,
 //                                   tab and backspace (\n, \t, \b)
 //   duo-pose key <name>             one key: return, tab, delete, escape, space, up, down, left, right
+//   duo-pose tree                   what the app in front shows, as VoiceOver reads it: one line,
+//                                   "tree " and JSON {app, width, height, elements: [{label, value,
+//                                   id, traits, frame: [x, y, w, h] 0-1 of the screen}]}, only
+//                                   elements at least partly on screen, and below: how many more
+//                                   there are below it (scrolled to)
 //   duo-pose serve                  any of these, a line each on standard input, until it closes
 //
 // A touch goes the way the hinge does: an event (a digitizer's here) posted through a virtual
@@ -27,6 +32,7 @@
 // touchscreen services do.
 
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
 #import <objc/message.h>
@@ -215,6 +221,52 @@ static BOOL keys(NSArray<NSString *> *words) {
     return YES;
 }
 
+// MARK: What's on screen
+
+/// The app in front's elements as VoiceOver reads them (AXRuntime's explorer elements), as one
+/// line of JSON; nil if it can't be read.
+static NSString *tree(void) {
+    static BOOL loaded;
+    if (!loaded) loaded = dlopen("/System/Library/PrivateFrameworks/AXRuntime.framework/AXRuntime", RTLD_NOW) != NULL;
+    Class Element = NSClassFromString(@"AXElement");
+    if (!loaded || !Element) return nil;
+    id system = ((id (*)(id, SEL))objc_msgSend)(Element, NSSelectorFromString(@"systemApplication"));
+    NSArray *apps = [system valueForKey:@"currentApplications"];
+    id app = apps.firstObject;
+    if (!app) return nil;
+    CGRect (*frameOf)(id, SEL) = (CGRect (*)(id, SEL))objc_msgSend;
+    CGRect screen = frameOf(app, NSSelectorFromString(@"frame"));
+    if (screen.size.width < 1 || screen.size.height < 1) return nil;
+    NSMutableArray *elements = [NSMutableArray new];
+    int below = 0;
+    for (id e in [app valueForKey:@"explorerElements"] ?: @[]) {
+        CGRect f = frameOf(e, NSSelectorFromString(@"frame"));
+        if (CGRectIsEmpty(CGRectIntersection(f, screen))) {
+            if (CGRectGetMinY(f) >= CGRectGetMaxY(screen) - 1) below++;
+            continue;
+        }
+        NSMutableDictionary *one = [NSMutableDictionary new];
+        for (NSString *key in @[@"label", @"value"]) {
+            id text = [e valueForKey:key];
+            if ([text isKindOfClass:NSString.class] && [text length]) one[key] = text;
+            else if ([text isKindOfClass:NSAttributedString.class] && [text length]) one[key] = [text string];
+        }
+        id ident = [e valueForKey:@"axIdentifier"];
+        if ([ident isKindOfClass:NSString.class] && [ident length]) one[@"id"] = ident;
+        one[@"traits"] = @([[e valueForKey:@"traits"] unsignedLongLongValue]);
+        double (^r)(double) = ^(double v) { return round(v * 10000) / 10000; };
+        one[@"frame"] = @[@(r((f.origin.x - screen.origin.x) / screen.size.width)), @(r((f.origin.y - screen.origin.y) / screen.size.height)),
+                          @(r(f.size.width / screen.size.width)), @(r(f.size.height / screen.size.height))];
+        [elements addObject:one];
+    }
+    id bundle = [app valueForKey:@"bundleId"];
+    NSDictionary *all = @{ @"app": [bundle isKindOfClass:NSString.class] ? bundle : @"",
+                           @"width": @(screen.size.width), @"height": @(screen.size.height), @"elements": elements,
+                           @"below": @(below) };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:all options:0 error:nil];
+    return json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : nil;
+}
+
 static double unit(NSString *word) { return MIN(1.0, MAX(0.0, word.doubleValue)); }
 
 /// Does "tap …", "swipe …" or "hold …"; NO if it couldn't be.
@@ -255,6 +307,12 @@ int main(int argc, char **argv) {
             fprintf(stderr, "usage: duo-pose hinge <0-180> | orient <orientation> | tap <screen> <x> <y> | swipe <screen> <x1> <y1> <x2> <y2> <seconds> [flick] | hold <screen> <x> <y> <seconds> | serve\n");
             exit(2);
         }
+        if (!strcmp(argv[1], "tree")) {
+            NSString *found = tree();
+            if (!found) { fprintf(stderr, "nothing to read\n"); exit(1); }
+            printf("%s\n", found.UTF8String);
+            exit(0);
+        }
         dlopen("/System/Library/PrivateFrameworks/HID.framework/HID", RTLD_NOW);
         void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
         createEvent = dlsym(iokit, "IOHIDEventCreateVendorDefinedEvent");
@@ -292,6 +350,13 @@ int main(int argc, char **argv) {
         while (fgets(line, sizeof line, stdin)) {
             NSString *text = [@(line) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (!text.length) continue;
+            if ([text isEqualToString:@"tree"]) {
+                NSString *found = tree();
+                if (found) printf("tree %s\n", found.UTF8String);
+                printf("%s tree\n", found ? "ok" : "error");
+                fflush(stdout);
+                continue;
+            }
             printf("%s %s\n", run([text componentsSeparatedByString:@" "]) ? "ok" : "error", text.UTF8String);
             fflush(stdout);
         }
