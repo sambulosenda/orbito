@@ -13,7 +13,33 @@ extension AppModel {
     var hasMultipleDevices: Bool { !deviceTracks.isEmpty }
 
     /// A device track's number as the app shows it (Device 1 is the recording), face cams not counted.
-    func deviceNumber(_ id: UUID) -> Int { (deviceTracks.firstIndex { $0.id == id } ?? 0) + 2 }
+    /// Device 2, 3…: by row (a row's clips are one device).
+    func deviceNumber(_ id: UUID) -> Int {
+        let row = extraTracks.first { $0.id == id }?.row ?? id
+        return (deviceRows.filter { !$0[0].isFaceCam }.firstIndex { $0[0].row == row } ?? 0) + 2
+    }
+
+    /// The device tracks' rows, top to bottom, each its clips in time order.
+    var deviceRows: [[DeviceTrack]] {
+        var order: [UUID] = []
+        var rows: [UUID: [DeviceTrack]] = [:]
+        for t in extraTracks {
+            if rows[t.row] == nil { order.append(t.row) }
+            rows[t.row, default: []].append(t)
+        }
+        return order.map { rows[$0]!.sorted { $0.start < $1.start } }
+    }
+
+    /// A row's first clip: it holds the row's name and lock.
+    func rowLeader(_ id: UUID) -> DeviceTrack? {
+        guard let row = extraTracks.first(where: { $0.id == id })?.row else { return nil }
+        return extraTracks.first { $0.id == row } ?? extraTracks.first { $0.row == row }
+    }
+
+    func clipsInRow(of id: UUID) -> Int {
+        guard let row = extraTracks.first(where: { $0.id == id })?.row else { return 0 }
+        return extraTracks.filter { $0.row == row }.count
+    }
 
     var allDevicesLinked: Bool { !deviceTracks.isEmpty && deviceTracks.allSatisfy(\.linked) }
 
@@ -215,8 +241,8 @@ extension AppModel {
     private func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
         var s = style
         var p = primaryPlacement
-        // Devices only: a face cam keeps its corner.
-        var tracks = deviceTracks
+        // Devices only: a face cam keeps its corner. One per row: the rest of a row follow its first.
+        var tracks = deviceTracks.filter { $0.lane == nil }
         let primaryDur = preview.primaryDuration > 0 ? preview.primaryDuration : preview.duration
         let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks)
         style = s
@@ -232,6 +258,8 @@ extension AppModel {
         guard var copy = extraTracks.first(where: { $0.id == id }) else { return }
         checkpoint()
         copy.id = UUID()
+        copy.lane = nil
+        copy.label = nil
         copy.name += " Copy"
         copy.posX = min(1.2, copy.posX + 0.25)
         copy.posZ = max(-1.0, copy.posZ - 0.1)
@@ -241,8 +269,16 @@ extension AppModel {
     }
 
     func removeDeviceTrack(_ id: UUID) {
-        guard extraTracks.contains(where: { $0.id == id }) else { return }
+        guard let gone = extraTracks.first(where: { $0.id == id }) else { return }
         checkpoint()
+        // The row's first clip going: the next one takes the row over, with its name and lock.
+        if gone.lane == nil, let next = extraTracks.filter({ $0.lane == id }).min(by: { $0.start < $1.start }) {
+            for i in extraTracks.indices where extraTracks[i].lane == id {
+                extraTracks[i].lane = extraTracks[i].id == next.id ? nil : next.id
+                if extraTracks[i].id == next.id { extraTracks[i].label = gone.label }
+            }
+            if lockedDeviceTracks.remove(id) != nil { lockedDeviceTracks.insert(next.id) }
+        }
         extraTracks.removeAll { $0.id == id }
         shots.removeAll { $0.moves(track: id) }
         if case .deviceTrack(id) = selection { selection = nil }
@@ -352,7 +388,7 @@ struct MultiDeviceSection: View {
                 // Quick device selector pills.
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("\(model.deviceTracks.count + 1) devices in scene")
+                        Text("\(model.deviceTracks.filter { $0.lane == nil }.count + 1) devices in scene")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -813,12 +849,13 @@ extension AppModel {
 
     /// A track's name on the timeline: the one it was given, else "Device 2" or "Face Cam".
     func trackTitle(_ track: DeviceTrack) -> String {
+        let track = rowLeader(track.id) ?? track
         if let l = track.label?.trimmingCharacters(in: .whitespaces), !l.isEmpty { return l }
         return track.isFaceCam ? "Face Cam" : "Device \(deviceNumber(track.id))"
     }
 
     func renameDeviceTrack(_ id: UUID, to name: String) {
-        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        guard let lead = rowLeader(id), let i = extraTracks.firstIndex(where: { $0.id == lead.id }) else { return }
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let new: String? = n.isEmpty ? nil : String(n.prefix(40))
         guard extraTracks[i].label != new else { return }
@@ -829,16 +866,68 @@ extension AppModel {
     /// Moves a device track up (-1) or down (+1) among the others: its place on the timeline
     /// and its number.
     func moveDeviceTrack(_ id: UUID, by step: Int) {
-        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
-        let j = i + step
-        guard extraTracks.indices.contains(j) else { return }
+        var rows = deviceRows
+        guard let row = extraTracks.first(where: { $0.id == id })?.row,
+              let i = rows.firstIndex(where: { $0[0].row == row }), rows.indices.contains(i + step) else { return }
         checkpoint()
-        extraTracks.swapAt(i, j)
+        rows.swapAt(i, i + step)
+        extraTracks = rows.flatMap { $0 }
     }
 
     func canMoveDeviceTrack(_ id: UUID, by step: Int) -> Bool {
-        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return false }
-        return extraTracks.indices.contains(i + step)
+        guard let row = extraTracks.first(where: { $0.id == id })?.row,
+              let i = deviceRows.firstIndex(where: { $0[0].row == row }) else { return false }
+        return deviceRows.indices.contains(i + step)
+    }
+
+    /// Asks for recordings or screenshots to play on this row's device after its last clip.
+    func chooseClip(after id: UUID) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.allowsMultipleSelection = true
+        panel.message = "Choose recordings or screenshots to play on this device after its last clip"
+        if panel.runModal() == .OK { addClips(panel.urls, after: id) }
+    }
+
+    /// Adds clips to the end of a row: the same device, playing them one after another.
+    func addClips(_ urls: [URL], after id: UUID) {
+        guard let lead = rowLeader(id), !lead.isFaceCam, !urls.isEmpty else { return }
+        let row = lead.row
+        Task {
+            var made: [DeviceTrack] = []
+            var end = extraTracks.filter { $0.row == row }.map { $0.start + $0.duration }.max() ?? 0
+            for url in urls {
+                guard let info = try? await ClipCheck.info(url) else {
+                    notify("Couldn't add \(url.lastPathComponent) to \(trackTitle(lead)).")
+                    continue
+                }
+                var t = DeviceTrack(url: url, duration: info.duration, start: end)
+                t.takeDevice(of: lead)
+                t.lane = row
+                made.append(t)
+                end += info.duration
+            }
+            guard !made.isEmpty else { return }
+            checkpoint()
+            let at = (extraTracks.lastIndex { $0.row == row } ?? extraTracks.count - 1) + 1
+            extraTracks.insert(contentsOf: made, at: at)
+            selection = .deviceTrack(made[made.count - 1].id)
+            updateSummary()
+        }
+    }
+
+    /// Deletes a whole row: the device and every clip on it.
+    func removeDeviceRow(_ id: UUID) {
+        guard let row = extraTracks.first(where: { $0.id == id })?.row else { return }
+        let ids = Set(extraTracks.filter { $0.row == row }.map(\.id))
+        checkpoint()
+        extraTracks.removeAll { ids.contains($0.id) }
+        shots.removeAll { s in s.deviceTrack.map { ids.contains($0) } ?? false }
+        if case .deviceTrack(let s) = selection, ids.contains(s) { selection = nil }
+        alsoSelected.removeAll { if case .deviceTrack(let s) = $0 { return ids.contains(s) }; return false }
+        lockedDeviceTracks.subtract(ids)
+        resetPrimaryIfAlone()
+        updateSummary()
     }
 
     /// Where the device a move belongs to is on the canvas (x, y: 0...1 of its screen).

@@ -682,6 +682,9 @@ pub struct ExtraDeviceConfig {
     pub device_moves: Vec<CameraMove>,
     /// Drawn as a face cam rather than a device (see `FaceCam`).
     pub face_cam: Option<FaceCam>,
+    /// When its motion counts from (its start when None): a clip that follows another on the
+    /// same device keeps the device's motion going rather than starting it again.
+    pub motion_start: Option<f64>,
 }
 
 impl ExtraDeviceConfig {
@@ -2607,7 +2610,7 @@ impl Engine {
             let tp_s = transition::pose_at(&self.transitions, t).shadow;
             (m, tp_s)
         } else {
-            let local_t = (t - cfg.start).max(0.0);
+            let local_t = (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0);
             let pose = cfg.preset.pose_tuned(local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
             let tp = transition::pose_at(&cfg.transitions(), t);
             let dm = camera::offset_at(&cfg.device_moves, t);
@@ -3775,6 +3778,7 @@ mod multi_device_tests {
             hide_indicators: false,
             device_moves: Vec::new(),
             face_cam: None,
+            motion_start: None,
         }]);
         let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
         let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
@@ -4006,6 +4010,7 @@ mod multi_device_tests {
             touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
             hide_indicators: false, device_moves: Vec::new(),
             face_cam: Some(FaceCam { x: 0.85, y: 0.75, size: 0.3, rounded: false, ring: [1.0; 3], ring_width: 0.03 }),
+            motion_start: None,
         };
         face.end = 10.0;
         engine.set_extra_devices(vec![face]);

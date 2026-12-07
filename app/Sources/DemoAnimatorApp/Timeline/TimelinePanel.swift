@@ -154,15 +154,16 @@ struct TrackLabels: View {
             }
             if !model.extraTracks.isEmpty {
                 Color.clear.frame(height: TimelineMetrics.trackGap)
-                ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
+                ForEach(Array(model.deviceRows.enumerated()), id: \.element[0].row) { idx, clips in
+                    let track = model.rowLeader(clips[0].id) ?? clips[0]
                     LaneLabel(text: model.trackTitle(track),
                               symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
                               deviceTrack: track.id, dimmed: track.hidden,
-                              highlighted: model.selectedDeviceTrack == track.id) {
-                        model.select(.deviceTrack(track.id))
+                              highlighted: clips.contains { $0.id == model.selectedDeviceTrack }) {
+                        model.select(.deviceTrack(clips[0].id))
                     }
                     .frame(height: DeviceTracksView.rowHeight)
-                    .padding(.bottom, idx < model.extraTracks.count - 1 ? TimelineMetrics.eventGap : 0)
+                    .padding(.bottom, idx < model.deviceRows.count - 1 ? TimelineMetrics.eventGap : 0)
                 }
             }
             Color.clear.frame(height: TimelineMetrics.trackGap)
@@ -236,8 +237,11 @@ struct LaneLabel: View {
                         .disabled(!model.canMoveDeviceTrack(deviceTrack, by: -1))
                     Button("Move Down") { model.moveDeviceTrack(deviceTrack, by: 1) }
                         .disabled(!model.canMoveDeviceTrack(deviceTrack, by: 1))
+                    if model.extraTracks.first(where: { $0.id == deviceTrack })?.isFaceCam == false {
+                        Button("Add Clip…") { model.chooseClip(after: deviceTrack) }
+                    }
                     Divider()
-                    Button("Delete Track", role: .destructive) { model.removeDeviceTrack(deviceTrack) }
+                    Button("Delete Track", role: .destructive) { model.removeDeviceRow(deviceTrack) }
                 }
             }
             Spacer(minLength: 2)

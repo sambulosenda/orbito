@@ -525,7 +525,8 @@ public final class Exporter: @unchecked Sendable {
                 renderer.setExtraDevices(devices: extraMedia.map { e in
                     e.track.layerConfig(media: e.media, trimStart: origin, baseStyle: options.style,
                                         frameAspect: Float(width) / Float(max(1, height)),
-                                        moves: options.cameraShots.filter { $0.moves(track: e.track.id) }.map { var s = $0; s.start += lead; return s.move })
+                                        moves: options.cameraShots.filter { $0.moves(track: e.track.id) }.map { var s = $0; s.start += lead; return s.move },
+                                        rowStart: e.track.rowStart(in: options.extraTracks))
                 })
             }
             let frame = CGSize(width: width, height: height)

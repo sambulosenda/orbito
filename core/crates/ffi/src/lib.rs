@@ -282,6 +282,10 @@ pub struct DeviceLayerConfig {
     /// than on a device in the scene.
     #[uniffi(default = None)]
     pub face_cam: Option<FaceCamLayout>,
+    /// When the device's motion counts from (its start when None): a clip following another on
+    /// the same device keeps the motion going.
+    #[uniffi(default = None)]
+    pub motion_start: Option<f64>,
 }
 
 /// Where a face cam sits and how it looks: its centre (fractions of the frame, y down), its
@@ -1423,6 +1427,7 @@ impl FrameRenderer {
                         ring: [f.ring.r, f.ring.g, f.ring.b],
                         ring_width: if f.ring_width.is_finite() { f.ring_width } else { 0.0 },
                     }),
+                    motion_start: d.motion_start.filter(|v| v.is_finite()),
                 }
             })
             .collect();

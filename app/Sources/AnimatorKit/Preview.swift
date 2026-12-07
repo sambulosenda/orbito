@@ -751,7 +751,8 @@ public final class PreviewController {
             guard !track.hidden, let state = extraStates[track.id] else { return nil }
             return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style,
                                      frameAspect: Float(width) / Float(max(1, height)),
-                                     moves: shots.filter { $0.moves(track: track.id) }.map { var s = $0; s.start += lead; return s.move })
+                                     moves: shots.filter { $0.moves(track: track.id) }.map { var s = $0; s.start += lead; return s.move },
+                                     rowStart: track.rowStart(in: extraTracks))
         }
         renderer?.setExtraDevices(devices: configs)
     }

@@ -233,6 +233,9 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     /// Cuts, speed changes and freezes in this track's recording (its own seconds); nil: as
     /// recorded. The track plays the edited recording, `sourceIn` and `duration` in edited time.
     public var edits: EditList? = nil
+    /// The first clip of the row this one follows on (nil: it starts a row of its own). The clips
+    /// of a row are one device playing several recordings, one after another.
+    public var lane: UUID? = nil
     /// Drawn as a face cam rather than on a device (nil: a device).
     public var face: FaceCam? = nil
 
@@ -251,7 +254,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     /// `frameAspect` is the output's (width / height): where a face cam's corner is.
     /// `moves`: this device's own device moves, on the renderer's clock.
     public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9,
-                            moves: [CameraMove] = []) -> DeviceLayerConfig {
+                            moves: [CameraMove] = [], rowStart: Double? = nil) -> DeviceLayerConfig {
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
         return DeviceLayerConfig(
@@ -301,7 +304,9 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
                 let c = f.centre(aspect: frameAspect)
                 return FaceCamLayout(x: c.x, y: c.y, size: min(max(f.size, FaceCam.sizes.lowerBound), FaceCam.sizes.upperBound),
                                      rounded: f.rounded, ring: f.ring, ringWidth: 0.025)
-            }
+            },
+            // A clip after another on the same device: the device's motion keeps going.
+            motionStart: rowStart.flatMap { $0 < start ? $0 - trimStart : nil }
         )
     }
 }
@@ -480,5 +485,50 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
             }
             return primaryDuration
         }
+    }
+}
+
+// MARK: Rows: one device, several clips
+
+extension DeviceTrack {
+    /// The row this clip sits in: its first clip's id.
+    public var row: UUID { lane ?? id }
+
+    /// When this clip's row starts: its earliest clip's start.
+    public func rowStart(in tracks: [DeviceTrack]) -> Double {
+        tracks.filter { $0.row == row }.map(\.start).min() ?? start
+    }
+
+    /// Takes on `other`'s device: hardware, finish, where it stands, how it moves, and whether it
+    /// shows. What it plays, and when, stay its own.
+    public mutating func takeDevice(of o: DeviceTrack) {
+        posX = o.posX; posY = o.posY; posZ = o.posZ; scale = o.scale
+        yawDeg = o.yawDeg; pitchDeg = o.pitchDeg; rollDeg = o.rollDeg
+        deviceModel = o.deviceModel; deviceColor = o.deviceColor; deviceSize = o.deviceSize
+        deviceLogo = o.deviceLogo; flat = o.flat; screenOnly = o.screenOnly; screenCorner = o.screenCorner
+        clay = o.clay; clayColor = o.clayColor
+        linked = o.linked; motion = o.motion; motionSpeed = o.motionSpeed; motionBounce = o.motionBounce
+        hidden = o.hidden; face = o.face
+    }
+
+    public func sameDevice(as o: DeviceTrack) -> Bool {
+        var c = self
+        c.takeDevice(of: o)
+        return c == self
+    }
+
+    /// Keeps every row one device: a clip whose device changed (from `old`) passes the change to
+    /// the rest of its row; otherwise the row's first clip does.
+    public static func syncRows(_ tracks: [DeviceTrack], from old: [DeviceTrack]) -> [DeviceTrack] {
+        let rows = Dictionary(grouping: tracks.indices, by: { tracks[$0].row })
+        guard rows.values.contains(where: { $0.count > 1 }) else { return tracks }
+        let before = Dictionary(old.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var out = tracks
+        for (row, idx) in rows where idx.count > 1 {
+            let changed = idx.first { i in before[tracks[i].id].map { !tracks[i].sameDevice(as: $0) } ?? false }
+            guard let src = changed ?? idx.first(where: { tracks[$0].id == row }) ?? idx.first else { continue }
+            for i in idx where i != src { out[i].takeDevice(of: tracks[src]) }
+        }
+        return out
     }
 }

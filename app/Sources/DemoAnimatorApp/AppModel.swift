@@ -176,6 +176,9 @@ final class AppModel {
     /// Additional 3D device tracks composited in the same scene.
     var extraTracks: [DeviceTrack] = [] {
         didSet {
+            // A row's clips are one device: a change to one goes to the others.
+            let synced = DeviceTrack.syncRows(extraTracks, from: oldValue)
+            if synced != extraTracks { extraTracks = synced }
             preview.setExtraTracks(extraTracks)
             updateSummary() // the title's length is the scene's, which the device tracks can change
         }
@@ -962,7 +965,7 @@ final class AppModel {
     enum TimelineTool: String, CaseIterable { case select, blade, slip }
     var timelineTool: TimelineTool = .select
 
-    static let snappingSetting = "timelineSnapping"
+    nonisolated static let snappingSetting = "timelineSnapping"
     static let effectsFollowSetting = "effectsFollowClips"
     /// Whether dragged clips, bars and keyframes snap to the playhead, cuts, taps and beats (N).
     var snapping: Bool = UserDefaults.standard.object(forKey: AppModel.snappingSetting) as? Bool ?? true {
@@ -3032,7 +3035,7 @@ final class AppModel {
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
         let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
-        let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.count + 1) Devices"
+        let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.filter { $0.lane == nil }.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
         // Set only when it changes: a device drag rebuilds it on every step.

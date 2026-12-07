@@ -14,7 +14,7 @@ struct DeviceTracksView: View {
     static let rowHeight: CGFloat = 44
 
     static func height(_ model: AppModel) -> CGFloat {
-        let n = model.extraTracks.count
+        let n = model.deviceRows.count
         guard n > 0 else { return 0 }
         return CGFloat(n) * rowHeight + CGFloat(n - 1) * TimelineMetrics.eventGap
     }
@@ -22,8 +22,8 @@ struct DeviceTracksView: View {
     var body: some View {
         if !model.extraTracks.isEmpty {
             VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
-                ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
-                    DeviceTrackRow(index: idx, track: track, preview: preview, scale: scale)
+                ForEach(model.deviceRows, id: \.[0].row) { clips in
+                    DeviceRow(clips: clips, preview: preview, scale: scale)
                 }
             }
             .frame(width: scale.width, alignment: .topLeading)
@@ -31,10 +31,37 @@ struct DeviceTracksView: View {
     }
 }
 
+/// One device's row: its clips, one after another, on a lane.
+private struct DeviceRow: View {
+    let clips: [DeviceTrack]
+    let preview: PreviewController
+    let scale: TimelineScale
+
+    var body: some View {
+        let h = DeviceTracksView.rowHeight
+        ZStack(alignment: .topLeading) {
+            // Subtle lane backdrop so timing shifts read clearly across the timeline.
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+                .frame(width: scale.width, height: h)
+            ForEach(Array(clips.enumerated()), id: \.element.id) { i, clip in
+                DeviceTrackRow(track: clip,
+                               prevEnd: i > 0 ? clips[i - 1].start + clips[i - 1].duration : nil,
+                               nextStart: i + 1 < clips.count ? clips[i + 1].start : nil,
+                               preview: preview, scale: scale)
+            }
+        }
+        .frame(width: scale.width, height: h, alignment: .topLeading)
+        .coordinateSpace(.named("deviceTrackRow"))
+    }
+}
+
 private struct DeviceTrackRow: View {
     @Environment(AppModel.self) private var model
-    let index: Int
     let track: DeviceTrack
+    /// Where the clip before it on the row ends and the one after starts: it stays between them.
+    let prevEnd: Double?
+    let nextStart: Double?
     let preview: PreviewController
     let scale: TimelineScale
 
@@ -60,10 +87,7 @@ private struct DeviceTrackRow: View {
         let posterWidth: CGFloat = poster.map { min(w * 0.5, height * CGFloat($0.width) / CGFloat(max(1, $0.height))) } ?? 0
 
         ZStack(alignment: .topLeading) {
-            // Subtle lane backdrop so timing shifts read clearly across the timeline.
-            RoundedRectangle(cornerRadius: r, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-                .frame(width: scale.width, height: height)
+            Color.clear.frame(width: scale.width, height: height).allowsHitTesting(false)
 
             ZStack(alignment: .topLeading) {
                 // A solid bar with the recording's first frame at its start: calmer than a second
@@ -123,8 +147,10 @@ private struct DeviceTrackRow: View {
                     }
                     guard let origin = moveOrigin, let i = model.extraTracks.firstIndex(where: { $0.id == track.id }) else { return }
                     let raw = max(0, origin + scale.seconds(v.translation.width))
-                    let snapped = scale.snap(raw, to: [0, preview.time, preview.trimStart, preview.primaryDuration])
-                    model.extraTracks[i].start = max(0, snapped)
+                    let snapped = scale.snap(raw, to: [0, preview.time, preview.trimStart, preview.primaryDuration]
+                        + [prevEnd, nextStart.map { $0 - track.duration }].compactMap { $0 })
+                    let hi = nextStart.map { $0 - track.duration } ?? .infinity
+                    model.extraTracks[i].start = max(prevEnd ?? 0, min(hi, snapped))
                 }
                 .onEnded { _ in moveOrigin = nil })
             .contextMenu {
@@ -137,11 +163,14 @@ private struct DeviceTrackRow: View {
                 Button("Add Rotation Marker at Playhead") {
                     model.addExtraTrackRotation(track.id)
                 }
+                if !track.isFaceCam {
+                    Button("Add Clip After…") { model.chooseClip(after: track.id) }
+                }
                 Divider()
                 Button("Duplicate Device Track") {
                     model.duplicateDeviceTrack(track.id)
                 }
-                Button("Delete Device Track", role: .destructive) {
+                Button(model.clipsInRow(of: track.id) > 1 ? "Delete Clip" : "Delete Device Track", role: .destructive) {
                     model.removeDeviceTrack(track.id)
                 }
             }
@@ -150,7 +179,6 @@ private struct DeviceTrackRow: View {
             .allowsHitTesting(!model.isLocked(deviceTrack: track.id))
         }
         .frame(width: scale.width, height: height, alignment: .topLeading)
-        .coordinateSpace(.named("deviceTrackRow"))
     }
 
     private func edgeHandle(leading: Bool) -> some View {
@@ -172,13 +200,14 @@ private struct DeviceTrackRow: View {
                     if o.leading {
                         // A recording's leading edge trims into it (as an audio clip's does), so it
                         // can't reach back before the file's first frame.
-                        let earliest = isStill ? o.start : min(o.start, o.sourceIn)
+                        let earliest = min(o.start - (prevEnd ?? 0), isStill ? o.start : min(o.start, o.sourceIn))
                         let delta = min(o.duration - 0.25, max(-earliest, dt))
                         model.extraTracks[i].start = o.start + delta
                         model.extraTracks[i].duration = max(0.25, o.duration - delta)
                         if !isStill { model.extraTracks[i].sourceIn = max(0, o.sourceIn + delta) }
                     } else {
-                        let maxDur = max(preview.duration, preview.extraMediaDurations[track.id] ?? 60)
+                        let room = nextStart.map { $0 - o.start } ?? .infinity
+                        let maxDur = min(room, max(preview.duration, preview.extraMediaDurations[track.id] ?? 60))
                         model.extraTracks[i].duration = min(maxDur, max(0.25, o.duration + dt))
                     }
                 }
