@@ -48,6 +48,8 @@ public enum TakePlanner {
                          "rate", "review", "restore purchases", "upgrade", "try free", "free trial", "start trial", "unlock",
                          "trial", "premium", "days free", "day free", "week free", "month free", "for free", "start free",
                          "go pro", "get pro", "join", "donate", "tip",
+                         // What changes the person's own data: a saved verse, a like, a follow.
+                         "save", "like", "favorite", "favourite", "bookmark", "follow", "pin", "archive", "mark",
                          "privacy policy", "terms", "website", "learn more", "help", "support", "feedback", "contact"]
 
     /// Whether a button with `label` may be tapped by itself.
@@ -92,6 +94,16 @@ public enum TakePlanner {
             if let found = buttons.first(where: { $0.label!.lowercased().trimmingCharacters(in: .whitespaces) == words }) { return found }
         }
         return nil
+    }
+
+    /// Whether the app is drawn on its side (the Simulator turned): its words run up the screen,
+    /// each label taller than it's wide, as the screen is read in its upright coordinates.
+    public static func isSideways(_ tree: SimulatorTree) -> Bool {
+        let w = max(1, tree.size.width), h = max(1, tree.size.height)
+        let words = tree.elements.filter { ($0.label ?? "").count >= 4 }
+        let tall = words.filter { $0.frame.height * h > $0.frame.width * w * 1.5 }.count
+        let wide = words.filter { $0.frame.width * w > $0.frame.height * h * 1.5 }.count
+        return tall >= 2 && tall > wide
     }
 
     /// Whether a system sheet over the app is the App Store's: signing in to an Apple Account,

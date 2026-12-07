@@ -79,7 +79,14 @@ extension AgentBridge {
                 await SimulatorApps.stage(device, for: bundle, location: location)
             }
             try await Task.sleep(for: .seconds(1.5))
-            return try await read()
+            let first = try await read()
+            // A phone's app drawn sideways: the Simulator's been turned (Orbito can't turn an
+            // iPhone back), and every video would show the phone lying on its side.
+            if !device.isDuo, device.name.localizedCaseInsensitiveContains("iphone"), TakePlanner.isSideways(first) {
+                say("stopped: \(device.name) is turned on its side")
+                throw Refusal("TURNED", "\(device.name) is turned on its side, so \(app.name) is drawn sideways. Turn it upright in Simulator (Device > Rotate Left or Right) and try again.")
+            }
+            return first
         }
         /// The screen now. A system alert over the app (a permission it asks for, though granted)
         /// is answered Allow first: it's not the app, and nothing in a take should be an alert.

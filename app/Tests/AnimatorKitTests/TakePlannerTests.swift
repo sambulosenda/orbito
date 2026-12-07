@@ -60,7 +60,7 @@ final class TakePlannerTests: XCTestCase {
     }
 
     func testTrialsAndTheAppStoresSheetsAreNeverTapped() {
-        for label in ["Try 7 days free", "Start free trial", "Go Premium", "Get Pro", "Unlock everything"] {
+        for label in ["Try 7 days free", "Start free trial", "Go Premium", "Get Pro", "Unlock everything", "Save verse", "Like", "Follow"] {
             XCTAssertFalse(TakePlanner.isSafe(label), label)
         }
         XCTAssertTrue(TakePlanner.isSafe("Find my first loop"))
@@ -81,6 +81,23 @@ final class TakePlannerTests: XCTestCase {
         ])
         XCTAssertEqual(TakePlanner.onwardButton(in: paywall)?.label, "Close and continue with the free puzzle")
         XCTAssertEqual(TakePlanner.allowButton(in: location)?.label, "Allow While Using App")
+    }
+
+    func testAnAppDrawnOnItsSideIsNoticed() {
+        let turned = SimulatorTree(app: "com.example.bible", size: CGSize(width: 402, height: 874), elements: [
+            el("for by grace you have been saved through faith", text, 0, 0.112, 0.104, 0.699),
+            el("Daily verse", text, 0.151, 0.124, 0.036, 0.074),
+            el("BEREA", header, 0.859, 0.44, 0.054, 0.12),
+            el("Settings", button, 0.844, 0.907, 0.089, 0.045),
+        ])
+        XCTAssertTrue(TakePlanner.isSideways(turned))
+        let upright = SimulatorTree(app: "com.example.bible", size: CGSize(width: 402, height: 874), elements: [
+            el("for by grace you have been saved through faith", text, 0.09, 0.456, 0.803, 0.097),
+            el("Daily verse", text, 0.114, 0.418, 0.162, 0.016),
+            el("BEREA", header, 0.369, 0.084, 0.261, 0.025),
+        ])
+        XCTAssertFalse(TakePlanner.isSideways(upright))
+        XCTAssertFalse(TakePlanner.isSideways(walkHome))
     }
 
     func testTheTabBarIsTheRowOfButtonsAlongTheBottom() {
