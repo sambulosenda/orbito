@@ -8,6 +8,7 @@ extension AgentBridge {
     func editMore(_ op: String, args: [String: Any], agent: String) async throws -> [String: Any]? {
         switch op {
         case "edit_timeline": return try await editTimeline(args, agent: agent)
+        case "edit_devices": return try await editDevices(args, agent: agent)
         case "edit_audio": return try await editAudio(args, agent: agent)
         case "edit_captions": return try await editCaptions(args, agent: agent)
         case "polish": return try await polish(args, agent: agent)

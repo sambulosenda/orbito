@@ -291,6 +291,43 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "edit_devices",
+        "description": "The extra devices of a project open in Orbito (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip or (whole_device) the device; reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
+                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
+                "id": ["type": "string", "description": "The device clip (ids from list). move: the device to move (none: Device 1)."],
+                "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
+                "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
+                "after": ["type": "string", "description": "add: a clip id: the files play on that device after its last clip."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence"], "description": "add, layout: how the devices are arranged."],
+                "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
+                "scale": ["type": "number", "description": "Size against Device 1 (0.9 is a little smaller)."],
+                "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
+                "pitch": ["type": "number"], "roll": ["type": "number"],
+                "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
+                "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
+                "hidden": ["type": "boolean"],
+                "name": ["type": "string", "description": "set: the device's name on the timeline."],
+                "start": ["type": "number", "description": "set, add: when the clip appears. move: when the move starts."],
+                "duration": ["type": "number", "description": "set: how long the clip shows. move: how long the move takes (2)."],
+                "whole_device": ["type": "boolean", "description": "delete: the device and all its clips, not only this clip."],
+                "by": ["type": "integer", "description": "reorder: -1 up, 1 down."],
+                "time": ["type": "number", "description": "split, delete_part, speed, freeze: where, on the clip's span."],
+                "rate": ["type": "number", "description": "speed: 0.1-8."],
+                "seconds": ["type": "number", "description": "freeze: how long to hold (1)."],
+                "pan_x": ["type": "number"], "pan_y": ["type": "number", "description": "move: shift across the frame, fractions of it."],
+                "zoom": ["type": "number", "description": "move: nearer (above 1) or further (0.3-3)."],
+                "hold": ["type": "boolean", "description": "move: keep the pose after (true), or ease back."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
         "name": "edit_audio",
         "description": "Music, voice-over and sounds on a project open in Orbito, each call one undo step named for you. recording sets the volume of the recording's own sound (0 mutes it). add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Orbito adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
         "inputSchema": [
@@ -1215,7 +1252,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
 
-        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
+        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
             return toolResult(try AgentLink.call(op, args: args, agent: agentName))

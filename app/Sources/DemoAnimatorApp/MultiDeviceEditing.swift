@@ -199,20 +199,7 @@ extension AppModel {
             var created: [DeviceTrack] = []
             for url in urls {
                 do {
-                    let info = try await ClipCheck.info(url)
-                    var track = DeviceTrack(url: url, duration: info.duration, start: 0)
-                    // Match hardware silhouette to recording dimensions when possible.
-                    if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
-                       let px = try? await loaded.pixelSize() {
-                        track.deviceSize = .matching(pixels: px)
-                        if DeviceSize.isComputerScreen(pixels: px) { track.deviceSize = .laptop }
-                    }
-                    // Alternate frame finish so paired phones immediately read as distinct hardware.
-                    let colors: [DeviceColor] = [.black, .silver, .burgundy, .glacier]
-                    track.deviceColor = colors[(extraTracks.count + created.count) % colors.count]
-                    track.deviceLogo = style.deviceLogo
-                    track.flat = style.flat
-                    created.append(track)
+                    created.append(try await makeDeviceTrack(url, index: extraTracks.count + created.count))
                 } catch {
                     notify("Couldn't add \(url.lastPathComponent) as a device track.")
                 }
@@ -232,13 +219,52 @@ extension AppModel {
         }
     }
 
+    /// A new device for a recording or screenshot: hardware that matches its shape, a finish that
+    /// tells it from the others (by `index`), the project's logo and style.
+    func makeDeviceTrack(_ url: URL, index: Int) async throws -> DeviceTrack {
+        let info = try await ClipCheck.info(url)
+        var track = DeviceTrack(url: url, duration: info.duration, start: 0)
+        if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
+           let px = try? await loaded.pixelSize() {
+            track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? .laptop : .matching(pixels: px)
+        }
+        let colors: [DeviceColor] = [.black, .silver, .burgundy, .glacier]
+        track.deviceColor = colors[index % colors.count]
+        track.deviceLogo = style.deviceLogo
+        track.flat = style.flat
+        return track
+    }
+
+    /// Clips to follow a row's last one, on its device (not yet added).
+    func makeClips(_ urls: [URL], after id: UUID) async throws -> [DeviceTrack] {
+        guard let lead = rowLeader(id), !lead.isFaceCam else { return [] }
+        var end = extraTracks.filter { $0.row == lead.row }.map { $0.start + $0.duration }.max() ?? 0
+        var made: [DeviceTrack] = []
+        for url in urls {
+            let info = try await ClipCheck.info(url)
+            var t = DeviceTrack(url: url, duration: info.duration, start: end)
+            t.takeDevice(of: lead)
+            t.lane = lead.row
+            made.append(t)
+            end += info.duration
+        }
+        return made
+    }
+
+    /// Puts clips made by `makeClips` at the end of their row.
+    func insertClips(_ made: [DeviceTrack]) {
+        guard let row = made.first?.row else { return }
+        let at = (extraTracks.lastIndex { $0.row == row } ?? extraTracks.count - 1) + 1
+        extraTracks.insert(contentsOf: made, at: at)
+    }
+
     func applyMultiDeviceLayout(_ layout: MultiDeviceLayout) {
         guard !deviceTracks.isEmpty else { return }
         checkpoint()
         applyLayoutWithoutCheckpoint(layout)
     }
 
-    private func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
+    func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
         var s = style
         var p = primaryPlacement
         // Devices only: a face cam keeps its corner. One per row: the rest of a row follow its first.
@@ -892,25 +918,15 @@ extension AppModel {
     /// Adds clips to the end of a row: the same device, playing them one after another.
     func addClips(_ urls: [URL], after id: UUID) {
         guard let lead = rowLeader(id), !lead.isFaceCam, !urls.isEmpty else { return }
-        let row = lead.row
         Task {
-            var made: [DeviceTrack] = []
-            var end = extraTracks.filter { $0.row == row }.map { $0.start + $0.duration }.max() ?? 0
-            for url in urls {
-                guard let info = try? await ClipCheck.info(url) else {
-                    notify("Couldn't add \(url.lastPathComponent) to \(trackTitle(lead)).")
-                    continue
-                }
-                var t = DeviceTrack(url: url, duration: info.duration, start: end)
-                t.takeDevice(of: lead)
-                t.lane = row
-                made.append(t)
-                end += info.duration
+            let made: [DeviceTrack]
+            do { made = try await makeClips(urls, after: id) } catch {
+                notify("Couldn't add those files to \(trackTitle(lead)): \(error.localizedDescription)")
+                return
             }
             guard !made.isEmpty else { return }
             checkpoint()
-            let at = (extraTracks.lastIndex { $0.row == row } ?? extraTracks.count - 1) + 1
-            extraTracks.insert(contentsOf: made, at: at)
+            insertClips(made)
             selection = .deviceTrack(made[made.count - 1].id)
             updateSummary()
         }
@@ -951,27 +967,39 @@ extension AppModel {
     /// whole recording the first time) and the playhead in the track's edited seconds; false: nothing
     /// to do there. The track keeps its start; its length follows what's left (or what a freeze adds).
     func editDeviceTrack(_ id: UUID, _ name: String, _ change: (inout EditList, Double) -> Bool) {
-        guard !refuseLocked(.video), !isLocked(deviceTrack: id),
-              let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
-        var track = extraTracks[i]
-        let local = preview.time - track.start + track.sourceIn
-        guard preview.time >= track.start, preview.time <= track.start + track.duration else {
-            notify("Move the playhead over \(trackTitle(track))'s clip to \(name.lowercased()) it.")
-            return
+        guard !refuseLocked(.video), !isLocked(deviceTrack: id) else { return }
+        switch editedDeviceTrack(id, at: preview.time, name, change) {
+        case .failure(let why): notify(why.message)
+        case .success(let track):
+            checkpoint()
+            preview.pause()
+            if let i = extraTracks.firstIndex(where: { $0.id == id }) { extraTracks[i] = track }
         }
-        guard let length = track.edits?.duration ?? preview.extraMediaDurations[id], length > 0 else { return }
+    }
+
+    struct DeviceEditRefusal: Error { let message: String }
+
+    /// The device track with its edit changed at `t` (the timeline's seconds, as the playhead's),
+    /// or why it can't be: nothing is changed here.
+    func editedDeviceTrack(_ id: UUID, at t: Double, _ name: String,
+                           _ change: (inout EditList, Double) -> Bool) -> Result<DeviceTrack, DeviceEditRefusal> {
+        guard var track = extraTracks.first(where: { $0.id == id }) else { return .failure(.init(message: "There's no such device track.")) }
+        guard !track.url.isStillImage else { return .failure(.init(message: "\(trackTitle(track)) shows a screenshot: only recordings can be cut.")) }
+        guard t >= track.start, t <= track.start + track.duration else {
+            return .failure(.init(message: "Move the playhead over \(trackTitle(track))'s clip to \(name.lowercased()) it."))
+        }
+        guard let length = track.edits?.duration ?? preview.extraMediaDurations[id], length > 0 else {
+            return .failure(.init(message: "\(trackTitle(track))'s recording is still loading: try again in a moment."))
+        }
         var e = track.edits ?? EditList(duration: length)
         let before = e.duration
-        guard change(&e, local), e != track.edits else {
-            notify("\(name): nothing to change at the playhead on \(trackTitle(track)) (it needs a clip under it, away from a cut).")
-            return
+        guard change(&e, t - track.start + track.sourceIn), e != track.edits else {
+            return .failure(.init(message: "\(name): nothing to change there on \(trackTitle(track)) (it needs a clip under it, away from a cut)."))
         }
-        checkpoint()
-        preview.pause()
         let grew = e.duration - before
         track.edits = e
         track.duration = max(0.25, min(e.duration - track.sourceIn, track.duration + max(0, grew)))
-        extraTracks[i] = track
+        return .success(track)
     }
 
     /// A device track's cuts, in timeline seconds, for its bar.
@@ -982,6 +1010,6 @@ extension AppModel {
     }
 }
 
-private extension URL {
+extension URL {
     var isStillImage: Bool { UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false }
 }

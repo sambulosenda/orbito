@@ -207,11 +207,11 @@ final class CaptionsAndMCPTests: XCTestCase {
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
         XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "orbito")
 
-        // Verify tools/list returns all 32 tools, record, gesture and the zero-touch ones among them.
+        // Verify tools/list returns all 33 tools, record, gesture, edit_devices and the zero-touch ones among them.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 32)
-        XCTAssertTrue(Set(["record", "gesture", "simulator_app", "make_videos_for_app"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
+        XCTAssertEqual(tools.count, 33)
+        XCTAssertTrue(Set(["record", "gesture", "simulator_app", "make_videos_for_app", "edit_devices"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
 
         // Verify create_project wrote a package holding valid v3 project JSON.
         XCTAssertTrue(ProjectPackage.isPackage(projectOut), "create_project writes a package")
