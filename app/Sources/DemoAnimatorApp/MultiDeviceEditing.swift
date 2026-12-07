@@ -807,8 +807,38 @@ struct FoldInspector: View {
 extension AppModel {
     /// A move's name on the timeline: "Device 2 Move" for another device's move.
     func deviceMoveTitle(_ shot: CameraShot) -> String {
-        guard let id = shot.deviceTrack, let i = extraTracks.firstIndex(where: { $0.id == id }) else { return shot.displayTitle }
-        return "Device \(i + 2) Move"
+        guard let id = shot.deviceTrack, let track = extraTracks.first(where: { $0.id == id }) else { return shot.displayTitle }
+        return trackTitle(track) + " Move"
+    }
+
+    /// A track's name on the timeline: the one it was given, else "Device 2" or "Face Cam".
+    func trackTitle(_ track: DeviceTrack) -> String {
+        if let l = track.label?.trimmingCharacters(in: .whitespaces), !l.isEmpty { return l }
+        return track.isFaceCam ? "Face Cam" : "Device \(deviceNumber(track.id))"
+    }
+
+    func renameDeviceTrack(_ id: UUID, to name: String) {
+        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new: String? = n.isEmpty ? nil : String(n.prefix(40))
+        guard extraTracks[i].label != new else { return }
+        checkpoint()
+        extraTracks[i].label = new
+    }
+
+    /// Moves a device track up (-1) or down (+1) among the others: its place on the timeline
+    /// and its number.
+    func moveDeviceTrack(_ id: UUID, by step: Int) {
+        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + step
+        guard extraTracks.indices.contains(j) else { return }
+        checkpoint()
+        extraTracks.swapAt(i, j)
+    }
+
+    func canMoveDeviceTrack(_ id: UUID, by step: Int) -> Bool {
+        guard let i = extraTracks.firstIndex(where: { $0.id == id }) else { return false }
+        return extraTracks.indices.contains(i + step)
     }
 
     /// Where the device a move belongs to is on the canvas (x, y: 0...1 of its screen).

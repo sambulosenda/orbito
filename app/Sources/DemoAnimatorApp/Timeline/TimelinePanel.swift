@@ -116,7 +116,9 @@ struct TrackLabels: View {
         let events = EventTrack.events(model, preview: preview)
         let kinds = EventTrack.rowKinds(events)
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: TimelineMetrics.rulerHeight + TimelineMetrics.trackGap)
+            AddTrackMenu()
+                .frame(height: TimelineMetrics.rulerHeight, alignment: .leading)
+                .padding(.bottom, TimelineMetrics.trackGap)
             if kinds.isEmpty {
                 LaneLabel(text: "Overlays", symbol: "square.stack")
                     .frame(height: TimelineMetrics.eventRow)
@@ -153,7 +155,7 @@ struct TrackLabels: View {
             if !model.extraTracks.isEmpty {
                 Color.clear.frame(height: TimelineMetrics.trackGap)
                 ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
-                    LaneLabel(text: track.isFaceCam ? "Face Cam" : "Device \(model.deviceNumber(track.id))",
+                    LaneLabel(text: model.trackTitle(track),
                               symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
                               deviceTrack: track.id, dimmed: track.hidden,
                               highlighted: model.selectedDeviceTrack == track.id) {
@@ -197,6 +199,9 @@ struct LaneLabel: View {
     /// Clicking the name (a device track's selects it).
     var action: (() -> Void)?
     @State private var hovering = false
+    /// A device track's name being typed (double-click or Rename… to start).
+    @State private var renaming: String?
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         HStack(spacing: 5) {
@@ -206,13 +211,35 @@ struct LaneLabel: View {
                     .foregroundStyle(highlighted ? Color.accentColor : .secondary)
                     .frame(width: 16)
                     .opacity(text == nil ? 0.55 : 1)
-                if let text {
+                if let deviceTrack, renaming != nil {
+                    TextField("Name", text: Binding(get: { renaming ?? "" }, set: { renaming = $0 }))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($nameFocused)
+                        .onSubmit { finishRename(deviceTrack) }
+                        .onExitCommand { renaming = nil }
+                        .onChange(of: nameFocused) { if !nameFocused { finishRename(deviceTrack) } }
+                        .onAppear { nameFocused = true }
+                } else if let text {
                     Text(text).font(.system(size: 12)).foregroundStyle(highlighted ? .primary : .secondary).lineLimit(1)
+                        .help(deviceTrack != nil ? "\(text) · double-click to rename" : text)
                 }
             }
             .opacity(dimmed ? 0.45 : 1)
             .contentShape(Rectangle())
+            .onTapGesture(count: 2) { if deviceTrack != nil { renaming = text ?? "" } }
             .onTapGesture { action?() }
+            .contextMenu {
+                if let deviceTrack {
+                    Button("Rename…") { renaming = text ?? "" }
+                    Button("Move Up") { model.moveDeviceTrack(deviceTrack, by: -1) }
+                        .disabled(!model.canMoveDeviceTrack(deviceTrack, by: -1))
+                    Button("Move Down") { model.moveDeviceTrack(deviceTrack, by: 1) }
+                        .disabled(!model.canMoveDeviceTrack(deviceTrack, by: 1))
+                    Divider()
+                    Button("Delete Track", role: .destructive) { model.removeDeviceTrack(deviceTrack) }
+                }
+            }
             Spacer(minLength: 2)
             HStack(spacing: 0) {
                 if hasEye { eye.opacity(hovering || isOff ? 1 : 0.45) }
@@ -227,6 +254,12 @@ struct LaneLabel: View {
     }
 
     private var name: String { text ?? lane?.title ?? "this track" }
+
+    private func finishRename(_ id: UUID) {
+        guard let r = renaming else { return }
+        renaming = nil
+        model.renameDeviceTrack(id, to: r)
+    }
 
     private var hasEye: Bool { deviceTrack != nil || (lane?.canSwitchOff ?? false) }
     private var hasLock: Bool { deviceTrack != nil || lane != nil }
@@ -892,5 +925,29 @@ struct ModeToggle: View {
         .help(help + (on ? " · On" : " · Off"))
         .accessibilityLabel(name)
         .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
+/// "+ Track" over the track names: what can be added as a track of its own.
+struct AddTrackMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("Device Track…") { model.chooseDeviceTrack() }
+            Button("Face Cam…") { model.chooseFaceCam() }
+            Divider()
+            Button("Title at Playhead") { model.addTitle() }
+            Button("Music…") { model.chooseMusic() }
+        } label: {
+            Label("Track", systemImage: "plus")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.input == nil)
+        .help("Add a track: another device, a face cam, a title or music")
+        .accessibilityLabel("Add Track")
     }
 }

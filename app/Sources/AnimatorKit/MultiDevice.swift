@@ -228,6 +228,8 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var censors: [Censor] = []
     public var touches = TouchSet()
     public var hidden: Bool = false
+    /// The track's name on the timeline, when someone has given it one ("Device 2" otherwise).
+    public var label: String? = nil
     /// Drawn as a face cam rather than on a device (nil: a device).
     public var face: FaceCam? = nil
 
