@@ -371,7 +371,7 @@ public final class Exporter: @unchecked Sendable {
         var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
         for track in options.extraTracks where !track.hidden {
             do {
-                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration)
+                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration, edits: track.edits)
                 extraMedia.append((track, loaded))
             } catch {
                 // Named, so the failure says which device's file to put back (or hide).

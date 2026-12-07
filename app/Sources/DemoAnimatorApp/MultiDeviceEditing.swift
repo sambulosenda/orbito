@@ -847,3 +847,52 @@ extension AppModel {
         return preview.framePoint(x: x, y: y)
     }
 }
+
+// MARK: Editing a device track's recording
+
+extension AppModel {
+    /// The selected device track, when it's a recording the clip tools can edit (not a screenshot).
+    var editableDeviceTrack: UUID? {
+        guard let id = selectedDeviceTrack, let t = extraTracks.first(where: { $0.id == id }),
+              !t.url.isStillImage else { return nil }
+        return id
+    }
+
+    /// Changes a device track's own edit at the playhead. `change` gets the edit (made from the
+    /// whole recording the first time) and the playhead in the track's edited seconds; false: nothing
+    /// to do there. The track keeps its start; its length follows what's left (or what a freeze adds).
+    func editDeviceTrack(_ id: UUID, _ name: String, _ change: (inout EditList, Double) -> Bool) {
+        guard !refuseLocked(.video), !isLocked(deviceTrack: id),
+              let i = extraTracks.firstIndex(where: { $0.id == id }) else { return }
+        var track = extraTracks[i]
+        let local = preview.time - track.start + track.sourceIn
+        guard preview.time >= track.start, preview.time <= track.start + track.duration else {
+            notify("Move the playhead over \(trackTitle(track))'s clip to \(name.lowercased()) it.")
+            return
+        }
+        guard let length = track.edits?.duration ?? preview.extraMediaDurations[id], length > 0 else { return }
+        var e = track.edits ?? EditList(duration: length)
+        let before = e.duration
+        guard change(&e, local), e != track.edits else {
+            notify("\(name): nothing to change at the playhead on \(trackTitle(track)) (it needs a clip under it, away from a cut).")
+            return
+        }
+        checkpoint()
+        preview.pause()
+        let grew = e.duration - before
+        track.edits = e
+        track.duration = max(0.25, min(e.duration - track.sourceIn, track.duration + max(0, grew)))
+        extraTracks[i] = track
+    }
+
+    /// A device track's cuts, in timeline seconds, for its bar.
+    func deviceTrackCuts(_ track: DeviceTrack) -> [Double] {
+        guard let e = track.edits else { return [] }
+        return e.starts.dropFirst().map { track.start + $0 - track.sourceIn }
+            .filter { $0 > track.start + 0.01 && $0 < track.start + track.duration - 0.01 }
+    }
+}
+
+private extension URL {
+    var isStillImage: Bool { UTType(filenameExtension: pathExtension)?.conforms(to: .image) ?? false }
+}

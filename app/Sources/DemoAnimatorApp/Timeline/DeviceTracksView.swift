@@ -88,6 +88,14 @@ private struct DeviceTrackRow: View {
                          marks: (track.rotationMarkers.isEmpty ? [] : ["rotate.right"]) + (track.hidden ? ["eye.slash.fill"] : []),
                          leading: posterWidth + 6)
 
+                // Its own cuts (split, deleted, sped-up or frozen parts).
+                ForEach(model.deviceTrackCuts(track), id: \.self) { t in
+                    Rectangle().fill(Color.black.opacity(0.7))
+                        .frame(width: 2, height: height)
+                        .offset(x: scale.x(t) - x0 - 1)
+                        .allowsHitTesting(false)
+                }
+
                 // Border & selection highlight.
                 RoundedRectangle(cornerRadius: r, style: .continuous)
                     .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.24), lineWidth: selected ? 2 : 1)

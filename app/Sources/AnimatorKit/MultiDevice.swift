@@ -230,6 +230,9 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var hidden: Bool = false
     /// The track's name on the timeline, when someone has given it one ("Device 2" otherwise).
     public var label: String? = nil
+    /// Cuts, speed changes and freezes in this track's recording (its own seconds); nil: as
+    /// recorded. The track plays the edited recording, `sourceIn` and `duration` in edited time.
+    public var edits: EditList? = nil
     /// Drawn as a face cam rather than on a device (nil: a device).
     public var face: FaceCam? = nil
 
@@ -286,7 +289,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             leave: leave,
             rotationMarkers: rotationMarkers.map { $0.marker(trimStart: trimStart) },
             censors: censors.map(\.region),
-            touches: touches.tracks,
+            touches: (edits?.remap(touches) ?? touches).tracks,
             touchOffset: sourceIn,
             indicatorRadius: touches.indicatorRadius,
             rippleSize: baseStyle.rippleSize,

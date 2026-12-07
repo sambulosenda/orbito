@@ -101,6 +101,8 @@ public final class PreviewController {
     @MainActor
     private final class ExtraTrackState {
         let url: URL
+        /// The edit the media was loaded with: a different one reloads it.
+        var edits: EditList?
         let media: MediaInput
         var player: AVPlayer?
         var videoOutput: AVPlayerItemVideoOutput?
@@ -771,15 +773,17 @@ public final class PreviewController {
         // Update total scene duration when extra tracks extend past the primary recording.
         updateSceneDuration()
         // Load any new or changed track URLs asynchronously.
-        let toLoad = tracks.filter { t in extraStates[t.id]?.url != t.url }
+        let toLoad = tracks.filter { t in extraStates[t.id].map { $0.url != t.url || $0.edits != t.edits } ?? true }
         pushExtraDevices()
         renderCurrent()
         for track in toLoad {
-            let id = track.id, url = track.url, dur = track.duration
+            let id = track.id, url = track.url, dur = track.duration, edits = track.edits
             Task {
-                guard let loaded = try? await MediaInput.load(url, stillDuration: dur) else { return }
-                guard self.extraTracks.contains(where: { $0.id == id && $0.url == url }) else { return }
+                guard let loaded = try? await MediaInput.load(url, stillDuration: dur, edits: edits) else { return }
+                guard self.extraTracks.contains(where: { $0.id == id && $0.url == url && $0.edits == edits }) else { return }
+                self.extraStates[id]?.player?.pause()
                 let state = ExtraTrackState(url: url, media: loaded)
+                state.edits = edits
                 self.extraStates[id] = state
                 self.extraPosters[id] = loaded.poster
                 self.extraDeviceNames[id] = loaded.deviceName

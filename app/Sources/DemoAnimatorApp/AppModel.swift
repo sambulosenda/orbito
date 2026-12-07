@@ -1965,7 +1965,10 @@ final class AppModel {
 
     var canEdit: Bool { input != nil && !preview.isStill && sourceDuration > 0 }
     var hasEdits: Bool { edits != nil }
-    var canDeleteClip: Bool { (edits?.segments.count ?? 1) > 1 }
+    var canDeleteClip: Bool {
+        if let id = editableDeviceTrack { return (extraTracks.first { $0.id == id }?.edits?.segments.count ?? 1) > 1 }
+        return (edits?.segments.count ?? 1) > 1
+    }
 
     private func apply(_ new: EditList) {
         checkpoint()
@@ -2066,6 +2069,11 @@ final class AppModel {
     func splitAtPlayhead() {
         // A selected audio clip under the playhead splits instead of the video.
         if selectedAudio != nil, splitAudioAtPlayhead() { return }
+        // So does a selected device track's recording.
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Split") { e, t in e.split(at: t) }
+            return
+        }
         guard canEdit else {
             if splitAudioAtPlayhead() { return }
             notify(preview.isStill ? "A screenshot has nothing to split. Split works on recordings and on audio clips."
@@ -2085,6 +2093,14 @@ final class AppModel {
     }
 
     func deleteClipAtPlayhead() {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Delete Clip") { e, t in
+                guard e.segments.count > 1, let i = e.segmentIndex(at: t) else { return false }
+                e.delete(segment: i)
+                return true
+            }
+            return
+        }
         checkpoint()
         var e = workingEdits
         guard let i = targetClip(in: e), e.segments.count > 1 else {
@@ -2234,6 +2250,14 @@ final class AppModel {
     }
 
     func setClipSpeed(_ speed: Double) {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Speed") { e, t in
+                guard let i = e.segmentIndex(at: t), !e.segments[i].freeze else { return false }
+                e.setSpeed(speed, segment: i)
+                return true
+            }
+            return
+        }
         checkpoint()
         var e = workingEdits
         guard let i = targetClip(in: e), !e.segments[i].freeze else { NSSound.beep(); return }
@@ -2242,11 +2266,20 @@ final class AppModel {
     }
 
     var speedAtPlayhead: Double? {
+        if let id = editableDeviceTrack, let t = extraTracks.first(where: { $0.id == id }) {
+            guard let e = t.edits else { return 1 }
+            guard let i = e.segmentIndex(at: preview.time - t.start + t.sourceIn) else { return nil }
+            return e.segments[i].freeze ? nil : e.segments[i].speed
+        }
         guard let e = edits, let i = targetClip(in: e) else { return edits == nil ? 1 : nil }
         return e.segments[i].freeze ? nil : e.segments[i].speed
     }
 
     func freezeAtPlayhead(seconds: Double) {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Freeze Frame") { e, t in e.freeze(at: t, seconds: seconds); return true }
+            return
+        }
         var e = workingEdits
         e.freeze(at: preview.time, seconds: seconds)
         apply(e)
