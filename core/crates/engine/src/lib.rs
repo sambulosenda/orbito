@@ -2595,8 +2595,15 @@ impl Engine {
             * Mat4::from_rotation_z(-rot_z);
 
         let (model, tp_shadow) = if cfg.linked {
-            // Rigidly linked to the primary device's motion, transitions, and device moves.
-            let m = group_mat * local_offset * local_rot;
+            // Rigidly linked to the primary device's motion, transitions, and device moves, plus
+            // its own device moves on top: moved in the group's space, turned about its centre.
+            let dm = camera::offset_at(&cfg.device_moves, t);
+            let own_move = Mat4::from_translation(Vec3::new(dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh));
+            let own_turn = Mat4::from_rotation_y(dm.yaw)
+                * Mat4::from_rotation_x(-dm.pitch)
+                * Mat4::from_rotation_z(-dm.roll)
+                * Mat4::from_scale(Vec3::splat((1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0)));
+            let m = group_mat * own_move * local_offset * own_turn * local_rot;
             let tp_s = transition::pose_at(&self.transitions, t).shadow;
             (m, tp_s)
         } else {

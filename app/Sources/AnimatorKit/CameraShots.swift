@@ -109,6 +109,8 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var kind: CameraMoveKind
     public var target: ShotTarget = .camera
+    /// A device move's device: an extra device track's id, or nil for the main device.
+    public var deviceTrack: UUID? = nil
     public var start: Double
     public var duration: Double = 3
     public var amount: Float = 0.5
@@ -138,7 +140,7 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case id, kind, target, start, duration, amount, rect, keys, hold, blend }
+    enum CodingKeys: String, CodingKey { case id, kind, target, deviceTrack, start, duration, amount, rect, keys, hold, blend }
 
     /// A device move at `start`: from rest, a turn to the right that lifts a little.
     public static func deviceMove(start: Double, duration: Double = 3) -> CameraShot {
@@ -155,6 +157,10 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
     }
 
     public var isDevice: Bool { target == .device }
+    /// A move of the main device (a camera move, or a device move of another device, is not).
+    public var movesMainDevice: Bool { isDevice && deviceTrack == nil }
+    /// Moves the extra device track `id`.
+    public func moves(track id: UUID) -> Bool { isDevice && deviceTrack == id }
     public var displayTitle: String { isDevice ? "Device Move" : kind.title }
     public var displaySymbol: String { isDevice ? "iphone.gen3" : kind.symbol }
 
@@ -163,6 +169,7 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
         kind = try c.decode(CameraMoveKind.self, forKey: .kind)
         target = try c.decodeIfPresent(ShotTarget.self, forKey: .target) ?? .camera
+        deviceTrack = try c.decodeIfPresent(UUID.self, forKey: .deviceTrack)
         start = try c.decode(Double.self, forKey: .start)
         duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 3
         amount = try c.decodeIfPresent(Float.self, forKey: .amount) ?? 0.5

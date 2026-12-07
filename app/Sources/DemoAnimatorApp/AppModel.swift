@@ -2686,12 +2686,16 @@ final class AppModel {
         selectedShot = s.id
     }
 
-    /// Adds a device move (the device's own keyframed pose) at the playhead.
+    /// Adds a device move (the device's own keyframed pose) at the playhead: for the selected
+    /// device, the main one if none of the others is selected.
     func addDeviceMove() {
         guard !refuseLocked(.device) else { return }
         checkpoint()
         let start = max(0, preview.time - preview.trimStart)
-        let s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
+        var s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
+        if let id = selectedDeviceTrack, extraTracks.contains(where: { $0.id == id && !$0.isFaceCam }) {
+            s.deviceTrack = id
+        }
         shots.append(s)
         selectedShot = s.id
     }

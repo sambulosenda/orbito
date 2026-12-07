@@ -56,7 +56,12 @@ struct GizmoGeometry {
     let radius: CGFloat
 
     @MainActor init?(preview: PreviewController, size: CGSize) {
-        guard let c = preview.framePoint(x: 0.5, y: 0.5), let r = preview.framePoint(x: 1, y: 0.5) else { return nil }
+        self.init(size: size) { preview.framePoint(x: $0, y: $1) }
+    }
+
+    /// `point`: where a point of the device's screen (0...1 each way) is, in 0...1 of the canvas.
+    init?(size: CGSize, point: (Float, Float) -> CGPoint?) {
+        guard let c = point(0.5, 0.5), let r = point(1, 0.5) else { return nil }
         let centre = CGPoint(x: c.x * size.width, y: c.y * size.height)
         let right = CGPoint(x: r.x * size.width, y: r.y * size.height)
         let dx = right.x - centre.x, dy = right.y - centre.y
@@ -187,6 +192,8 @@ struct GizmoGeometry {
 struct DeviceGizmo: View {
     let preview: PreviewController
     let size: CGSize
+    /// Which device it's on: the main one, or an extra device track.
+    var track: UUID? = nil
     let pose: GizmoPose
     /// A keyframe is being set (a device move): marked, so it's clear the change is timed.
     var keyframing = false
@@ -203,7 +210,10 @@ struct DeviceGizmo: View {
     @State private var hovered: GizmoHandle?
 
     var body: some View {
-        if let g = GizmoGeometry(preview: preview, size: size) {
+        if let g = GizmoGeometry(size: size, point: { x, y in
+            if let track { return preview.extraFramePoint(trackID: track, x: x, y: y) }
+            return preview.framePoint(x: x, y: y)
+        }) {
             let active = held?.handle ?? hovered
             ZStack(alignment: .topLeading) {
                 Canvas { ctx, _ in draw(g, active: active, in: &ctx) }

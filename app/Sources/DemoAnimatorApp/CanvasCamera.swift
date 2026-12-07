@@ -52,7 +52,8 @@ struct CanvasCamera: View {
             // at the playhead (one is made there if there isn't one).
             if let shot = selectedShot, shot.isDevice, !model.isLocked(.video) {
                 let k = shot.poseKey(at: min(max(local(shot), 0), 1))
-                DeviceGizmo(preview: preview, size: geo.size, pose: GizmoPose(pitch: k.pitch, yaw: k.yaw, roll: k.roll), keyframing: true,
+                DeviceGizmo(preview: preview, size: geo.size, track: shot.deviceTrack,
+                            pose: GizmoPose(pitch: k.pitch, yaw: k.yaw, roll: k.roll), keyframing: true,
                             began: { model.canvasDragging = true },
                             changed: { p in editKey { key, _ in key.pitch = p.pitch; key.yaw = p.yaw; key.roll = p.roll } },
                             moved: { t in
@@ -66,7 +67,7 @@ struct CanvasCamera: View {
                             hovering: $gizmoHovering)
             }
             // Over the posing layer, so a keyframe's dot takes the click; the rest lets drags through.
-            if let shot = selectedShot, shot.isDevice {
+            if let shot = selectedShot, shot.movesMainDevice {
                 DevicePath(preview: preview, shot: shot, size: geo.size)
             }
         }
@@ -120,7 +121,10 @@ struct CanvasCamera: View {
             panning = NSEvent.modifierFlags.contains(.option)
             rolling = shot.isDevice && !panning && NSEvent.modifierFlags.contains(.shift)
             model.selectedKeyframe = shot.keys[i].id
-            if shot.isDevice { moveUnit = Self.moveUnit(preview, scale: shot.keys[i].zoom) }
+            if shot.isDevice {
+                let m = model
+                moveUnit = Self.moveUnit(scale: shot.keys[i].zoom) { m.devicePoint(for: shot, x: $0, y: $1) }
+            }
         }
         guard let from = start else { return }
         change(&shot.keys[i], from)
@@ -172,7 +176,11 @@ struct CanvasCamera: View {
     /// The canvas height one unit of a device move's Move covers: the device's height on screen
     /// at Scale 1 (Move is in device heights and doesn't grow with Scale).
     static func moveUnit(_ preview: PreviewController, scale: Float) -> Float {
-        guard let top = preview.framePoint(x: 0.5, y: 0), let bottom = preview.framePoint(x: 0.5, y: 1) else { return 0.7 }
+        moveUnit(scale: scale) { preview.framePoint(x: $0, y: $1) }
+    }
+
+    static func moveUnit(scale: Float, point: (Float, Float) -> CGPoint?) -> Float {
+        guard let top = point(0.5, 0), let bottom = point(0.5, 1) else { return 0.7 }
         let height = Float(abs(bottom.y - top.y))
         return height > 0.05 ? height / max(scale, 0.05) : 0.7
     }

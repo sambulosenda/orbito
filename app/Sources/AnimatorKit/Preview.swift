@@ -386,9 +386,14 @@ public final class PreviewController {
     private func pushShots() {
         let lead = introLead
         func moves(_ device: Bool) -> [CameraMove] {
-            shots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+            shots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
         }
         renderer?.setCameraMoves(moves: moves(false))
+        // Other devices' own moves travel with their layers.
+        if shots.contains(where: { $0.isDevice && $0.deviceTrack != nil }) || extraHadMoves {
+            extraHadMoves = shots.contains { $0.isDevice && $0.deviceTrack != nil }
+            pushExtraDevices()
+        }
         // An outro over the app lowers the device under its words.
         let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX).map { s -> CameraMove in
             var s = s
@@ -735,11 +740,16 @@ public final class PreviewController {
         renderer?.setPrimaryVisibleEnd(end: shown.end)
     }
 
+    /// Whether the extra devices were last sent moves of their own (so removing the last one resends).
+    @ObservationIgnored private var extraHadMoves = false
+
     private func pushExtraDevices() {
+        let lead = introLead
         let configs: [DeviceLayerConfig] = extraTracks.compactMap { track in
             guard !track.hidden, let state = extraStates[track.id] else { return nil }
             return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style,
-                                     frameAspect: Float(width) / Float(max(1, height)))
+                                     frameAspect: Float(width) / Float(max(1, height)),
+                                     moves: shots.filter { $0.moves(track: track.id) }.map { var s = $0; s.start += lead; return s.move })
         }
         renderer?.setExtraDevices(devices: configs)
     }

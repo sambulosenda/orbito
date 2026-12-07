@@ -244,6 +244,7 @@ extension AppModel {
         guard extraTracks.contains(where: { $0.id == id }) else { return }
         checkpoint()
         extraTracks.removeAll { $0.id == id }
+        shots.removeAll { $0.moves(track: id) }
         if case .deviceTrack(id) = selection { selection = nil }
         alsoSelected.removeAll { $0 == .deviceTrack(id) }
         resetPrimaryIfAlone()
@@ -800,5 +801,19 @@ struct FoldInspector: View {
         InspectorDeleteButton("Delete Fold Keyframe") {
             model.removeFoldMarker(marker.id)
         }
+    }
+}
+
+extension AppModel {
+    /// A move's name on the timeline: "Device 2 Move" for another device's move.
+    func deviceMoveTitle(_ shot: CameraShot) -> String {
+        guard let id = shot.deviceTrack, let i = extraTracks.firstIndex(where: { $0.id == id }) else { return shot.displayTitle }
+        return "Device \(i + 2) Move"
+    }
+
+    /// Where the device a move belongs to is on the canvas (x, y: 0...1 of its screen).
+    func devicePoint(for shot: CameraShot?, x: Float, y: Float) -> CGPoint? {
+        if let id = shot?.deviceTrack { return preview.extraFramePoint(trackID: id, x: x, y: y) }
+        return preview.framePoint(x: x, y: y)
     }
 }

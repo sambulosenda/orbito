@@ -244,7 +244,9 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
 
     /// Builds the renderer's `DeviceLayerConfig` for this track at the given `trimStart`.
     /// `frameAspect` is the output's (width / height): where a face cam's corner is.
-    public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9) -> DeviceLayerConfig {
+    /// `moves`: this device's own device moves, on the renderer's clock.
+    public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9,
+                            moves: [CameraMove] = []) -> DeviceLayerConfig {
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
         return DeviceLayerConfig(
@@ -289,7 +291,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             rippleColor: baseStyle.rippleColor,
             rippleAutoColor: baseStyle.rippleAutoColor,
             hideIndicators: baseStyle.hideIndicators,
-            deviceMoves: [],
+            deviceMoves: moves,
             faceCam: face.map { f in
                 let c = f.centre(aspect: frameAspect)
                 return FaceCamLayout(x: c.x, y: c.y, size: min(max(f.size, FaceCam.sizes.lowerBound), FaceCam.sizes.upperBound),

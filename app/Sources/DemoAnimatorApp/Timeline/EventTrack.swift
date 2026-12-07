@@ -105,7 +105,7 @@ struct EventTrack: View {
         for shot in model.shots {
             out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: shot.isDevice ? .device : .camera, modelID: shot.id,
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
-                                     label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
+                                     label: model.deviceMoveTitle(shot), marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
         }
         // Mid-clip turns: a bar for the turn, in a lane of their own rather than a badge over the filmstrip.
         for m in model.rotationMarkers {

@@ -493,7 +493,7 @@ public final class Exporter: @unchecked Sendable {
             // Everything is timed from the video's start, which the intro moves `lead` in.
             let lead = timing.lead, origin = start - lead
             func moves(_ device: Bool) -> [CameraMove] {
-                options.cameraShots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+                options.cameraShots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
             }
             renderer.setCameraMoves(moves: moves(false))
             // An outro over the app lowers the device under its words.
@@ -522,8 +522,11 @@ public final class Exporter: @unchecked Sendable {
                 renderer.setOuterScreenInfo(screenAspect: outer.displayAspect, inputQuarterTurns: outer.quarterTurns)
             }
             if !extraMedia.isEmpty {
-                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style,
-                                                                                         frameAspect: Float(width) / Float(max(1, height))) })
+                renderer.setExtraDevices(devices: extraMedia.map { e in
+                    e.track.layerConfig(media: e.media, trimStart: origin, baseStyle: options.style,
+                                        frameAspect: Float(width) / Float(max(1, height)),
+                                        moves: options.cameraShots.filter { $0.moves(track: e.track.id) }.map { var s = $0; s.start += lead; return s.move })
+                })
             }
             let frame = CGSize(width: width, height: height)
             let palette = (background.top, background.bottom)
