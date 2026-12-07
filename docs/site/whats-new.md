@@ -1,5 +1,15 @@
 # What's new in Orbito
 
+## 1.2, 7 December 2026
+
+- **Make Videos of My App (Beta)**: open your app on a Simulator and Orbito plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
+- **A welcome window**: Orbito opens on a window that starts a video, opens a file or a recent project. A new project opens straight into the editor, so you can choose its look before there's a recording.
+- **The camera shows what a tap did**: after a tap that opens a new screen, the camera pulls back to show it whole. Close-ups stay sharp, never magnifying a recording past its own pixels, and fast moves blur as one.
+- **Reels**: a reel is 15 seconds with its end card, and opens on its words.
+- **App Store previews**: one that comes out just short of 15 seconds holds its ending until it's long enough to export.
+- **iPhone Duo**: record a foldable that folds and unfolds mid-take, with the cover screen on its own row of the timeline.
+- **Agent tools**: agents can make every video of an app on a Simulator in one call (make_videos_for_app), record a Simulator and play the take themselves, type, and fold an iPhone Duo.
+
 ## 1.1.1, 3 December 2026
 
 - **iPhone 18 Pro & Pro Max**: redesigned procedural device with continuous squircle corners matching real iPhone proportions, a softer contoured unibody side rail, compact Dynamic Island, and a sculpted CNC camera plateau with a six-blade variable-aperture main lens and tetraprism telephoto.
