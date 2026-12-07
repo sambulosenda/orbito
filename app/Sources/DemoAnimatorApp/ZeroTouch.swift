@@ -234,7 +234,7 @@ extension AgentBridge {
         if shownTabs > 0, let first = tabs.first?.label { steps.append(.tap(label: first)); say("will show \(shownTabs) of its tabs") }
         if steps.isEmpty, home.below > 0 { steps.append(.scroll) }
         guard !steps.isEmpty else {
-            throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Orbito may go by itself (it never buys, deletes or signs out). Play it with gesture and record instead.")
+            throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Orbito may go by itself (it never buys, signs in, deletes or saves). Play it with gesture and record instead.")
         }
         let headline = (args["headline"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ownHeadline
 

@@ -230,7 +230,10 @@ struct EmptyCanvas: View {
                 if run.choices.count > 1 && !run.busy {
                     SpottedMenu().font(.callout.weight(.semibold))
                 } else {
-                    Text(spotted.map { "\($0.app.name) is open on \($0.device.name)" } ?? "").font(.callout.weight(.semibold))
+                    HStack(spacing: 6) {
+                        Text(spotted.map { "\($0.app.name) is open on \($0.device.name)" } ?? "").font(.callout.weight(.semibold))
+                        BetaTag()
+                    }
                 }
                 Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Orbito can play it and make the videos for you")
                     .font(.caption)
@@ -246,7 +249,7 @@ struct EmptyCanvas: View {
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .disabled(run.busy || spotted == nil)
-            .help("Orbito plays \(spotted?.app.name ?? "the app") by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video.")
+            .help("Orbito plays \(spotted?.app.name ?? "the app") by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video.")
         }
         .padding(.vertical, 10)
         .padding(.leading, 12)

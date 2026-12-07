@@ -219,10 +219,10 @@ struct WelcomeView: View {
         }()
         VStack(alignment: .leading, spacing: 4) {
             WelcomeRow(symbol: "wand.and.stars", title: run.busy ? "Making Videos…" : "Make Videos of My App", detail: detail,
-                       shortcut: nil, prominent: true, busy: run.busy, warning: run.failed && !run.busy) { run.start() }
+                       shortcut: nil, prominent: true, busy: run.busy, warning: run.failed && !run.busy, beta: true) { run.start() }
                 .disabled(run.spotted == nil || run.busy || FileAccess.sandboxed)
                 .overlay(alignment: .bottomLeading) { if picking { SpottedMenu().disabled(run.busy).padding(.leading, 54).padding(.bottom, 7) } }
-                .help(run.spotted.map { "Orbito plays \($0.app.name) by itself (it never buys, deletes or signs out), records it and makes a reel, an App Store preview and a website video." }
+                .help(run.spotted.map { "Orbito plays \($0.app.name) by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video." }
                       ?? (picking ? "Several Simulators have an app open: choose one first." : "Run your app on a Simulator from Xcode first."))
             if picking, let status = run.status {
                 Text(status)
@@ -267,6 +267,21 @@ struct WelcomeView: View {
     }
 }
 
+/// "Beta", small, beside a feature that's new and still learning.
+struct BetaTag: View {
+    var body: some View {
+        Text("Beta")
+            .font(.system(size: 9, weight: .semibold))
+            .textCase(.uppercase)
+            .kerning(0.4)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .overlay(Capsule().strokeBorder(.secondary.opacity(0.6), lineWidth: 0.8))
+            .help("Zero touch is new: it plays the app by itself, never buys, signs in, deletes or saves, and stops and says why when it can't go on.")
+    }
+}
+
 /// A way to start, as Matte's welcome window lists them: an icon, a title and a line under it.
 private struct WelcomeRow: View {
     let symbol: String
@@ -276,6 +291,8 @@ private struct WelcomeRow: View {
     var prominent = false
     var busy = false
     var warning = false
+    /// A small "Beta" tag after the title: a way in that still learns.
+    var beta = false
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.isEnabled) private var enabled
@@ -297,7 +314,10 @@ private struct WelcomeRow: View {
                 }
                 .frame(width: 30, height: 30)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 14, weight: .semibold))
+                    HStack(spacing: 6) {
+                        Text(title).font(.system(size: 14, weight: .semibold))
+                        if beta { BetaTag() }
+                    }
                     Text(detail)
                         .font(.system(size: 12))
                         .foregroundStyle(warning ? Color.orange : prominent && enabled ? Color(red: 0.72, green: 0.73, blue: 0.91) : .secondary)

@@ -61,9 +61,6 @@ xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
 if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
     cp "$REPO_ROOT/samples/sample.mp4" "$APP/Contents/Resources/Sample.mp4"
 fi
-# The short loop the empty window plays, to show what a recording becomes before one is opened
-# (240 KB, silent).
-cp "$REPO_ROOT/app/Resources/Welcome.mp4" "$APP/Contents/Resources/Welcome.mp4"
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
 # duo-pose: what folds an iPhone Duo simulator while Orbito records it (an iOS Simulator
