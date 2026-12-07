@@ -933,8 +933,29 @@ public final class PreviewController {
         if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 
+    /// How fast the preview plays (0.5 = half speed). Only the preview: exports play at 1.
+    public var playbackRate: Float = 1 {
+        didSet {
+            guard playbackRate != oldValue else { return }
+            // Restart the clocks from where the playhead is, at the new speed.
+            if isPlaying { pause(); play() }
+        }
+    }
+
+    private func applyRate() {
+        player?.defaultRate = playbackRate
+        musicPlayer?.defaultRate = playbackRate
+        for st in extraStates.values { st.player?.defaultRate = playbackRate }
+    }
+
+    /// Seconds of video since a clock started `start`, at the playback speed.
+    private func elapsed(since start: CFTimeInterval) -> Double {
+        (CACurrentMediaTime() - start) * Double(playbackRate)
+    }
+
     public func play() {
         guard media != nil else { return }
+        applyRate()
         // From the start at the end, or outside what plays (footage the trim leaves out).
         if time >= playEnd - 0.05 || !isPlayable(time) { seek(to: playStart) }
         isPlaying = true
@@ -1111,7 +1132,7 @@ public final class PreviewController {
     func tick() {
         guard media != nil, isPlaying else { return }
         if let start = sceneClockStart {
-            time = sceneClockOrigin + (CACurrentMediaTime() - start)
+            time = sceneClockOrigin + elapsed(since: start)
             // Keep extra track AVPlayers running when the playhead enters their span.
             for track in extraTracks where !track.hidden {
                 guard let st = extraStates[track.id], let p = st.player else { continue }
@@ -1138,7 +1159,7 @@ public final class PreviewController {
                 }
             }
         } else if let start = stillClockStart {
-            time = stillClockOrigin + (CACurrentMediaTime() - start)
+            time = stillClockOrigin + elapsed(since: start)
         }
         // The intro hands over to the video, the video to the outro, and the end goes round again.
         if introLead > 0, sceneClockStart != nil, sceneClockOrigin < 0, time >= 0 {

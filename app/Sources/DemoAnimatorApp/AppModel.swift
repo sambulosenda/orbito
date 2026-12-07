@@ -931,6 +931,8 @@ final class AppModel {
         case 49: preview.togglePlay()                           // space
         case 123: step(frames: shift ? -fpsForStepping : -1)    // left
         case 124: step(frames: shift ? fpsForStepping : 1)      // right
+        case 53 where timelineTool != .select && !(drawingZoom || drawingCensor || addingTaps):
+            timelineTool = .select
         case 53:                                                // escape
             guard drawingZoom || drawingCensor || addingTaps else { return false }
             drawingZoom = false; drawingCensor = false; addingTaps = false
@@ -941,6 +943,10 @@ final class AppModel {
             case "j": preview.pause(); preview.seek(to: max(0, preview.time - 1))
             case "k": preview.pause()
             case "l": if !preview.isPlaying { preview.play() }
+            case "v": timelineTool = .select
+            case "b": timelineTool = timelineTool == .blade ? .select : .blade
+            case "y": timelineTool = timelineTool == .slip ? .select : .slip
+            case "n": toggleSnapping()
             default: return false
             }
         }
@@ -948,6 +954,38 @@ final class AppModel {
     }
 
     private let fpsForStepping = 30
+
+    // MARK: Timeline tools
+
+    /// What a click or drag on a video clip does: select and move it, cut it where clicked
+    /// (Blade), or slide its footage under it (Slip).
+    enum TimelineTool: String, CaseIterable { case select, blade, slip }
+    var timelineTool: TimelineTool = .select
+
+    static let snappingSetting = "timelineSnapping"
+    static let effectsFollowSetting = "effectsFollowClips"
+    /// Whether dragged clips, bars and keyframes snap to the playhead, cuts, taps and beats (N).
+    var snapping: Bool = UserDefaults.standard.object(forKey: AppModel.snappingSetting) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(snapping, forKey: Self.snappingSetting) }
+    }
+    /// Whether titles, moves, captions and sounds keep to their footage when clips are cut,
+    /// moved or sped up on the timeline. Off, they stay at their times.
+    var effectsFollowClips: Bool = UserDefaults.standard.object(forKey: AppModel.effectsFollowSetting) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(effectsFollowClips, forKey: Self.effectsFollowSetting) }
+    }
+
+    /// The Blade tool's click: a cut at `t` (timeline seconds) in the clip there.
+    func blade(at t: Double) {
+        guard !refuseLocked(.video) else { return }
+        preview.pause()
+        preview.seek(to: t)
+        splitAtPlayhead()
+    }
+
+    func toggleSnapping() {
+        snapping.toggle()
+        notify(snapping ? "Snapping on" : "Snapping off: drags go exactly where you let go")
+    }
 
     /// Moves the playhead by whole frames (at 30 fps) and pauses.
     func step(frames: Int) {
@@ -1931,7 +1969,7 @@ final class AppModel {
 
     private func apply(_ new: EditList) {
         checkpoint()
-        ripple(from: workingEdits, to: new)
+        if effectsFollowClips { ripple(from: workingEdits, to: new) }
         reload(edits: new)
     }
 
@@ -2067,7 +2105,7 @@ final class AppModel {
         var e = workingEdits
         e.cut(from: start, to: end)
         checkpoint()
-        ripple(from: workingEdits, to: e)
+        if effectsFollowClips { ripple(from: workingEdits, to: e) }
         let task = reload(edits: e)
         Task {
             await task?.value
