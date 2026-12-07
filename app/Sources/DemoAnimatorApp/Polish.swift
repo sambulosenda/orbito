@@ -464,7 +464,9 @@ extension AppModel {
         guard !views.isEmpty else { return [] }
         let frames = await preview.videoFrames(at: views.map { t0 + $0.time })
         let taps = editedTouches.tracks.map { $0.begin - t0 }
-        return Review.emptyCloseUps(views, frames: frames, taps: taps, shots: shots, aspect: aspect)
+        let pointer = editedTouches.pointer
+        return Review.emptyCloseUps(views, frames: frames, taps: taps, shots: shots, aspect: aspect,
+                                    pointer: pointer.map { p in { p.position(at: t0 + $0) } })
     }
 
     /// Goes to where an issue is, and selects what it's about.

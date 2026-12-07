@@ -56,4 +56,20 @@ final class CloseUpTests: XCTestCase {
         XCTAssertTrue(Review.emptyCloseUps(views, frames: frames, taps: [2.6], shots: [], aspect: .portrait).isEmpty, "a close-up on a tap")
         XCTAssertTrue(Review.emptyCloseUps(Array(views.prefix(1)), frames: frames, taps: [], shots: [], aspect: .portrait).isEmpty, "too brief")
     }
+
+    /// A Mac recording's pointer: a close-up it hasn't reached yet is empty even with a click
+    /// coming, and one it's in isn't.
+    func testACloseUpBeforeThePointerArrivesIsEmpty() {
+        let blank = picture { _ in }
+        let view = CGRect(x: 0, y: 0, width: 0.5, height: 0.5)
+        let views = stride(from: 2.0, through: 3.0, by: 0.25).map { Review.CloseUpView(time: $0, view: view) }
+        let frames = [CGImage?](repeating: blank, count: views.count)
+        // Outside the view until 2.6 s, then on the target; the click at 2.75.
+        let pointer: (Double) -> CGPoint? = { $0 < 2.6 ? CGPoint(x: 0.9, y: 0.9) : CGPoint(x: 0.25, y: 0.25) }
+        let found = Review.emptyCloseUps(views, frames: frames, taps: [2.75], shots: [], aspect: .portrait, pointer: pointer)
+        XCTAssertEqual(found.map(\.kind), [.closeUpEmpty], "in close before the pointer gets there")
+        XCTAssertEqual(found.first?.start ?? 0, 2, accuracy: 1e-6)
+        XCTAssertTrue(Review.emptyCloseUps(views, frames: frames, taps: [2.75], shots: [], aspect: .portrait,
+                                           pointer: { _ in CGPoint(x: 0.25, y: 0.25) }).isEmpty, "the pointer there all along")
+    }
 }

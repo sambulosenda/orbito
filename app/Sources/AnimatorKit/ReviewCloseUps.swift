@@ -68,14 +68,21 @@ extension Review {
     /// border and the margin past it 0.33 at most; text, cards, controls and screenshots 0.42 and
     /// up; a lone target on a plain canvas 0.1-0.2, a tap's close-up, which isn't checked).
     public static let emptyDetail = 0.25
+    /// The least an empty close-up lasts to count: two of the review's samples (a quarter second
+    /// apart) in a row, so one stray frame isn't reported.
+    public static let emptyCloseUpSeconds = 0.45
 
     /// Close-ups that show an empty part of the screen for half a second or more: a flat box, a
     /// blank canvas. `views` from `closeUpViews`, each with what the recording shows then
     /// (`frames`). A close-up on a tap isn't one: the tap is what it's about.
+    /// `pointer`: a Mac recording's pointer (content seconds to 0..1 of the screen), which the
+    /// recording leaves out: a view it's in isn't empty, and one it isn't in is, near a click or not
+    /// (the camera in before the pointer gets there).
     public static func emptyCloseUps(_ views: [CloseUpView], frames: [CGImage?], taps: [Double], shots: [CameraShot],
-                                     aspect: OutputAspect) -> [ReviewIssue] {
+                                     aspect: OutputAspect, pointer: ((Double) -> CGPoint?)? = nil) -> [ReviewIssue] {
         let empty = zip(views, frames).compactMap { v, f -> Double? in
             guard let f else { return nil }
+            if let p = pointer?(v.time), v.view.contains(p) { return nil }
             return detail(f, in: v.view) < emptyDetail ? v.time : nil
         }
         var runs: [ClosedRange<Double>] = []
@@ -84,7 +91,9 @@ extension Review {
         }
         return runs.compactMap { r in
             let a = r.lowerBound, b = r.upperBound + 0.25
-            guard b - a >= 0.45, !taps.contains(where: { $0 > a - 0.3 && $0 < b + 0.3 }) else { return nil }
+            // A close-up on a tap is about the tap; with the pointer known, only once it's there.
+            let onTap = pointer == nil ? taps.contains { $0 > a - 0.3 && $0 < b + 0.3 } : taps.contains { $0 > a - 0.05 && $0 < b - 0.05 }
+            guard b - a >= Self.emptyCloseUpSeconds, !onTap else { return nil }
             let shot = shots.first { !$0.isDevice && $0.start <= b && $0.start + $0.duration >= a }
             return ReviewIssue(kind: .closeUpEmpty, start: a, end: b, target: shot.map { .shot($0.id) }, aspect: aspect,
                                message: String(format: "The close-up from %.1f s to %.1f s shows an empty part of the screen. ", a, b)

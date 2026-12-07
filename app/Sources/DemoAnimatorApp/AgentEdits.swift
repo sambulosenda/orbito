@@ -156,6 +156,7 @@ extension AgentBridge {
         try unlocked(model, .camera)
         let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
         var touched: UUID?
+        var waited: String?
         switch op {
         case "add":
             let kindName = args["kind"] as? String ?? "zoom"
@@ -168,6 +169,8 @@ extension AgentBridge {
             if kind == .zoomToArea, args["area"] == nil, args["target_x"] == nil {
                 throw Refusal("BAD_REQUEST", "A zoom needs where: area [x, y, w, h] or target_x, target_y (fractions of the recorded screen, from its top left; taps from describe_project are good targets).")
             }
+            if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
+            waited = Self.waitForPointer(&s, model)
             let made = s
             touched = made.id
             _ = try await model.agentStep(kind == .zoomToArea ? "Add Zoom" : "Add Camera Move", agent: agent, group: group(args)) {
@@ -176,7 +179,10 @@ extension AgentBridge {
         case "set":
             let ids = try targets(args, in: model.shots.map(\.id))
             var changed = model.shots
-            for i in changed.indices where ids.contains(changed[i].id) { try apply(args, to: &changed[i], content: content) }
+            for i in changed.indices where ids.contains(changed[i].id) {
+                try apply(args, to: &changed[i], content: content)
+                if let w = Self.waitForPointer(&changed[i], model) { waited = w }
+            }
             touched = ids.count == 1 ? ids[0] : nil
             _ = try await model.agentStep("Camera Move Change", agent: agent, group: group(args)) { model.shots = changed }
         case "delete":
@@ -194,7 +200,19 @@ extension AgentBridge {
         }
         var r = describe(model)
         if let touched, let s = model.shots.first(where: { $0.id == touched }) { r["camera_move"] = Self.move(s) }
+        if let waited { r["note"] = waited }
         return r
+    }
+
+    /// A zoom onto a tap with nothing round it beforehand starts as the pointer gets there (it
+    /// would open on an empty patch of screen): moved, keeping its end, and said.
+    private static func waitForPointer(_ s: inout CameraShot, _ model: AppModel) -> String? {
+        guard let start = model.pointerReadyStart(s) else { return nil }
+        let end = s.start + s.duration
+        let was = s.start
+        s.start = start
+        s.duration = max(0.5, end - start)
+        return String(format: "The zoom starts at %.2f s, not %.2f s: before then its area is empty (nothing has come into it yet).", start, was)
     }
 
     private func apply(_ args: [String: Any], to s: inout CameraShot, content: Double) throws {

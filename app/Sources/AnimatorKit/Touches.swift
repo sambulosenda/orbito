@@ -62,6 +62,12 @@ public struct PointerPath: Equatable, @unchecked Sendable, Codable {
     /// Its height as drawn, in screen heights (0: not drawn).
     public var drawnHeight: Float { path.points.isEmpty ? 0 : height * max(0, scale) }
 
+    /// Where its tip is at `t` (the path's seconds): the last point at or before it, nil before it starts.
+    public func position(at t: Double) -> CGPoint? {
+        guard let p = path.points.last(where: { Double($0.t) <= t }) else { return nil }
+        return CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))
+    }
+
     /// The same pointer along a path with its times changed by `map` (nil: that moment is gone).
     public func remapped(_ map: (Double) -> Double?) -> PointerPath? {
         let pts = path.points.compactMap { p in map(Double(p.t)).map { TouchPoint(t: Float($0), x: p.x, y: p.y) } }

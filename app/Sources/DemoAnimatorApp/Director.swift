@@ -170,6 +170,43 @@ extension AppModel {
         return (most, (Float(width), Float(height)))
     }
 
+    /// A move between shots: quick out, landing soft. Leaving at about 2.3 times its average speed
+    /// (it was 3.6, which smeared the picture for five frames at 60 fps); still quick, but text
+    /// reads again within two or three frames.
+    static let fastOut: [Float] = [0.3, 0.7, 0.3, 1]
+
+    /// Whether the director can make a close-up at all (the recording big enough to stay sharp).
+    var directorClosesIn: Bool { directorZoom().close >= 1.25 }
+
+    /// Where a zoom (content seconds) onto a tap with nothing round it to see beforehand should
+    /// start so it doesn't open on an empty patch: about 0.6 s before the tap, or as the pointer
+    /// comes into its area if that's sooner (a Mac recording's pointer path). nil when it already starts no earlier.
+    func pointerReadyStart(_ s: CameraShot) -> Double? {
+        guard s.kind == .zoomToArea, s.rect.count == 4 else { return nil }
+        let t0 = preview.trimStart, e = workingEdits, touched = editedTouches
+        let area = CGRect(x: CGFloat(s.rect[0]), y: CGFloat(s.rect[1]), width: CGFloat(s.rect[2]), height: CGFloat(s.rect[3]))
+        guard let tap = touched.tracks.sorted(by: { $0.begin < $1.begin }).first(where: { track in
+            let at = track.begin - t0
+            guard at >= s.start, at <= s.start + s.duration, let p = track.points.first,
+                  area.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))) else { return false }
+            let source = e.sourceTime(at: track.begin)
+            return blankTaps.contains { abs($0 - source) < 0.25 }
+        }) else { return nil }
+        let at = tap.begin - t0
+        // In by the tap, as the director's own close-ups on such taps are (most of the way in
+        // within about half a second).
+        var want = at - 0.6
+        // The last moment before the tap the pointer was outside the area: it comes in then, and
+        // the zoom with it, not after it if that's later.
+        if let out = touched.pointer?.path.points.last(where: { p in
+            Double(p.t) - t0 < at && !area.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
+        }) {
+            want = min(want, Double(out.t) - t0 - 0.3)
+        }
+        want = max(0, want)
+        return want > s.start + 0.05 ? want : nil
+    }
+
     /// The closest the camera goes and stays sharp: until the screen is a tenth wider in the
     /// video (1080 across) than it was recorded. Past it, a close-up magnifies the recording's
     /// own pixels (a Simulator's 1206 across, a 2.8x close-up with its punch at 3.5x: blurred).
@@ -306,7 +343,7 @@ extension AppModel {
             k.panY = f.panY
             k.blur = f.zoom > 1.05 && !headlineBehind(t) ? 0.35 : 0
             k.easing = ease
-            if ease == .custom { k.curve = [0.25, 0.9, 0.35, 1] } // fast out, landing soft
+            if ease == .custom { k.curve = Self.fastOut }
             return k
         }
         // How close each beat goes: as close as shows all of it, what's spread across the screen
@@ -433,7 +470,7 @@ extension AppModel {
                     keys.append(key(leave, drift, ease: .custom))
                 } else {
                     keys[keys.count - 1].easing = .custom
-                    keys[keys.count - 1].curve = [0.25, 0.9, 0.35, 1]
+                    keys[keys.count - 1].curve = Self.fastOut
                 }
                 keys.append(key(t, f, ease: .linear))
                 now = f

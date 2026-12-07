@@ -952,7 +952,9 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     let views = Review.closeUpViews(input.device[f.aspect] ?? [])
     if !views.isEmpty {
         let frames = await scene.recordingFrames(at: views.map { t0 + $0.time })
-        empty = Review.emptyCloseUps(views, frames: frames, taps: input.taps, shots: f.liveShots, aspect: f.aspect)
+        let pointer = (f.edits?.remap(f.touches) ?? f.touches).pointer
+        empty = Review.emptyCloseUps(views, frames: frames, taps: input.taps, shots: f.liveShots, aspect: f.aspect,
+                                     pointer: pointer.map { p in { p.position(at: t0 + $0) } })
     }
     let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) } + empty
     return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
