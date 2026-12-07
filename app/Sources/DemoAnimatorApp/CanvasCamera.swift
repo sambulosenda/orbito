@@ -17,6 +17,7 @@ struct CanvasCamera: View {
     @State private var zoomStart: Float?
     /// Device moves: how much of the canvas height one unit of Move covers, measured when a drag starts.
     @State private var moveUnit: Float = 0.7
+    @State private var gizmoHovering = false
 
     /// Degrees of turn for dragging across the whole canvas.
     private static let turnPerWidth: Float = 120
@@ -36,7 +37,7 @@ struct CanvasCamera: View {
                 .simultaneousGesture(RotateGesture()
                     .onChanged { v in twist(Float(v.rotation.degrees)) }
                     .onEnded { _ in rollStart = nil })
-                .help(isDevice ? "Drag to turn the device, Option-drag to move it, Shift-drag or twist to roll it, pinch to scale. Sets the keyframe at the playhead"
+                .help(isDevice ? "Drag a ring to turn the device round that axis, an arrow to move it; or drag anywhere to turn it, Option-drag to move it, Shift-drag or twist to roll it, pinch to scale. Sets the keyframe at the playhead"
                                : "Drag to turn the camera, Option-drag to look across, pinch to zoom. Sets the keyframe at the playhead")
                 .accessibilityElement()
                 .accessibilityLabel(isDevice ? "Device" : "Camera")
@@ -47,6 +48,23 @@ struct CanvasCamera: View {
                 .accessibilityAction(named: "Tilt Down") { nudge { $0.pitch -= 5 } }
                 .accessibilityAction(named: "Zoom In") { nudge { $0.zoom *= 1.1 } }
                 .accessibilityAction(named: "Zoom Out") { nudge { $0.zoom /= 1.1 } }
+            // A device move: the same rings and arrows as the resting device, setting the keyframe
+            // at the playhead (one is made there if there isn't one).
+            if let shot = selectedShot, shot.isDevice, !model.isLocked(.video) {
+                let k = shot.poseKey(at: min(max(local(shot), 0), 1))
+                DeviceGizmo(preview: preview, size: geo.size, pose: GizmoPose(pitch: k.pitch, yaw: k.yaw, roll: k.roll), keyframing: true,
+                            began: { model.canvasDragging = true },
+                            changed: { p in editKey { key, _ in key.pitch = p.pitch; key.yaw = p.yaw; key.roll = p.roll } },
+                            moved: { t in
+                                let dx = Float(t.width / geo.size.width), dy = Float(t.height / geo.size.height)
+                                let unit = moveUnit, aspect = Float(geo.size.width / geo.size.height)
+                                editKey { key, from in
+                                    key = Self.dragged(from, dx: dx, dy: dy, aspect: aspect, panning: true, device: true, unit: unit)
+                                }
+                            },
+                            ended: { start = nil; model.canvasDragging = false },
+                            hovering: $gizmoHovering)
+            }
             // Over the posing layer, so a keyframe's dot takes the click; the rest lets drags through.
             if let shot = selectedShot, shot.isDevice {
                 DevicePath(preview: preview, shot: shot, size: geo.size)
@@ -64,7 +82,7 @@ struct CanvasCamera: View {
     }
 
     private var hint: String {
-        let (move, zoom) = isDevice ? ("⌥-drag to move · ⇧-drag to roll", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
+        let (move, zoom) = isDevice ? ("rings turn it · arrows move it", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
         guard let shot = selectedShot, let i = keyIndex(in: shot) else {
             return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
         }

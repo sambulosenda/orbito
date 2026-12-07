@@ -1082,7 +1082,7 @@ struct DeviceTransformSection: View {
                 .help("Or drag the device on the canvas")
             }
             RotationControl(title: "Rotation", pitch: $model.style.devicePitchDeg, yaw: $model.style.deviceYawDeg,
-                            roll: $model.style.deviceRollDeg, pitchRange: -40...40, yawRange: -60...60, rollRange: -180...180) {
+                            roll: $model.style.deviceRollDeg, pitchRange: GizmoPose.pitchRange, yawRange: GizmoPose.yawRange, rollRange: GizmoPose.rollRange) {
                 model.style.devicePitchDeg = resting.devicePitchDeg
                 model.style.deviceYawDeg = resting.deviceYawDeg
                 model.style.deviceRollDeg = resting.deviceRollDeg

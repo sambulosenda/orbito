@@ -49,6 +49,8 @@ struct DemoAnimatorApp: App {
 
 /// The menus. They act on the project whose window is in front (none: they're disabled).
 struct ProjectCommands: Commands {
+    @AppStorage("showDeviceHandles") private var deviceHandles = false
+
     var body: some Commands {
         let model = ActiveProject.shared.model
         // A recording or project is open in the window in front.
@@ -306,6 +308,8 @@ struct ProjectCommands: Commands {
                 set: { model?.showSafeZones = $0 }))
                 .keyboardShortcut("'", modifiers: [.command])
                 .disabled(model == nil)
+            Toggle("Show Device Handles", isOn: $deviceHandles)
+                .help("Keep the rings and arrows on the device, not only while the pointer is over it")
             Button(model?.showInspector == true ? "Hide Inspector" : "Show Inspector") { model?.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(model == nil)
