@@ -130,6 +130,26 @@ extension AppModel {
             did.append("held the last frame \(Self.seconds(end.shortfall)) longer")
         }
 
+        // An App Store preview a little short of 15 s (a take a second shorter than the last):
+        // its ending held until it's long enough, up to 2.5 s; any shorter is the recording's to fix.
+        if canEdit, !isLocked(.video), aspect.isAppStore, preview.trimEnd >= preview.duration - 0.01 {
+            let short = Review.previewLengths.lowerBound + 0.25 - reviewInput().timing.total
+            if short > 0.02, short <= 2.5 {
+                let before = workingEdits
+                var after = before
+                after.freeze(at: before.duration, seconds: short)
+                if let i = after.segments.indices.last, after.segments[i].freeze {
+                    let last = before.sourceTime(at: max(0, before.duration - 1.0 / 30))
+                    after.segments[i].sourceStart = last
+                    after.segments[i].sourceEnd = last
+                }
+                ripple(from: before, to: after)
+                await reload(edits: after)?.value
+                guard sameFootage(footage) else { return }
+                did.append("held the ending \(Self.seconds(short)) longer, for an App Store preview's 15 s")
+            }
+        }
+
         // The camera: the moves there are (the first pass's zooms, say) are kept, and only made
         // long enough to follow; a video without any gets the director's move.
         let content = max(0.1, preview.trimEnd - preview.trimStart)
