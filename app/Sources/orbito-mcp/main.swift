@@ -1534,7 +1534,6 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             let media = try await MediaInput.load(inputURL)
             let px = try await media.pixelSize()
             var style = defaultStyle
-            style.deviceLogo = false
             style.deviceSize = .matching(pixels: px)
             // A Mac app or a website shows as the screen alone, as the app does.
             style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
@@ -1676,7 +1675,6 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             if let p = args["preset"] as? String, let found = motionPresets.first(where: { $0.name == p }) {
                 options.motion = found.preset
             }
-            options.style.deviceLogo = false
             let media = try await MediaInput.load(inputURL)
             let px = try await media.pixelSize()
             options.style.deviceSize = .matching(pixels: px)

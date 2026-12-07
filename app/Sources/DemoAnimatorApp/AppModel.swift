@@ -125,12 +125,12 @@ final class AppModel {
         s.deviceScale = Self.restingScale(for: aspect)
         return s
     }
-    /// The look a recording starts with. The device's back is plain: the mark on it is Apple's
-    /// trademark, and a tool should not draw it unasked, in either copy of the app. The Logo
-    /// switch puts it on for those who may use it. (A project saved with it on keeps it.)
+    /// The look a recording starts with. The device's back carries its maker's mark, as a real
+    /// one does; the App Store copy starts plain (the mark is Apple's trademark, and App Review
+    /// is where that matters). The Logo switch changes it either way, and a project keeps it.
     static var startingStyle: Style {
         var s = defaultStyle
-        s.deviceLogo = false
+        s.deviceLogo = !FileAccess.sandboxed
         // A new project's background answers the camera, as a distant backdrop does; one made
         // before parallax opens flat, as it was.
         s.bgParallax = restingParallax
