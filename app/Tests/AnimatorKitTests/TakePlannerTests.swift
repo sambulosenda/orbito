@@ -59,6 +59,30 @@ final class TakePlannerTests: XCTestCase {
         XCTAssertEqual(TakePlanner.choice(in: loops)?.label, "Pine St, 59 min")
     }
 
+    func testTrialsAndTheAppStoresSheetsAreNeverTapped() {
+        for label in ["Try 7 days free", "Start free trial", "Go Premium", "Get Pro", "Unlock everything"] {
+            XCTAssertFalse(TakePlanner.isSafe(label), label)
+        }
+        XCTAssertTrue(TakePlanner.isSafe("Find my first loop"))
+        let signIn = SimulatorTree(app: "com.apple.springboard", size: .zero, elements: [
+            el("Sign in to Apple Account", header, 0.1, 0.3, 0.8, 0.05),
+            el("Continue", button, 0.1, 0.6, 0.8, 0.06),
+        ])
+        XCTAssertTrue(TakePlanner.storeSheet(signIn))
+        XCTAssertNil(TakePlanner.allowButton(in: signIn))
+        let location = SimulatorTree(app: "com.apple.springboard", size: .zero, elements: [
+            el("Allow “Unwalked” to use your location?", header, 0.1, 0.3, 0.8, 0.05),
+            el("Allow While Using App", button, 0.1, 0.6, 0.8, 0.06),
+        ])
+        XCTAssertFalse(TakePlanner.storeSheet(location))
+        let paywall = SimulatorTree(app: "com.example.game", size: .zero, elements: [
+            el("Start free trial", button, 0.1, 0.8, 0.8, 0.06),
+            el("Close and continue with the free puzzle", button, 0.85, 0.05, 0.1, 0.04),
+        ])
+        XCTAssertEqual(TakePlanner.onwardButton(in: paywall)?.label, "Close and continue with the free puzzle")
+        XCTAssertEqual(TakePlanner.allowButton(in: location)?.label, "Allow While Using App")
+    }
+
     func testTheTabBarIsTheRowOfButtonsAlongTheBottom() {
         XCTAssertEqual(TakePlanner.tabBar(in: walkHome).compactMap(\.label), ["Deals", "Map", "Journal", "Profile"])
         let noTabs = SimulatorTree(app: "a", size: .zero, elements: [el("Continue", button, 0.05, 0.88, 0.9, 0.06)])

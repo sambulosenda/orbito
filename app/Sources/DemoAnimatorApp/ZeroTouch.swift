@@ -87,6 +87,15 @@ extension AgentBridge {
             for _ in 0..<3 {
                 let tree: SimulatorTree
                 do { tree = try await hands.tree() } catch { throw Refusal("FAILED", "\(error)") }
+                // The App Store's sign-in or purchase sheet: backed out of (Cancel), and the run
+                // stops. Nothing here buys or signs in.
+                if tree.app != bundle, TakePlanner.storeSheet(tree) {
+                    if let cancel = tree.elements.first(where: { $0.isTappable && ["cancel", "not now", "close"].contains(($0.label ?? "").lowercased()) }) {
+                        try? await tap(cancel, noted: false)
+                    }
+                    say("stopped: the App Store's sign-in or purchase sheet opened")
+                    throw Refusal("PURCHASE_SHEET", "\(app.name) opened the App Store's sign-in or purchase sheet, so Orbito stopped (it never buys or signs in). Start it past its paywall, or record it yourself.")
+                }
                 guard tree.app != bundle, let allow = TakePlanner.allowButton(in: tree) else { return tree }
                 say("answered “\(allow.label ?? "")” to an alert")
                 try await tap(allow, noted: false)

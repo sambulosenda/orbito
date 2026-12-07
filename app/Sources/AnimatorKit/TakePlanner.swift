@@ -46,6 +46,8 @@ public enum TakePlanner {
                          "delete", "remove", "erase", "reset", "clear all", "discard", "sign out", "log out", "logout", "sign off",
                          "report", "block", "unfollow", "cancel subscription", "call", "send", "post", "publish", "share",
                          "rate", "review", "restore purchases", "upgrade", "try free", "free trial", "start trial", "unlock",
+                         "trial", "premium", "days free", "day free", "week free", "month free", "for free", "start free",
+                         "go pro", "get pro", "join", "donate", "tip",
                          "privacy policy", "terms", "website", "learn more", "help", "support", "feedback", "contact"]
 
     /// Whether a button with `label` may be tapped by itself.
@@ -64,7 +66,7 @@ public enum TakePlanner {
 
     /// The words that get past onboarding and a first-run prompt, best first.
     static let onward = ["get started", "start", "continue", "next", "let's go", "lets go", "begin", "skip", "not now", "maybe later",
-                         "later", "ok", "okay", "got it", "allow", "allow while using app", "allow once", "dismiss", "close", "done"]
+                         "later", "no thanks", "no, thanks", "ok", "okay", "got it", "allow", "allow while using app", "allow once", "dismiss", "close", "done"]
 
     /// The button that moves a first-run screen on (Continue, Get started, Not now…); nil when
     /// there's none, or when the app is past its first run (it has a tab bar).
@@ -74,17 +76,30 @@ public enum TakePlanner {
         for words in onward {
             if let found = buttons.first(where: { $0.label!.lowercased().trimmingCharacters(in: .whitespaces) == words }) { return found }
         }
-        return nil
+        // A paywall's way out, in more words: "Close and continue with the free puzzle".
+        return buttons.first { b in
+            let label = b.label!.lowercased()
+            return ["close and continue", "continue with", "continue without", "no thanks", "skip for now"].contains(where: label.hasPrefix) && isSafe(label)
+        }
     }
 
     /// On a system alert over the app (a permission, a notification prompt), the button that lets
     /// it go on: Allow While Using App, else Allow, Allow Once, OK. Nil when there's none.
     public static func allowButton(in tree: SimulatorTree) -> SimulatorTree.Element? {
+        guard !storeSheet(tree) else { return nil }
         let buttons = tree.elements.filter { $0.isTappable && $0.label != nil }
         for words in ["allow while using app", "allow", "allow once", "ok", "continue"] {
             if let found = buttons.first(where: { $0.label!.lowercased().trimmingCharacters(in: .whitespaces) == words }) { return found }
         }
         return nil
+    }
+
+    /// Whether a system sheet over the app is the App Store's: signing in to an Apple Account,
+    /// a purchase or a subscription. Never answered, whatever its buttons say.
+    public static func storeSheet(_ tree: SimulatorTree) -> Bool {
+        let words = tree.elements.map { (($0.label ?? "") + " " + ($0.value ?? "")).lowercased() }.joined(separator: " ")
+        return ["apple account", "apple id", "sign in", "password", "purchase", "subscri", "app store", "in-app", "confirm with",
+                "double-click", "payment"].contains { words.contains($0) }
     }
 
     /// Whether a screen is still loading: words that trail off ("Finding loops…", "Loading"), or
