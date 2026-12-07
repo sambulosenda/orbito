@@ -2956,6 +2956,13 @@ impl Engine {
             return (1, shutter);
         }
         let (t0, t1) = ((t - shutter * 0.5).max(0.0), t + shutter * 0.5);
+        // A cut inside the shutter: a real camera's frame shows one shot or the other, never a blend.
+        if camera::cut_between(&self.camera_moves, t0, t1)
+            || camera::cut_between(&self.device_moves, t0, t1)
+            || self.extra_devices.iter().any(|d| camera::cut_between(&d.cfg.device_moves, t0, t1))
+        {
+            return (1, shutter);
+        }
         let (g0, g1) = (self.globals_at(t0), self.globals_at(t1));
         let sh = self.dims.screen_half();
         let (w, h) = (self.cfg.width as f32, self.cfg.height as f32);

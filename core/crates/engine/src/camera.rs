@@ -215,6 +215,11 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
     let i = keys.windows(2).position(|w| t >= w[0].t && t < w[1].t)?;
     let (a, b) = (&keys[i], &keys[i + 1]);
     let span = (b.t - a.t).max(1e-6);
+    // A cut: the framing changes at `b.t` in one step. Played as a move, a frame landing inside it
+    // shows a pose halfway between the two shots.
+    if span <= CUT_SPAN {
+        return Some(if a.ease == Ease::Smooth { smooth_between(keys, i, 0.0) } else { *a });
+    }
     if a.ease == Ease::Smooth {
         return Some(smooth_between(keys, i, (t - a.t) / span));
     }
@@ -245,6 +250,17 @@ fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
     let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
     let v: [f32; 9] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
     CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), focus: v[7], blur: v[8], ease: a.ease }
+}
+
+/// Keyframes this close together are a cut, not a move (a frame at 60 fps, with room to spare).
+pub const CUT_SPAN: f64 = 1.5 / 60.0;
+
+/// Whether a keyframe cut in `moves` happens in `(t0, t1]`: motion blur over that stretch would
+/// average the two shots into a stack of ghost copies.
+pub fn cut_between(moves: &[CameraMove], t0: f64, t1: f64) -> bool {
+    moves.iter().filter(|m| m.kind == MoveKind::Keyframes).any(|m| {
+        m.keys.windows(2).any(|w| w[1].t - w[0].t <= CUT_SPAN && w[1].t > t0 && w[1].t <= t1)
+    })
 }
 
 pub fn offset_at(moves: &[CameraMove], t: f64) -> CameraOffset {
@@ -652,6 +668,18 @@ mod tests {
         assert_eq!(at(&m, 9.0).lens, 1.0);
         m.blend = 0.0;
         assert_eq!(at(&m, 1.9).yaw, 0.0, "no blend: cuts in");
+    }
+
+    #[test]
+    fn a_cut_changes_framing_in_one_step() {
+        let mut m = mv(MoveKind::Keyframes);
+        let c = 3.0 + 1.0 / 60.0;
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Linear), key(3.0, 0.0, 1.0, Ease::Linear), key(c, 0.4, 2.0, Ease::Linear), key(5.0, 0.4, 2.0, Ease::Linear)];
+        let at = |t| offset_at(std::slice::from_ref(&m), t);
+        assert_eq!(at(3.008).yaw, 0.0, "no halfway pose inside the cut");
+        assert!((at(c).yaw - 0.4).abs() < 1e-5, "the new shot on the cut");
+        assert!(cut_between(std::slice::from_ref(&m), 3.0, 3.02), "a shutter across the cut");
+        assert!(!cut_between(std::slice::from_ref(&m), 3.02, 3.04) && !cut_between(std::slice::from_ref(&m), 2.0, 2.99));
     }
 
     #[test]

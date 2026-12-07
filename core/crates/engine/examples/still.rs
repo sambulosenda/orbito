@@ -151,6 +151,18 @@ fn main() {
         }).collect());
         times = (0..240).map(|i| i as f64 / 24.0).collect();
     }
+    // CUT_DEMO=1: a director-style cut (two keyframes a 60 fps frame apart) from wide to a close-up
+    // at t = 2, with frames either side of it (use with MOTION_BLUR=1).
+    if std::env::var("CUT_DEMO").is_ok() {
+        use engine::camera::{CameraKey, CameraMove, Ease, MoveKind};
+        let k = |t: f64, zoom: f32, yaw: f32| CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.3 * (zoom - 1.0)], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::Linear };
+        engine.set_camera_moves(vec![CameraMove {
+            kind: MoveKind::Keyframes, start: 0.0, end: 4.0, amount: 1.0, rect: [0.0; 4],
+            keys: vec![k(0.0, 1.0, 0.2), k(2.0 - 1.0 / 60.0, 1.0, 0.2), k(2.0, 2.5, -0.3), k(4.0, 2.5, -0.3)],
+            hold: true, blend: 0.0,
+        }]);
+        times = vec![1.97, 1.983, 1.99, 2.0, 2.01, 2.017];
+    }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());
     for t in times {
