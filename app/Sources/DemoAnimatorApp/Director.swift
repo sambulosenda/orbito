@@ -421,6 +421,10 @@ extension AppModel {
         var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
         // A page or a window tilted as far reads as text leaning away: half as much.
         let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] * (wideScreen ? 0.5 : 1) }
+        // A close-up faces the camera nearly flat, so what it frames reads (Matte's do): the turn
+        // and tilt are the wide shots', and fade as the camera closes in, to a fifth of them at
+        // 1.3x and closer.
+        func flat(_ zoom: Float) -> Float { 1 - 0.8 * min(1, max(0, (zoom - 1) / 0.3)) }
         // On the music's beat, when there's music with one: each shot lands on the beat nearest
         // where it would (never after its tap).
         let grid = musicBeats.map { $0 }
@@ -466,7 +470,7 @@ extension AppModel {
                 if leave > at + 0.1 {
                     // A slow sideways drift while it holds.
                     var drift = now
-                    drift.yaw += now.yaw >= 0 ? 2 : -2
+                    drift.yaw += (now.yaw >= 0 ? 2 : -2) * flat(now.zoom)
                     keys.append(key(leave, drift, ease: .custom))
                 } else {
                     keys[keys.count - 1].easing = .custom
@@ -483,7 +487,7 @@ extension AppModel {
                     let wide = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: wide, at: at + (tap - at) / 2, takes: 0.7)
                 }
-                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i], pitch: tilts[i],
+                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i] * flat(zooms[i]), pitch: tilts[i] * flat(zooms[i]),
                                    panX: zooms[i] > 1 ? aims[i].x : 0, panY: zooms[i] > 1 ? aims[i].y : 0)
                 // Into a close-up from a wide framing, every other time: a cut on the action, the
                 // framing changing on the tap itself, as an editor would cut, instead of a move.
@@ -500,7 +504,14 @@ extension AppModel {
                     // the camera arrives with it, not ahead of it to hold on an empty frame.
                     cut(to: shot, at: max(at + 0.3, tap - 0.12), takes: 0.6)
                 } else {
-                    let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                    var land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                    // A headline behind the device still up as the camera would start in: it
+                    // waits for it to go, landing by just after the tap, rather than the close-up
+                    // hiding it (and being pulled back wide for that).
+                    if zooms[i] > 1, let gone = behind.filter({ $0.start < land && $0.start + $0.duration > land - 0.6 })
+                        .map({ $0.start + $0.duration }).max(), gone + 0.6 <= tap + 0.35 {
+                        land = max(land, gone + 0.6)
+                    }
                     cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
                 }
                 // A punch inside a held close-up: a quarter closer in a fifth of a second, fast out,
@@ -529,8 +540,8 @@ extension AppModel {
                 let held = holdEnd
                 if held > at + 0.2 {
                     var drift = now
-                    drift.yaw += now.yaw >= 0 ? 3 : -3
-                    drift.panX += now.yaw >= 0 ? -0.01 : 0.01
+                    drift.yaw += (now.yaw >= 0 ? 3 : -3) * flat(now.zoom)
+                    drift.panX += (now.yaw >= 0 ? -0.01 : 0.01) * flat(now.zoom)
                     keys.append(key(held, drift, ease: .linear))
                     now = drift
                     at = held
@@ -613,7 +624,14 @@ extension AppModel {
                 // goes wrong in the next shot is the next shot's to put right).
                 let next = i + 1 < beats.count ? beats[i + 1].t - t0 - 0.45 : .infinity
                 let from = max(start, b.t - t0 - 0.35 - 0.6), to = max(b.t - t0, min(b.end - t0 + 0.6 + 0.6, next))
-                func hits(_ r: [ClosedRange<Double>]) -> Bool { r.contains { $0.upperBound >= from && $0.lowerBound <= to } }
+                // Each stretch is this shot's to put right only if it begins with this shot (its move
+                // in under way, about 1.1 s before its tap, until the next shot's): one the shot
+                // before began, running on into this one, is that shot's.
+                let own = (from: i == 0 ? -Double.infinity : b.t - t0 - 1.1,
+                           to: i + 1 < beats.count ? beats[i + 1].t - t0 - 1.1 : .infinity)
+                func hits(_ r: [ClosedRange<Double>]) -> Bool {
+                    r.contains { $0.upperBound >= from && $0.lowerBound <= to && $0.lowerBound >= own.from && $0.lowerBound < own.to }
+                }
                 if !flipped[i], hits(turnedFrom) {
                     sides[i] = -sides[i]
                     flipped[i] = true

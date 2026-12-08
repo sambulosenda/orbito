@@ -106,6 +106,9 @@ extension AppModel {
         return (best.from, best.from + length)
     }
 
+    /// How long a reel's opening headline is up (seconds).
+    static let reelHook = 2.6
+
     /// How long an end card is up.
     static let endCardLength = 2.5
 
@@ -247,8 +250,10 @@ extension AppModel {
                     // not arriving once the phone has.
                     if destination == .reels {
                         titles[i].start = 0
-                        titles[i].duration += 0.4
                         titles[i].animIn = .none
+                        // Long enough to read twice, and gone in time for the camera to close in
+                        // on the first taps: behind the phone, it holds the camera wide while it's up.
+                        titles[i].duration = min(titles[i].duration + 0.4, Self.reelHook)
                     }
                 }
             }
