@@ -18,6 +18,8 @@ final class AppModel {
     let preview = PreviewController()
     /// This window's name for agents: orbito-mcp's project "live:<id>" (see AgentBridge).
     let agentID = String(UUID().uuidString.prefix(6)).lowercased()
+    /// Notes given on this window's cut (⌘K, then a sentence), and what came of them.
+    let notes = NoteSession()
     let thumbnails = ThumbnailRenderer()
 
     /// The project's recordings, played back to back (one clip for most projects).
@@ -800,6 +802,7 @@ final class AppModel {
                              callouts: file.callouts ?? []))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
+            notes.load(file.notes ?? [])
             preview.setTouches(editedTouches)
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
@@ -1429,6 +1432,13 @@ final class AppModel {
         if agentSteps.count > 200 { agentSteps.removeFirst(agentSteps.count - 200) }
         autoSteps.append((made.from, made.to, "\(agent): \(joined ? group ?? name : name)"))
         return true
+    }
+
+    /// Ends the agents' current group: the next step is its own, even if it names the same group.
+    /// (Each note is one step; an agent that reuses the last note's group must not join it.)
+    func sealAgentGroup() {
+        guard let last = agentSteps.last else { return }
+        agentSteps[agentSteps.count - 1] = (last.from, last.to, nil)
     }
 
     /// Takes back the agents' last step. Refuses when the step Undo would take is the user's.
@@ -3127,6 +3137,9 @@ final class AppModel {
     }
 
     /// Options for the current project, before any per-format overrides.
+    /// What a still of the video as it is now is rendered with (a note's before and after).
+    func stillOptions() -> ExportOptions { baseOptions() }
+
     private func baseOptions() -> ExportOptions {
         var options = ExportOptions()
         options.preset = quality

@@ -21,10 +21,11 @@ struct InspectorView: View {
         let item = model.inspectedItem ?? (model.input != nil ? InspectedItem.video : nil)
         let tab: InspectorTab = model.inspectorTab == .item && item == nil ? .canvas : model.inspectorTab
         VStack(spacing: 0) {
-            InspectorTabBar(selection: $model.inspectorTab, shown: tab, item: item)
+            InspectorTabBar(selection: $model.inspectorTab, shown: tab, item: item, working: model.notes.working)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 6)
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if model.input == nil {
@@ -35,6 +36,7 @@ struct InspectorView: View {
                         case .canvas: CanvasPage(preview: preview)
                         case .scene: ScenePage(preview: preview)
                         case .item: ItemPage(preview: preview)
+                        case .notes: NotesPage(preview: preview)
                         }
                     }
                 }
@@ -43,8 +45,22 @@ struct InspectorView: View {
             }
             // A new tab or a new selection starts at the top.
             .id(tab == .item ? item?.key ?? "item" : "\(tab)")
+            // The note in hand (just given, or its pin clicked) is brought into view.
+            // And kept in view as its reply grows (the line, then the pictures).
+            .onChange(of: model.notes.notes.last.map { "\($0.state) \($0.takes.count) \($0.takes.last?.image != nil) \($0.before != nil)" }) { _, _ in
+                guard tab == .notes, let id = model.notes.notes.last?.id else { return }
+                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
+            }
+            .onChange(of: model.notes.showing) { _, id in
+                guard tab == .notes, let id else { return }
+                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
+            }
+            }
             // Its next steps all need a recording.
-            if model.input != nil { InspectorFooter() }
+            // Under the Notes tab, where the next note is written; under the others, their next steps.
+            if model.input != nil {
+                if tab == .notes { NoteComposer(preview: preview) } else { InspectorFooter() }
+            }
         }
         .toggleStyle(InspectorToggleStyle())
         .labeledContentStyle(InspectorLabeledContentStyle())
@@ -54,6 +70,8 @@ struct InspectorView: View {
 /// The inspector's tabs. The third is whatever is selected.
 enum InspectorTab: Hashable {
     case canvas, scene, item
+    /// The notes given on the cut, and what each did.
+    case notes
 }
 
 /// The selected thing, as the third tab shows it.
@@ -147,12 +165,17 @@ struct InspectorTabBar: View {
     /// The tab on screen (the selection's tab falls back to Canvas when nothing is selected).
     let shown: InspectorTab
     let item: InspectedItem?
+    /// A note is being worked on.
+    var working = false
 
     var body: some View {
         HStack(spacing: 2) {
             segment(.canvas, symbol: "square.on.square", name: "Canvas")
             segment(.scene, symbol: "globe", name: "Scene & Lighting")
-            if let item { segment(.item, symbol: item.symbol, name: item.name) }
+            if let item {
+                segment(.item, symbol: item.symbol, name: item.name)
+                segment(.notes, symbol: working ? "ellipsis.bubble" : "text.bubble", name: "Notes")
+            }
         }
         .padding(3)
         .background(Capsule().fill(Color.primary.opacity(0.06)))

@@ -364,6 +364,7 @@ struct TimelineContent: View {
             // the whole timeline, not only on the video. Brackets on the ruler set them.
             TrimShade(preview: preview, scale: scale, height: total)
             RulerTrimMarks(preview: preview, scale: scale)
+            if !model.notes.notes.isEmpty { NotePins(preview: preview, scale: scale) }
             TimelinePlayhead(preview: preview, scale: scale, height: total)
         }
         .frame(width: scale.width, height: total, alignment: .topLeading)
@@ -781,6 +782,44 @@ struct Transport: View {
             .fixedSize()
             .help("Preview speed (exports always play at normal speed)")
             .accessibilityLabel("Preview speed")
+            // Say what should change, here: the way in to notes, beside the moment they're about.
+            // While one is being worked on, the button is its status, with a way to stop it.
+            if let working = model.notes.notes.first(where: { $0.state == .working }) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(working.status + "…").font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        .frame(maxWidth: 190)
+                        .contentTransition(.opacity)
+                    Button { model.notes.stop(model: model) } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 9))
+                            .frame(width: 18, height: 18).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop this note")
+                    .accessibilityLabel("Stop")
+                }
+                .padding(.leading, 9).padding(.trailing, 4)
+                .frame(height: 26)
+                .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                .help("“\(working.text)”")
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Note in progress")
+            } else {
+                Button { model.openNote() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.bubble.fill").font(.system(size: 11))
+                        Text("Note").font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.input == nil)
+                .help("Tell Orbito what to change here (⇧⌘K)")
+                .accessibilityLabel("Give a note")
+            }
         }
         .foregroundStyle(.primary)
     }

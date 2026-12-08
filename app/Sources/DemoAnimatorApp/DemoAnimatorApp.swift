@@ -296,6 +296,9 @@ struct ProjectCommands: Commands {
             Button("Search Actions…") { model?.showCommands.toggle() }
                 .keyboardShortcut("k")
                 .disabled(model == nil)
+            Button("Give a Note…") { model?.openNote() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(model?.input == nil)
             Divider()
             ForEach(AppMode.allCases) { mode in
                 Button(mode.title) { model?.switchMode(to: mode) }
