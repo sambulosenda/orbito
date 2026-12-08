@@ -59,11 +59,29 @@ pub struct CameraKey {
     pub blur: f32,
     /// Easing into the next keyframe.
     pub ease: Ease,
+    /// Which values this keyframe sets, a bit each in `channels` order (yaw, pitch, roll, zoom,
+    /// pan x, pan y, lens, focus, blur). A value it doesn't set passes through it, on its way
+    /// between the keyframes either side that do set it: so one value can hold or travel on its
+    /// own timing while the others move.
+    pub mask: u16,
 }
+
+/// Every value keyed: a keyframe that is a whole pose.
+pub const ALL_CHANNELS: u16 = 0x1FF;
+const CHANNELS: usize = 9;
 
 impl CameraKey {
     fn rest(t: f64) -> Self {
-        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::EaseInOut }
+        CameraKey { t, yaw: 0.0, pitch: 0.0, roll: 0.0, zoom: 1.0, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::EaseInOut, mask: ALL_CHANNELS }
+    }
+
+    /// The values as they interpolate: zoom and lens in log space (1x -> 2x -> 4x feels even).
+    fn channels(&self) -> [f32; CHANNELS] {
+        [self.yaw, self.pitch, self.roll, self.zoom.max(0.05).ln(), self.pan[0], self.pan[1], self.lens.max(1.0).ln(), self.focus, self.blur]
+    }
+
+    fn from_channels(t: f64, v: [f32; CHANNELS], ease: Ease) -> Self {
+        CameraKey { t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), focus: v[7], blur: v[8], ease, mask: ALL_CHANNELS }
     }
 }
 
@@ -85,6 +103,9 @@ pub struct CameraMove {
     /// Keyframes: seconds to blend from the resting view into the first keyframe (ending on it)
     /// and from the last keyframe back to rest (or out of a hold into the next move).
     pub blend: f64,
+    /// Keyframes: seconds for the way back to rest after the last keyframe, when it differs from
+    /// the way in (None: `blend` both ways).
+    pub blend_out: Option<f64>,
 }
 
 /// The combined effect of the moves active at one moment.
@@ -174,6 +195,7 @@ fn lerp_key(a: &CameraKey, b: &CameraKey, e: f64) -> CameraKey {
         focus: l(a.focus, b.focus),
         blur: l(a.blur, b.blur),
         ease: a.ease,
+        mask: ALL_CHANNELS,
     }
 }
 
@@ -183,6 +205,16 @@ fn lerp_key(a: &CameraKey, b: &CameraKey, e: f64) -> CameraKey {
 fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<CameraKey> {
     let keys = &m.keys;
     let (first, last) = (keys.first()?, keys.last()?);
+    // Keyframes that each set only some values: every value runs between its own keyframes.
+    let partial = keys.iter().any(|k| k.mask & ALL_CHANNELS != ALL_CHANNELS);
+    let (first_pose, last_pose);
+    let (first, last) = if partial {
+        first_pose = pose_by_channel(keys, first.t);
+        last_pose = pose_by_channel(keys, last.t);
+        (&first_pose, &last_pose)
+    } else {
+        (first, last)
+    };
     let blend = m.blend.max(0.0);
     if t < first.t {
         if blend < 1e-3 || t < first.t - blend {
@@ -203,6 +235,7 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
             let u = (t - from) / (until - from);
             return Some(lerp_key(last, &CameraKey::rest(t), eased(Ease::EaseInOut, u, until - from)));
         }
+        let blend = m.blend_out.map_or(blend, |b| b.max(0.0));
         if blend < 1e-3 {
             return None;
         }
@@ -211,6 +244,9 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
             return None;
         }
         return Some(lerp_key(last, &CameraKey::rest(t), eased(Ease::EaseInOut, u, blend)));
+    }
+    if partial {
+        return Some(pose_by_channel(keys, t));
     }
     let i = keys.windows(2).position(|w| t >= w[0].t && t < w[1].t)?;
     let (a, b) = (&keys[i], &keys[i + 1]);
@@ -226,13 +262,62 @@ fn keyframe_pose(m: &CameraMove, t: f64, until: f64, release: f64) -> Option<Cam
     Some(lerp_key(a, b, eased(a.ease, (t - a.t) / span, span)))
 }
 
+/// The pose at `t` (between the first and last keyframe) when keyframes set only some values:
+/// each value is read from the keyframes that set it, eased by the one it leaves. A value no
+/// keyframe sets stays at rest; before its first keyframe and after its last it holds theirs.
+fn pose_by_channel(keys: &[CameraKey], t: f64) -> CameraKey {
+    let rest = CameraKey::rest(t).channels();
+    let mut v = rest;
+    for (c, out) in v.iter_mut().enumerate() {
+        let set: Vec<(f64, f32, Ease)> =
+            keys.iter().filter(|k| k.mask & (1 << c) != 0).map(|k| (k.t, k.channels()[c], k.ease)).collect();
+        *out = channel_at(&set, t).unwrap_or(rest[c]);
+    }
+    CameraKey::from_channels(t, v, Ease::Linear)
+}
+
+/// One value at `t` from its own keyframes (time, value, easing into the next), the way
+/// `keyframe_pose` reads a whole pose: cuts, Smooth through the neighbours, or eased.
+fn channel_at(set: &[(f64, f32, Ease)], t: f64) -> Option<f32> {
+    let (first, last) = (set.first()?, set.last()?);
+    if t <= first.0 {
+        return Some(first.1);
+    }
+    if t >= last.0 {
+        return Some(last.1);
+    }
+    let i = set.windows(2).position(|w| t >= w[0].0 && t < w[1].0)?;
+    let (a, b) = (set[i], set[i + 1]);
+    let span = (b.0 - a.0).max(1e-6);
+    if span <= CUT_SPAN {
+        return Some(a.1);
+    }
+    let u = (t - a.0) / span;
+    if a.2 != Ease::Smooth {
+        return Some(a.1 + (b.1 - a.1) * eased(a.2, u, span) as f32);
+    }
+    let slope = |j: usize| -> f32 {
+        if j == 0 || j + 1 >= set.len() {
+            return 0.0;
+        }
+        let (p, here, n) = (set[j - 1].1, set[j].1, set[j + 1].1);
+        if (here - p).abs() < 1e-5 || (n - here).abs() < 1e-5 {
+            return 0.0;
+        }
+        (n - p) / (set[j + 1].0 - set[j - 1].0).max(1e-6) as f32
+    };
+    let (span, u) = (span as f32, u as f32);
+    let (u2, u3) = (u * u, u * u * u);
+    Some((2.0 * u3 - 3.0 * u2 + 1.0) * a.1 + (u3 - 2.0 * u2 + u) * span * slope(i) + (-2.0 * u3 + 3.0 * u2) * b.1 + (u3 - u2) * span * slope(i + 1))
+}
+
 /// Cubic Hermite between keys `i` and `i + 1` with Catmull-Rom slopes from the neighbours
 /// (zero at the first and last keyframe), so motion carries through keyframes without corners.
 /// Where a value is the same at two keyframes in a row it holds still between them: its slope is
 /// zero at both, or the curve would swing past and back (a hold before a move drifted the wrong
 /// way first).
 fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
-    let ch = |k: &CameraKey| [k.yaw, k.pitch, k.roll, k.zoom.max(0.05).ln(), k.pan[0], k.pan[1], k.lens.max(1.0).ln(), k.focus, k.blur];
+    let ch = |k: &CameraKey| k.channels();
     let slope = |j: usize| -> [f32; 9] {
         if j == 0 || j + 1 >= keys.len() {
             return [0.0; 9];
@@ -249,7 +334,7 @@ fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
     let (u2, u3) = (u * u, u * u * u);
     let (h00, h10, h01, h11) = (2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, -2.0 * u3 + 3.0 * u2, u3 - u2);
     let v: [f32; 9] = std::array::from_fn(|c| h00 * pa[c] + h10 * span * ma[c] + h01 * pb[c] + h11 * span * mb[c]);
-    CameraKey { t: a.t, yaw: v[0], pitch: v[1], roll: v[2], zoom: v[3].exp(), pan: [v[4], v[5]], lens: v[6].exp(), focus: v[7], blur: v[8], ease: a.ease }
+    CameraKey::from_channels(a.t, v, a.ease)
 }
 
 /// Keyframes this close together are a cut, not a move (a frame at 60 fps, with room to spare).
@@ -389,12 +474,12 @@ pub struct PoseSample {
 pub fn fit_keys(samples: &[PoseSample], max_keys: usize) -> CameraMove {
     let key = |s: &PoseSample| CameraKey {
         t: s.t, yaw: s.yaw, pitch: s.pitch, roll: s.roll, zoom: 1.0, pan: s.pan, lens: s.lens,
-        focus: 0.0, blur: 0.0, ease: Ease::Smooth,
+        focus: 0.0, blur: 0.0, ease: Ease::Smooth, mask: ALL_CHANNELS,
     };
     let (start, end) = (samples.first().map_or(0.0, |s| s.t), samples.last().map_or(0.0, |s| s.t));
     let mut m = CameraMove {
         kind: MoveKind::Keyframes, start, end, amount: 0.5, rect: [0.0; 4],
-        keys: vec![], hold: true, blend: 0.0,
+        keys: vec![], hold: true, blend: 0.0, blend_out: None,
     };
     if samples.is_empty() {
         return m;
@@ -543,7 +628,7 @@ pub fn fit_keys_curved(samples: &[PoseSample], max_keys: usize) -> Option<Camera
     let times: Vec<f64> = samples.iter().map(|s| s.t).collect();
     let key = |s: &PoseSample, ease: Ease| CameraKey {
         t: s.t, yaw: s.yaw, pitch: s.pitch, roll: s.roll, zoom: 1.0, pan: s.pan, lens: s.lens,
-        focus: 0.0, blur: 0.0, ease,
+        focus: 0.0, blur: 0.0, ease, mask: ALL_CHANNELS,
     };
     let fits = |i: usize, j: usize| -> Option<[f32; 4]> {
         let (curve, worst) = fit_stretch(&units, &times, i, j);
@@ -587,7 +672,7 @@ pub fn fit_keys_curved(samples: &[PoseSample], max_keys: usize) -> Option<Camera
     keys.push(key(last, Ease::Smooth));
     Some(CameraMove {
         kind: MoveKind::Keyframes, start: first.t, end: last.t, amount: 0.5, rect: [0.0; 4],
-        keys, hold: true, blend: 0.0,
+        keys, hold: true, blend: 0.0, blend_out: None,
     })
 }
 
@@ -606,11 +691,52 @@ mod tests {
     use super::*;
 
     fn mv(kind: MoveKind) -> CameraMove {
-        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3], keys: vec![], hold: false, blend: DEFAULT_BLEND }
+        CameraMove { kind, start: 2.0, end: 6.0, amount: 0.5, rect: [0.1, 0.1, 0.4, 0.3], keys: vec![], hold: false, blend: DEFAULT_BLEND, blend_out: None }
     }
 
     fn key(t: f64, yaw: f32, zoom: f32, ease: Ease) -> CameraKey {
-        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease }
+        CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.0], lens: 50.0, focus: 0.0, blur: 0.0, ease, mask: ALL_CHANNELS }
+    }
+
+    #[test]
+    fn the_way_out_can_take_longer_than_the_way_in() {
+        let mut m = mv(MoveKind::Keyframes);
+        m.keys = vec![key(2.0, 0.4, 1.0, Ease::Linear), key(4.0, 0.4, 1.0, Ease::Linear)];
+        m.blend = 0.5;
+        m.blend_out = Some(2.0);
+        let at = |t| offset_at(std::slice::from_ref(&m), t).yaw;
+        assert_eq!(at(1.4), 0.0);
+        assert!((at(5.0) - 0.2).abs() < 1e-3, "half way out after a second: {}", at(5.0));
+        assert_eq!(at(6.1), 0.0);
+    }
+
+    #[test]
+    fn a_value_passes_through_keyframes_that_dont_set_it() {
+        // Yaw is keyed at 2 and 6 only; zoom at 2, 4 and 6. The keyframe at 4 leaves yaw alone.
+        let mut m = mv(MoveKind::Keyframes);
+        let mut mid = key(4.0, 9.0, 3.0, Ease::Linear);
+        mid.mask = 1 << 3;
+        m.keys = vec![key(2.0, 0.0, 1.0, Ease::Linear), mid, key(6.0, 0.4, 1.0, Ease::Linear)];
+        let at = |t| offset_at(std::slice::from_ref(&m), t);
+        assert!((at(4.0).yaw - 0.2).abs() < 1e-4, "yaw {}", at(4.0).yaw);
+        assert!((at(3.0).yaw - 0.1).abs() < 1e-4);
+        assert!((at(4.0).dist_scale - 1.0 / 3.0).abs() < 1e-4);
+        // With every keyframe whole, nothing changes.
+        m.keys[1].mask = ALL_CHANNELS;
+        assert!((offset_at(std::slice::from_ref(&m), 4.0).yaw - 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_value_first_set_later_holds_that_from_the_start() {
+        let mut m = mv(MoveKind::Keyframes);
+        let mut a = key(2.0, 0.0, 1.0, Ease::Smooth);
+        a.mask = ALL_CHANNELS & !1;
+        let b = key(4.0, 0.3, 2.0, Ease::Smooth);
+        m.keys = vec![a, b];
+        m.blend = 0.0;
+        let at = |t| offset_at(std::slice::from_ref(&m), t);
+        assert!((at(2.0).yaw - 0.3).abs() < 1e-4 && (at(3.0).yaw - 0.3).abs() < 1e-4);
+        assert!((at(2.0).dist_scale - 1.0).abs() < 1e-4);
     }
 
     #[test]

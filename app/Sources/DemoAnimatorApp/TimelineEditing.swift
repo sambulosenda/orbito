@@ -180,7 +180,7 @@ extension AppModel {
                 return
             }
             checkpoint()
-            shots[i].keys.removeAll { $0.id == key }
+            shots[i].removeKey(key)
             selectedKeyframe = nil
             return
         }

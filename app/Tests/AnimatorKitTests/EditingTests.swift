@@ -148,3 +148,102 @@ final class RippledMoveTests: XCTestCase {
         XCTAssertEqual(times[4], 13.5, accuracy: 1e-6)
     }
 }
+
+final class PerValueKeyframeTests: XCTestCase {
+    private func move() -> CameraShot {
+        var m = CameraShot(kind: .keyframes, start: 2, duration: 4)
+        var a = CameraKeyframe(at: 0), b = CameraKeyframe(at: 1)
+        a.easing = .linear; b.easing = .linear
+        b.yaw = 40; b.zoom = 2
+        m.keys = [a, b]
+        return m
+    }
+
+    /// Keying one value part way leaves the others travelling straight past the new keyframe.
+    func testSettingOneValueKeysOnlyThatValue() {
+        var m = move()
+        let i = m.set(.zoom, to: 3, at: 0.5, snap: 0.01)
+        XCTAssertEqual(m.keys.count, 3)
+        XCTAssertEqual(m.keys[i].keyed, CameraChannel.zoom.bit)
+        XCTAssertTrue(m.isKeyed(.zoom, at: 0.5, snap: 0.01))
+        XCTAssertFalse(m.isKeyed(.yaw, at: 0.5, snap: 0.01))
+        XCTAssertEqual(m.framing(at: 0.5).zoom, 3, accuracy: 1e-3)
+        XCTAssertEqual(m.framing(at: 0.5).yaw, 20, accuracy: 1e-3, "yaw is still half way")
+        XCTAssertEqual(m.framing(at: 0.25).yaw, 10, accuracy: 1e-3)
+        XCTAssertEqual(m.keys[i].yaw, 20, accuracy: 1e-3, "the keyframe holds what yaw passes through as")
+    }
+
+    /// Unkeying the value gives the move back; Key All makes the keyframe a whole pose.
+    func testUnkeyAndKeyAll() {
+        var m = move()
+        m.set(.zoom, to: 3, at: 0.5, snap: 0.01)
+        var whole = m
+        let i = whole.keyAll(at: 0.5, snap: 0.01)
+        XCTAssertTrue(whole.keys[i].isWhole)
+        XCTAssertEqual(whole.framing(at: 0.5).yaw, 20, accuracy: 1e-3)
+        XCTAssertEqual(whole.framing(at: 0.5).zoom, 3, accuracy: 1e-3)
+        XCTAssertTrue(m.unkey(.zoom, at: 0.5, snap: 0.01))
+        XCTAssertEqual(m.keys.count, 2, "a keyframe that sets nothing goes")
+        XCTAssertEqual(m.framing(at: 0.5).zoom, sqrt(2), accuracy: 1e-3)
+        XCTAssertFalse(m.unkey(.zoom, at: 0.5, snap: 0.01))
+    }
+
+    /// Dragging one group's keyframe in its lane: those values split off and move; the rest of
+    /// the keyframe stays; dropped on another keyframe they join it.
+    func testAGroupOfValuesMovesOnItsOwn() {
+        var m = move()
+        m.keyframe(at: 0.5, snap: 0)
+        let mid = m.keys.first { $0.at == 0.5 }!.id
+        let rotation = CameraChannel.yaw.bit | CameraChannel.pitch.bit | CameraChannel.roll.bit
+        let split = m.moveChannels(rotation, ofKey: mid, to: 0.75)
+        XCTAssertNotEqual(split, mid)
+        XCTAssertEqual(m.keys.count, 4)
+        XCTAssertEqual(m.keys.first { $0.id == split }!.keyed, rotation)
+        XCTAssertEqual(m.keys.first { $0.id == mid }!.keyed, CameraChannel.all & ~rotation)
+        XCTAssertEqual(m.framing(at: 0.75).yaw, 20, accuracy: 1e-3, "yaw's half-way value now lands at 0.75")
+        XCTAssertEqual(m.framing(at: 0.5).zoom, sqrt(2), accuracy: 1e-3, "zoom's keyframe stayed")
+        // Moving it again moves the same keyframe; back on the first one's time, they rejoin.
+        XCTAssertEqual(m.moveChannels(rotation, ofKey: split, to: 0.5), split)
+        XCTAssertEqual(m.mergeKey(split, snap: 0.01), mid)
+        XCTAssertEqual(m.keys.count, 3)
+        XCTAssertTrue(m.keys.first { $0.id == mid }!.isWhole)
+    }
+
+    /// Clearing a group from a keyframe keeps what nothing else sets, and deleting a keyframe
+    /// hands a value only it set to its neighbour.
+    func testClearingAndDeletingKeepValuesSet() {
+        var m = move()
+        let i = m.set(.blur, to: 0.5, at: 0.5, snap: 0.01)
+        let id = m.keys[i].id
+        XCTAssertTrue(m.clear(CameraChannel.blur.bit, ofKey: id), "the ends still set blur")
+        XCTAssertEqual(m.keys.count, 2)
+        var one = move()
+        one.keys[0].keyed &= ~CameraChannel.yaw.bit
+        XCTAssertFalse(one.clear(CameraChannel.yaw.bit, ofKey: one.keys[1].id), "the only keyframe setting yaw")
+        var three = move()
+        three.keyframe(at: 0.5, snap: 0)
+        three.keys[0].keyed &= ~CameraChannel.yaw.bit
+        three.keys[2].keyed &= ~CameraChannel.yaw.bit
+        three.settle()
+        three.removeKey(three.keys[1].id)
+        XCTAssertEqual(three.framing(at: 0.3).yaw, 40, accuracy: 1e-3, "yaw stays where its last keyframe had it")
+    }
+
+    func testTheWayOutRoundTrips() throws {
+        var m = move()
+        m.blendOut = 1.5
+        XCTAssertEqual(try JSONDecoder().decode(CameraShot.self, from: JSONEncoder().encode(m)).blendOut, 1.5)
+        XCTAssertEqual(m.move.blendOut, 1.5)
+    }
+
+    /// A project saved before keyframes could set single values reads as whole poses, and the
+    /// new field round-trips.
+    func testKeyedRoundTrips() throws {
+        var m = move()
+        m.set(.roll, to: 5, at: 0.3, snap: 0.01)
+        let back = try JSONDecoder().decode(CameraShot.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back, m)
+        let old = #"{"at":0.5,"yaw":3}"#.data(using: .utf8)!
+        XCTAssertTrue(try JSONDecoder().decode(CameraKeyframe.self, from: old).isWhole)
+    }
+}

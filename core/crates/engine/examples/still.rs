@@ -155,11 +155,11 @@ fn main() {
     // at t = 2, with frames either side of it (use with MOTION_BLUR=1).
     if std::env::var("CUT_DEMO").is_ok() {
         use engine::camera::{CameraKey, CameraMove, Ease, MoveKind};
-        let k = |t: f64, zoom: f32, yaw: f32| CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.3 * (zoom - 1.0)], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::Linear };
+        let k = |t: f64, zoom: f32, yaw: f32| CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.3 * (zoom - 1.0)], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::Linear, mask: engine::camera::ALL_CHANNELS };
         engine.set_camera_moves(vec![CameraMove {
             kind: MoveKind::Keyframes, start: 0.0, end: 4.0, amount: 1.0, rect: [0.0; 4],
             keys: vec![k(0.0, 1.0, 0.2), k(2.0 - 1.0 / 60.0, 1.0, 0.2), k(2.0, 2.5, -0.3), k(4.0, 2.5, -0.3)],
-            hold: true, blend: 0.0,
+            hold: true, blend: 0.0, blend_out: None,
         }]);
         times = vec![1.97, 1.983, 1.99, 2.0, 2.01, 2.017];
     }

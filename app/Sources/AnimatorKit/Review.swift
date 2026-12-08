@@ -889,7 +889,7 @@ extension Review {
     /// framing the camera chooses, not the device's place.
     public static func cameraBusy(_ shots: [CameraShot], content: Double) -> [ClosedRange<Double>] {
         shots.filter { !$0.isDevice }.map { s in
-            (s.start - s.blend - 0.3)...((s.kind == .keyframes && s.hold) ? content : s.start + s.duration + s.blend + 0.3)
+            (s.start - s.blend - 0.3)...((s.kind == .keyframes && s.hold) ? content : s.start + s.duration + (s.blendOut ?? s.blend) + 0.3)
         }
     }
 

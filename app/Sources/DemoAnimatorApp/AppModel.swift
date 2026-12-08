@@ -982,6 +982,11 @@ final class AppModel {
     }
     /// Whether titles, moves, captions and sounds keep to their footage when clips are cut,
     /// moved or sped up on the timeline. Off, they stay at their times.
+    /// A selected custom move opens lanes under it on the timeline, one per group of values
+    /// (rotation, framing, lens), each with its own keyframes.
+    var showKeyLanes: Bool = UserDefaults.standard.object(forKey: "timeline.keyLanes") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showKeyLanes, forKey: "timeline.keyLanes") }
+    }
     var effectsFollowClips: Bool = UserDefaults.standard.object(forKey: AppModel.effectsFollowSetting) as? Bool ?? true {
         didSet { UserDefaults.standard.set(effectsFollowClips, forKey: Self.effectsFollowSetting) }
     }

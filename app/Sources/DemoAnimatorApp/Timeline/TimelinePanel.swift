@@ -115,6 +115,7 @@ struct TrackLabels: View {
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
         let kinds = EventTrack.rowKinds(events)
+        let laneTitles = EventTrack.laneTitles(events)
         VStack(alignment: .leading, spacing: 0) {
             AddTrackMenu()
                 .frame(height: TimelineMetrics.rulerHeight, alignment: .leading)
@@ -127,7 +128,14 @@ struct TrackLabels: View {
                 // The first row of a kind is named and carries its switches; further rows of the
                 // same kind (bars that overlap) show its icon, so no row is unnamed.
                 let first = r == 0 || kinds[r - 1] != kind
-                LaneLabel(text: first ? kind.lane : nil, symbol: kind.symbol, lane: first ? TrackLane(kind) : nil, dimmed: model.isOff(TrackLane(kind)))
+                Group {
+                    if let title = laneTitles[r] {
+                        // A selected custom move's lanes: named, a step in from their move.
+                        LaneLabel(text: title, symbol: "diamond", dimmed: true).padding(.leading, 10)
+                    } else {
+                        LaneLabel(text: first ? kind.lane : nil, symbol: kind.symbol, lane: first ? TrackLane(kind) : nil, dimmed: model.isOff(TrackLane(kind)))
+                    }
+                }
                     .frame(height: TimelineMetrics.eventRow)
                     .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
             }

@@ -114,7 +114,8 @@ struct CanvasCamera: View {
         guard let s = shotIndex else { return }
         var shot = model.shots[s]
         let l = min(max(local(shot), 0), 1)
-        let i = shot.keyframe(at: l, snap: snap(shot))
+        // Only what the drag changes gets keyed here: the other values keep their own timing.
+        let i = shot.touchKey(at: l, snap: snap(shot))
         if start == nil {
             model.preview.pause()
             start = shot.keys[i]
@@ -129,6 +130,10 @@ struct CanvasCamera: View {
         guard let from = start else { return }
         change(&shot.keys[i], from)
         shot.keys[i] = Self.clamped(shot.keys[i], device: shot.isDevice)
+        for c in CameraChannel.allCases where abs(shot.keys[i][keyPath: c.keyPath] - from[keyPath: c.keyPath]) > 1e-5 {
+            shot.keys[i].keyed |= c.bit
+        }
+        shot.settle()
         model.shots[s] = shot
     }
 
@@ -228,8 +233,7 @@ struct CanvasCamera: View {
 private extension CameraShot {
     /// The pose a new keyframe at `local` would start from.
     func poseKey(at local: Double) -> CameraKeyframe {
-        var copy = self
-        return copy.keys[copy.keyframe(at: local, snap: 0)]
+        framing(at: local)
     }
 
     /// The zoom a new keyframe at `local` would start from.

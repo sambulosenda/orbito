@@ -498,6 +498,10 @@ pub struct CameraKey {
     pub y1: f32,
     pub x2: f32,
     pub y2: f32,
+    /// Which values this keyframe sets, a bit each: yaw, pitch, roll, zoom, pan x, pan y, lens,
+    /// focus, blur (0x1FF = all). A value it doesn't set passes through, between the keyframes
+    /// either side that set it.
+    pub mask: u16,
 }
 
 /// A camera move on the timeline (output seconds), layered over the motion preset.
@@ -518,6 +522,8 @@ pub struct CameraMove {
     /// Keyframes: keep the last pose until the next keyframe move instead of easing back.
     pub hold: bool,    /// Keyframes: seconds to blend in from rest before the first keyframe and out after the last.
     pub blend: f64,
+    /// Keyframes: seconds for the way back out after the last keyframe, when it differs from `blend`.
+    pub blend_out: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -933,15 +939,17 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
                     CameraEase::Smooth => engine::Ease::Smooth,
                     CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
                 },
+                mask: k.mask,
             })
             .collect(),
         hold: m.hold,
         blend: m.blend,
+        blend_out: m.blend_out,
     }
 }
 
 /// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting),
-/// pan x, pan y (device heights), focal length mm (50 = resting)]. Used to turn a preset move into
+/// pan x, pan y (device heights), focal length mm (50 = resting), roll degrees, focus, blur]. Used to turn a preset move into
 /// editable keyframes with the same shape, and to show the keyframed camera at the playhead.
 #[uniffi::export]
 pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
@@ -953,6 +961,9 @@ pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
         o.pan[0],
         o.pan[1],
         o.lens * 50.0,
+        o.roll.to_degrees(),
+        o.focus,
+        o.blur,
     ]
 }
 
@@ -1312,11 +1323,13 @@ impl FrameRenderer {
                         y1: c[1],
                         x2: c[2],
                         y2: c[3],
+                        mask: k.mask,
                     }
                 })
                 .collect(),
             hold: m.hold,
             blend: m.blend,
+            blend_out: m.blend_out,
         }
     }
 
