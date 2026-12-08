@@ -1203,14 +1203,38 @@ let notesTools: Set<String> = ["describe_project", "orbito_guide", "orbito_statu
                                "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
                                "polish_project", "generate_captions", "undo"]
 
+/// A file path or file URL anywhere in a call's arguments (nested too), for Notes mode to refuse.
+func notesPath(in value: Any) -> String? {
+    switch value {
+    case let text as String:
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let looksLikePath = t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("./") || t.hasPrefix("../")
+            || t.lowercased().hasPrefix("file:") || t.contains("/Users/") || t.contains("/Volumes/") || t.contains("/private/")
+        return looksLikePath ? t : nil
+    case let list as [Any]:
+        return list.lazy.compactMap(notesPath(in:)).first
+    case let dict as [String: Any]:
+        return dict.values.lazy.compactMap(notesPath(in:)).first
+    default:
+        return nil
+    }
+}
+
 func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
     var args = given
     if let notesProject {
         guard notesTools.contains(name) else {
             return toolResult("\(name) isn't available from Orbito's Notes: it's done with the app's own buttons.", isError: true)
         }
-        // Nor a file read from or written to a path of its choosing (adding media is done in the app).
-        for path in ["output_path", "project_path", "path", "paths", "save_srt_path", "output_dir"] { args[path] = nil }
+        // Nor a file of its choosing, read or written, under any argument: judged by the values, not
+        // by a list of names, so a path argument added to a tool later is refused here too.
+        if let path = notesPath(in: args) {
+            return toolResult("Files can't be used from Orbito's Notes (“\(path.prefix(60))”): add pictures, music or logos with the app's own buttons.", isError: true)
+        }
+        // And nothing kept beyond this project, where Undo can't reach it (the user's brand kit).
+        if args["save_brand"] as? Bool == true {
+            return toolResult("The brand kit is changed in Settings, not from Orbito's Notes; brand_* without save_brand changes this video only.", isError: true)
+        }
         if !["orbito_guide", "orbito_status", "list_presets"].contains(name) { args["project"] = notesProject }
     }
     do {
