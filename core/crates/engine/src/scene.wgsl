@@ -1211,6 +1211,13 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let nano = clamp(g.style.z, 0.0, 1.0);
     let crease = abs(g.style.w);
     let crease_horiz = g.style.w < 0.0;
+    // How much of the glass's reflection shows over the picture: a lit screen outshines the room
+    // in its glass, and over a dark app what's left reads as a grey haze (round the Dynamic
+    // Island, where the studio's light lands), so it's faint there and fainter over black. Asleep,
+    // the glass is a dark mirror and keeps all of it.
+    let lit = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let glass = mix(mix(0.45, 1.0, smoothstep(0.02, 0.35, lit)), 1.0, sleep);
+    let glass_most = mix(0.08, 0.24, sleep);
     // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
     // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
@@ -1224,7 +1231,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let rough = mix(0.035, 0.24, nano);
     let f0 = mix(0.018, 0.013, nano);
     let refl_gain = mix(0.42, 0.30, nano);
-    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(0.24));
+    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
     c += spec_env;
     // Soft diffused reflection roll across the curved crease when nano-texture inner OLED bends.
     if (crease > 0.001) {
@@ -1233,7 +1240,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         c += vec3<f32>(ridge * crease * 0.018 * (0.4 + 0.6 * max(dot(n, v), 0.0)));
     }
     let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
-    c += vec3<f32>(sheen);
+    c += vec3<f32>(sheen * glass);
     return c;
 }
 
