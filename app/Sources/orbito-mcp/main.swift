@@ -1203,18 +1203,33 @@ let notesTools: Set<String> = ["describe_project", "orbito_guide", "orbito_statu
                                "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
                                "polish_project", "generate_captions", "undo"]
 
-/// A file path or file URL anywhere in a call's arguments (nested too), for Notes mode to refuse.
-func notesPath(in value: Any) -> String? {
+/// Arguments that name a file or folder, in any tool: refused outright in Notes mode, whatever
+/// their value (deny by name, as well as by value below).
+let notesPathKeys: Set<String> = ["app_path", "brand_logo", "captions_file", "face_cam", "folder", "input_path", "logo",
+                                  "music_path", "output_path", "output_project_path", "path", "paths", "picture",
+                                  "project_path", "save_srt_path", "output_dir", "extra_devices"]
+
+/// A file path or file URL anywhere in a call's arguments (nested too), for Notes mode to refuse:
+/// a known path argument by its name, or any value that could resolve to a file.
+func notesPath(in value: Any, key: String? = nil) -> String? {
+    if let key, notesPathKeys.contains(key) { return key }
     switch value {
     case let text as String:
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let looksLikePath = t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("./") || t.hasPrefix("../")
-            || t.lowercased().hasPrefix("file:") || t.contains("/Users/") || t.contains("/Volumes/") || t.contains("/private/")
-        return looksLikePath ? t : nil
+        guard !t.isEmpty else { return nil }
+        let lower = t.lowercased()
+        if t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("$") || lower.hasPrefix("file:") || t.contains("..") { return t }
+        // A relative path to something that's there (from where this server runs), or that reads
+        // as one ("folder/name.ext").
+        if t.contains("/") {
+            if FileManager.default.fileExists(atPath: URL(fileURLWithPath: t).standardized.path) { return t }
+            if let last = t.split(separator: "/").last, last.contains("."), !last.hasSuffix(".") { return t }
+        }
+        return nil
     case let list as [Any]:
-        return list.lazy.compactMap(notesPath(in:)).first
+        return list.lazy.compactMap { notesPath(in: $0) }.first
     case let dict as [String: Any]:
-        return dict.values.lazy.compactMap(notesPath(in:)).first
+        return dict.lazy.compactMap { notesPath(in: $0.value, key: $0.key) }.first
     default:
         return nil
     }
