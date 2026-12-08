@@ -402,6 +402,8 @@ let toolDefinitions: [[String: Any]] = [
                 "headline": ["type": "string", "description": "The headline: a few words on what the app does (describe_project's tapped words help). Omit for none."],
                 "app_name": ["type": "string", "description": "The app's name: a launch's opening and closing cards (the headline under it), and the end card a reel or a website's hero ends on."],
                 "button": ["type": "string", "description": "The end card's button, e.g. \"Try it free\" (default: the App Store's for a phone, \"Download for Mac\" for a Mac window, \"Get started\" for a website)."],
+                "logo": ["type": "string", "description": "Absolute path of the app's icon (a picture) for the end card, beside its name. Without one (or a brand kit's), the card has no icon."],
+                "logo_from_recording": ["type": "array", "items": ["type": "number"], "description": "Or the icon cut from the recording: [time (video seconds), x, y, w, h], the area 0...1 of the recorded screen (the app's own glyph, a website's logo), its corners rounded like an app icon's."],
                 "music": ["type": "string", "description": "Absolute path of a music file to add and cut to."],
                 "folder": ["type": "string", "description": "Absolute path of the folder to export into (default: the project's folder, or Movies/Orbito)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],

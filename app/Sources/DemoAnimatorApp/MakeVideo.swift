@@ -135,7 +135,7 @@ extension AppModel {
     /// names the cards of a launch.
     /// `button`: the end card's button words (nil: what suits the recording).
     func makeVideo(for destination: Destination, headline: String?, appName: String?, music: URL?, folder: URL?,
-                   button: String? = nil, progress: @escaping (String) -> Void = { _ in }) async throws -> MadeVideo {
+                   button: String? = nil, logo: URL? = nil, progress: @escaping (String) -> Void = { _ in }) async throws -> MadeVideo {
         guard input != nil else { throw AgentBridge.Refusal("NO_VIDEO", "Open a recording first.") }
         var made = MadeVideo()
 
@@ -191,7 +191,10 @@ extension AppModel {
         // over the device; on the opening card for a launch, and for a wide recording in a wide
         // frame, which leaves no room for them beside it.
         let words = headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape)
+        // (Not a website's hero: its words go beside the page or window from the first frame, as
+        // the Headline template lays a wide screen out. A card of words alone held the product
+        // back two seconds, on a first frame that was empty.)
+        let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape && destination != .website)
         let template = Template.all.first { $0.name == destination.template(headline: !words.isEmpty && !onCard) }
         if let template { made.did.append("used the \(template.name) template") }
         if !words.isEmpty { made.did.append("titled it “\(words)”\(onCard ? " on its opening card" : "")") }
@@ -280,7 +283,11 @@ extension AppModel {
             // get it, over its last screen. Not for a computer's screen, which the App Store
             // button wouldn't suit.
             if endsOnCard {
+                if let logo { cards.logo = logo }
                 endOnCard(name: name, line: words, button: cardButton)
+                if cards.logo == nil, shape == destination.shapes.first {
+                    made.notes.append("The end card has no icon: give the app's (logo: a picture file, or logo_from_recording: [time, x, y, w, h] to cut it from the recording).")
+                }
                 // The card says the headline: not the template's again over the ending as well,
                 // which would cross the card's words as it arrives.
                 if !words.isEmpty, let head = titles.first(where: { !$0.isPicture }) {

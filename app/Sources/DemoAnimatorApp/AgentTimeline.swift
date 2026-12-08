@@ -389,11 +389,19 @@ extension AgentBridge {
             guard path.hasPrefix("/") else { throw Refusal("BAD_REQUEST", "folder is an absolute path.") }
             folder = URL(fileURLWithPath: path, isDirectory: true)
         }
+        // The end card's icon: a picture file, or cut from the recording (as set_style takes them).
+        var logo: URL?
+        if let path = args["logo"] as? String, !path.isEmpty {
+            guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No picture at \(path).") }
+            logo = URL(fileURLWithPath: path)
+        } else if let spec = args["logo_from_recording"] {
+            logo = try await logoFromRecording(spec, model: model)
+        }
         var made = MadeVideo()
         _ = try await model.agentStep("Make It for Me", agent: agent, group: group(args)) {
             made = try await model.makeVideo(for: destination, headline: args["headline"] as? String,
                                              appName: args["app_name"] as? String, music: music, folder: folder,
-                                             button: args["button"] as? String)
+                                             button: args["button"] as? String, logo: logo)
         }
         return describe(model).merging([
             "did": made.summary,
