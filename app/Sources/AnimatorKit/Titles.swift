@@ -388,8 +388,8 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     /// start to the end, in video seconds; nil for any other ending.
     /// `deviceSide`: where the device rests across the frame (`Style.deviceX`); beside it in a
     /// wide frame the words take the free side and the device stays where it is.
-    /// `device`: where its body stands as the outro starts (top and height, 0..1 of `frame`,
-    /// from `bodyExtent`): it drops at least far enough that its top clears the card's words
+    /// `device`: where its body stands at the outro's end without the drop, and how far a device
+    /// height's drop moves it (0..1 of `frame`, from `productStanding`): it drops at least far enough that its top clears the card's words
     /// (a wide window drops a little and its top stays up under the line and button).
     public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
                               device: (top: Float, height: Float)? = nil, frame: CGSize? = nil) -> CameraShot? {
@@ -423,6 +423,24 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     /// The gap between an end card's words and the device's top under them (0..1 of the frame),
     /// and the furthest the device drops for it (device heights).
     static let productGap: Float = 0.04, productMostDrop: Float = 0.75
+
+    /// Where the device stands under the outro, for `productEnding`'s `device`: its top as it'd be
+    /// without a drop, and how far a device height's drop moves it (0..1 of the frame). Measured
+    /// with the ending itself at two drops (`top`: the device's top in the frame at the end with
+    /// that ending on), as a laptop's body reaches past the lid a drop is counted in.
+    public func productStanding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
+                                top: (CameraShot) -> Float?) -> (top: Float, height: Float)? {
+        guard let shot = productEnding(timing: timing, tall: tall, deviceSide: deviceSide) else { return nil }
+        func at(_ drop: Float) -> Float? {
+            var s = shot
+            for i in s.keys.indices where i > 0 { s.keys[i].panY = drop }
+            return top(s)
+        }
+        guard let none = at(0), let half = at(0.5), half - none > 0.005 else { return nil }
+        let height = (half - none) / 0.5
+        // productEnding counts its zoom as growing the device about its middle: measured with it on.
+        return (none + height * (shot.keys[1].zoom - 1) / 2, height)
+    }
 
     /// The top and height of the device's body (0..1 of the frame) from one time of the engine's
     /// `deviceOutlines` (16 numbers: the screen's corners, then the body's); nil while hidden.

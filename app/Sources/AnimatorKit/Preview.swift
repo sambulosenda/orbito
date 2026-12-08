@@ -397,11 +397,15 @@ public final class PreviewController {
             pushExtraDevices()
         }
         // An outro over the app lowers the device under its words.
-        // Where the device stands as the outro starts (its own moves on), for how far to drop it.
-        var standing: (top: Float, height: Float)?
-        if cards.background == .product, cardTiming.outro > 0, let renderer {
-            renderer.setDeviceMoves(moves: moves(true))
-            standing = CardSettings.bodyExtent(renderer.deviceOutlines(times: [cardTiming.outroStart], aspect: Float(width) / Float(height)))
+        // Where the device stands under the card at the end (its own moves and the camera's on, the
+        // camera settled there), for how far to drop it.
+        let standing = renderer.flatMap { renderer in
+            cards.productStanding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX) { trial in
+                var trial = trial
+                trial.start += lead
+                renderer.setDeviceMoves(moves: moves(true) + [trial.move])
+                return CardSettings.bodyExtent(renderer.deviceOutlines(times: [cardTiming.total - 0.05], aspect: Float(width) / Float(height)))?.top
+            }
         }
         let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX,
                                          device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in

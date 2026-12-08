@@ -392,7 +392,8 @@ extension AgentBridge {
         var made = MadeVideo()
         _ = try await model.agentStep("Make It for Me", agent: agent, group: group(args)) {
             made = try await model.makeVideo(for: destination, headline: args["headline"] as? String,
-                                             appName: args["app_name"] as? String, music: music, folder: folder)
+                                             appName: args["app_name"] as? String, music: music, folder: folder,
+                                             button: args["button"] as? String)
         }
         return describe(model).merging([
             "did": made.summary,

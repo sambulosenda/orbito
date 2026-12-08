@@ -75,4 +75,17 @@ final class EndCardTests: XCTestCase {
         let low = (top: Float(0.7), height: Float(0.25))
         XCTAssertEqual(c.productEnding(timing: timing, tall: false, device: low, frame: frame)?.keys[1].panY, CardSettings.productDrop.wide)
     }
+
+    /// Where the device stands is measured with the ending on at two drops: a laptop, whose body
+    /// reaches down past the lid the drop is counted in, still drops clear of the words.
+    func testHowFarADropMovesTheDeviceIsMeasured() throws {
+        let c = cards(logo: try icon())
+        let timing = c.timing(content: 8)
+        // The device's top at the end: 0.35 of the frame with no drop, 0.3 lower for each device
+        // height dropped (a lid 0.3 tall, on a body measuring 0.6 with its base).
+        let standing = try XCTUnwrap(c.productStanding(timing: timing, tall: false) { s in 0.35 + 0.3 * s.keys[1].panY })
+        XCTAssertEqual(standing.height, 0.3, accuracy: 1e-4)
+        XCTAssertEqual(standing.top, 0.35 + 0.3 * 0.04, accuracy: 1e-4, "measured with the ending's zoom on")
+        XCTAssertNil(c.productStanding(timing: timing, tall: false) { _ in 0.4 }, "a drop that doesn't move it: nothing to go by")
+    }
 }
