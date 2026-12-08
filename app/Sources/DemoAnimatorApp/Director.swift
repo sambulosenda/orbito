@@ -241,9 +241,10 @@ extension AppModel {
         let recorded = preview.videoSize.width
         guard recorded > 0, screenWidth > 0 else { return .infinity }
         let across = CGFloat(aspect.size(.hd1080).width) * screenWidth
-        // A page or a window is mostly words, large and plain: twice over still reads (Matte
-        // shows one three times over), where a phone's small controls blur.
-        return Float((recorded > preview.videoSize.height ? 2 : 1.1) * recorded / across)
+        // A page or a window is mostly words, large and plain: three times over still reads (as
+        // Matte shows them), where a phone's small controls blur. A small window's recording (800
+        // across) had no close-ups at all by the phone's rule.
+        return Float((recorded > preview.videoSize.height ? 3 : 1.1) * recorded / across)
     }
 
     /// The screen's height as a share of the device's at `t` (video seconds), from their outlines'
@@ -444,7 +445,9 @@ extension AppModel {
             let z = max(1, min(close, fitW, fitH))
             // A tap on nothing (no control read under it, nothing round it to see) that changes
             // nothing there either: no close-up of an empty patch of screen.
-            if z >= 1.25, b.target == nil, plan == nil {
+            // (On a wide screen, a window's or a page's, the click comes with a pointer: it and
+            // its click are what the close-up shows, the camera arriving as it does.)
+            if z >= 1.25, b.target == nil, plan == nil, !wideScreen {
                 let source = workingEdits.sourceTime(at: b.t)
                 if blankTaps.contains(where: { abs($0 - source) < 0.25 }) {
                     let c = b.focus
@@ -526,6 +529,9 @@ extension AppModel {
             return tapOutcomes.contains { $0.sourceTime > from - 0.25 && $0.sourceTime < to + 0.25
                 && ($0.rect.width * $0.rect.height >= 0.4 || TapOutcomes.leavesOut($0.rect, view: view)) }
         }
+        // When each line of words comes on: a close-up still held then would cover one beside the
+        // device (the headline back for the ending), so the camera is whole again as it arrives.
+        let arrivals = (offLanes.contains(.titles) ? [] : titles).filter { !$0.isPicture }.map(\.start)
         func move() -> CameraShot {
             let first = sides.first ?? 1
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
@@ -589,7 +595,9 @@ extension AppModel {
                 // Up to the next clip's cut where a wide shot opens it (see above).
                 let cutAhead = i + 1 < beats.count && zooms[i + 1] <= 1 ? beats[i + 1].cut.map { $0 - t0 - 0.15 } : nil
                 let result = showsResult(i)
-                let holdEnd = min(end - 1.5, b.end - t0 + (result ? 0.3 : 0.6), cutAhead ?? .infinity)
+                let nextTap = i + 1 < beats.count ? beats[i + 1].t - t0 : end
+                let words = zooms[i] > 1 ? arrivals.filter { $0 > tap + 0.8 && $0 < nextTap - 0.5 && $0 < end - 0.8 }.min() : nil
+                let holdEnd = min(end - 1.5, b.end - t0 + (result ? 0.3 : 0.6), cutAhead ?? .infinity, words.map { $0 - 0.6 } ?? .infinity)
                 if zooms[i] > 1, !result {
                     let punchAt = barLines.isEmpty
                         ? (i == beats.count - 1 ? tap : nil)
@@ -618,6 +626,11 @@ extension AppModel {
                     // Back to the whole screen, from the other side, as what the tap did appears.
                     let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: whole, at: at + 0.6, takes: 0.6)
+                } else if let words, words > at {
+                    // Words coming on while it holds: whole again as they arrive, not covering them
+                    // (or backed off to wide for the whole shot, as the check below would have it).
+                    let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
+                    cut(to: whole, at: max(at + 0.5, words), takes: 0.6)
                 } else if zooms[i] > 1, let gone = b.leave.map({ $0 - t0 }), gone > at, gone < end - 1.5 {
                     // A page's section, as the page scrolls on: out to the whole screen while it
                     // moves, holding on the section until then.

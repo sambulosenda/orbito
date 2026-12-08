@@ -192,6 +192,9 @@ extension AgentBridge {
             }
         case "direct":
             // Orbito's director: one move that follows every tap, in place of the camera moves.
+            // What each tap is on, read first (as a video's first pass does): without it a tap on
+            // a blank canvas is framed like any other, ahead of the pointer.
+            if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
             var directed = false
             _ = try await model.agentStep("Direct Camera", agent: agent, group: group(args)) { directed = model.applyDirector() }
             guard directed else { throw Refusal("NOTHING_TO_DIRECT", "There are no taps to direct the camera to.") }

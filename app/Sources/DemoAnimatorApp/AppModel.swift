@@ -707,6 +707,9 @@ final class AppModel {
 
     /// A saved project is being put on screen (see `loadProject`).
     @ObservationIgnored private var loadingProject = false
+    /// A saved project is still going on screen: what's changed before it's there is lost (its
+    /// history starts once it is), so an agent waits for this.
+    var isLoadingProject: Bool { loadingProject }
 
     /// The window is closing: nothing of this project keeps running or listening after it.
     func tearDown() {
