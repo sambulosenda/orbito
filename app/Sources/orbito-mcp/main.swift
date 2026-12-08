@@ -1193,7 +1193,26 @@ func parseRotationMarkers(_ raw: Any?) -> [DeviceRotation] {
 
 // MARK: - Tool Execution
 
-func callTool(name: String, args: [String: Any]) async -> [String: Any] {
+/// Set when Orbito's own Notes chat runs this server (ORBITO_NOTES_PROJECT = the window's
+/// "live:<id>"): the agent there reads words out of the project, which anyone's recording can
+/// put there, so the server itself holds it to looking at that one project and editing it,
+/// whatever it's talked into asking for. No files written where it says, no other project.
+let notesProject = ProcessInfo.processInfo.environment["ORBITO_NOTES_PROJECT"].flatMap { $0.isEmpty ? nil : $0 }
+let notesTools: Set<String> = ["describe_project", "orbito_guide", "orbito_status", "list_presets", "render_frame",
+                               "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
+                               "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
+                               "polish_project", "generate_captions", "undo"]
+
+func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
+    var args = given
+    if let notesProject {
+        guard notesTools.contains(name) else {
+            return toolResult("\(name) isn't available from Orbito's Notes: it's done with the app's own buttons.", isError: true)
+        }
+        // Nor a file read from or written to a path of its choosing (adding media is done in the app).
+        for path in ["output_path", "project_path", "path", "paths", "save_srt_path", "output_dir"] { args[path] = nil }
+        if !["orbito_guide", "orbito_status", "list_presets"].contains(name) { args["project"] = notesProject }
+    }
     do {
         switch name {
         case "orbito_guide":
