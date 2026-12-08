@@ -31,6 +31,25 @@ final class CloseUpTests: XCTestCase {
         XCTAssertLessThan(Review.detail(picture { _ in }, in: box), Review.emptyDetail, "a blank canvas")
     }
 
+    /// On a page with an empty box in the middle and text below it, the window with the most in
+    /// it is on the text, though the box is nearer where it was asked for.
+    func testTheFullestPartOfAPageIsItsTextNotItsEmptyBox() {
+        let page = picture { ctx in
+            let colors = [CGColor(red: 0.95, green: 0.6, blue: 0.25, alpha: 1), CGColor(red: 0.6, green: 0.35, blue: 0.1, alpha: 1)] as CFArray
+            let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0, 1])!
+            ctx.saveGState(); ctx.clip(to: CGRect(x: 20, y: 90, width: 200, height: 140))
+            ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: 230), end: CGPoint(x: 0, y: 90), options: [])
+            ctx.restoreGState()
+            ctx.setFillColor(CGColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 1))
+            for row in 0..<6 { for word in 0..<4 { ctx.fill(CGRect(x: 50 + word * 36, y: 8 + row * 12, width: 28, height: 4)) } }
+        }
+        let map = Review.DetailMap(page)!
+        let found = map.fullest(size: CGSize(width: 0.5, height: 0.3), near: CGPoint(x: 0.5, y: 0.4))!
+        XCTAssertGreaterThan(found.rect.minY, 0.6, "on the text at the bottom")
+        XCTAssertGreaterThan(found.share, 0.5)
+        XCTAssertLessThan(Review.DetailMap(picture { _ in })!.fullest(size: CGSize(width: 0.5, height: 0.3), near: CGPoint(x: 0.5, y: 0.5))!.share, 0.05)
+    }
+
     /// A screen bigger than the frame is a close-up, and what of it is in view is found; one
     /// that fits isn't.
     func testACloseUpIsWhereTheScreenSpillsOutOfTheFrame() {

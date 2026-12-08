@@ -280,6 +280,11 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
+    /// What's on a page once each scroll settles (by the scroll's start, recording seconds): where
+    /// the director's close-up on it goes. See `findSections`.
+    /// `settled`: when the page stopped (recording seconds), which can be before the scroll's
+    /// changes end.
+    @ObservationIgnored var sections: [(sourceTime: Double, settled: Double, map: Review.DetailMap)] = []
     /// What each tap changed on the screen (TapOutcome), for the director to show once it's made.
     @ObservationIgnored var tapOutcomes: [TapOutcome] = []
     /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
@@ -735,6 +740,7 @@ final class AppModel {
         autoSteps = []
         directsAfterScan = false
         activities = []
+        sections = []
         pauses = nil
         dismissedSuggestions = []
         clearSelections()
@@ -1539,6 +1545,7 @@ final class AppModel {
         videoSummary = ""
         touches = TouchSet()
         activities = []
+        sections = []
         pauses = nil
         edits = nil
         censors = []
@@ -2380,6 +2387,7 @@ final class AppModel {
                     activities = moments
                 } else {
                     activities = []
+                    sections = []
                 }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"

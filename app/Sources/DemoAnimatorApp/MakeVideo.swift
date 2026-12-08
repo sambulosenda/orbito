@@ -152,6 +152,10 @@ extension AppModel {
         let cardTail = endsOnCard ? Self.endCardLength - CardTiming.outroOverlap : 0
 
         // The length: the stretch where the most happens, as an edit (so the ending can hold).
+        // The camera as the director left it (nobody's changed it since) is made again for the
+        // video once it's cut to length: carried through the cuts instead, its shots no longer
+        // land when the taps and the page's sections do.
+        let directed = hasUntouchedDirectorMove && !isLocked(.camera)
         if let length = destination.length, canEdit, !isLocked(.video) {
             let fit = length.aim - cardTail
             // First the waits between the taps, shortened: every tap stays in the video.
@@ -177,6 +181,10 @@ extension AppModel {
             } else if outputLength + cardTail < length.range.lowerBound {
                 made.notes.append("The recording is \(Self.seconds(outputLength + cardTail)) long\(cardTail > 0 ? " with its end card" : ""); for \(destination.title), \(Int(length.range.lowerBound))–\(Int(length.range.upperBound)) s works best.")
             }
+        }
+
+        if directed, shots.contains(where: { !$0.isDevice }), lastDirected.map({ made in shots.first { $0.id == made.id } != made }) ?? true {
+            applyDirector()
         }
 
         // The words: only what was typed (words read off the screen make poor headlines). Beside or
