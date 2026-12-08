@@ -331,6 +331,11 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
 /// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
 /// phone pipeline. The flat look stays a plain slab.
 pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+    phone_body_island(d, color, logo, [0.0; 3])
+}
+
+/// `phone_body` with the island its recording shows (see `hardware::detailed_body_island`).
+pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
     if d.model == DeviceSize::Duo {
         let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
         return crate::duo::body(&st, color, logo, d.flat);
@@ -344,7 +349,7 @@ pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
         return crate::watch::body(d, color);
     }
-    crate::hardware::detailed_body(d, color, logo)
+    crate::hardware::detailed_body_island(d, color, logo, island)
 }
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.

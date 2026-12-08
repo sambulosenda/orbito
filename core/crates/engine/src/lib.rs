@@ -127,6 +127,9 @@ pub struct Style {
     pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
+    /// The island the recording shows of its own (width, height, middle from the top, as shares
+    /// of the screen; zeros: none): the phone's island grows to cover it.
+    pub island: [f32; 3],
     /// The studio that lights the device and shows in its reflections (unless an HDR file is set
     /// with [`Engine::set_environment_hdr`]).
     pub studio: envmap::Studio,
@@ -342,6 +345,7 @@ impl Default for Style {
             duo_pose: DuoPose::Open,
             duo_fold_deg: 180.0,
             device_logo: true,
+            island: [0.0; 3],
             studio: envmap::Studio::Soft,
             env_intensity: 1.0,
             env_yaw_deg: 0.0,
@@ -1309,7 +1313,7 @@ impl Engine {
         let (body, screen) = match &cfg.device_model {
             Some(m) => (upload_mesh(&device, &m.body, "body"), upload_mesh(&device, &m.screen, "screen")),
             None => (
-                upload_mesh(&device, &mesh::phone_body(&dims, cfg.style.device_color, cfg.style.device_logo), "body"),
+                upload_mesh(&device, &mesh::phone_body_island(&dims, cfg.style.device_color, cfg.style.device_logo, cfg.style.island), "body"),
                 upload_mesh(&device, &mesh::phone_screen(&dims), "screen"),
             ),
         };
@@ -1558,13 +1562,14 @@ impl Engine {
             || style.device_size != self.cfg.style.device_size
             || style.duo_pose != self.cfg.style.duo_pose
             || (style.duo_fold_deg - self.cfg.style.duo_fold_deg).abs() > 1e-3
-            || style.device_logo != self.cfg.style.device_logo;
+            || style.device_logo != self.cfg.style.device_logo
+            || style.island != self.cfg.style.island;
         let studio_changed = style.studio != self.env_studio;
         self.cfg.style = style;
         if changed && self.cfg.device_model.is_none() {
             self.dims = self.compute_duo_framing_dims();
             if !self.is_duo() {
-                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
+                self.body = upload_mesh(&self.device, &mesh::phone_body_island(&self.dims, style.device_color, style.device_logo, style.island), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
             if let Ok(mut guard) = self.duo_gpu.lock() {
@@ -1681,7 +1686,7 @@ impl Engine {
             None => {
                 let style = self.cfg.style;
                 self.dims = style.dims(self.cfg.screen_aspect);
-                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
+                self.body = upload_mesh(&self.device, &mesh::phone_body_island(&self.dims, style.device_color, style.device_logo, style.island), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
         }

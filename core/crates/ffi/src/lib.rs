@@ -62,6 +62,11 @@ pub struct Style {
     pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
+    /// The island the recording shows of its own, which the phone's grows to cover: its width,
+    /// height and middle from the top, as shares of the screen (zeros: none).
+    pub island_width: f32,
+    pub island_height: f32,
+    pub island_y: f32,
     /// The studio lighting the device and showing in its reflections.
     pub studio: Studio,
     /// Environment light multiplier (1 = as designed, 0..4).
@@ -764,6 +769,11 @@ impl From<Style> for engine::Style {
             duo_pose: map_duo_pose(s.duo_pose),
             duo_fold_deg: s.duo_fold_deg,
             device_logo: s.device_logo,
+            island: if [s.island_width, s.island_height, s.island_y].iter().all(|v| v.is_finite() && *v > 0.0 && *v < 0.6) {
+                [s.island_width, s.island_height, s.island_y]
+            } else {
+                [0.0; 3]
+            },
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
             env_yaw_deg: s.env_yaw_deg,
@@ -1100,6 +1110,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 duo_pose: DuoPose::Open,
                 duo_fold_deg: 180.0,
                 device_logo: d.device_logo,
+                island_width: 0.0,
+                island_height: 0.0,
+                island_y: 0.0,
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
                 env_yaw_deg: d.env_yaw_deg,

@@ -1627,9 +1627,32 @@ final class AppModel {
             documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }
+            findRecordedIsland()
             updateSummary()
             refreshThumbnails()
             document?.projectLoaded()
+        }
+    }
+
+    /// The island the recording shows of its own (an earlier iPhone's is wider than the one drawn
+    /// round it), for the phone's island to cover: looked for in three frames, kept when two agree.
+    /// Whatever the look came with (another recording's) is replaced, also by none.
+    func findRecordedIsland() {
+        guard let footage else { return }
+        let size = preview.videoSize, length = preview.duration
+        let phone = size.height > 0 && (0.43...0.49).contains(size.width / size.height)
+        Task {
+            var found: (width: Float, height: Float, y: Float)?
+            if phone {
+                let frames = await preview.videoFrames(at: [0.1, 0.5, 0.9].map { $0 * length }, maxSize: 800)
+                let seen = frames.compactMap { $0.flatMap(RecordedIsland.find) }.sorted { $0.width < $1.width }
+                if seen.count >= 2 { found = seen[seen.count / 2] }
+            }
+            guard sameFootage(footage) else { return }
+            let island = found ?? (0, 0, 0)
+            if style.islandWidth != island.width || style.islandHeight != island.height || style.islandY != island.y {
+                (style.islandWidth, style.islandHeight, style.islandY) = island
+            }
         }
     }
 

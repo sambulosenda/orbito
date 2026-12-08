@@ -148,7 +148,7 @@ extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, deviceLogo,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, deviceLogo, islandWidth, islandHeight, islandY,
              studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
@@ -189,6 +189,9 @@ extension Style: Codable {
         s.duoPose = try c.decodeIfPresent(DuoPose.self, forKey: .duoPose) ?? s.duoPose
         if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
         s.deviceLogo = try c.decodeIfPresent(Bool.self, forKey: .deviceLogo) ?? s.deviceLogo
+        if let w = try f(.islandWidth), let h = try f(.islandHeight), let y = try f(.islandY), [w, h, y].allSatisfy({ $0.isFinite && $0 > 0 && $0 < 0.6 }) {
+            (s.islandWidth, s.islandHeight, s.islandY) = (w, h, y)
+        }
         s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
         s.envIntensity = try f(.envIntensity) ?? s.envIntensity
         s.envYawDeg = try f(.envYawDeg) ?? s.envYawDeg
@@ -276,6 +279,11 @@ extension Style: Codable {
         if duoPose != .open { try c.encode(duoPose, forKey: .duoPose) }
         if abs(duoFoldDeg - defaultStyle.duoFoldDeg) > 0.01 { try c.encode(duoFoldDeg, forKey: .duoFoldDeg) }
         if !deviceLogo { try c.encode(deviceLogo, forKey: .deviceLogo) }
+        if islandWidth > 0 {
+            try c.encode(islandWidth, forKey: .islandWidth)
+            try c.encode(islandHeight, forKey: .islandHeight)
+            try c.encode(islandY, forKey: .islandY)
+        }
         try c.encode(studio, forKey: .studio)
         try c.encode(envIntensity, forKey: .envIntensity)
         try c.encode(envYawDeg, forKey: .envYawDeg)

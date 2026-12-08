@@ -443,6 +443,13 @@ fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
 }
 
 pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+    detailed_body_island(d, color, logo, [0.0; 3])
+}
+
+/// `island`: the island a recording shows of its own (an earlier iPhone's is wider than this
+/// one's), as its width, height and middle from the top, each a share of the screen's (zeros:
+/// none). The pill grows to cover it, so there's one island, not one inside another.
+pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
     let mut pal = Palette::of(color);
     let tablet = is_tablet(d.screen.x / d.screen.y);
     let android = !tablet && d.model == DeviceSize::Android;
@@ -603,8 +610,17 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
         if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
             // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
-            let (half_w, half_h) = (0.205 * sw * k, 0.039 * sh * k);
-            b.at(translate(0.0, sh * (1.0 - 0.068 * k), d.screen_z + 0.0012), |b| {
+            let (mut half_w, mut half_h) = (0.205 * sw * k, 0.039 * sh * k);
+            let mut mid = sh * (1.0 - 0.068 * k);
+            if island[0] > 0.0 && island[1] > 0.0 {
+                // The recording's island, a touch over (its edge is soft), and this one, as one pill.
+                let (w, h, y) = (island[0] * sw * 1.03, island[1] * sh * 1.06, sh * (1.0 - 2.0 * island[2]));
+                let (top, bottom) = ((mid + half_h).max(y + h), (mid - half_h).min(y - h));
+                half_w = half_w.max(w);
+                half_h = (top - bottom) / 2.0;
+                mid = (top + bottom) / 2.0;
+            }
+            b.at(translate(0.0, mid, d.screen_z + 0.0012), |b| {
                 let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
                 b.cap(&outline(half_w, half_h, half_h * 0.995, 32), 0.0, 0.0, cutout);
                 // Stealth recessed front camera behind the pill's glass: stays deep obsidian head-on
