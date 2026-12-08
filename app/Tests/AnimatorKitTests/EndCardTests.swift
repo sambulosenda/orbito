@@ -59,4 +59,20 @@ final class EndCardTests: XCTestCase {
         let right = layers.map { $0.x + $0.size * Float($0.width) / Float($0.height) * 1080 / 1920 / 2 }.max() ?? 1
         XCTAssertLessThanOrEqual(right, 0.08 + 0.32 + 0.005)
     }
+
+    /// A wide window under the card in a wide frame drops until its top clears the button, where
+    /// the fixed drop left the line and button over its title bar; a small device keeps that drop.
+    func testOverTheAppTheDeviceDropsClearOfTheWords() throws {
+        let c = cards(logo: try icon())
+        let frame = CGSize(width: 1920, height: 1080)
+        let timing = c.timing(content: 8)
+        let bottom = TitleRenderer.card(c, .outro, colors: (Rgb(r: 0, g: 0, b: 0), Rgb(r: 0, g: 0, b: 0)), frame: frame,
+                                        start: timing.outroStart, end: timing.total, entering: true).map { $0.y + $0.size / 2 }.max()!
+        let window = (top: Float(0.2), height: Float(0.7))
+        let drop = try XCTUnwrap(c.productEnding(timing: timing, tall: false, device: window, frame: frame)?.keys[1].panY)
+        XCTAssertGreaterThan(drop, CardSettings.productDrop.wide)
+        XCTAssertGreaterThanOrEqual(window.top + drop * window.height - 0.04 * window.height, bottom, "its top under the words")
+        let low = (top: Float(0.7), height: Float(0.25))
+        XCTAssertEqual(c.productEnding(timing: timing, tall: false, device: low, frame: frame)?.keys[1].panY, CardSettings.productDrop.wide)
+    }
 }

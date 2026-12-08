@@ -497,7 +497,12 @@ public final class Exporter: @unchecked Sendable {
             }
             renderer.setCameraMoves(moves: moves(false))
             // An outro over the app lowers the device under its words.
-            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX).map { s -> CameraMove in
+            // Where the device stands as the outro starts (its own moves on), for how far to drop it.
+            renderer.setDeviceMoves(moves: moves(true))
+            let standing = options.cards.background == .product && timing.outro > 0
+                ? CardSettings.bodyExtent(renderer.deviceOutlines(times: [timing.outroStart], aspect: Float(width) / Float(height))) : nil
+            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX,
+                                                     device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in
                 var s = s
                 s.start += lead
                 return s.move
