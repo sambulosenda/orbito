@@ -307,8 +307,15 @@ extension AppModel {
             if issue.kind == .titleOnDevice, case .title(let id) = issue.target { return id }
             return nil
         })
-        let off = clearedOff.subtracting(stillOn).count
-        if off > 0 { did.insert("moved \(Self.count(off, "title")) off the device", at: min(clearedAt, did.count)) }
+        // Those brought in front of the device on a backing (hidden behind it only in a close-up)
+        // weren't moved off it: said as what happened.
+        let cleared = clearedOff.subtracting(stillOn)
+        let fronted = cleared.filter { id in titles.contains { $0.id == id && $0.depth == .front && $0.background != .none } }.count
+        let off = cleared.count - fronted
+        var said: [String] = []
+        if off > 0 { said.append("moved \(Self.count(off, "title")) off the device") }
+        if fronted > 0 { said.append("brought \(Self.count(fronted, "title")) in front of the device on a backing, as the close-up hid \(fronted == 1 ? "it" : "them")") }
+        for (k, line) in said.enumerated() { did.insert(line, at: min(clearedAt + k, did.count)) }
         let text = made != nil ? Self.sentence(did) : "Nothing needed fixing"
         showDirectedSummary(text, for: left.isEmpty ? 12 : nil, undoable: made != nil,
                             undoHelp: "Put the video back as it was before it was polished")

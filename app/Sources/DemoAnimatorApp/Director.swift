@@ -579,11 +579,11 @@ extension AppModel {
                 if shown.contains(where: { Review.blocks(s, $0, aspect: self.aspect) }) {
                     covered = covered.map { $0.lowerBound...s.time } ?? s.time...s.time
                 } else {
-                    if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+                    if let c = covered, Review.lasts(c) >= Review.hiddenTitleSeconds { hidden.append(c) }
                     covered = nil
                 }
             }
-            if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+            if let c = covered, Review.lasts(c) >= Review.hiddenTitleSeconds { hidden.append(c) }
             // A title beside the device that a shot turns the device away from: that shot turns the
             // other way, toward it.
             // A screen turned so far it can't be read (past about 40 degrees, from how much
