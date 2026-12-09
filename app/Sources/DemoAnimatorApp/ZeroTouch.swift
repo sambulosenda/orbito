@@ -70,7 +70,20 @@ extension AgentBridge {
         // `fresh`: its data wiped once, before exploring, so it opens as on its first launch (its
         // free uses, onboarding). Asked for only: it signs the app out and loses what's in it.
         var wipe = args["fresh"] as? Bool ?? false
+        /// The app's data as it was once past its first run. Put back at every opening after,
+        /// so each starts from the same place: what's found exploring is what the take records.
+        var kept: SimulatorApps.KeptData?
+        // However the run ends (a wall, an error), the app gets its data back.
+        defer {
+            if let held = kept {
+                Task {
+                    await SimulatorApps.restore(held, of: bundle, on: device)
+                    SimulatorApps.discard(held)
+                }
+            }
+        }
         func open() async throws -> SimulatorTree {
+            if let kept { await SimulatorApps.restore(kept, of: bundle, on: device) }
             do { try await SimulatorApps.launch(bundle, on: device, fresh: wipe) } catch { throw Refusal("FAILED", "\(error)") }
             if wipe {
                 wipe = false
@@ -79,7 +92,39 @@ extension AgentBridge {
                 await SimulatorApps.stage(device, for: bundle, location: location)
             }
             try await Task.sleep(for: .seconds(1.5))
-            let first = try await read()
+            var first = try await read()
+            // A slow start (a big app, a busy Mac): what was open before is still in front.
+            // Waited for, rather than taken for the app not staying open.
+            var waited = 0.0
+            while first.app != bundle, waited < 8 {
+                try await Task.sleep(for: .seconds(0.5))
+                waited += 0.5
+                first = try await read()
+            }
+            // Not there after all that: it quit as it opened (an app's own crash at launch,
+            // seen once in a run). Opened once more before it's called a wall.
+            if first.app != bundle {
+                say("\(app.name) didn't come to the front; opening it once more")
+                try? await SimulatorApps.launch(bundle, on: device)
+                waited = 0
+                repeat {
+                    try await Task.sleep(for: .seconds(0.5))
+                    waited += 0.5
+                    first = try await read()
+                } while first.app != bundle && waited < 8
+            }
+            // Then until its first screen has stopped filling in (two looks alike, 5 s at
+            // most): a tap made while it loads is lost, and a screen half there looks, to
+            // whatever compares it with the next, like one a tap changed.
+            waited = 0
+            while waited < 5 {
+                try await Task.sleep(for: .seconds(0.6))
+                waited += 0.6
+                let next = try await read()
+                let steady = next.elements.compactMap(\.label) == first.elements.compactMap(\.label)
+                first = next
+                if steady { break }
+            }
             // A phone's app drawn sideways: the Simulator's been turned (Orbito can't turn an
             // iPhone back), and every video would show the phone lying on its side.
             if !device.isDuo, device.name.localizedCaseInsensitiveContains("iphone"), TakePlanner.isSideways(first) {
@@ -122,8 +167,11 @@ extension AgentBridge {
             }
             return now
         }
+        /// What the take's taps were on, as the app itself describes them.
+        var tapped: [KnownControl] = []
         func tap(_ e: SimulatorTree.Element, noted: Bool) async throws {
             let c = e.center
+            if noted { tapped.append(KnownControl(point: c, rect: e.frame, label: e.label)) }
             let made = SimulatorGesture.tap(x: Double(c.x), y: Double(c.y))
             let recording = noted ? recorder?.simulatorRecording : nil
             do { try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) } } catch { throw Refusal("FAILED", "\(error)") }
@@ -151,92 +199,313 @@ extension AgentBridge {
         }
 
         let ownHeadline = TakePlanner.headline(in: home)
+        // From here on the app is played to see where things lead, which changes it. Its data
+        // is kept as it is now, and put back whenever it's opened again and when the run ends.
+        if args["keep_changes"] as? Bool != true {
+            kept = await SimulatorApps.keepData(of: bundle, on: device)
+            if kept != nil {
+                say("kept \(app.name)'s data as it is, to put back before the take and after it")
+                // The copy was made with the app open: opened again from it, so this first
+                // screen is the one every later opening shows.
+                home = try await open()
+            } else {
+                run.notes.append("\(app.name)'s data couldn't be kept aside (none found, or over 400 MB), so what exploring changed in the app is in the take.")
+            }
+        }
+        // (Not `defer`: by then the take is stopped, and the app is closed to put its data back.)
+        func leaveAsFound() async {
+            guard let held = kept else { return }
+            kept = nil
+            await SimulatorApps.restore(held, of: bundle, on: device)
+            SimulatorApps.discard(held)
+        }
         var steps: [TakePlanner.Step] = []
+        func stroke(_ made: SimulatorGesture, noted: Bool) async throws {
+            let recording = noted ? recorder?.simulatorRecording : nil
+            do { try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) } } catch { throw Refusal("FAILED", "\(error)") }
+        }
+        /// The screen's own way back: a button in its top left corner.
+        func backButton(_ tree: SimulatorTree) -> SimulatorTree.Element? {
+            tree.elements.first { $0.isButton && $0.frame.minX < 0.2 && $0.frame.minY < 0.15 }
+        }
+        /// What a step names, on the screen now or within 4 s: a screen just opened may not
+        /// have drawn it yet, and a step skipped for that plays the rest from the wrong place.
+        func locate(_ label: String, _ nth: Int) async throws -> SimulatorTree.Element? {
+            for _ in 0..<8 {
+                if let found = TakePlanner.find(label, nth: nth, in: try await read()) { return found }
+                try await Task.sleep(for: .seconds(0.5))
+            }
+            return nil
+        }
+        /// Makes one step of a take on the screen as it is, what it names found again by its
+        /// words; false when that isn't there. `noted` in the take, so the touch is part of it.
+        func play(_ step: TakePlanner.Step, noted: Bool) async throws -> Bool {
+            switch step {
+            case .tap(let label, let nth):
+                var found = try await locate(label, nth)
+                // In the take, not there: it may be on the screen before this one.
+                if found == nil, noted, let back = backButton(try await read()) {
+                    try await tap(back, noted: true)
+                    try await Task.sleep(for: .seconds(1))
+                    found = TakePlanner.find(label, nth: nth, in: try await read())
+                }
+                guard let found else { return false }
+                try await tap(found, noted: noted)
+            case .tapAt(let x, let y, _):
+                try await stroke(SimulatorGesture.tap(x: x, y: y), noted: noted)
+            case .type(let label, let nth, let text, let submit):
+                guard let field = try await locate(label, nth) else { return false }
+                try await tap(field, noted: noted)
+                try await Task.sleep(for: .seconds(0.7))
+                // In the take, at the pace of someone typing; exploring, as fast as it goes.
+                do {
+                    try await hands.type(text, apart: noted ? 0.09 : 0.03)
+                    if submit {
+                        try await Task.sleep(for: .seconds(noted ? 0.4 : 0.1))
+                        try await hands.press("return")
+                    }
+                } catch { throw Refusal("FAILED", "\(error)") }
+            case .scroll:
+                try await stroke(SimulatorGesture.swipe(x1: 0.5, y1: 0.72, x2: 0.5, y2: 0.36, seconds: 0.7, flick: false), noted: noted)
+            case .back:
+                if let back = backButton(try await read()) {
+                    try await tap(back, noted: noted)
+                } else {
+                    try await stroke(SimulatorGesture.swipe(x1: 0.01, y1: 0.5, x2: 0.7, y2: 0.5, seconds: 0.35, flick: false), noted: noted)
+                }
+            }
+            return true
+        }
+        /// Whether a tap left the screen as it was: the same things on it, the same ones chosen.
+        func unchanged(_ a: SimulatorTree, _ b: SimulatorTree) -> Bool {
+            TakePlanner.same(a, b) && a.elements.filter(\.isSelected) == b.elements.filter(\.isSelected)
+        }
+        /// The screens the take shows as Claude found them: at its start, then the one each step
+        /// kept led to (so one more than `steps`; empty when the rules chose).
+        var shown: [SimulatorTree] = []
+        /// Whether a tap just made was lost: the screen it led to when it was found is known,
+        /// this isn't it, and what was tapped is still there to tap. (An app just opened may
+        /// not take touches yet though its screen looks ready.)
+        func lost(_ step: TakePlanner.Step, at index: Int, of all: [TakePlanner.Step], now: SimulatorTree) -> Bool {
+            guard case .tap(let label, let nth) = step, shown.count == steps.count + 1, all.count <= steps.count,
+                  zip(all, steps).allSatisfy({ $0 == $1 }), index + 1 < shown.count else { return false }
+            return !TakePlanner.same(now, shown[index + 1]) && TakePlanner.find(label, nth: nth, in: now) != nil
+        }
         /// Plays steps (not recorded), to get back to where they lead after a try that went
-        /// nowhere useful; the screen they end on.
-        func replay(_ played: [TakePlanner.Step]) async throws -> SimulatorTree {
+        /// nowhere useful; the screen they end on. (`whole`: every step, as the take will play
+        /// them; else its taps only, which is what the rules below found them by.)
+        func replay(_ played: [TakePlanner.Step], whole: Bool = false) async throws -> SimulatorTree {
             var now = try await open()
-            for step in played {
-                if case .tap(let label) = step, let found = TakePlanner.find(label, in: now) {
-                    try await tap(found, noted: false)
+            for (index, step) in played.enumerated() {
+                if case .tap = step {} else if case .tapAt = step {} else if !whole { continue }
+                let before = now
+                if try await play(step, noted: false) {
                     try await Task.sleep(for: .seconds(1))
                     now = try await settled()
+                    // Not where this tap led when it was found, and its button still there:
+                    // the tap was lost. Made again, twice at most.
+                    var again = 0
+                    while again < 2, lost(step, at: index, of: played, now: now) {
+                        again += 1
+                        say("to \(TakeBrain.words(for: step)) didn't take when going back over the take: tapping again")
+                        try await Task.sleep(for: .seconds(1))
+                        guard try await play(step, noted: false) else { break }
+                        try await Task.sleep(for: .seconds(1.2))
+                        now = try await settled()
+                    }
+                    // A tap that seems to have done nothing, where the same tap led on before: an
+                    // app just opened is slow to change screens (looked at again), or wasn't
+                    // taking touches yet (tapped once more).
+                    if again == 0, case .tap = step, unchanged(before, now) {
+                        try await Task.sleep(for: .seconds(1.5))
+                        now = try await settled()
+                        if unchanged(before, now), try await play(step, noted: false) {
+                            try await Task.sleep(for: .seconds(1.5))
+                            now = try await settled()
+                        }
+                    }
+                } else {
+                    let there = ((try? await read()) ?? now).elements.compactMap(\.label).prefix(14).joined(separator: " | ")
+                    say("couldn't \(TakeBrain.words(for: step)) again when going back over the take; on screen: \(there)")
                 }
             }
             return now
         }
 
-        // A choice on the first screen, which shows the app answering (chips, a segmented control).
+        // What to show, chosen by Claude (TakeBrain) when Claude Code is here: it reads each
+        // screen and asks for one move at a time; Orbito makes the move, refuses what it never
+        // does by itself, and keeps the moves that led somewhere a video can show.
         var current = home
-        if let choice = TakePlanner.choice(in: home), let label = choice.label {
-            try await tap(choice, noted: false)
-            try await Task.sleep(for: .seconds(1.2))
-            let after = try await read()
-            if usable(after) {
-                steps.append(.tap(label: label))
-                current = after
-                say("will choose “\(label)”")
-            } else {
-                current = try await replay(steps)
+        var saidHeadline: String?
+        let brief = args["show"] as? String
+        if (args["explorer"] as? String) != "rules", let brain = TakeBrainSession() {
+            progress?("Working out what \(app.name) is for")
+            var last: String?
+            var unread = 0
+            shown = [home]
+            var looked = false
+            for _ in 0..<TakeBrain.asks {
+                let left = TakeBrain.longest - steps.count
+                // A screen drawn mostly without names is shown as well as told (always, with `look`).
+                var picture: Data?
+                if args["look"] as? Bool == true || TakeBrain.needsPicture(current) {
+                    picture = try? await hands.look(at: screen, longest: 768)
+                    if picture != nil, !looked { looked = true; say("showed Claude pictures of screens the app draws without names") }
+                }
+                let question = TakeBrain.question(app: app.name, brief: brief, steps: steps, last: last, screen: current, left: left, pictured: picture != nil)
+                guard let reply = await brain.ask(question, picture: picture), let (move, why) = TakeBrain.parse(reply) else {
+                    unread += 1
+                    if unread == 2 { say("Claude gave no move twice: \(steps.isEmpty ? "the rules choose instead" : "the take stops here")"); break }
+                    last = "that wasn't a move. Answer with one line of JSON."
+                    continue
+                }
+                if case .done(let headline) = move {
+                    saidHeadline = TakeBrain.headline(headline)
+                    say("Claude: done\(saidHeadline.map { ", headline “\($0)”" } ?? "") (\(why))")
+                    break
+                }
+                if move == .undo {
+                    guard let taken = steps.popLast() else { last = "there's nothing in the take to undo."; continue }
+                    say("took out \(TakeBrain.words(for: taken)) (Claude: \(why))")
+                    shown.removeLast()
+                    current = try await replay(steps, whole: true)
+                    last = "undone: to \(TakeBrain.words(for: taken)) is out of the take, and the app is back where it was before it."
+                    continue
+                }
+                guard left > 0 else { break }
+                if let no = TakeBrain.refusal(of: move, on: current) {
+                    last = "refused: \(no) It isn't in the take."
+                    say("refused Claude's move: \(no)")
+                    continue
+                }
+                guard let step = TakeBrain.step(for: move, on: current) else { continue }
+                progress?("Trying to \(TakeBrain.words(for: step)) in \(app.name)")
+                guard try await play(step, noted: false) else {
+                    last = "that wasn't found on the screen. It isn't in the take."
+                    continue
+                }
+                try await Task.sleep(for: .seconds(1))
+                var after = try await settled()
+                // Nothing yet: a slow screen gets a second look before the tap is called useless.
+                if case .tap = step, unchanged(current, after) {
+                    try await Task.sleep(for: .seconds(1.5))
+                    after = try await settled()
+                }
+                let wall = TakePlanner.wall(in: after, app: bundle)
+                if wall != nil || TakePlanner.paywall(after) || TakePlanner.failed(after) {
+                    let led = wall == .signIn ? "a sign-in" : wall == .notInFront ? "out of the app" : TakePlanner.paywall(after) ? "a paywall" : "an error or an empty result"
+                    last = "to \(TakeBrain.words(for: step)) led to \(led), which the video can't show. It isn't in the take, and the app is back where it was before it."
+                    say("left out Claude's \(TakeBrain.words(for: step)): \(led)")
+                    current = try await replay(steps, whole: true)
+                } else if case .tap = step, unchanged(current, after) {
+                    last = "to \(TakeBrain.words(for: step)) changed nothing on the screen. It isn't in the take."
+                    current = after
+                } else if case .tapAt = step, let before = picture, let now = try? await hands.look(at: screen, longest: 768), !TakeBrain.differ(before, now) {
+                    // A tap by place is judged by the picture: the screen's words don't tell.
+                    last = "to \(TakeBrain.words(for: step)) changed nothing in the picture: nothing there takes a tap. It isn't in the take."
+                    say("left out Claude's \(TakeBrain.words(for: step)): the picture didn't change")
+                    current = after
+                } else {
+                    steps.append(step)
+                    current = after
+                    last = "done, and it's in the take."
+                    // Back where the take has been: said, so its story doesn't end where it began.
+                    // (Screens without names all read alike: nothing can be said of those.)
+                    if !TakeBrain.needsPicture(after), let before = shown.firstIndex(where: { TakePlanner.same($0, after) }) {
+                        last! += " But this is the screen the take already showed \(before == 0 ? "at its start" : "after move \(before)"): a viewer has seen it, so go somewhere new from here or undo."
+                    }
+                    shown.append(after)
+                    say("will \(TakeBrain.words(for: step)) (Claude: \(why))")
+                }
+            }
+            if steps.isEmpty {
+                saidHeadline = nil
+                current = try await replay([])
+            } else if saidHeadline == nil {
+                // Done said without one (or the moves ran out first): asked for, once. The
+                // app's own first heading, which is used otherwise, is often just a label.
+                let ask = "The take is finished: " + steps.enumerated().map { "\($0 + 1). \(TakeBrain.words(for: $1))" }.joined(separator: "; ")
+                    + ". Answer done with the headline for its video."
+                if let reply = await brain.ask(ask), case .done(let headline)? = TakeBrain.parse(reply)?.move {
+                    saidHeadline = TakeBrain.headline(headline)
+                    if let saidHeadline { say("Claude's headline: “\(saidHeadline)”") }
+                }
             }
         }
-        // Then its main button, and the main button of where that leads, three deep: each
-        // where the app stays in front, sells nothing and shows a new screen.
-        var tried: Set<String> = []
-        var deep = 0
-        for _ in 0..<7 where deep < 3 {
-            guard let main = TakePlanner.mainButton(in: current, tried: tried), let label = main.label else { break }
-            tried.insert(label)
-            progress?("Trying “\(label)” in \(app.name)")
-            try await tap(main, noted: false)
-            try await Task.sleep(for: .seconds(1))
-            let after = try await settled()
-            if usable(after) && !TakePlanner.same(current, after) {
+        let byClaude = !steps.isEmpty
+
+        if !byClaude {
+            // A choice on the first screen, which shows the app answering (chips, a segmented control).
+            if let choice = TakePlanner.choice(in: home), let label = choice.label {
+                try await tap(choice, noted: false)
+                try await Task.sleep(for: .seconds(1.2))
+                let after = try await read()
+                if usable(after) {
+                    steps.append(.tap(label: label))
+                    current = after
+                    say("will choose “\(label)”")
+                } else {
+                    current = try await replay(steps)
+                }
+            }
+            // Then its main button, and the main button of where that leads, three deep: each
+            // where the app stays in front, sells nothing and shows a new screen.
+            var tried: Set<String> = []
+            var deep = 0
+            for _ in 0..<7 where deep < 3 {
+                guard let main = TakePlanner.mainButton(in: current, tried: tried), let label = main.label else { break }
+                tried.insert(label)
+                progress?("Trying “\(label)” in \(app.name)")
+                try await tap(main, noted: false)
+                try await Task.sleep(for: .seconds(1))
+                let after = try await settled()
+                if usable(after) && !TakePlanner.same(current, after) {
+                    steps.append(.tap(label: label))
+                    if after.below > 0 { steps.append(.scroll) }
+                    say("will show “\(label)”")
+                    deep += 1
+                    current = after
+                    // A choice on the new screen (another route, another plan): the app answering.
+                    if let choice = TakePlanner.choice(in: after), let picked = choice.label, !tried.contains(picked) {
+                        tried.insert(picked)
+                        try await tap(choice, noted: false)
+                        try await Task.sleep(for: .seconds(1))
+                        let chose = try await settled()
+                        if usable(chose) {
+                            steps.append(.tap(label: picked))
+                            say("will choose “\(picked)”")
+                            current = chose
+                        } else {
+                            current = try await replay(steps)
+                        }
+                    }
+                } else {
+                    let why = TakePlanner.wall(in: after, app: bundle).map { "\($0)" } ?? (TakePlanner.sells(after) ? "sells" : TakePlanner.failed(after) ? "an error or nothing found" : "same screen")
+                    say("left out “\(label)”: \(why) (\(after.app), \(after.elements.count) elements: \(after.elements.prefix(8).compactMap(\.label).joined(separator: " | ")))")
+                    current = try await replay(steps)
+                }
+            }
+            // Its other tabs (three at most), each where it isn't a wall, then back to the first.
+            home = try await open()
+            let tabs = TakePlanner.tabBar(in: home)
+            var shownTabs = 0
+            for tab in tabs.dropFirst() where shownTabs < 3 {
+                guard let label = tab.label, TakePlanner.isSafe(label), let now = TakePlanner.find(label, in: try await read()) else { continue }
+                try await tap(now, noted: false)
+                try await Task.sleep(for: .seconds(1.3))
+                let after = try await read()
+                guard usable(after) else { continue }
                 steps.append(.tap(label: label))
                 if after.below > 0 { steps.append(.scroll) }
-                say("will show “\(label)”")
-                deep += 1
-                current = after
-                // A choice on the new screen (another route, another plan): the app answering.
-                if let choice = TakePlanner.choice(in: after), let picked = choice.label, !tried.contains(picked) {
-                    tried.insert(picked)
-                    try await tap(choice, noted: false)
-                    try await Task.sleep(for: .seconds(1))
-                    let chose = try await settled()
-                    if usable(chose) {
-                        steps.append(.tap(label: picked))
-                        say("will choose “\(picked)”")
-                        current = chose
-                    } else {
-                        current = try await replay(steps)
-                    }
-                }
-            } else {
-                let why = TakePlanner.wall(in: after, app: bundle).map { "\($0)" } ?? (TakePlanner.sells(after) ? "sells" : TakePlanner.failed(after) ? "an error or nothing found" : "same screen")
-                say("left out “\(label)”: \(why) (\(after.app), \(after.elements.count) elements: \(after.elements.prefix(8).compactMap(\.label).joined(separator: " | ")))")
-                current = try await replay(steps)
+                shownTabs += 1
             }
+            if shownTabs > 0, let first = tabs.first?.label { steps.append(.tap(label: first)); say("will show \(shownTabs) of its tabs") }
+            if steps.isEmpty, home.below > 0 { steps.append(.scroll) }
         }
-        // Its other tabs (three at most), each where it isn't a wall, then back to the first.
-        home = try await open()
-        let tabs = TakePlanner.tabBar(in: home)
-        var shownTabs = 0
-        for tab in tabs.dropFirst() where shownTabs < 3 {
-            guard let label = tab.label, TakePlanner.isSafe(label), let now = TakePlanner.find(label, in: try await read()) else { continue }
-            try await tap(now, noted: false)
-            try await Task.sleep(for: .seconds(1.3))
-            let after = try await read()
-            guard usable(after) else { continue }
-            steps.append(.tap(label: label))
-            if after.below > 0 { steps.append(.scroll) }
-            shownTabs += 1
-        }
-        if shownTabs > 0, let first = tabs.first?.label { steps.append(.tap(label: first)); say("will show \(shownTabs) of its tabs") }
-        if steps.isEmpty, home.below > 0 { steps.append(.scroll) }
         guard !steps.isEmpty else {
             throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Orbito may go by itself (it never buys, signs in, deletes or saves). Play it with gesture and record instead.")
         }
-        let headline = (args["headline"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? ownHeadline
+        let headline = (args["headline"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? saidHeadline ?? ownHeadline
 
         // The take: from the app's start, each step found again by its words, time to see each.
         progress?("Recording \(app.name)")
@@ -245,33 +514,39 @@ extension AgentBridge {
         _ = try await open()
         _ = try await record(["op": "start", "source": device.id, "name": app.name])
         try await Task.sleep(for: .seconds(1.2))
-        for step in steps {
+        for (index, step) in steps.enumerated() {
+            guard try await play(step, noted: true) else {
+                run.notes.append("To \(TakeBrain.words(for: step)) wasn't possible in the take (it wasn't on screen), so it was left out.")
+                continue
+            }
             switch step {
-            case .tap(let label):
-                var found = TakePlanner.find(label, in: try await read())
-                if found == nil, let back = try await read().elements.first(where: { $0.isButton && $0.frame.minX < 0.2 && $0.frame.minY < 0.15 }) {
-                    try await tap(back, noted: true)
-                    try await Task.sleep(for: .seconds(1))
-                    found = TakePlanner.find(label, in: try await read())
-                }
-                guard let found else { run.notes.append("“\(label)” wasn't on screen in the take, so it was left out."); continue }
-                try await tap(found, noted: true)
+            case .tap, .tapAt, .type:
                 // Time to see it land, then what it shows once loaded.
                 try await Task.sleep(for: .seconds(1))
-                _ = try await settled()
+                let now = try await settled()
+                // A tap the app didn't take (see `lost`): made once more, or every step after
+                // it would play on the wrong screen.
+                if lost(step, at: index, of: steps, now: now) {
+                    say("to \(TakeBrain.words(for: step)) didn't take in the take: tapping again")
+                    if try await play(step, noted: true) {
+                        try await Task.sleep(for: .seconds(1))
+                        _ = try await settled()
+                    }
+                }
                 try await Task.sleep(for: .seconds(1.4))
             case .scroll:
-                let made = SimulatorGesture.swipe(x1: 0.5, y1: 0.72, x2: 0.5, y2: 0.36, seconds: 0.7, flick: false)
-                let recording = recorder?.simulatorRecording
-                do { try await hands.perform(made, on: screen) { recording?.note(touch: made.path, inner: screen.inner) } } catch { throw Refusal("FAILED", "\(error)") }
                 try await Task.sleep(for: .seconds(1.8))
             case .back:
-                break
+                try await Task.sleep(for: .seconds(1.3))
             }
         }
         // The last screen held, to end on it.
         try await Task.sleep(for: .seconds(3))
         let stopped = try await record(["op": "stop"])
+        if kept != nil {
+            await leaveAsFound()
+            say("put \(app.name)'s data back as it was")
+        }
         guard let path = stopped["recording"] as? String,
               let model = models.first(where: { $0.input?.standardizedFileURL == URL(fileURLWithPath: path).standardizedFileURL }) else {
             throw Refusal("FAILED", "The take didn't open.")
@@ -283,6 +558,10 @@ extension AgentBridge {
         // (The taps are found first, then the pass runs; with first pass turned off, nothing comes.)
         var waited = 0
         while model.detectingTaps, waited < 300 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
+        // The taps were Orbito's own: each is on the control it read off the app, named as the
+        // app names it, rather than what the picture seems to show there.
+        model.knownControls = tapped
+        await model.findTapTargets()
         waited = 0
         while model.directedSummary == nil, waited < 30 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
         if model.directedSummary != nil {
@@ -320,9 +599,8 @@ extension AgentBridge {
         return describe(model).merging([
             "app": ["bundle_id": bundle, "name": app.name],
             "headline": headline ?? NSNull(),
-            "steps": steps.map { step -> String in
-                switch step { case .tap(let l): return "tap “\(l)”"; case .scroll: return "scroll"; case .back: return "back" }
-            },
+            "steps": steps.map(TakeBrain.words(for:)),
+            "chosen_by": byClaude ? "claude" : "rules",
             "log": run.log, "notes": run.notes, "videos": results, "exported": run.files,
         ]) { $1 }
     }

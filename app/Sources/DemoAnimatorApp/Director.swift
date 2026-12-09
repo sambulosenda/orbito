@@ -312,8 +312,16 @@ extension AppModel {
         }
         let frames = await preview.videoFrames(at: times, maxSize: 1100)
         guard sameFootage(footage) else { return }
+        let known = knownControls
         let found: [TapTarget] = await Task.detached(priority: .userInitiated) {
             zip(frames.indices, frames).compactMap { i, frame in
+                // A tap Orbito made itself: the control it read off the app, not one guessed from
+                // the picture (whose words, read back off small type, come out wrong). A name
+                // that's no good for a callout leaves it without one: words read off the picture
+                // there may be something else's (a street name on the map under a button).
+                if let sure = TapTargets.known(at: points[i], among: known) {
+                    return TapTarget(sourceTime: sources[i], point: points[i], rect: sure.rect, text: TapTargets.calloutName(sure.label))
+                }
                 guard let frame, let hit = TapTargets.locate(in: frame, at: points[i]) else { return nil }
                 return TapTarget(sourceTime: sources[i], point: points[i], rect: hit.rect, text: hit.text)
             }

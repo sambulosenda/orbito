@@ -282,6 +282,9 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
+    /// The controls Orbito tapped itself in this recording (a zero-touch take), which it read
+    /// off the app: where a tap is one of these, `tapTargets` takes its place and name from here.
+    @ObservationIgnored var knownControls: [KnownControl] = []
     /// What's on a page once each scroll settles (by the scroll's start, recording seconds): where
     /// the director's close-up on it goes. See `findSections`.
     /// `settled`: when the page stopped (recording seconds), which can be before the scroll's

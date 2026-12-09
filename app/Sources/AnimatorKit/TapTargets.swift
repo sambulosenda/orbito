@@ -26,7 +26,43 @@ public struct TapTarget: Sendable, Equatable, Codable {
     }
 }
 
+/// A control known for certain to be what a tap was on: Orbito made the tap itself (zero touch)
+/// and read the control off the app, so its place and name needn't be guessed from the picture.
+public struct KnownControl: Sendable, Equatable {
+    /// Where the finger landed, 0...1 of the screen from its top left.
+    public var point: CGPoint
+    /// The control there, in the same measure.
+    public var rect: CGRect
+    /// What the app calls it.
+    public var label: String?
+
+    public init(point: CGPoint, rect: CGRect, label: String?) {
+        self.point = point
+        self.rect = rect
+        self.label = label
+    }
+}
+
 public enum TapTargets {
+    /// The known control a tap at `point` was on (the nearest tapped within a hundredth of the
+    /// screen); nil when the tap isn't one of them.
+    public static func known(at point: CGPoint, among controls: [KnownControl]) -> KnownControl? {
+        let near = controls.filter { abs($0.point.x - point.x) < 0.01 && abs($0.point.y - point.y) < 0.01 }
+        return near.min { hypot($0.point.x - point.x, $0.point.y - point.y) < hypot($1.point.x - point.x, $1.point.y - point.y) }
+    }
+
+    /// A name short enough for a callout from what an app calls a control: its first clause
+    /// ("Ask about Scripture, Bring your questions to the Word" is "Ask about Scripture"), when
+    /// that's a few words. Nil for a sentence, a row of content or an identifier (addButton).
+    public static func calloutName(_ label: String?) -> String? {
+        guard let label else { return nil }
+        let clause = label.split(whereSeparator: { ",:;\n".contains($0) }).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+        let words = clause.split(separator: " ")
+        guard !clause.isEmpty, clause.count <= 26, words.count <= 4, clause.contains(where: \.isLetter) else { return nil }
+        // One word with a capital inside it, or an underscore, is a programmer's name for it.
+        if words.count == 1, clause.contains("_") || clause.dropFirst().contains(where: \.isUppercase) && clause.contains(where: \.isLowercase) { return nil }
+        return clause
+    }
     /// Where `words` are on `image` (the line that has them, case, accents and punctuation aside;
     /// the biggest such line, or lines together where they wrap), padded as a tapped control is:
     /// what a storyboard frames when it names words on screen rather than a tap. nil when they
