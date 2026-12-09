@@ -368,3 +368,18 @@
     document.querySelectorAll('.away-note').forEach((p) => { p.hidden = false; });
   }
 })();
+
+// The full film plays with sound only when asked, then shows the browser's own controls.
+(() => {
+  const video = document.getElementById('filmVideo');
+  const play = document.getElementById('filmPlay');
+  if (!video || !play) return;
+  play.addEventListener('click', () => {
+    if (!video.getAttribute('src')) video.src = video.dataset.src;
+    video.muted = false;
+    video.controls = true;
+    video.closest('.film-frame').classList.add('is-playing');
+    video.play().catch(() => {});
+    video.focus();
+  });
+})();

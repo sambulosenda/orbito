@@ -107,6 +107,19 @@
       }
     },
     {
+      "@type": "VideoObject",
+      "@id": "https://orbitostudio.app/#film",
+      "name": "Orbito in 46 seconds",
+      "description": "A running app's screen recording dropped into Orbito, a template picked, and the demo exported in every shape.",
+      "thumbnailUrl": "https://orbitostudio.app/media/film.webp",
+      "contentUrl": "https://orbitostudio.app/media/film.mp4",
+      "uploadDate": "2026-11-28",
+      "duration": "PT46S",
+      "publisher": {
+        "@id": "https://orbitostudio.app/#organization"
+      }
+    },
+    {
       "@type": "FAQPage",
       "@id": "https://orbitostudio.app/#faq",
       "mainEntity": [
@@ -249,7 +262,7 @@
     </header>
     <div class="wrap hero2-copy">
       <h1 id="hero-h">Turn a screen recording <span>into an app demo.</span></h1>
-      <p class="hero-lede">Drop in a recording of your app. Orbito stages it on a 3D device, moves in on every tap and exports for the App Store and every feed.</p>
+      <p class="hero-lede">Drop in a recording of your iPhone, Android or Mac app. Orbito stages it on a 3D device or as a clean window, moves in on every tap and click, and exports for the App Store and every feed.</p>
       <div class="hero2-actions">
         <a class="btn-primary btn-hero" href="/start?dl" data-get>
             <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
@@ -261,6 +274,7 @@
           <p class="away-note" hidden>Orbito is a Mac app. Send yourself the link, then open it on your Mac.</p>
       </div>
       <p class="hero-meta">Free to use. No account. Nothing leaves your Mac. macOS 14+ on Apple silicon.</p>
+      <a class="hero-film-link" href="#film">Watch the 46-second film</a>
     </div>
     <div class="wrap">
       <div class="hero2-film">
@@ -271,6 +285,32 @@
 </div>
 
 <main id="main">
+
+  <section class="sec-ba" id="before-after" aria-labelledby="ba-h">
+    <div class="wrap">
+      <div class="sec-center-head">
+        <h2 id="ba-h">What you drop in.<br>What comes out.</h2>
+        <p>A plain recording of Unwalked, straight off the iPhone. Orbito trimmed the waits, staged it and moved in on each tap. 26 seconds of recording became a 9-second demo.</p>
+      </div>
+      <div class="ba">
+        <figure class="ba-side ba-before">
+          <div class="ba-frame">
+            <video data-src="/media/before-raw.mp4" poster="/media/before-raw.webp" width="540" height="1174" muted loop playsinline preload="none" data-auto aria-label="The raw screen recording of Unwalked: a flat iPhone screen with no device, motion or framing"></video>
+          </div>
+          <figcaption><b>Before</b><span>The screen recording</span></figcaption>
+        </figure>
+        <div class="ba-arrow" aria-hidden="true">
+          <svg width="40" height="40" viewBox="0 0 40 40"><path d="M8 20h22M22 12l8 8-8 8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <figure class="ba-side ba-after">
+          <div class="ba-frame">
+            <video data-src="/media/fmt-9x16.mp4" poster="/media/fmt-9x16.webp" width="540" height="960" muted loop playsinline preload="none" data-auto aria-label="The 9:16 demo Orbito made from that recording: a 3D iPhone on an indigo backdrop, the camera moving in on each tap"></video>
+          </div>
+          <figcaption><b>After</b><span>The demo Orbito made, 9:16</span></figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
 
   <section class="sec-how" id="how" aria-labelledby="how-h">
     <div class="wrap how-grid">
@@ -365,6 +405,22 @@
           <video id="reelVideo" muted loop playsinline preload="none" aria-label="Template preview"></video>
         </div>
         <p class="reel-desc" id="reelDesc">The phone turned toward a headline beside it.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec-film" id="film" aria-labelledby="film-h">
+    <div class="wrap">
+      <div class="sec-center-head">
+        <h2 id="film-h">Watch a whole one.</h2>
+        <p>46 seconds, with sound. A recording goes in, a template goes on, and every shape comes out.</p>
+      </div>
+      <div class="film-frame">
+        <video id="filmVideo" data-src="/media/film.mp4" poster="/media/film.webp" width="1920" height="1080" playsinline preload="none" aria-label="Orbito's 46-second film: a running app's recording dropped into Orbito, a template picked, and the demo exported in every shape"></video>
+        <button class="film-play" id="filmPlay" type="button" aria-label="Play the 46-second film with sound">
+          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 6.5v15l12-7.5z" fill="currentColor"/></svg>
+          <span>Play the film</span>
+        </button>
       </div>
     </div>
   </section>
@@ -516,11 +572,51 @@
     </div>
   </section>
 
+  <section class="sec-for" id="who" aria-labelledby="for-h">
+    <div class="wrap">
+      <div class="more-head">
+        <h2 id="for-h">Made for whoever ships the app.</h2>
+        <p>Any app with a screen: on a phone, a tablet, a laptop or as a Mac window.</p>
+      </div>
+      <div class="for-grid">
+        <article class="for-card">
+          <video data-src="/media/mac-window.mp4" poster="/media/mac-window.webp" muted loop playsinline preload="none" data-auto aria-label="Orbito's own window, recorded while templates are picked, staged by Orbito as a floating Mac window on an indigo backdrop"></video>
+          <div class="for-copy">
+            <h3>Mac app developers</h3>
+            <p>Record any Mac window. Orbito stages it as a clean floating window and moves in on every click. This one is Orbito itself.</p>
+          </div>
+        </article>
+        <article class="for-card">
+          <video data-src="/media/fern.mp4" poster="/media/fern.webp" muted loop playsinline preload="none" data-auto aria-label="A plant-care app on an iPhone, staged by Orbito on an indigo backdrop"></video>
+          <div class="for-copy">
+            <h3>Indie developers</h3>
+            <p>App Store previews and launch posts the day you ship, without learning a video editor.</p>
+          </div>
+        </article>
+        <article class="for-card">
+          <video data-src="/media/range-laptop.mp4" poster="/media/range-laptop.webp" muted loop playsinline preload="none" data-auto aria-label="This page, recorded in a browser and staged by Orbito on a laptop"></video>
+          <div class="for-copy">
+            <h3>Product and marketing teams</h3>
+            <p>One recording becomes every feed shape, in your app's own colours, for each release.</p>
+          </div>
+        </article>
+        <article class="for-card">
+          <video data-src="/media/range-android.mp4" poster="/media/range-android.webp" muted loop playsinline preload="none" data-auto aria-label="The walking app on an Android phone, staged by Orbito on a pale backdrop"></video>
+          <div class="for-copy">
+            <h3>Agencies and studios</h3>
+            <p>Client demos on iPhone, Android, iPad or a Mac window. A licence covers client work.</p>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
   <section class="sec-price" id="price" aria-labelledby="price-h">
     <div class="wrap price-inner">
       <div class="sec-center-head">
         <h2 id="price-h">Free to use.<br>$49 to remove the mark.</h2>
         <p>Every feature works without paying. Pay once if you want clean exports.</p>
+        <p class="price-vs"><b>$49 once, not $96 a year.</b> Matte costs $96 a year, or $199 for a lifetime licence. <a href="/alternatives/matte">Compare the two</a></p>
       </div>
 
       <div class="plans-grid">
@@ -651,14 +747,7 @@
   </svg>
 
   <div class="wrap closer-body">
-    <figure class="range">
-      <div class="range-films">
-        <video class="range-side" data-src="/media/fern.mp4" poster="/media/fern.webp" muted loop playsinline preload="none" data-auto aria-label="A plant-care app on an iPhone, staged by Orbito on an indigo backdrop"></video>
-        <video class="range-main" data-src="/media/range-laptop.mp4" poster="/media/range-laptop.webp" muted loop playsinline preload="none" data-auto aria-label="This page, recorded in a browser and staged by Orbito on a laptop"></video>
-        <video class="range-side" data-src="/media/range-android.mp4" poster="/media/range-android.webp" muted loop playsinline preload="none" data-auto aria-label="The walking app on an Android phone, staged by Orbito on a pale backdrop"></video>
-      </div>
-      <figcaption aria-hidden="true">An iPhone, this page on a laptop, an Android phone</figcaption>
-    </figure>
+    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy" decoding="async">
     <h2>Got a recording?<br>That's all it needs.</h2>
     <div class="closer-cta">
       <a class="btn-primary btn-closer" href="/start?dl" data-get>
