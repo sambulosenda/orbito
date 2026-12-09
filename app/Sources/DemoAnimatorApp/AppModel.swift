@@ -653,9 +653,16 @@ final class AppModel {
         // Sandboxed, the recording was handed over but the folder it is in was not: nothing can
         // be written beside it. The Orbito folder in Movies is the one place open without asking.
         if FileAccess.sandboxed { return movies.appendingPathComponent("Orbito", isDirectory: true) }
-        guard let dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
-        guard isBundled(dir.appendingPathComponent("x")) else { return dir }
-        return movies
+        guard var dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
+        guard !isBundled(dir.appendingPathComponent("x")) else { return movies }
+        // A recording opened from inside a project's package (its Media folder): beside that
+        // project, not inside it, where a new project would be hidden within the other.
+        var above = dir
+        while above.path != "/" {
+            if above.pathExtension == "orbito" { dir = above.deletingLastPathComponent(); break }
+            above = above.deletingLastPathComponent()
+        }
+        return dir
     }
 
     func noteRecent(_ url: URL) {
