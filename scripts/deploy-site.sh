@@ -25,6 +25,17 @@ python3 "$REPO_ROOT/scripts/site-pages.py"
 rm -rf "$STAGE"
 mkdir -p "$STAGE" "$RELEASES"
 rsync -a --exclude .DS_Store --exclude img --exclude wrangler.jsonc --exclude worker.js --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
+# Browsers keep the stylesheet and script for an hour (site/_headers) but check every page each
+# time, so at a fixed address a visitor from the last hour gets a new page with the old styles.
+# Each deploy links them at an address carrying a hash of what's in them.
+for asset in styles.css main.js; do
+    hash="$(shasum -a 256 "$STAGE/$asset" | cut -c1-10)"
+    find "$STAGE" -name '*.html' -exec sed -i '' "s#\"/$asset\"#\"/$asset?v=$hash\"#g" {} +
+    if grep -rlq --include='*.html' "\"/$asset\"" "$STAGE"; then
+        echo "A page still links /$asset without its version." >&2
+        exit 1
+    fi
+done
 
 LATEST="$(ls -t "$RELEASES"/Orbito-*.dmg 2>/dev/null | head -1 || true)"
 if [ -n "$LATEST" ]; then
