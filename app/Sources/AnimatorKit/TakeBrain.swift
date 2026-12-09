@@ -1,4 +1,5 @@
 import Foundation
+import Vision
 import CoreGraphics
 import ImageIO
 
@@ -106,6 +107,32 @@ public enum TakeBrain {
         let row = f.midY < 0.12 ? "top bar" : f.midY < 0.38 ? "upper" : f.midY < 0.64 ? "middle" : f.midY < 0.9 ? "lower" : "bottom bar"
         let column = f.width > 0.7 ? "" : f.midX < 0.36 ? " left" : f.midX > 0.64 ? " right" : ""
         return row + column
+    }
+
+    /// Why a tap on a spot of the screen is refused, from a picture of the screen (a PNG) taken
+    /// just before it; nil when it may be made. What Claude says is at the spot isn't taken on
+    /// trust: the words there are read off the picture, and they must be ones Orbito may tap.
+    /// A screen whose words sell something takes no tap by place at all, and neither does one
+    /// that can't be read (no picture).
+    public static func spotRefusal(x: Double, y: Double, picture: Data) -> String? {
+        guard let source = CGImageSourceCreateWithData(picture as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return "the screen couldn't be pictured to check that spot."
+        }
+        // Read fast (as the spot's own words are below): this runs before every such tap.
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .fast
+        request.usesLanguageCorrection = false
+        guard (try? VNImageRequestHandler(cgImage: image, options: [:]).perform([request])) != nil else {
+            return "the screen's words couldn't be read to check that spot."
+        }
+        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        if let selling = lines.first(where: { line in TakePlanner.paywallWords.contains(where: line.lowercased().contains) }) {
+            return "this screen sells something (“\(selling)”): nothing on it is tapped by place."
+        }
+        if let there = TapTargets.locate(in: image, at: CGPoint(x: x, y: y))?.text, !TakePlanner.isSafe(there) {
+            return "Orbito never taps “\(there)” by itself."
+        }
+        return nil
     }
 
     /// Whether two pictures of the screen (PNGs) show different things below the status bar:
@@ -217,6 +244,9 @@ public enum TakeBrain {
             guard y > 0.05, y < 0.97 else { return "that's the phone's own bar, not the app." }
             guard !what.isEmpty else { return "say what is at that spot (\"what\")." }
             guard TakePlanner.isSafe(what) else { return "Orbito never taps “\(what)” by itself." }
+            // Where the screen's own words sell something, nothing is tapped by place: what a
+            // spot does there can't be told from its name.
+            guard !TakePlanner.sells(tree), !TakePlanner.paywall(tree) else { return "this screen sells something: nothing on it is tapped by place." }
             // Something with a name is there: tapped by its number, so it's checked and found again by name.
             if let named = tree.elements.enumerated().first(where: { $0.element.isTappable && name(of: $0.element) != nil && $0.element.frame.contains(CGPoint(x: x, y: y)) }) {
                 return "number \(named.offset + 1) is at that spot: tap it by its number."
@@ -227,6 +257,8 @@ public enum TakeBrain {
             // A field, or anything a tap gives the keyboard to (a crossword's square is a button).
             guard e.isTappable else { return "number \(n) is \(e.isDisabled ? "disabled" : "not something that can be typed into (a \(e.role))")." }
             guard let name = name(of: e) else { return "number \(n) has no name to find it by again." }
+            // Typing taps it first: what's never tapped is never typed into either.
+            guard TakePlanner.isSafe(name) else { return "Orbito never taps “\(name)” by itself." }
             let lower = name.lowercased()
             if ["password", "passcode", "email", "e-mail", "phone", "card"].contains(where: lower.contains) {
                 return "Orbito never types into “\(name)” by itself."

@@ -60,12 +60,23 @@ public enum TakePlanner {
 
     /// Whether a button with `label` may be tapped by itself.
     public static func isSafe(_ label: String) -> Bool {
-        let lower = label.lowercased()
-        if ["$", "£", "€", "/month", "/year"].contains(where: lower.contains) { return false }
+        if ["$", "£", "€", "/month", "/year"].contains(where: label.lowercased().contains) { return false }
+        // A control named only by its identifier runs its words together (buyButton,
+        // deleteAccount2): split where the case changes or a digit starts, so they're seen.
+        var spaced = ""
+        var before: Character?
+        for c in label {
+            if let b = before, (b.isLowercase && c.isUppercase) || (b.isLetter && c.isNumber) || (b.isNumber && c.isLetter) { spaced.append(" ") }
+            spaced.append(c)
+            before = c
+        }
         // Whole words: "order" stops "Order now", not "Reorder".
-        let words = " " + lower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
+        let words = " " + spaced.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
         return !unsafe.contains { words.contains(" " + $0 + " ") }
     }
+
+    /// The words of a paywall: a price by the week, month or year, a trial, a subscription.
+    static let paywallWords = ["free trial", "restore purchase", "/month", "/year", "/week", "per month", "per year", "per week", "subscribe", "subscription"]
 
     /// Buttons that are only furniture: a screen's own controls round its edge, not its content.
     static let furniture = ["back", "close", "cancel", "done", "dismiss", "settings", "more", "menu", "edit", "search", "filter",
@@ -167,8 +178,7 @@ public enum TakePlanner {
     public static func paywall(_ tree: SimulatorTree) -> Bool {
         tree.elements.contains { e in
             let words = ((e.label ?? "") + " " + (e.value ?? "")).lowercased()
-            return ["free trial", "restore purchase", "/month", "/year", "/week", "per month", "per year", "per week", "subscribe", "subscription"]
-                .contains(where: words.contains)
+            return paywallWords.contains(where: words.contains)
         }
     }
 

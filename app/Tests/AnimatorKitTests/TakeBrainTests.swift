@@ -103,6 +103,59 @@ final class TakeBrainTests: XCTestCase {
         XCTAssertEqual(TakeBrain.refusal(of: .tapAt(x: 0.85, y: 0.22, what: "Done"), on: habits)?.contains("number 3"), true)
     }
 
+    func testWhatsNeverTappedIsFoundHoweverItsNamed() throws {
+        // An identifier runs its words together; a typed-into control is tapped first.
+        for name in ["buyButton", "deleteAccount", "btnSubscribe2", "share_sheet", "Delete note", "Buy 3 coins"] {
+            XCTAssertFalse(TakePlanner.isSafe(name), name)
+        }
+        for name in ["addButton", "Reorder", "tab_home", "iPhone", "2 Down, letter 3 of 5", "Morning run"] {
+            XCTAssertTrue(TakePlanner.isSafe(name), name)
+        }
+        let notes = SimulatorTree(app: "com.example.notes", size: .zero, elements: [
+            e("Delete note", traits: button, 0.1, 0.2), e(nil, traits: button, 0.1, 0.4, id: "postComment"), e("Title", traits: button, 0.1, 0.6)])
+        XCTAssertNotNil(TakeBrain.refusal(of: .type(1, text: "hello", submit: false), on: notes))
+        XCTAssertNotNil(TakeBrain.refusal(of: .type(2, text: "hello", submit: true), on: notes))
+        XCTAssertNil(TakeBrain.refusal(of: .type(3, text: "hello", submit: false), on: notes))
+        // A screen whose words sell something takes no tap by place.
+        let shop = SimulatorTree(app: "com.example.game", size: .zero, elements: [e("Start your free trial", traits: text, 0.1, 0.1)])
+        XCTAssertNotNil(TakeBrain.refusal(of: .tapAt(x: 0.5, y: 0.6, what: "Play"), on: shop))
+    }
+
+    func testATapByPlaceIsAllowedByWhatThePictureShowsThere() throws {
+        // A drawn screen: "Play" in the middle, "Buy coins" lower down. Whatever the tap is said
+        // to be on, it's the words read at the spot that decide.
+        func screen(_ words: [(String, CGFloat)]) throws -> Data {
+            let w = 600, h = 1300
+            let context = try XCTUnwrap(CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(gray: 0.96, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+            let font = CTFontCreateWithName("Helvetica" as CFString, 44, nil)
+            for (text, top) in words {
+                let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [
+                    kCTFontAttributeName as NSAttributedString.Key: font,
+                    kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(gray: 0.1, alpha: 1),
+                ]))
+                context.textPosition = CGPoint(x: 200, y: CGFloat(h) - top - 44)
+                CTLineDraw(line, context)
+            }
+            let data = NSMutableData()
+            let out = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(out, try XCTUnwrap(context.makeImage()), nil)
+            XCTAssertTrue(CGImageDestinationFinalize(out))
+            return data as Data
+        }
+        let menu = try screen([("Play", 500), ("Buy coins", 900)])
+        XCTAssertNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: menu))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.45, y: 0.71, picture: menu))
+        // Nothing drawn with words there (an orb): allowed.
+        XCTAssertNil(TakeBrain.spotRefusal(x: 0.5, y: 0.1, picture: menu))
+        // A paywall anywhere on the picture, or no picture: no tap by place.
+        let paywall = try screen([("Play", 500), ("Start your free trial", 900)])
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: paywall))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.5, y: 0.5, picture: Data()))
+    }
+
     func testATapByPlaceIsJudgedByThePicture() throws {
         func screen(_ draw: (CGContext) -> Void) throws -> Data {
             let context = try XCTUnwrap(CGContext(data: nil, width: 240, height: 480, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),

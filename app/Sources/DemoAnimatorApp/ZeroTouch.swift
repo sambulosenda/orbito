@@ -237,6 +237,8 @@ extension AgentBridge {
             }
             return nil
         }
+        /// Why the last tap by place wasn't made, when it was refused (see `play`).
+        var spotRefused: String?
         /// Makes one step of a take on the screen as it is, what it names found again by its
         /// words; false when that isn't there. `noted` in the take, so the touch is part of it.
         func play(_ step: TakePlanner.Step, noted: Bool) async throws -> Bool {
@@ -252,6 +254,17 @@ extension AgentBridge {
                 guard let found else { return false }
                 try await tap(found, noted: noted)
             case .tapAt(let x, let y, _):
+                // What's at the spot is read off a picture taken now, every time it's tapped
+                // (exploring, going back over the take, the take): what Claude said was there
+                // isn't what the tap is allowed by. No picture, no tap.
+                spotRefused = nil
+                let seen = try? await hands.look(at: screen, longest: 1100)
+                let no = await Task.detached(priority: .userInitiated) { seen.map { TakeBrain.spotRefusal(x: x, y: y, picture: $0) } ?? "the screen couldn't be pictured to check that spot." }.value
+                if let no {
+                    spotRefused = no
+                    say("refused to \(TakeBrain.words(for: step)): \(no)")
+                    return false
+                }
                 try await stroke(SimulatorGesture.tap(x: x, y: y), noted: noted)
             case .type(let label, let nth, let text, let submit):
                 guard let field = try await locate(label, nth) else { return false }
@@ -381,7 +394,11 @@ extension AgentBridge {
                 guard let step = TakeBrain.step(for: move, on: current) else { continue }
                 progress?("Trying to \(TakeBrain.words(for: step)) in \(app.name)")
                 guard try await play(step, noted: false) else {
-                    last = "that wasn't found on the screen. It isn't in the take."
+                    if case .tapAt = step, let no = spotRefused {
+                        last = "refused: \(no) It isn't in the take."
+                    } else {
+                        last = "that wasn't found on the screen. It isn't in the take."
+                    }
                     continue
                 }
                 try await Task.sleep(for: .seconds(1))
