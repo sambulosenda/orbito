@@ -90,6 +90,7 @@ pub fn dims(screen_aspect: f32, model: DeviceSize) -> PhoneDims {
         hardware_scale: 1.0,
         model,
         base: None,
+        centre_y: 0.0,
     }
 }
 
@@ -113,6 +114,7 @@ pub fn flat_dims(screen_aspect: f32, model: DeviceSize) -> PhoneDims {
         hardware_scale: 1.0,
         model,
         base: None,
+        centre_y: 0.0,
     }
 }
 
@@ -395,8 +397,9 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let centre_z = -0.25 * hd - (loop_point(lug, 0.0).y);
     let centre = Vec2::new(0.0, centre_z);
     let section = outline(1.0, BAND_T / 2.0, BAND_T * 0.46, 6);
-    // (The larger one's band is ribbed across, which takes finer steps.)
-    let steps = if ultra { 560u32 } else { 128 };
+    // Enough steps that the loop's turn is a curve at 4K, not a run of flats. (The larger one's
+    // band is ribbed across, which takes a few more.)
+    let steps = if ultra { 560u32 } else { 512 };
     let rib = 3.4 * mm;
     let angle = |k: f32| lug + k / steps as f32 * (std::f32::consts::TAU - 2.0 * lug);
     let frame = |a: f32| {

@@ -973,6 +973,8 @@ pub enum RenderError {
     Gpu { message: String },
     #[error("invalid surface: {message}")]
     InvalidSurface { message: String },
+    #[error("{message}")]
+    InvalidInput { message: String },
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
@@ -1830,7 +1832,86 @@ static DEVICE_MODELS: Mutex<Option<ModelCache>> = Mutex::new(None);
 #[uniffi::export]
 pub fn set_device_model_folder(path: String) {
     *DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
-    *DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Forget the models read from the old folder; keep the registered pictures.
+    if let Some(cache) = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        cache.retain(|id, _| id.starts_with(BEZEL_PREFIX) || id.starts_with(engine::frames::MODEL_PREFIX));
+    }
+}
+
+/// Makes a device picture (a product bezel) available as the device model `bezel:<id>`:
+/// `rgba` is `width` × `height` premultiplied RGBA8 (sRGB, rows from the top), `hole` its clear
+/// screen (x, y, width, height in pixels from the top left) with corners of `corner` pixels.
+/// Registering the same id again replaces it; renderers made after pick it up.
+#[uniffi::export]
+pub fn register_bezel(id: String, width: u32, height: u32, rgba: Vec<u8>, hole: Vec<f32>, corner: f32) -> Result<(), RenderError> {
+    if hole.len() != 4 {
+        return Err(RenderError::InvalidInput { message: format!("bezel {id}: hole needs 4 numbers, got {}", hole.len()) });
+    }
+    let model = engine::model::DeviceModel::from_bezel(width, height, rgba, [hole[0], hole[1], hole[2], hole[3]], corner)
+        .map_err(|message| RenderError::InvalidInput { message })?;
+    let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_insert_with(Default::default).insert(format!("{BEZEL_PREFIX}{id}"), Some(Arc::new(model)));
+    Ok(())
+}
+
+/// Whether a device picture is registered as `bezel:<id>`.
+#[uniffi::export]
+pub fn bezel_registered(id: String) -> bool {
+    let cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.as_ref().is_some_and(|c| matches!(c.get(&format!("{BEZEL_PREFIX}{id}")), Some(Some(_))))
+}
+
+const BEZEL_PREFIX: &str = "bezel:";
+
+/// One of Orbito's own device frames (see `engine::frames`), as a picker lists it.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct BuiltinFrame {
+    /// The device model id that draws it: `frame:<device>/<colour>[/landscape]`.
+    pub model_id: String,
+    pub device: String,
+    pub color: String,
+    /// "iPhone", "iPad", "Mac", "Watch", "Android" or "Other".
+    pub category: String,
+    /// Whether the device is also held the other way round (a phone, not a desktop).
+    pub turns: bool,
+    pub landscape: bool,
+    /// The picture's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The screen hole in pixels from the top left: x, y, width, height.
+    pub screen: Vec<f32>,
+    pub screen_corner: f32,
+}
+
+/// Every frame Orbito draws itself: each device in each of its colours, both ways round where
+/// it turns. Nothing is drawn to list them.
+#[uniffi::export]
+pub fn builtin_frames() -> Vec<BuiltinFrame> {
+    use engine::frames::{layout, model_id, FrameKind};
+    let mut out = Vec::new();
+    for kind in FrameKind::ALL {
+        for &color in kind.colors() {
+            for landscape in [false, true] {
+                if landscape && !kind.turns() {
+                    continue;
+                }
+                let (width, height, hole, screen_corner) = layout(kind, landscape);
+                out.push(BuiltinFrame {
+                    model_id: model_id(kind, color, landscape),
+                    device: kind.name().to_string(),
+                    color: color.to_string(),
+                    category: kind.category().to_string(),
+                    turns: kind.turns(),
+                    landscape,
+                    width,
+                    height,
+                    screen: hole.to_vec(),
+                    screen_corner,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The model with this id, loaded once and shared by every renderer. None for an empty id, or
@@ -1843,6 +1924,23 @@ fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
     let cache = cache.get_or_insert_with(Default::default);
     if let Some(m) = cache.get(id) {
         return m.clone();
+    }
+    // A picture is registered by the host (`register_bezel`), never read from the folder.
+    if id.starts_with(BEZEL_PREFIX) {
+        eprintln!("[device-model] {id} isn't registered");
+        return None;
+    }
+    // One of Orbito's own frames is drawn the first time it's asked for.
+    if id.starts_with(engine::frames::MODEL_PREFIX) {
+        let drawn = engine::frames::parse_model_id(id).and_then(|(kind, color, landscape)| {
+            let f = engine::frames::draw(kind, color, landscape);
+            engine::model::DeviceModel::from_bezel(f.width, f.height, f.rgba, f.hole, f.corner).ok().map(Arc::new)
+        });
+        if drawn.is_none() {
+            eprintln!("[device-model] no frame {id}");
+        }
+        cache.insert(id.to_string(), drawn.clone());
+        return drawn;
     }
     let folder = DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let loaded = match folder {

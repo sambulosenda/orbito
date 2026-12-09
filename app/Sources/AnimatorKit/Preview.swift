@@ -1109,6 +1109,7 @@ public final class PreviewController {
     /// The style as the renderer takes it: the motion waits for the intro card, and the
     /// background's motion loops over the whole video (so a looping video has no seam).
     private func rendered(_ s: Style) -> Style {
+        Bezels.prepare(deviceModel: s.deviceModel)
         var s = s
         s.motionDelay = cards.motionDelay
         s.bgLoop = Float(cardTiming.total)

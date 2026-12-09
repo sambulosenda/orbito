@@ -95,6 +95,7 @@ pub fn dims(screen_aspect: f32) -> PhoneDims {
             lean: 11f32.to_radians(),
             hinge: Vec2::new(-half_h - CHIN, -half_depth - 1.5 * MM),
         }),
+        centre_y: 0.0,
     }
 }
 

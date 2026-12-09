@@ -39,6 +39,7 @@ public final class ThumbnailRenderer {
             settings.bgTop = palette[0]
             settings.bgBottom = palette[1]
         }
+        Bezels.prepare(deviceModel: style.deviceModel)
         settings.style = style
         renderer = try? FrameRenderer(settings: settings)
         cache.removeAll()

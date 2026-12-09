@@ -57,6 +57,29 @@ fn main() {
         println!("{m:?}");
         cfg.device_model = Some(std::sync::Arc::new(m));
     }
+    // BEZEL=<picture.png> BEZEL_HOLE=x,y,w,h,corner: a device picture with its screen cut out.
+    if let Ok(path) = std::env::var("BEZEL") {
+        let hole: Vec<f32> = std::env::var("BEZEL_HOLE").expect("BEZEL_HOLE=x,y,w,h,corner").split(',').map(|v| v.trim().parse().unwrap()).collect();
+        let decoder = png::Decoder::new(std::fs::File::open(&path).expect("bezel png"));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.bit_depth, png::BitDepth::Eight, "8-bit PNGs only");
+        let px = (info.width * info.height) as usize;
+        let mut rgba = Vec::with_capacity(px * 4);
+        for i in 0..px {
+            let (r, g, b, a) = match info.color_type {
+                png::ColorType::Rgba => (buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], buf[i * 4 + 3]),
+                png::ColorType::Rgb => (buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2], 255),
+                t => panic!("unsupported PNG colour type {t:?}"),
+            };
+            let pm = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+            rgba.extend_from_slice(&[pm(r), pm(g), pm(b), a]);
+        }
+        let m = engine::model::DeviceModel::from_bezel(info.width, info.height, rgba, [hole[0], hole[1], hole[2], hole[3]], hole[4]).expect("bezel");
+        println!("{m:?}");
+        cfg.device_model = Some(std::sync::Arc::new(m));
+    }
     // PRESET=<name>: a motion preset by name (e.g. spin-reveal, showcase).
     if let Ok(name) = std::env::var("PRESET") {
         cfg.preset = engine::Preset::ALL.into_iter().find(|p| p.name() == name).expect("unknown preset");

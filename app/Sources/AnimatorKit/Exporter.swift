@@ -483,6 +483,7 @@ public final class Exporter: @unchecked Sendable {
             settings.apply(crop: options.crop, displayAspect: media.displayAspect)
             settings.preset = options.motion
             background.apply(to: &settings)
+            Bezels.prepare(deviceModel: options.style.deviceModel)
             settings.style = options.style
             settings.style.motionDelay = Float(timing.lead)
             settings.style.bgLoop = Float(timing.total)

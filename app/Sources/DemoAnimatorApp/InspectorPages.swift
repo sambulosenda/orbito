@@ -884,8 +884,16 @@ struct DeviceLookSection: View {
             // A computer's screen (a Mac app, a website) goes on a laptop; a phone's or a tablet's
             // on the phone or tablet its shape says.
             let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || model.style.deviceSize == .laptop
+            // The Flat look shows the recording in a device frame: one of Orbito's own, or one the
+            // user added (Settings › Device Frames).
+            let bezel = Bezels.bezelID(deviceModel: model.style.deviceModel) != nil
+            let modelFile = !model.style.deviceModel.isEmpty && !bezel
             if !screenOnly {
-                DeviceModelPicker(genericName: model.input != nil ? (computer ? "Computer" : preview.deviceName) : nil)
+                if model.style.flat && !modelFile {
+                    BezelPicker(preview: preview, drawnName: computer ? "Computer" : preview.deviceName)
+                } else {
+                    DeviceModelPicker(genericName: model.input != nil ? (computer ? "Computer" : preview.deviceName) : nil)
+                }
             }
             if !screenOnly && model.style.deviceModel.isEmpty && model.style.deviceSize == .duo {
                 InspectorSegmented("Pose", selection: Binding(
@@ -918,13 +926,6 @@ struct DeviceLookSection: View {
                             .controlSize(.small)
                             .help("Attach a separate outer cover display recording or screenshot so both screens play in sync")
                     }
-                }
-                if model.outerVideo != nil {
-                    ValueSlider("Outer sync", value: Binding(
-                        get: { Float(model.outerVideoOffset) },
-                        set: { model.outerVideoOffset = Double($0) }
-                    ), in: -10...10, format: .seconds, default: 0)
-                        .help("Shift the outer screen recording earlier or later to line up with the inner recording")
                 }
                 HStack {
                     Text("Fold Animation")
@@ -962,7 +963,10 @@ struct DeviceLookSection: View {
                         model.style.flat = kind == .flat
                         if computer { model.style.deviceSize = .laptop }
                     }
-                }), items: DeviceLookKind.items(hasModel: !model.style.deviceModel.isEmpty))
+                    // Flat is a device picture where one of the recording's kind is added;
+                    // the realistic device is drawn.
+                    if kind == .flat { model.pickBezel() } else if kind == .realistic && bezel { model.style.deviceModel = "" }
+                }), items: DeviceLookKind.items(hasModel: modelFile))
                 .help(DeviceLookKind.help)
             if screenOnly {
                 ValueSlider("Corners", value: $model.style.screenCorner, in: 0...0.12, format: .percent,
@@ -978,7 +982,7 @@ struct DeviceLookSection: View {
                     SegmentItem(Float(-90), "Turned Left", symbol: "iphone", turn: -90),
                 ])
                 .help("Turns the device and what's on it. To turn it during the video, add a Rotation Marker (Insert menu).")
-            if !screenOnly {
+            if !screenOnly && !bezel {
             DeviceFinishSwatches(finish: finish, clayColor: Binding(
                 get: { model.color(model.style.clayColor) },
                 set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),

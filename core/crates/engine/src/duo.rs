@@ -295,6 +295,7 @@ pub fn dims(state: &DuoState, flat: bool) -> PhoneDims {
         hardware_scale: 1.0,
         model: DeviceSize::Duo,
         base: None,
+        centre_y: 0.0,
     }
 }
 

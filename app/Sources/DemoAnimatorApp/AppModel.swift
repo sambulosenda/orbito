@@ -1640,6 +1640,7 @@ final class AppModel {
                 || (DeviceSize.isComputerScreen(pixels: size) && !DeviceSize.isWholeScreen(pixels: size))
             if DeviceSize.isComputerScreen(pixels: size) { style.deviceSize = .laptop }
             style.screenOnly = window
+            pickBezel()
             // The look taken from the window in front was made for another kind of recording (a
             // phone's, and this a website): its shape and where the device stood don't suit this
             // one (a 16:9 page opened in 9:16), so those start afresh; the look stays.
@@ -1657,6 +1658,19 @@ final class AppModel {
             refreshThumbnails()
             document?.projectLoaded()
         }
+    }
+
+    /// The Flat look shows the recording in an installed device picture (Settings › Device
+    /// Frames) of its kind, held its way round, keeping the device and colour picked before where
+    /// they fit. With none of its kind it's the drawn flat device. A model file is left alone.
+    func pickBezel() {
+        guard style.flat, !style.screenOnly, input != nil else { return }
+        let current = Bezels.bezelID(deviceModel: style.deviceModel).flatMap { Bezels.bezel(id: $0) }
+        guard current != nil || style.deviceModel.isEmpty else { return }
+        let picked = Bezels.pick(forScreen: preview.videoSize, among: Bezels.devices(), current: current,
+                                 size: style.deviceSize, color: style.deviceColor.title)
+        let id = picked.map(Bezels.modelID) ?? ""
+        if style.deviceModel != id { style.deviceModel = id }
     }
 
     /// The island the recording shows of its own (an earlier iPhone's is wider than the one drawn

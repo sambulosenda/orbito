@@ -82,6 +82,9 @@ struct CanvasView: View {
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contextMenu {
+                            Button("Copy Snapshot") { model.copySnapshot() }
+                        }
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
                         .overlay {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }

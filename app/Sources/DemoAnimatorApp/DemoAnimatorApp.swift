@@ -342,6 +342,8 @@ struct SettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, 8)
+            BezelSettings()
             if Licence.offered {
                 Divider().padding(.vertical, 8)
                 LicenceSettings()

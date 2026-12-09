@@ -90,7 +90,7 @@ func difference(_ a: URL, _ b: URL) throws -> Double {
 
 /// Runs the command-line tool built alongside the tests. Returns its exit status and what it printed.
 @discardableResult
-func runCLI(_ arguments: [String]) throws -> (status: Int32, output: String) {
+func runCLI(_ arguments: [String], environment: [String: String] = [:]) throws -> (status: Int32, output: String) {
     // Test bundles sit beside the built products.
     let products = Bundle(for: CLITests.self).bundleURL.deletingLastPathComponent()
     let tool = products.appendingPathComponent("demo-animator-cli")
@@ -98,6 +98,9 @@ func runCLI(_ arguments: [String]) throws -> (status: Int32, output: String) {
     let process = Process()
     process.executableURL = tool
     process.arguments = arguments
+    if !environment.isEmpty {
+        process.environment = ProcessInfo.processInfo.environment.merging(environment) { $1 }
+    }
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe

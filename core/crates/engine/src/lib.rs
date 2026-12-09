@@ -6,6 +6,7 @@
 pub mod camera;
 pub mod duo;
 pub mod envmap;
+pub mod frames;
 mod hardware;
 mod keyfont;
 pub mod laptop;
@@ -734,6 +735,16 @@ struct GpuExtraDevice {
     screen: GpuMesh,
     globals: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    picture: Option<GpuPicture>,
+}
+
+/// A device picture on the GPU: its texture bound with where it sits, once as drawn and once
+/// mirrored for the floor reflection.
+struct GpuPicture {
+    group: wgpu::BindGroup,
+    mirror_group: wgpu::BindGroup,
+    /// Its outline (`model::Outline`), for its shadow.
+    outline_group: wgpu::BindGroup,
 }
 
 struct DuoGpuMeshes {
@@ -799,6 +810,21 @@ pub struct Engine {
     overlay_layout: wgpu::BindGroupLayout,
     overlay_flat_pipe: wgpu::RenderPipeline,
     overlay_scene_pipe: wgpu::RenderPipeline,
+    /// A device picture (`model::Picture`) over its card, and its floor reflection.
+    picture_pipe: wgpu::RenderPipeline,
+    reflect_picture_pipe: wgpu::RenderPipeline,
+    /// The shadow of a device picture: of its own outline.
+    picture_shadow_pipe: wgpu::RenderPipeline,
+    /// The devices shading themselves (`Occlusion`): their depth drawn alone, the light worked
+    /// out from it, then smoothed.
+    occlusion: Occlusion,
+    unoccluded_bg: wgpu::BindGroup,
+    depth_pipe: wgpu::RenderPipeline,
+    occlusion_pipe: wgpu::RenderPipeline,
+    occlusion_smooth_pipe: wgpu::RenderPipeline,
+    picture_sampler: wgpu::Sampler,
+    /// The main device's picture, when its model is one.
+    picture: Option<GpuPicture>,
     overlays: Vec<GpuOverlay>,
     camera_moves: Vec<CameraMove>,
     transitions: Vec<DeviceTransition>,
@@ -1072,8 +1098,20 @@ impl Engine {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // How much light reaches each pixel of a device (`Occlusion`).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
+        let occlusion = Occlusion::new(&device, &globals_layout, cfg.width, cfg.height);
         let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("environment"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1084,8 +1122,10 @@ impl Engine {
             ..Default::default()
         });
         let env_view = env_texture(&device, &queue, &envmap::studio(cfg.style.studio));
-        let globals_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler);
-        let outer_globals_bg = globals_group(&device, &globals_layout, &outer_globals, &env_view, &env_sampler);
+        let globals_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler, &occlusion.light);
+        let outer_globals_bg = globals_group(&device, &globals_layout, &outer_globals, &env_view, &env_sampler, &occlusion.light);
+        // For the passes that make the occlusion: the same, with nothing occluded.
+        let unoccluded_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler, &occlusion.white);
         let video_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("video"),
             entries: &[
@@ -1222,6 +1262,25 @@ impl Engine {
             None,
             depth_state(true, wgpu::CompareFunction::Less),
         );
+        // The devices' depth alone, for `Occlusion`: one sample a pixel, nothing coloured.
+        let depth_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("device depth"),
+            layout: Some(&layout0),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_phone"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(true, wgpu::CompareFunction::Less)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let occlusion_pipe = occlusion.pipeline(&device, &shader, "fs_occlusion");
+        let occlusion_smooth_pipe = occlusion.pipeline(&device, &shader, "fs_occlusion_smooth");
         let screen_pipe = pipeline(
             "screen",
             &layout1,
@@ -1309,6 +1368,47 @@ impl Engine {
             depth_state(false, wgpu::CompareFunction::LessEqual),
             None,
         );
+        // The picture writes depth where it's solid (its clear hole is discarded), so other
+        // devices and scene titles pass behind it properly.
+        let picture_pipe = pipeline_with(
+            "device picture",
+            &layout_overlay,
+            "vs_picture",
+            "fs_picture",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(true, wgpu::CompareFunction::LessEqual),
+            None,
+        );
+        let reflect_picture_pipe = pipeline_with(
+            "device picture reflection",
+            &layout_overlay,
+            "vs_picture",
+            "fs_picture",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
+        );
+        let picture_shadow_pipe = pipeline_with(
+            "device picture shadow",
+            &layout_overlay,
+            "vs_shadow",
+            "fs_shadow_outline",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
+        );
+        let picture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("device picture"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let picture = cfg.device_model.as_deref().and_then(|m| gpu_picture(&device, &queue, &overlay_layout, &picture_sampler, m));
 
         let (body, screen) = match &cfg.device_model {
             Some(m) => (upload_mesh(&device, &m.body, "body"), upload_mesh(&device, &m.screen, "screen")),
@@ -1518,6 +1618,16 @@ impl Engine {
             overlay_layout,
             overlay_flat_pipe,
             overlay_scene_pipe,
+            picture_pipe,
+            reflect_picture_pipe,
+            picture_shadow_pipe,
+            occlusion,
+            unoccluded_bg,
+            depth_pipe,
+            occlusion_pipe,
+            occlusion_smooth_pipe,
+            picture_sampler,
+            picture,
             overlays: Vec::new(),
             camera_moves: Vec::new(),
             transitions: Vec::new(),
@@ -1657,10 +1767,11 @@ impl Engine {
 
     fn bind_env(&mut self, env: &envmap::EnvMap) {
         let view = env_texture(&self.device, &self.queue, env);
-        self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler);
-        self.outer_globals_bg = globals_group(&self.device, &self.globals_layout, &self.outer_globals, &view, &self.env_sampler);
+        let light = &self.occlusion.light;
+        self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler, light);
+        self.outer_globals_bg = globals_group(&self.device, &self.globals_layout, &self.outer_globals, &view, &self.env_sampler, light);
         for dev in &mut self.extra_devices {
-            dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler);
+            dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler, light);
         }
         self.env_view = view;
     }
@@ -1690,6 +1801,7 @@ impl Engine {
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
         }
+        self.picture = model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
         self.cfg.device_model = model;
     }
 
@@ -1775,7 +1887,7 @@ impl Engine {
                         let f = b.front_bottom();
                         Vec3::new(sx * hx, f.x, f.y)
                     }
-                    _ => Vec3::new(sx * hx, sy * hy, z),
+                    _ => Vec3::new(sx * hx, sy * hy + if i == 1 { self.dims.centre_y } else { 0.0 }, z),
                 };
                 let clip = view_proj * model.transform_point3(p).extend(1.0);
                 if clip.w <= 1e-6 {
@@ -1798,6 +1910,13 @@ impl Engine {
         }
     }
 
+    /// How far the middle of the device's outline sits above its screen's middle, as framed: 0
+    /// when the style turns it on its side (the offset is then across, which framing ignores).
+    fn fit_centre_y(&self) -> f32 {
+        let quarter = (self.cfg.style.device_roll_deg / 90.0).round() as i32;
+        if quarter.rem_euclid(2) == 1 { 0.0 } else { self.dims.centre_y }
+    }
+
     /// Where the shadow falls: the wall's z behind the device, and the floor's y under it, both
     /// moved away by the style's shadow distance.
     fn shadow_planes(&self) -> (f32, f32) {
@@ -1808,7 +1927,7 @@ impl Engine {
             // A laptop stands on its base: the floor is at its lowest edge.
             return (SHADOW_PLANE_Z * k, b.front_bottom().x - 0.002);
         }
-        (SHADOW_PLANE_Z * k, -(fit_h + (FLOOR_GAP + 0.12) * k))
+        (SHADOW_PLANE_Z * k, self.fit_centre_y() - (fit_h + (FLOOR_GAP + 0.12) * k))
     }
 
     /// Displayed-video coordinates to screen coordinates (they differ when cropped).
@@ -1908,8 +2027,9 @@ impl Engine {
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                let globals_bg = globals_group(&self.device, &self.globals_layout, &globals, &self.env_view, &self.env_sampler);
-                GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg }
+                let globals_bg = globals_group(&self.device, &self.globals_layout, &globals, &self.env_view, &self.env_sampler, &self.occlusion.light);
+                let picture = cfg.device_model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
+                GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg, picture }
             })
             .collect();
     }
@@ -2034,7 +2154,8 @@ impl Engine {
             return (dist, lift + down);
         }
         let dist_h = fit_h / fill / tan_half;
-        (dist_h.max(dist_w), lift)
+        // A picture whose screen isn't in its middle: the camera centres the whole device.
+        (dist_h.max(dist_w), lift - self.fit_centre_y())
     }
 
     /// How much further back the camera rests so the motion's steady sway (once it has come in)
@@ -2052,7 +2173,8 @@ impl Engine {
         // The device's top and bottom in the frame (1: the frame's top edge, -1 its bottom).
         // The lid's corners (a laptop's base, reaching out toward the camera, swings well past the
         // frame's bottom with the least sway: it's cropped there, as a close shot of a laptop is).
-        let points = [(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)];
+        let cy = self.dims.centre_y;
+        let points = [(hw, cy + hh, hd), (-hw, cy + hh, hd), (hw, cy - hh, hd), (-hw, cy - hh, hd), (hw, cy + hh, -hd), (-hw, cy + hh, -hd), (hw, cy - hh, -hd), (-hw, cy - hh, -hd)];
         // (A laptop is shot on a longer lens, from further back: what comes toward the camera
         // counts for that much less, as in `size_framing_for`.)
         let near_k = if self.dims.base.is_some() { 1.0 / LAPTOP_LENS } else { 1.0 };
@@ -2468,7 +2590,7 @@ impl Engine {
                 None => Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0)) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * model,
             }
             .to_cols_array_2d(),
-            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, 0.0],
+            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, self.dims.centre_y],
             touches,
             censor,
             censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
@@ -2708,7 +2830,7 @@ impl Engine {
             self.cfg.style.reflection.clamp(0.0, 1.0),
             floor_y,
             if (cfg.flat || cfg.screen_only) && cfg.device_model.is_none() { 1.0 } else { 0.0 },
-            0.0,
+            dev.dims.centre_y,
         ];
         g.touches = touches;
         // The pointer and the highlights belong to the main recording.
@@ -3179,6 +3301,77 @@ impl Engine {
             })
             .collect();
         let draw_primary = self.primary_visible(t);
+        // How the devices shade themselves, before they're drawn. A flat device has no creases.
+        {
+            let occluding = !self.cfg.style.flat || !self.extra_devices.is_empty();
+            if occluding {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("device depth"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.occlusion.depth,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.depth_pipe);
+                let mut draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.count, 0, 0..1);
+                };
+                if draw_primary {
+                    match duo_meshes {
+                        Some(d) => {
+                            draw(&mut pass, &self.globals_bg, &d.body);
+                            draw(&mut pass, &self.globals_bg, &d.inner_screen);
+                            draw(&mut pass, &self.outer_globals_bg, &d.outer_screen);
+                        }
+                        None => {
+                            draw(&mut pass, &self.globals_bg, &self.body);
+                            draw(&mut pass, &self.globals_bg, &self.screen);
+                        }
+                    }
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if vbg.is_some() {
+                        draw(&mut pass, &dev.globals_bg, &dev.body);
+                        draw(&mut pass, &dev.globals_bg, &dev.screen);
+                    }
+                }
+            }
+            let mut over = |label: &str, target: &wgpu::TextureView, draw: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)>| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                if let Some((pipe, group)) = draw {
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(0, &self.unoccluded_bg, &[]);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            };
+            if occluding {
+                over("occlusion", &self.occlusion.raw, Some((&self.occlusion_pipe, &self.occlusion.raw_group)));
+                over("occlusion smoothing", &self.occlusion.light, Some((&self.occlusion_smooth_pipe, &self.occlusion.smooth_group)));
+            } else {
+                over("no occlusion", &self.occlusion.light, None);
+            }
+        }
         {
             let (view, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(target)),
@@ -3221,16 +3414,24 @@ impl Engine {
                     }
                 }
             };
-            // Shadows for all active devices.
-            pass.set_pipeline(&self.shadow_pipe);
-            if draw_primary {
-                pass.set_bind_group(0, &self.globals_bg, &[]);
+            // Shadows for all active devices: a picture's is of its outline.
+            let shadow = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, picture: Option<&GpuPicture>| {
+                pass.set_bind_group(0, globals, &[]);
+                match picture {
+                    Some(pic) => {
+                        pass.set_pipeline(&self.picture_shadow_pipe);
+                        pass.set_bind_group(1, &pic.outline_group, &[]);
+                    }
+                    None => pass.set_pipeline(&self.shadow_pipe),
+                }
                 pass.draw(0..6, 0..1);
+            };
+            if draw_primary {
+                shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
             }
             for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
                 if vbg.is_some() {
-                    pass.set_bind_group(0, &dev.globals_bg, &[]);
-                    pass.draw(0..6, 0..1);
+                    shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
                 }
             }
 
@@ -3251,6 +3452,11 @@ impl Engine {
                     pass.set_vertex_buffer(0, ps.vertices.slice(..));
                     pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..ps.count, 0, 0..1);
+                    if let (Some(pic), None) = (&self.picture, duo_meshes) {
+                        pass.set_pipeline(&self.reflect_picture_pipe);
+                        pass.set_bind_group(1, &pic.mirror_group, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
                     if let Some(d) = duo_meshes {
                         pass.set_bind_group(0, &self.outer_globals_bg, &[]);
                         pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
@@ -3271,6 +3477,11 @@ impl Engine {
                         pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                         pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                        if let Some(pic) = &dev.picture {
+                            pass.set_pipeline(&self.reflect_picture_pipe);
+                            pass.set_bind_group(1, &pic.mirror_group, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
                     }
                 }
             }
@@ -3296,6 +3507,11 @@ impl Engine {
                 pass.set_vertex_buffer(0, ps.vertices.slice(..));
                 pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..ps.count, 0, 0..1);
+                if let (Some(pic), None) = (&self.picture, duo_meshes) {
+                    pass.set_pipeline(&self.picture_pipe);
+                    pass.set_bind_group(1, &pic.group, &[]);
+                    pass.draw(0..6, 0..1);
+                }
                 if let Some(d) = duo_meshes {
                     pass.set_bind_group(0, &self.outer_globals_bg, &[]);
                     pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
@@ -3316,6 +3532,11 @@ impl Engine {
                     pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                     pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                    if let Some(pic) = &dev.picture {
+                        pass.set_pipeline(&self.picture_pipe);
+                        pass.set_bind_group(1, &pic.group, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
                 }
             }
 
@@ -3435,6 +3656,7 @@ fn globals_group(
     globals: &wgpu::Buffer,
     env: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
+    occlusion: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("globals"),
@@ -3443,8 +3665,115 @@ fn globals_group(
             wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(env) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(occlusion) },
         ],
     })
+}
+
+/// How much light reaches each pixel of a 3D device: less in its creases (between a laptop's
+/// keys, under its lid) and where a part of it stands between the pixel and the key light (a
+/// button's shadow on the frame). Made each frame from a depth-only drawing of the devices, then
+/// read by their shading, so they shade themselves; without it every part is lit as if alone.
+struct Occlusion {
+    /// The devices' depth, drawn alone at one sample a pixel.
+    depth: wgpu::TextureView,
+    /// The light as first worked out (noisy), and smoothed: the one shading reads.
+    raw: wgpu::TextureView,
+    light: wgpu::TextureView,
+    /// One white pixel: everything lit.
+    white: wgpu::TextureView,
+    /// Bound in turn to work it out and to smooth it.
+    raw_group: wgpu::BindGroup,
+    smooth_group: wgpu::BindGroup,
+    layout: wgpu::PipelineLayout,
+}
+
+impl Occlusion {
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+    fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout, width: u32, height: u32) -> Occlusion {
+        let texture = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let depth = texture("occlusion depth", width, height, DEPTH);
+        let raw = texture("occlusion raw", width, height, Self::FORMAT);
+        let light = texture("occlusion", width, height, Self::FORMAT);
+        let white = texture("unoccluded", 1, 1, Self::FORMAT);
+        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("occlusion inputs"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let group = |label: &str, source: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &inputs,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(source) },
+                ],
+            })
+        };
+        let raw_group = group("occlusion", &white);
+        let smooth_group = group("occlusion smoothing", &raw);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("occlusion"),
+            bind_group_layouts: &[Some(globals_layout), Some(&inputs)],
+            immediate_size: 0,
+        });
+        Occlusion { depth, raw, light, white, raw_group, smooth_group, layout }
+    }
+
+    /// A pass over the whole of an occlusion target with fragment shader `fs`.
+    fn pipeline(&self, device: &wgpu::Device, shader: &wgpu::ShaderModule, fs: &str) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_bg"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: Self::FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
 }
 
 /// Uploads a prefiltered environment as an RGBA16F texture with one mip per roughness level.
@@ -3485,6 +3814,122 @@ fn upload_mesh(device: &wgpu::Device, m: &mesh::Mesh, label: &str) -> GpuMesh {
         }),
         count: m.indices.len() as u32,
     }
+}
+
+/// Uploads a device picture with its mip chain (it is often drawn far smaller than its pixels)
+/// and binds it, as drawn and mirrored. None when the model has no picture.
+fn gpu_picture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    m: &model::DeviceModel,
+) -> Option<GpuPicture> {
+    let pic = m.picture.as_ref()?;
+    let levels = mip_chain(pic.width, pic.height, &pic.rgba);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("device picture"),
+        size: wgpu::Extent3d { width: pic.width, height: pic.height, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, (w, h, data)) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(*h) },
+            wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+        );
+    }
+    let view = texture.create_view(&Default::default());
+    let group = |mirror: f32| {
+        // Laid out as `OverlayParams`: the rectangle in `center`, depth and the mirror flag in `half`.
+        let params = OverlayParams {
+            center: pic.rect,
+            half: [pic.z, mirror, 0.0, 0.0],
+            fx: [0.0; 4],
+            texel: [0.0; 4],
+            uv: [0.0; 4],
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("device picture params"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("device picture"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
+            ],
+        })
+    };
+    // The outline: its distances as a texture over its own rectangle.
+    let o = &pic.outline;
+    let outline = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("device picture outline"),
+            size: wgpu::Extent3d { width: o.width, height: o.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&o.sd.iter().map(|d| envmap::f16_bits(*d)).collect::<Vec<u16>>()),
+    );
+    let params = OverlayParams { center: o.rect, half: [0.0; 4], fx: [0.0; 4], texel: [0.0; 4], uv: [0.0; 4] };
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("device picture outline params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let outline_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("device picture outline"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&outline.create_view(&Default::default())) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
+        ],
+    });
+    Some(GpuPicture { group: group(0.0), mirror_group: group(1.0), outline_group })
+}
+
+/// A picture and its halvings down to 1×1, each a box filter of the one before (premultiplied,
+/// so clear pixels don't darken the edges).
+fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut levels = vec![(width, height, rgba.to_vec())];
+    while let Some((w, h, prev)) = levels.last() {
+        if *w == 1 && *h == 1 {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                        sum += prev[((sy * w + sx) * 4 + c) as usize] as u32;
+                    }
+                    next[((y * nw + x) * 4 + c) as usize] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        levels.push((nw, nh, next));
+    }
+    levels
 }
 
 fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
@@ -3570,6 +4015,7 @@ mod fit_crop_tests {
             screen: empty(),
             dims: mesh::PhoneDims::for_screen_aspect(screen_aspect, 0.4, false),
             screen_aspect,
+            picture: None,
         }
     }
 

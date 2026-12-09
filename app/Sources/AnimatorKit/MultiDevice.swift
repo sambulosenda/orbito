@@ -257,6 +257,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
                             moves: [CameraMove] = [], rowStart: Double? = nil) -> DeviceLayerConfig {
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
+        Bezels.prepare(deviceModel: deviceModel)
         return DeviceLayerConfig(
             screenAspect: croppedAspect,
             inputQuarterTurns: media.quarterTurns,

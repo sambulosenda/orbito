@@ -239,20 +239,6 @@ struct InspectorFooter: View {
                     .disabled(model.input == nil)
                     .help("Background, device and light set together (⌘L)")
                     .popover(isPresented: $showLooks, arrowEdge: .leading) { LooksPopover() }
-                    Button {
-                        model.copySnapshot()
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "camera")
-                            Text("Copy Snapshot")
-                            Spacer(minLength: 4)
-                            Text("⇧⌘C").foregroundStyle(.tertiary)
-                        }
-                    }
-                    .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
-                    .accessibilityLabel("Copy Snapshot")
-                    .disabled(model.input == nil)
-                    .help("Copies the frame under the playhead as a PNG, as it would export (⇧⌘C)")
                 }
             }
             .padding(12)

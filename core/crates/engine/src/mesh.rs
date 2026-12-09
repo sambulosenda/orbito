@@ -116,6 +116,10 @@ pub struct PhoneDims {
     pub model: DeviceSize,
     /// A laptop's base, under and in front of its lid (the lid being the device).
     pub base: Option<crate::laptop::LaptopBase>,
+    /// How far the middle of the outline (`half_w` × `half_h` round it) sits above the screen's
+    /// middle: 0 but for a device picture whose screen isn't centred in it (a desktop's chin
+    /// and stand below the screen make it negative).
+    pub centre_y: f32,
 }
 
 impl PhoneDims {
@@ -171,6 +175,7 @@ impl PhoneDims {
             hardware_scale: k,
             model: size,
             base: None,
+            centre_y: 0.0,
         }
     }
 
@@ -195,6 +200,7 @@ impl PhoneDims {
             hardware_scale: 1.0,
             model: DeviceSize::Pro,
             base: None,
+            centre_y: 0.0,
         }
     }
 

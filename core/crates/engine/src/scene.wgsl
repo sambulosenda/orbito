@@ -14,7 +14,7 @@ struct Globals {
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
     style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), nano-texture matte (0..1), fold crease shading (0..1)
     mirror: mat4x4<f32>,    // model mirrored about the floor
-    refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
+    refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), outline's middle above the screen's (`PhoneDims::centre_y`)
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
     touches: array<vec4<f32>, 16>,
     censor: array<vec4<f32>, 32>,  // x, y, w, h in displayed-video coordinates (MAX_CENSORS)
@@ -52,6 +52,8 @@ struct Globals {
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var env_tex: texture_2d<f32>;
 @group(0) @binding(2) var env_samp: sampler;
+// How much light reaches each pixel of a device (see "occlusion" below): 1 where nothing is in its way.
+@group(0) @binding(3) var occl_tex: texture_2d<f32>;
 @group(1) @binding(0) var video_tex: texture_2d<f32>;
 @group(1) @binding(1) var video_samp: sampler;
 @group(1) @binding(2) var bg_tex: texture_2d<f32>;
@@ -537,7 +539,7 @@ fn screen_glow(frag: vec2<f32>) -> vec3<f32> {
     if (s <= 0.0) { return vec3<f32>(0.0); }
     let p = ray[0] + ray[1] * s;
     let local = (g.inv_model * vec4<f32>(p, 1.0)).xyz;
-    let d = max(sd_round_rect(local.xy, g.phone.xy, g.phone.z), 0.0) / max(g.phone.y, 1e-3);
+    let d = max(sd_round_rect(local.xy - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z), 0.0) / max(g.phone.y, 1e-3);
     let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
     let normal = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
     let toward = p.xy - centre.xy;
@@ -573,7 +575,7 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
+    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN)) + vec2<f32>(0.0, g.refl.w);
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
@@ -582,9 +584,9 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
         let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
         let depth = g.shadow_geo.z;
         var across = local.x;
-        var along = local.y / (g.phone.y + SHADOW_MARGIN);
+        var along = (local.y - g.refl.w) / (g.phone.y + SHADOW_MARGIN);
         if (g.shadow_geo.w > 0.5) {
-            across = local.y;
+            across = local.y - g.refl.w;
             along = local.x / (g.phone.x + SHADOW_MARGIN);
         }
         p = vec3<f32>(centre.x + across - g.light_dir.x * depth * 0.5,
@@ -618,7 +620,11 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
-    let d = sd_round_rect(in.local, g.phone.xy, g.phone.z);
+    return shadow_at(sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z));
+}
+
+// The shadow a distance `d` outside the device's outline (inside it when negative).
+fn shadow_at(d: f32) -> vec4<f32> {
     // Two lobes: a tighter contact-ish shadow and a wide ambient one.
     let k = g.style.x;
     let tight = 1.0 - smoothstep(-0.12 * k, 0.28 * k, d);
@@ -626,6 +632,133 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     let a = g.shadow.x * (0.55 * tight + 0.45 * wide * wide);
     let tint = select(g.bg_bottom.rgb * 0.25, g.shadow_tint.rgb, g.shadow_tint.w > 0.5);
     return vec4<f32>(tint * a, a);
+}
+
+// ---------- occlusion ----------
+// The devices shading themselves. Their depth is drawn alone first (`occl_depth`); from it, for
+// each pixel of a device: how much of the room's light its surroundings keep from it (it's in a
+// crease: between keys, under a lid), and whether a part of the device stands between it and the
+// key light (a button's shadow on the frame). The result is the share of light left, which the
+// device's shading multiplies by.
+
+@group(1) @binding(4) var occl_depth: texture_depth_2d;
+@group(1) @binding(5) var occl_raw: texture_2d<f32>;
+
+// The point of a device seen at a pixel (world space); w is 0 where there's none.
+fn occl_point(px: vec2<i32>) -> vec4<f32> {
+    let q = clamp(px, vec2<i32>(0), vec2<i32>(textureDimensions(occl_depth)) - vec2<i32>(1));
+    let d = textureLoad(occl_depth, q, 0);
+    if (d >= 1.0) { return vec4<f32>(0.0); }
+    let ndc = vec2<f32>((f32(q.x) + 0.5) * g.resolution.z * 2.0 - 1.0, 1.0 - (f32(q.y) + 0.5) * g.resolution.w * 2.0);
+    let p = g.inv_view_proj * vec4<f32>(ndc, d, 1.0);
+    return vec4<f32>(p.xyz / p.w, 1.0);
+}
+
+// How far a point is from the camera along its view (the w of its clip position).
+fn view_distance(p: vec3<f32>) -> f32 {
+    return dot(vec4<f32>(g.view_proj[0].w, g.view_proj[1].w, g.view_proj[2].w, g.view_proj[3].w), vec4<f32>(p, 1.0));
+}
+
+const OCCL_TAPS: i32 = 10;
+const SHADOW_STEPS: i32 = 14;
+
+@fragment
+fn fs_occlusion(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let here = occl_point(px);
+    if (here.w < 0.5) { return vec4<f32>(1.0); }
+    let p = here.xyz;
+    // The surface's facing, from its neighbours: across and down, each from the nearer side so
+    // an edge doesn't bend it.
+    let left = occl_point(px - vec2<i32>(1, 0));
+    let right = occl_point(px + vec2<i32>(1, 0));
+    let up = occl_point(px - vec2<i32>(0, 1));
+    let down = occl_point(px + vec2<i32>(0, 1));
+    var dx = right.xyz - p;
+    let dxl = p - left.xyz;
+    if (right.w < 0.5 || (left.w > 0.5 && dot(dxl, dxl) < dot(dx, dx))) { dx = dxl; }
+    var dy = down.xyz - p;
+    let dyu = p - up.xyz;
+    if (down.w < 0.5 || (up.w > 0.5 && dot(dyu, dyu) < dot(dy, dy))) { dy = dyu; }
+    let view = normalize(g.cam_pos.xyz - p);
+    var n = cross(dy, dx);
+    if (dot(n, n) < 1e-14) { return vec4<f32>(1.0); }
+    n = normalize(n);
+    if (dot(n, view) < 0.0) { n = -n; }
+
+    // Pixels to a unit of length here.
+    let clip = g.view_proj * vec4<f32>(p, 1.0);
+    let beside = g.view_proj * vec4<f32>(p + normalize(cross(view, vec3<f32>(0.0, 1.0, 0.0))), 1.0);
+    let per_unit = length((beside.xy / beside.w - clip.xy / clip.w) * 0.5 * g.resolution.xy);
+    // A different turn and step at each pixel; the smoothing pass evens it out.
+    let noise = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+
+    // Creases, at two sizes (a device is 2 units tall): fine ones (round a key, a button) and
+    // broad ones (a lid over its keyboard). Each tap asks how far above this surface its
+    // neighbour stands, for how near it is.
+    var blocked = 0.0;
+    for (var s = 0; s < 2; s++) {
+        let radius = select(0.035, 0.22, s == 1);
+        let reach = radius * per_unit;
+        if (reach < 1.5) { continue; }
+        var sum = 0.0;
+        for (var i = 0; i < OCCL_TAPS; i++) {
+            let turn = (f32(i) + noise) * 2.3999632 + f32(s) * 1.3;
+            let away = sqrt((f32(i) + 0.5) / f32(OCCL_TAPS)) * reach;
+            let q = occl_point(px + vec2<i32>(round(vec2<f32>(cos(turn), sin(turn)) * away)));
+            if (q.w < 0.5) { continue; }
+            let v = (q.xyz - p) / radius;
+            let vv = dot(v, v);
+            sum += max(dot(v, n) - 0.05, 0.0) / (vv + 0.06) * (1.0 - smoothstep(0.5, 1.0, vv));
+        }
+        blocked += sum / f32(OCCL_TAPS) * select(0.95, 1.15, s == 1);
+    }
+    let clear = clamp(1.0 - blocked, 0.0, 1.0);
+
+    // The key light: walk toward it and see whether the device is in the way, nearer steps
+    // first; a nearer blocker makes a darker shadow.
+    let l = normalize(g.light_dir.xyz);
+    var shade = 0.0;
+    if (dot(n, l) > 0.03) {
+        let start = p + n * 0.006;
+        for (var i = 0; i < SHADOW_STEPS; i++) {
+            let k = (f32(i) + noise) / f32(SHADOW_STEPS);
+            let at = start + l * (0.004 + k * k * 0.32);
+            let c = g.view_proj * vec4<f32>(at, 1.0);
+            let spot = vec2<i32>((c.xy / c.w * vec2<f32>(0.5, -0.5) + 0.5) * g.resolution.xy);
+            let q = occl_point(spot);
+            if (q.w < 0.5) { continue; }
+            // In the way when the device there is nearer the camera than this step, by no more
+            // than a part of it is thick.
+            let gap = c.w - view_distance(q.xyz);
+            if (gap > 0.004 && gap < 0.1) { shade = max(shade, 1.0 - k); }
+        }
+    }
+    return vec4<f32>(clear * (1.0 - 0.55 * shade));
+}
+
+// Evens out the noise over each 4 x 4 pixels, keeping to the pixel's own surface (those about
+// as far away as it is) so a shadow doesn't leak round an edge.
+@fragment
+fn fs_occlusion_smooth(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let size = vec2<i32>(textureDimensions(occl_depth));
+    let d = textureLoad(occl_depth, px, 0);
+    if (d >= 1.0) { return vec4<f32>(1.0); }
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var j = -2; j < 2; j++) {
+        for (var i = -2; i < 2; i++) {
+            let q = clamp(px + vec2<i32>(i, j), vec2<i32>(0), size - vec2<i32>(1));
+            let dq = textureLoad(occl_depth, q, 0);
+            // 1 - depth falls as 1 / distance, so their ratio compares distances.
+            let apart = abs((1.0 - dq) / max(1.0 - d, 1e-7) - 1.0) * 350.0;
+            let w = exp(-apart * apart);
+            sum += textureLoad(occl_raw, q, 0).r * w;
+            weight += w;
+        }
+    }
+    return vec4<f32>(sum / max(weight, 1e-4));
 }
 
 // ---------- phone body ----------
@@ -723,7 +856,7 @@ fn fs_coc(in: BgOut) -> @location(0) vec4<f32> {
     if (abs(ld.z) > 1e-5) {
         let s = (g.dof.z - lo.z) / ld.z;
         let lp = lo + ld * s;
-        if (s > 0.0 && sd_round_rect(lp.xy, g.phone.xy, g.phone.z) <= 0.0) {
+        if (s > 0.0 && sd_round_rect(lp.xy - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z) <= 0.0) {
             let world = (g.model * vec4<f32>(lp, 1.0)).xyz;
             let depth = distance(world, g.cam_pos.xyz);
             let k = clamp(abs(depth - g.dof.y) / g.dof.y * 5.0, 0.0, 1.0);
@@ -834,7 +967,8 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(shoulder(phone_color(in)), 1.0);
+    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
+    return vec4<f32>(shoulder(phone_color(in) * lit), 1.0);
 }
 
 fn phone_color(in: VOut) -> vec3<f32> {
@@ -1302,6 +1436,58 @@ fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
     }
     let reveal = 1.0 - smoothstep(ov.fx.z - 0.06, ov.fx.z, in.uv.x);
     return c * (ov.fx.x * reveal);
+}
+
+// A device picture's shadow on the wall: of its outline, whose distances are `ov_tex` over the
+// rectangle `ov.center` (left, bottom, right, top). On the floor it's a footprint of its box.
+@fragment
+fn fs_shadow_outline(in: ShOut) -> @location(0) vec4<f32> {
+    let uv = (in.local - ov.center.xy) / (ov.center.zw - ov.center.xy);
+    let outline = textureSampleLevel(ov_tex, ov_samp, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).r;
+    let box = sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z);
+    return shadow_at(select(outline, box, g.shadow_geo.x > 0.5));
+}
+
+// ---------- device picture ----------
+// A picture of the device (a product bezel) over its card, in the device's own space: `ov.center`
+// is its rectangle (left, bottom, right, top), `ov.half.x` its depth, `ov.half.y` 1 when drawn as
+// the floor reflection.
+
+struct PicOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) world: vec3<f32>,
+};
+
+@vertex
+fn vs_picture(@builtin(vertex_index) i: u32) -> PicOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0));
+    let c = corners[i];
+    let local = vec4<f32>(mix(ov.center.x, ov.center.z, c.x), mix(ov.center.y, ov.center.w, c.y), ov.half.x, 1.0);
+    var world = g.model * local;
+    if (ov.half.y > 0.5) {
+        world = g.mirror * local;
+    }
+    var o: PicOut;
+    o.pos = g.view_proj * world;
+    o.uv = vec2<f32>(c.x, 1.0 - c.y);
+    o.world = world.xyz;
+    return o;
+}
+
+@fragment
+fn fs_picture(in: PicOut) -> @location(0) vec4<f32> {
+    // Premultiplied. The clear hole is discarded so it writes no depth over the screen.
+    let c = textureSample(ov_tex, ov_samp, in.uv);
+    if (c.a < 0.004) { discard; }
+    if (ov.half.y > 0.5) {
+        let a = reflection_alpha(in.world.y);
+        if (a <= 0.0) { discard; }
+        return c * a;
+    }
+    return c;
 }
 
 // ---------- face cam ----------

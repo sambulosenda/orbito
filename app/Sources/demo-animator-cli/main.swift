@@ -374,8 +374,9 @@ do {
             options.style.duoPose = .closed
             options.style.duoFoldDeg = DuoPose.closed.defaultFoldDeg
         }
-        // A Mac app or a website shows as the screen alone, as the app does.
-        options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
+        // A Mac app or a website shows as the screen alone, as the app does; not when a device
+        // is asked for by name (--device).
+        options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px) && options.style.deviceModel.isEmpty
     }
     let stats = try await Exporter().export(input: input, output: output, options: options)
     print(stats)
