@@ -1,5 +1,17 @@
 # What's new in Orbito
 
+## 1.3, 9 December 2026
+
+- **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Orbito still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
+- **Your app is left as it was found**: what Orbito changes while it plays your app (a puzzle half solved, a setting switched) is put back before the take and when it's done.
+- **Callouts say what was tapped**: on a take Orbito played itself, a callout is named as your app names the control, not read off the picture.
+- **Device frames for the Flat look**: twelve devices drawn by Orbito, picked to fit the recording. Apple's own device pictures can be added in Settings › Device Frames from a folder you choose.
+- **Realistic devices**: edges and creases shade themselves, a device throws a soft contact shadow, and the Soft studio lights from softboxes at the sides. The watch band is smooth at 4K.
+- **Notes**: a chat in the inspector edits the open project. Say what should change, see it before and after, and pick a take.
+- **Keyframes**: each value of a custom move keeps its own keyframes, with a graph and its own lanes on the timeline.
+- **Timeline**: Select, Blade and Slip tools, several clips on a device track, named tracks, and split, speed and freeze on any device.
+- **Websites and windows**: a page's close-ups fill the frame with what's to read, a window's clicks get their close-ups, and a website's hero opens on its hook and ends on the app's card.
+
 ## 1.2, 7 December 2026
 
 - **Make Videos of My App (Beta)**: open your app on a Simulator and Orbito plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
