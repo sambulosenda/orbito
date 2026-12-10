@@ -153,6 +153,17 @@ pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
     tessellate(outline)
 }
 
+/// `text` set bold (a maker's wordmark), as `filled`; at the keys' weight where bold can't be had.
+pub fn filled_bold(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
+    #[cfg(target_os = "macos")]
+    if let Some(sf) = system::bold() {
+        if let Some(outline) = sf.set(text) {
+            return tessellate(outline);
+        }
+    }
+    filled(text)
+}
+
 /// The filled triangles of a line's outline, and its width.
 fn tessellate(outline: Outline) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
     let width = outline.x;
@@ -223,15 +234,26 @@ mod system {
     /// Made once; None where Core Text has no system font.
     pub fn font() -> Option<&'static SystemFont> {
         static FONT: OnceLock<Option<SystemFont>> = OnceLock::new();
-        FONT.get_or_init(|| unsafe {
+        // Its weight axis at 440, between Regular and Medium, as keys are printed.
+        FONT.get_or_init(|| make(440)).as_ref()
+    }
+
+    /// The same, bold (a maker's wordmark).
+    pub fn bold() -> Option<&'static SystemFont> {
+        static FONT: OnceLock<Option<SystemFont>> = OnceLock::new();
+        FONT.get_or_init(|| make(720)).as_ref()
+    }
+
+    /// The system font at `weight` on its weight axis.
+    fn make(weight: i32) -> Option<SystemFont> {
+        unsafe {
             const SYSTEM: u32 = 2; // kCTFontUIFontSystem
             const SINT32: isize = 3; // kCFNumberSInt32Type
             let base = CTFontCreateUIFontForLanguage(SYSTEM, 12.0, std::ptr::null());
             if base.is_null() {
                 return None;
             }
-            // Its weight axis at 440, between Regular and Medium, as keys are printed.
-            let (tag, weight) = (i32::from_be_bytes(*b"wght"), 440i32);
+            let tag = i32::from_be_bytes(*b"wght");
             let key = CFNumberCreate(std::ptr::null(), SINT32, &tag as *const i32 as *const c_void);
             let value = CFNumberCreate(std::ptr::null(), SINT32, &weight as *const i32 as *const c_void);
             let axes = CFDictionaryCreate(std::ptr::null(), &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -245,8 +267,7 @@ mod system {
                 }
             }
             (!font.is_null() && CTFontGetCapHeight(font) > 0.0).then_some(SystemFont(font))
-        })
-        .as_ref()
+        }
     }
 
     extern "C" fn element(info: *mut c_void, e: *const CGPathElement) {

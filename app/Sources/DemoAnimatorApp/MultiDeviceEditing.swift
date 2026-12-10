@@ -228,7 +228,7 @@ extension AppModel {
            let px = try? await loaded.pixelSize() {
             track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? .laptop : .matching(pixels: px)
         }
-        let colors: [DeviceColor] = [.black, .silver, .burgundy, .glacier]
+        let colors = track.deviceSize.isAndroid ? track.deviceSize.colors : [.black, .silver, .burgundy, .glacier]
         track.deviceColor = colors[index % colors.count]
         track.deviceLogo = style.deviceLogo
         track.flat = style.flat
@@ -617,11 +617,16 @@ struct DeviceTrackInspector: View {
             } else if deviceName == "Tablet" {
                 LabeledContent("Model", value: track.deviceSize == .watch ? "Apple Watch" : track.deviceSize == .watchUltra ? "Apple Watch Ultra" : "iPad Pro")
             } else {
-                InspectorPicker("Model", selection: $track.deviceSize) {
+                InspectorPicker("Model", selection: Binding(get: { track.deviceSize }, set: { size in
+                    track.deviceSize = size
+                    track.deviceColor = size.fitting(track.deviceColor)
+                })) {
                     Text("iPhone 18 Pro").tag(DeviceSize.pro)
                     Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
                     Text("iPhone Duo").tag(DeviceSize.duo)
-                    Text("Android Phone").tag(DeviceSize.android)
+                    Text("Pixel 10 Pro").tag(DeviceSize.android)
+                    Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
+                    Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
                     Text("Laptop").tag(DeviceSize.laptop)
                     Text("Apple Watch").tag(DeviceSize.watch)
                     Text("Apple Watch Ultra").tag(DeviceSize.watchUltra)
@@ -643,7 +648,7 @@ struct DeviceTrackInspector: View {
             }
             if !screenOnly {
             DeviceFinishSwatches(finish: Binding(
-                get: { track.clay ? .clay : track.flat ? .plain : .frame(track.deviceColor) },
+                get: { track.clay ? .clay : track.flat ? .plain : .frame(track.deviceSize.fitting(track.deviceColor)) },
                 set: { f in
                     switch f {
                     case .frame(let c): track.clay = false; track.deviceColor = c
@@ -653,7 +658,7 @@ struct DeviceTrackInspector: View {
                 }), clayColor: Binding(
                     get: { model.color(track.clayColor) },
                     set: { track.clayColor = model.rgbColor($0); track.clay = true }),
-                flat: track.flat, hasFrameColours: true, clayRgb: track.clayColor, onHover: { f in
+                flat: track.flat, hasFrameColours: true, colors: track.deviceSize.colors, clayRgb: track.clayColor, onHover: { f in
                     guard let f else { model.previewDeviceTrack(track.id, nil); return }
                     model.previewDeviceTrack(track.id, name: "Finish") { t in
                         switch f {
@@ -663,7 +668,7 @@ struct DeviceTrackInspector: View {
                         }
                     }
                 })
-            if !track.flat && !track.clay && ![.watch, .watchUltra].contains(track.deviceSize) && (track.deviceSize != .android || deviceName == "Tablet") {
+            if !track.flat && !track.clay && ![.watch, .watchUltra].contains(track.deviceSize) {
                 Toggle("Logo", isOn: $track.deviceLogo)
             }
             }

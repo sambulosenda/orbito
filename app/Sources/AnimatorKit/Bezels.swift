@@ -110,7 +110,7 @@ public enum Bezels {
         guard pixels.width > 0, pixels.height > 0 else { return nil }
         var cat = category(forScreen: pixels)
         // Pixels don't tell an Android phone from an iPhone; the drawn phone's kind does.
-        if cat == .iPhone, size == .android, devices.contains(where: { $0.category == .android }) { cat = .android }
+        if cat == .iPhone, size.isAndroid, devices.contains(where: { $0.category == .android }) { cat = .android }
         let aspect = pixels.width / pixels.height
         var pool = devices.filter { $0.category == cat }
         if DeviceSize.isDuo(pixels: pixels) {
@@ -121,10 +121,12 @@ public enum Bezels {
             pool = pool.filter { !$0.name.contains("Duo") }
         }
         guard !pool.isEmpty else { return nil }
-        if let current, let same = pool.first(where: { $0.name == current.device }) {
+        // An Android phone's frame is the phone picked, whichever was shown before.
+        let android = cat == .android ? size.androidFrameName.flatMap { name in pool.first { $0.name == name } } : nil
+        if let current, let same = pool.first(where: { $0.name == current.device }), android == nil || android?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)
         }
-        var chosen: Device?
+        var chosen = android
         if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) {
             let wantsMax = size == .proMax
             chosen = pool.reversed().first { $0.name.contains("Pro") && $0.name.contains("Pro Max") == wantsMax }
@@ -133,7 +135,7 @@ public enum Bezels {
         // with the same screen shape (an iMac, a Studio Display), the computer.
         let latest = pool.reversed().sorted { $0.name.hasPrefix("iMac") && !$1.name.hasPrefix("iMac") }
         let best = chosen ?? latest.min { $0.misfit(aspect: aspect) < $1.misfit(aspect: aspect) }
-        return best?.bezel(color: current?.color ?? color, aspect: aspect)
+        return best?.bezel(color: current.flatMap { best?.colors.contains($0.color) == true ? $0.color : nil } ?? color, aspect: aspect)
     }
 
     // MARK: Drawing
@@ -147,7 +149,12 @@ public enum Bezels {
 
     /// The picture's id when a style's device model is one.
     public static func bezelID(deviceModel: String) -> String? {
-        if deviceModel.hasPrefix(builtInPrefix) { return deviceModel }
+        if deviceModel.hasPrefix(builtInPrefix) {
+            // The plain Android phone of older projects is a Pixel 10 Pro now (the renderer reads it so too).
+            return deviceModel
+                .replacingOccurrences(of: "frame:android-phone/black", with: "frame:pixel-10-pro/obsidian")
+                .replacingOccurrences(of: "frame:android-phone/silver", with: "frame:pixel-10-pro/porcelain")
+        }
         return deviceModel.hasPrefix(modelPrefix) ? String(deviceModel.dropFirst(modelPrefix.count)) : nil
     }
 

@@ -15,10 +15,25 @@ final class DeviceChoiceTests: XCTestCase {
         }
     }
 
-    func testAnAndroidRecordingOpensOnTheAndroidPhone() {
-        for (w, h) in [(1080, 2400), (1440, 3120), (1280, 2856), (1344, 2992), (720, 1600), (2400, 1080)] {
-            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .android, "\(w)×\(h)")
+    func testAnAndroidRecordingOpensOnItsOwnPhone() {
+        // (width, height, the phone): each phone's screen at full and at its lower resolution,
+        // on its side too; any other Android screen on Pixel 10 Pro.
+        let cases: [(CGFloat, CGFloat, DeviceSize)] = [
+            (1280, 2856, .android), (960, 2142, .android), (2856, 1280, .android),
+            (1344, 2992, .pixelXl), (1008, 2244, .pixelXl), (2992, 1344, .pixelXl),
+            (1440, 3120, .galaxy), (3120, 1440, .galaxy),
+            (1080, 2400, .android), (720, 1600, .android), (2400, 1080, .android),
+        ]
+        for (w, h, expected) in cases {
+            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), expected, "\(Int(w))×\(Int(h))")
         }
+        // Each phone comes in its own finishes; a finish it hasn't is swapped for its first.
+        XCTAssertEqual(DeviceSize.galaxy.fitting(.obsidian), .black)
+        XCTAssertEqual(DeviceSize.android.fitting(.jade), .jade)
+        XCTAssertEqual(DeviceSize.android.fitting(.silver), .porcelain, "an older project's silver Android phone")
+        XCTAssertEqual(DeviceSize.android.fitting(.black), .obsidian)
+        XCTAssertEqual(DeviceSize.pro.fitting(.cobaltViolet), .blue)
+        XCTAssertEqual(DeviceSize.pro.fitting(.orange), .orange)
     }
 
     func testAnIPhoneDuoRecordingOpensOnIPhoneDuo() {
@@ -114,8 +129,11 @@ final class StyleCodingTests: XCTestCase {
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop", "duo", "watch", "watch-ultra"])
-        XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "duo", "watch", "watch-ultra"])
+        XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange",
+                                                         "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"])
+        // Every finish a phone comes in can be saved.
+        for size in DeviceSize.names.map(\.1) { for color in size.colors { XCTAssertNotNil(DeviceColor.names.first { $0.1 == color }) } }
         XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent", "open-portrait", "handheld"])
         XCTAssertEqual(Set(DuoPose.allCases), Set(DuoPose.names.map(\.1)))
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }

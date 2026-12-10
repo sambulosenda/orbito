@@ -210,7 +210,14 @@ final class BezelTests: XCTestCase {
         func model(_ w: Int, _ h: Int, size: DeviceSize = .pro) -> String? {
             Bezels.pick(forScreen: CGSize(width: w, height: h), among: devices, size: size).map(Bezels.modelID)
         }
-        XCTAssertEqual(model(1080, 2400, size: .android), "frame:android-phone/black")
+        XCTAssertEqual(model(1080, 2400, size: .android), "frame:pixel-10-pro/obsidian")
+        XCTAssertEqual(model(1344, 2992, size: .pixelXl), "frame:pixel-10-pro-xl/obsidian")
+        XCTAssertEqual(model(3120, 1440, size: .galaxy), "frame:galaxy-s26-ultra/black/landscape")
+        // Picking another Android phone changes the frame, in that phone's colour where it has it.
+        let pixel = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1280, height: 2856), among: devices, size: .android, color: "Jade"))
+        XCTAssertEqual(Bezels.modelID(pixel), "frame:pixel-10-pro/jade")
+        let galaxy = Bezels.pick(forScreen: CGSize(width: 1280, height: 2856), among: devices, current: pixel, size: .galaxy, color: "White")
+        XCTAssertEqual(galaxy.map(Bezels.modelID), "frame:galaxy-s26-ultra/white")
         XCTAssertEqual(model(2007, 2853), "frame:iphone-duo-inner/night-sky")
         XCTAssertEqual(model(1398, 2034), "frame:iphone-duo-outer/night-sky")
         XCTAssertEqual(model(1668, 2420), "frame:ipad-pro-11/silver")
@@ -221,6 +228,7 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(410, 502), "frame:apple-watch-ultra/natural")
 
         XCTAssertEqual(Bezels.bezelID(deviceModel: "frame:iphone-18-pro/silver"), "frame:iphone-18-pro/silver")
+        XCTAssertEqual(Bezels.bezelID(deviceModel: "frame:android-phone/black/landscape"), "frame:pixel-10-pro/obsidian/landscape")
         XCTAssertEqual(Bezels.bezel(id: "frame:iphone-18-pro/silver", in: empty), upright)
         XCTAssertNil(Bezels.bezel(id: "frame:iphone-18-pro/mauve", in: empty))
     }

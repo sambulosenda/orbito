@@ -488,22 +488,43 @@ extension AgentBridge {
                 }
             }
         }
+        // The device the recording plays on.
+        let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
+            "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
+            "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
+            "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
+            "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
+        ]
         if let name = args["device"] as? String {
-            // The device the recording plays on.
-            let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
-                "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
-                "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
-                "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
-            ]
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, android, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
                 model.style.screenOnly = choice.screenOnly
                 if let size = choice.size {
                     model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
                     model.style.deviceModel = ""
+                    // The Flat look shows the new phone's own frame.
+                    if model.style.flat { model.pickBezel() }
+                }
+            }
+        }
+        if let name = args["device_color"] as? String {
+            // A finish the phone (the one this call picks, else the current one) comes in.
+            let size = (args["device"] as? String).flatMap { choices[$0]?.size } ?? model.style.deviceSize
+            let finishes: [DeviceColor] = size.isAndroid ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
+            let names = finishes.compactMap { c in DeviceColor.names.first { $0.1 == c }?.0 }
+            guard let color = DeviceColor.names.first(where: { $0.0 == name })?.1, finishes.contains(color) else {
+                throw Refusal("BAD_REQUEST", "This device comes in \(names.joined(separator: ", ")).")
+            }
+            parts.append("Device Colour")
+            changes.append {
+                model.style.deviceColor = color
+                if model.style.flat, Bezels.bezelID(deviceModel: model.style.deviceModel)?.hasPrefix(Bezels.builtInPrefix) == true {
+                    model.style.deviceModel = ""
+                    model.pickBezel()
                 }
             }
         }
@@ -550,7 +571,10 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "android", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+        if !model.style.screenOnly, ![.laptop, .duo].contains(model.style.deviceSize) {
+            r["device_color"] = DeviceColor.names.first { $0.1 == model.style.deviceColor }?.0
+        }
         if model.style.deviceSize == .duo {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)

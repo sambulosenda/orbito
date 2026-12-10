@@ -115,10 +115,12 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: the Android phone. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
+    // SIZE=max: the larger phone. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
+        Ok("pixel-xl") => cfg.style.device_size = engine::mesh::DeviceSize::PixelXl,
+        Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,

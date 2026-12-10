@@ -24,7 +24,10 @@ pub enum FrameKind {
     PhoneMax,
     DuoInner,
     DuoOuter,
+    /// Pixel 10 Pro (the first Android phone Orbito drew, so it keeps that name).
     Android,
+    PixelXl,
+    Galaxy,
     Tablet11,
     Tablet13,
     Laptop,
@@ -35,12 +38,14 @@ pub enum FrameKind {
 }
 
 impl FrameKind {
-    pub const ALL: [FrameKind; 12] = [
+    pub const ALL: [FrameKind; 14] = [
         FrameKind::Phone,
         FrameKind::PhoneMax,
         FrameKind::DuoInner,
         FrameKind::DuoOuter,
         FrameKind::Android,
+        FrameKind::PixelXl,
+        FrameKind::Galaxy,
         FrameKind::Tablet11,
         FrameKind::Tablet13,
         FrameKind::Laptop,
@@ -57,7 +62,9 @@ impl FrameKind {
             FrameKind::PhoneMax => "iphone-18-pro-max",
             FrameKind::DuoInner => "iphone-duo-inner",
             FrameKind::DuoOuter => "iphone-duo-outer",
-            FrameKind::Android => "android-phone",
+            FrameKind::Android => "pixel-10-pro",
+            FrameKind::PixelXl => "pixel-10-pro-xl",
+            FrameKind::Galaxy => "galaxy-s26-ultra",
             FrameKind::Tablet11 => "ipad-pro-11",
             FrameKind::Tablet13 => "ipad-pro-13",
             FrameKind::Laptop => "macbook-pro-14",
@@ -76,7 +83,9 @@ impl FrameKind {
             FrameKind::PhoneMax => "iPhone 18 Pro Max",
             FrameKind::DuoInner => "iPhone Duo (Inner Open)",
             FrameKind::DuoOuter => "iPhone Duo (Outer Closed)",
-            FrameKind::Android => "Android Phone",
+            FrameKind::Android => "Pixel 10 Pro",
+            FrameKind::PixelXl => "Pixel 10 Pro XL",
+            FrameKind::Galaxy => "Galaxy S26 Ultra",
             FrameKind::Tablet11 => "iPad Pro 11\"",
             FrameKind::Tablet13 => "iPad Pro 13\"",
             FrameKind::Laptop => "MacBook Pro 14\"",
@@ -91,7 +100,7 @@ impl FrameKind {
     pub fn category(self) -> &'static str {
         match self {
             FrameKind::Phone | FrameKind::PhoneMax | FrameKind::DuoInner | FrameKind::DuoOuter => "iPhone",
-            FrameKind::Android => "Android",
+            FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => "Android",
             FrameKind::Tablet11 | FrameKind::Tablet13 => "iPad",
             FrameKind::Laptop | FrameKind::Desktop | FrameKind::Monitor => "Mac",
             FrameKind::Watch | FrameKind::WatchUltra => "Watch",
@@ -103,7 +112,8 @@ impl FrameKind {
         match self {
             FrameKind::Phone | FrameKind::PhoneMax => &["Silver", "Black", "Blue", "Orange", "Burgundy", "Glacier"],
             FrameKind::DuoInner | FrameKind::DuoOuter => &["Night Sky", "Star White"],
-            FrameKind::Android => &["Black", "Silver"],
+            FrameKind::Android | FrameKind::PixelXl => &["Obsidian", "Porcelain", "Moonstone", "Jade"],
+            FrameKind::Galaxy => &["Black", "Cobalt Violet", "Silver Shadow", "White"],
             FrameKind::Tablet11 | FrameKind::Tablet13 | FrameKind::Laptop => &["Silver", "Space Black"],
             FrameKind::Desktop => &["Silver", "Blue", "Green", "Yellow", "Orange", "Pink", "Purple"],
             FrameKind::Monitor => &["Silver"],
@@ -115,7 +125,7 @@ impl FrameKind {
     /// Whether it's also held on its side (a phone, a tablet).
     pub fn turns(self) -> bool {
         matches!(self, FrameKind::Phone | FrameKind::PhoneMax | FrameKind::DuoInner | FrameKind::DuoOuter
-            | FrameKind::Android | FrameKind::Tablet11 | FrameKind::Tablet13)
+            | FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy | FrameKind::Tablet11 | FrameKind::Tablet13)
     }
 
     fn layout(self) -> Layout {
@@ -128,7 +138,11 @@ impl FrameKind {
             FrameKind::DuoInner => round(2007.0, 2853.0, 86.0, 86.0, 160.0),
             // The hinge is down its left side; its screen's left corners are nearly square.
             FrameKind::DuoOuter => Layout { w: 1574.0, h: 2162.0, hole: [100.0, 64.0, 1398.0, 2034.0], corner: 24.0 },
-            FrameKind::Android => round(1080.0, 2400.0, 56.0, 50.0, 96.0),
+            // Each Android phone at its own screen's pixels, its border measured flat-on (Matte's
+            // renders of them) and room beside it for the buttons.
+            FrameKind::Android => round(1280.0, 2856.0, 80.0, 70.0, 126.0),
+            FrameKind::PixelXl => round(1344.0, 2992.0, 79.0, 69.0, 123.0),
+            FrameKind::Galaxy => round(1440.0, 3120.0, 73.0, 63.0, 71.0),
             FrameKind::Tablet11 => round(1668.0, 2420.0, 106.0, 106.0, 58.0),
             FrameKind::Tablet13 => round(2064.0, 2752.0, 106.0, 106.0, 58.0),
             // The base is wider than the lid, and below it.
@@ -159,8 +173,14 @@ pub fn model_id(kind: FrameKind, color: &str, landscape: bool) -> String {
 pub fn parse_model_id(id: &str) -> Option<(FrameKind, &'static str, bool)> {
     let mut parts = id.strip_prefix(MODEL_PREFIX)?.split('/');
     let slug = parts.next()?;
-    let kind = FrameKind::ALL.into_iter().find(|k| k.slug() == slug)?;
-    let wanted = parts.next()?;
+    // The plain Android phone, before there were real ones: a Pixel 10 Pro now.
+    let legacy = slug == "android-phone";
+    let kind = if legacy { FrameKind::Android } else { FrameKind::ALL.into_iter().find(|k| k.slug() == slug)? };
+    let wanted = match parts.next()? {
+        "black" if legacy => "obsidian",
+        "silver" if legacy => "porcelain",
+        w => w,
+    };
     let color = *kind.colors().iter().find(|c| color_slug(c) == wanted)?;
     let landscape = match parts.next() {
         None => false,
@@ -184,7 +204,7 @@ pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
         FrameKind::Phone | FrameKind::PhoneMax => phone(&mut c, &l, color),
         FrameKind::DuoInner => duo_inner(&mut c, &l, color),
         FrameKind::DuoOuter => duo_outer(&mut c, &l, color),
-        FrameKind::Android => android(&mut c, &l, color),
+        FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => android(&mut c, &l, kind, color),
         FrameKind::Tablet11 | FrameKind::Tablet13 => tablet(&mut c, &l, color),
         FrameKind::Laptop => laptop(&mut c, &l, color),
         FrameKind::Desktop => desktop(&mut c, &l, color),
@@ -643,23 +663,50 @@ fn duo_outer(c: &mut Canvas, l: &Layout, color: &str) {
     lens(c, cx, cy, 17.0);
 }
 
-/// An Android phone: an even thin border, a camera through the screen, both buttons on the right.
-fn android(c: &mut Canvas, l: &Layout, color: &str) {
+/// An Android phone, as measured flat-on (Matte's renders of each): an even border round the
+/// screen, a camera through it, both buttons on the right. A Pixel's frame is polished
+/// aluminium, round-edged; a Galaxy's is satin titanium, flat with a bevel.
+fn android(c: &mut Canvas, l: &Layout, kind: FrameKind, color: &str) {
+    let galaxy = kind == FrameKind::Galaxy;
     let metal = match color {
-        "Silver" => Metal::new([0.93, 0.93, 0.94], 0.0, 0.03),
-        _ => Metal::new([0.28, 0.28, 0.29], 0.3, 0.14),
+        "Obsidian" => Metal::new([0.78, 0.80, 0.80], 0.2, 0.02),
+        "Porcelain" => Metal::new([0.95, 0.92, 0.86], 0.0, 0.02),
+        "Moonstone" => Metal::new([0.66, 0.72, 0.80], 0.1, 0.02),
+        "Jade" => Metal::new([0.84, 0.91, 0.84], 0.0, 0.02),
+        "Cobalt Violet" => Metal::new([0.44, 0.40, 0.64], 0.15, 0.08),
+        "Silver Shadow" => Metal::new([0.80, 0.81, 0.83], 0.0, 0.05),
+        "White" => Metal::new([0.93, 0.93, 0.92], 0.0, 0.04),
+        _ => Metal::new([0.34, 0.34, 0.35], 0.3, 0.12),
     };
     let screen = hole_rect(l);
-    let [hx, hy, hw, _] = l.hole;
-    let body = screen.inset(-34.0);
-    side_button(c, body.x1, 1.0, 640.0, 790.0, 7.0, metal);
-    side_button(c, body.x1, 1.0, 880.0, 1200.0, 7.0, metal);
+    let [hx, _, hw, _] = l.hole;
+    // Pixels a millimetre: the screen's width over the phone's less its border.
+    let (width, border) = match kind {
+        FrameKind::PixelXl => (76.6, 2.9),
+        FrameKind::Galaxy => (78.1, 2.5),
+        _ => (72.0, 2.9),
+    };
+    let mm = hw / (width - 2.0 * border);
+    let body = screen.inset(-border * mm);
+    let tall = body.y1 - body.y0;
+    // Buttons by where their middles are down the phone and half their length, both as shares
+    // of its height: a Pixel's power key above its long volume key, a Galaxy's below.
+    let keys = if galaxy { [(0.247, 0.0615), (0.407, 0.04)] } else { [(0.316, 0.04), (0.471, 0.067)] };
+    for (at, half) in keys {
+        side_button(c, body.x1, 1.0, body.y0 + (at - half) * tall, body.y0 + (at + half) * tall, 7.0, metal);
+    }
     c.fill(body, BLACK);
-    rim(c, body, 13.0, 10.0, metal, ROUND_RIM);
+    if galaxy {
+        rim(c, body, 1.07 * mm, 8.0, metal, FLAT_RIM);
+    } else {
+        rim(c, body, 1.3 * mm, 10.0, metal, ROUND_RIM);
+    }
     c.cut(screen);
-    let (cx, cy) = (hx + hw * 0.5, hy + 66.0);
-    c.fill(circle(cx, cy, 25.0), BLACK);
-    lens(c, cx, cy, 10.0);
+    // The camera through the screen, its middle 8.1 mm below a Pixel's top and 6.1 below a Galaxy's.
+    let (r, below) = if galaxy { (1.6, 6.1) } else { (2.2, 8.1) };
+    let (cx, cy) = (hx + hw * 0.5, body.y0 + below * mm);
+    c.fill(circle(cx, cy, r * mm), BLACK);
+    lens(c, cx, cy, r * mm * 0.42);
 }
 
 // MARK: Tablet
@@ -1156,6 +1203,10 @@ mod tests {
         }
         assert_eq!(model_id(FrameKind::Phone, "Silver", true), "frame:iphone-18-pro/silver/landscape");
         assert_eq!(model_id(FrameKind::Laptop, "Space Black", true), "frame:macbook-pro-14/space-black");
+        // The plain Android phone of older projects is a Pixel 10 Pro in the nearest finish.
+        assert_eq!(parse_model_id("frame:android-phone/black"), Some((FrameKind::Android, "Obsidian", false)));
+        assert_eq!(parse_model_id("frame:android-phone/silver/landscape"), Some((FrameKind::Android, "Porcelain", true)));
+        assert_eq!(model_id(FrameKind::Galaxy, "Cobalt Violet", false), "frame:galaxy-s26-ultra/cobalt-violet");
         for bad in ["", "frame:", "frame:iphone-18-pro", "frame:iphone-18-pro/mauve", "frame:nokia/silver",
                     "frame:iphone-18-pro/silver/sideways", "frame:iphone-18-pro/silver/landscape/x",
                     "frame:imac-24/silver/landscape", "bezel:iphone-18-pro/silver"] {

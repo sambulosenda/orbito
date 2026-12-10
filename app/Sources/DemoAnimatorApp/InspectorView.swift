@@ -1469,7 +1469,9 @@ struct DeviceModelPicker: View {
         ("pro", "iPhone 18 Pro", .pro),
         ("pro-max", "iPhone 18 Pro Max", .proMax),
         ("duo", "iPhone Duo", .duo),
-        ("android", "Android Phone", .android),
+        ("android", "Pixel 10 Pro", .android),
+        ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),
+        ("galaxy", "Galaxy S26 Ultra", .galaxy),
         ("watch", "Apple Watch", .watch),
         ("watch-ultra", "Apple Watch Ultra", .watchUltra),
     ]
@@ -1496,6 +1498,7 @@ struct DeviceModelPicker: View {
                     if let phone = Self.phones.first(where: { $0.tag == tag }) {
                         model.style.deviceModel = ""
                         model.style.deviceSize = phone.size
+                        model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
                     } else if tag == "tablet" {
                         model.style.deviceModel = ""
                         model.style.deviceSize = .pro

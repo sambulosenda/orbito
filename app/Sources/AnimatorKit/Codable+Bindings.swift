@@ -132,12 +132,14 @@ extension Studio: NamedEnumCodable {
 
 extension DeviceColor: NamedEnumCodable {
     public static var names: [(String, DeviceColor)] {
-        [("silver", .silver), ("black", .black), ("glacier", .glacier), ("burgundy", .burgundy), ("blue", .blue), ("orange", .orange)]
+        [("silver", .silver), ("black", .black), ("glacier", .glacier), ("burgundy", .burgundy), ("blue", .blue), ("orange", .orange),
+         ("obsidian", .obsidian), ("porcelain", .porcelain), ("moonstone", .moonstone), ("jade", .jade),
+         ("cobalt-violet", .cobaltViolet), ("silver-shadow", .silverShadow), ("white", .white)]
     }
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra)] }
 }
 
 extension DuoPose: NamedEnumCodable {

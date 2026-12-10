@@ -322,13 +322,27 @@ pub enum DeviceColor {
     Orange,
     Burgundy,
     Glacier,
+    /// Pixel 10 Pro's colours.
+    Obsidian,
+    Porcelain,
+    Moonstone,
+    Jade,
+    /// Galaxy S26 Ultra's (with Black).
+    CobaltViolet,
+    SilverShadow,
+    White,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceSize {
     Pro,
     ProMax,
+    /// Pixel 10 Pro (projects from before there were other Android phones open as it).
     Android,
+    /// Pixel 10 Pro XL.
+    PixelXl,
+    /// Galaxy S26 Ultra.
+    Galaxy,
     /// A laptop: the screen in its lid, a base with a keyboard and trackpad.
     Laptop,
     /// Foldable iPhone Duo: dual titanium halves, articulated hinge, inner + outer displays.
@@ -388,6 +402,8 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
+        DeviceSize::PixelXl => engine::mesh::DeviceSize::PixelXl,
+        DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
@@ -403,6 +419,13 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::Orange => engine::mesh::DeviceColor::Orange,
         DeviceColor::Burgundy => engine::mesh::DeviceColor::Burgundy,
         DeviceColor::Glacier => engine::mesh::DeviceColor::Glacier,
+        DeviceColor::Obsidian => engine::mesh::DeviceColor::Obsidian,
+        DeviceColor::Porcelain => engine::mesh::DeviceColor::Porcelain,
+        DeviceColor::Moonstone => engine::mesh::DeviceColor::Moonstone,
+        DeviceColor::Jade => engine::mesh::DeviceColor::Jade,
+        DeviceColor::CobaltViolet => engine::mesh::DeviceColor::CobaltViolet,
+        DeviceColor::SilverShadow => engine::mesh::DeviceColor::SilverShadow,
+        DeviceColor::White => engine::mesh::DeviceColor::White,
     }
 }
 

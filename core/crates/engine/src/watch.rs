@@ -125,6 +125,7 @@ pub fn case_half(d: &PhoneDims) -> Vec2 {
 
 /// The case's metal and the band, by finish.
 fn finish(color: DeviceColor, ultra: bool) -> (Part, Part) {
+    let color = color.nearest_apple();
     let (mut metal, mut rough, band): ([f32; 3], f32, [f32; 3]) = match color {
         DeviceColor::Silver => ([0.56, 0.565, 0.58], 0.38, [0.115, 0.15, 0.21]),
         // Polished, as a jet black case is.
@@ -135,6 +136,8 @@ fn finish(color: DeviceColor, ultra: bool) -> (Part, Part) {
         // Rose gold with a plum band.
         DeviceColor::Burgundy => ([0.62, 0.42, 0.36], 0.36, [0.16, 0.02, 0.04]),
         DeviceColor::Glacier => ([0.56, 0.565, 0.58], 0.38, [0.36, 0.48, 0.62]),
+        // (`nearest_apple` leaves none of the others.)
+        _ => ([0.56, 0.565, 0.58], 0.38, [0.115, 0.15, 0.21]),
     };
     if ultra {
         // Titanium: natural, or black.

@@ -838,6 +838,13 @@ extension DeviceColor {
         case .burgundy: "Burgundy"
         case .blue: "Blue"
         case .orange: "Orange"
+        case .obsidian: "Obsidian"
+        case .porcelain: "Porcelain"
+        case .moonstone: "Moonstone"
+        case .jade: "Jade"
+        case .cobaltViolet: "Cobalt Violet"
+        case .silverShadow: "Silver Shadow"
+        case .white: "White"
         }
     }
 
@@ -849,10 +856,15 @@ extension DeviceColor {
         case .burgundy: Color(red: 0.42, green: 0.15, blue: 0.21)
         case .blue: Color(red: 0.6, green: 0.68, blue: 0.82)
         case .orange: Color(red: 0.93, green: 0.5, blue: 0.24)
+        case .obsidian: Color(red: 0.19, green: 0.21, blue: 0.21)
+        case .porcelain: Color(red: 0.89, green: 0.86, blue: 0.81)
+        case .moonstone: Color(red: 0.47, green: 0.52, blue: 0.58)
+        case .jade: Color(red: 0.77, green: 0.84, blue: 0.77)
+        case .cobaltViolet: Color(red: 0.36, green: 0.32, blue: 0.53)
+        case .silverShadow: Color(red: 0.67, green: 0.68, blue: 0.70)
+        case .white: Color(red: 0.93, green: 0.93, blue: 0.92)
         }
     }
-
-    static let all: [DeviceColor] = [.silver, .black, .glacier, .burgundy]
 }
 
 /// How a device is drawn: the realistic phone (or a model file), the flat mockup, or the
@@ -986,7 +998,7 @@ struct DeviceLookSection: View {
             DeviceFinishSwatches(finish: finish, clayColor: Binding(
                 get: { model.color(model.style.clayColor) },
                 set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
-                flat: model.style.flat, hasFrameColours: model.style.deviceModel.isEmpty,
+                flat: model.style.flat, hasFrameColours: model.style.deviceModel.isEmpty, colors: model.style.deviceSize.colors,
                 clayRgb: model.style.clayColor, onHover: { f in
                     guard let f else { model.previewStyle(nil); return }
                     var look = model.style
@@ -999,10 +1011,11 @@ struct DeviceLookSection: View {
                 })
             }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop && ![.watch, .watchUltra].contains(model.style.deviceSize)
-                    && (model.style.deviceSize != .android || preview.deviceName == "Tablet") {
+                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop && ![.watch, .watchUltra].contains(model.style.deviceSize) {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
-                        .help("The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                        .help(model.style.deviceSize.isAndroid && preview.deviceName != "Tablet"
+                              ? "The maker's mark on the back (Google's G, or SAMSUNG). It is the maker's trademark: turn it off for a plain back."
+                              : "The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
                 }
             }
             if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
@@ -1016,7 +1029,8 @@ struct DeviceLookSection: View {
         Binding(get: {
             if model.style.clay { return .clay }
             if model.style.flat || !model.style.deviceModel.isEmpty { return .plain }
-            return .frame(model.style.deviceColor)
+            // The finish it's drawn in (another phone's is shown as its nearest).
+            return .frame(model.style.deviceSize.fitting(model.style.deviceColor))
         }, set: { f in
             switch f {
             case .frame(let c):
@@ -1037,13 +1051,15 @@ struct DeviceFinishSwatches: View {
     let clayColor: Binding<Color>
     let flat: Bool
     let hasFrameColours: Bool
+    /// The device's own finishes.
+    let colors: [DeviceColor]
     let clayRgb: Rgb
     var onHover: ((DeviceFinish?) -> Void)?
 
     var body: some View {
         var items: [SwatchItem<DeviceFinish>] = []
         if hasFrameColours && !flat {
-            var colors = DeviceColor.all
+            var colors = colors
             if case .frame(let active) = finish.wrappedValue, !colors.contains(active) {
                 colors.append(active)
             }

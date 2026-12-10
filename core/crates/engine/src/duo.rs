@@ -448,6 +448,7 @@ impl DuoPalette {
         // Concept finishes in linear colour space:
         // - Black  -> Night Sky (deep blue-black Grade 5 titanium)
         // - Silver -> Star White (bright warm-white titanium & frosted glass)
+        let color = color.nearest_apple();
         let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match color {
             DeviceColor::Black => ([0.022, 0.028, 0.042], [0.026, 0.034, 0.050]),   // Night Sky
             DeviceColor::Silver => ([0.43, 0.425, 0.405], [0.70, 0.695, 0.675]),    // Star White
@@ -455,6 +456,8 @@ impl DuoPalette {
             DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
             DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
             DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.82, 0.29, 0.10]),
+            // (`nearest_apple` leaves none of the others.)
+            _ => ([0.43, 0.425, 0.405], [0.70, 0.695, 0.675]),
         };
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         let grey = (frame_c[0] + frame_c[1] + frame_c[2]) / 3.0;

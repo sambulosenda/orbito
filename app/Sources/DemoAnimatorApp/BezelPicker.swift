@@ -27,7 +27,7 @@ struct BezelPicker: View {
                         model.style.deviceModel = ""
                         return
                     }
-                    model.style.deviceModel = Bezels.modelID(b)
+                    use(b)
                 })) {
                 Text("Simple \(drawnName)").tag("")
                 ForEach(Bezels.Category.allCases, id: \.self) { cat in
@@ -44,12 +44,21 @@ struct BezelPicker: View {
                 InspectorPicker("Colour", selection: Binding(
                     get: { current.color },
                     set: { color in
-                        if let b = device.bezel(color: color, aspect: aspect) { model.style.deviceModel = Bezels.modelID(b) }
+                        if let b = device.bezel(color: color, aspect: aspect) { use(b) }
                     })) {
                     ForEach(device.colors, id: \.self) { Text($0).tag($0) }
                 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .bezelsChanged)) { _ in devices = Bezels.devices() }
+    }
+
+    /// Shows `b`. An Android phone's frame picks that phone and finish for the Realistic look too.
+    private func use(_ b: Bezels.Bezel) {
+        model.style.deviceModel = Bezels.modelID(b)
+        if let size = [DeviceSize.android, .pixelXl, .galaxy].first(where: { $0.androidFrameName == b.device }) {
+            model.style.deviceSize = size
+            model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
+        }
     }
 }
