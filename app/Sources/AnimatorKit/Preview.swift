@@ -1234,7 +1234,9 @@ public final class PreviewController {
             let t = outputTime(at: time)
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
-            let outerPb = try outerScreen.map { try $0.frame(at: max(0, time + outerVideoOffset)) }
+            // The cover screen's recording isn't cut with the video: it's read at the recording's
+            // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, (edits?.sourceTime(at: time) ?? time) + outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
             if visibleExtras.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,

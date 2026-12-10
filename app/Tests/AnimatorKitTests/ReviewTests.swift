@@ -35,6 +35,18 @@ final class ReviewTests: XCTestCase {
     }
 
     /// A title over a still screen is being read, so only the time after reading it is dead.
+    func testAFoldIsNotDeadAir() {
+        // A foldable's inner screen holds still all the way through; it opens at 14 and shuts at 32.
+        var i = input(length: 50)
+        i.stills = [0.0...50.0]
+        i.folds = [14.0...14.75, 32.0...32.75]
+        let cuts = Review.deadAirCuts(i)
+        XCTAssertFalse(cuts.isEmpty)
+        for fold in i.folds {
+            XCTAssertFalse(cuts.contains { $0.lowerBound < fold.upperBound + 0.9 && $0.upperBound > fold.lowerBound - 0.3 }, "\(cuts)")
+        }
+    }
+
     func testATitleIsReadBeforeTheStillCountsAsDead() {
         var i = input()
         i.taps = [1, 9]

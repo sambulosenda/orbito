@@ -93,6 +93,9 @@ public struct ReviewInput: Sendable {
     public var stills: [ClosedRange<Double>]?
     /// Voice-over and sound clips, which are something happening even over a still screen.
     public var sounds: [ClosedRange<Double>] = []
+    /// A foldable opening or shutting (video seconds): the screen recorded shows nothing of it,
+    /// but the device is turning, and the screen it lights needs a beat.
+    public var folds: [ClosedRange<Double>] = []
     /// The device has an entrance in its first second.
     public var entrance = true
     /// The device leaves at the end.
@@ -273,6 +276,7 @@ extension Review {
         }
         for m in input.moments { add(m.lowerBound - 0.2, m.upperBound + 0.6) }
         for s in input.sounds { add(s.lowerBound, s.upperBound) }
+        for f in input.folds { add(f.lowerBound - 0.4, f.upperBound + 1.0) }
         for t in input.titles where !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             add(t.start, t.start + min(t.duration, readingTime(t.text) + 0.3))
             add(t.start + t.duration - 0.4, t.start + t.duration)

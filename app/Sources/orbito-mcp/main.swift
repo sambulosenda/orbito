@@ -917,6 +917,7 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     input.taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
     input.gestures = f.touches.tracks.map { $0.begin...max($0.begin, $0.end) }
     input.edits = f.edits
+    input.folds = f.liveFolds.map { ($0.at - t0)...($0.at - t0 + $0.duration) }
     if !scene.isStill {
         let pauses = try await IdleDetection.find(p.footage, breaks: f.touches.tracks.map(\.begin))
         let spans: [(Double, Double)]

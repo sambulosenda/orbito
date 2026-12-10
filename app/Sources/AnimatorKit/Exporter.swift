@@ -454,7 +454,10 @@ public final class Exporter: @unchecked Sendable {
                   extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
-            let outerPb = try outerScreen.map { try $0.frame(at: max(0, start + videoTime(t) + options.outerVideoOffset)) }
+            // The cover screen's recording isn't cut with the video: it's read at the recording's
+            // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
+            let edited = start + videoTime(t)
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, (options.edits?.sourceTime(at: edited) ?? edited) + options.outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
             let samples: UInt32 = frameDuration > 0 ? Exporter.motionBlurSamples : 1
             if extraMedia.isEmpty && outerPtr == 0 {

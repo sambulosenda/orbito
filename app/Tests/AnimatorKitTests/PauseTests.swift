@@ -49,4 +49,21 @@ final class SplitBoundaryTests: XCTestCase {
         }
         XCTAssertEqual(misses, [])
     }
+
+    /// A fold is kept out of what the first pass cuts: the cut is what's left either side.
+    func testCutsLeaveAFoldAlone() {
+        let cuts = [Pause(start: 1, end: 12.9), Pause(start: 31, end: 49.6)]
+        // One inside a cut splits it; one outside changes nothing; a sliver left over goes.
+        XCTAssertEqual(IdleDetection.cuts(cuts, keeping: [Pause(start: 31.9, end: 34.05)]),
+                       [Pause(start: 1, end: 12.9), Pause(start: 31, end: 31.9), Pause(start: 34.05, end: 49.6)])
+        XCTAssertEqual(IdleDetection.cuts(cuts, keeping: [Pause(start: 13.7, end: 15.8)]), cuts)
+        XCTAssertEqual(IdleDetection.cuts([Pause(start: 5, end: 6)], keeping: [Pause(start: 5.05, end: 7)]), [])
+    }
+
+    /// A recording's pauses, when PAUSE_FILE names one (a diagnostic).
+    func testThePausesOfARecordingNamedInTheEnvironment() async throws {
+        guard let path = ProcessInfo.processInfo.environment["PAUSE_FILE"] else { throw XCTSkip("PAUSE_FILE not set") }
+        let pauses = try await IdleDetection.find(.single(URL(fileURLWithPath: path)))
+        print("PAUSES " + pauses.map { String(format: "%.2f-%.2f", $0.start, $0.end) }.joined(separator: " "))
+    }
 }

@@ -385,6 +385,7 @@ extension AppModel {
         i.taps = editedTouches.tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
         i.gestures = touches.tracks.map { $0.begin...max($0.begin, $0.end) }
         i.edits = workingEdits
+        i.folds = foldMarkers.map { ($0.at - t0)...($0.at - t0 + $0.duration) }
         i.moments = activities.compactMap { a in
             guard let s = editedTime(ofSource: a.start), let e = editedTime(ofSource: a.end) else { return nil }
             return (s - t0)...(max(s, e) - t0)

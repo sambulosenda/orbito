@@ -1999,7 +1999,14 @@ final class AppModel {
     /// (skipping pauses that have already been cut from the current edits).
     func pauseCuts(keep: Double) -> [Pause] {
         let e = workingEdits
-        return IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration).filter { p in
+        // A foldable's fold is part of the action, though the screen recorded shows nothing of
+        // it (the phone turns, and the cover's recording is another file): it's never cut, nor
+        // the moment before it and a beat on the screen it lights.
+        let folds = foldMarkers.map { fold -> Pause in
+            let at = e.sourceTime(at: fold.at)
+            return Pause(start: at - 0.4, end: at + fold.duration + 1.0)
+        }
+        return IdleDetection.cuts(IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration), keeping: folds).filter { p in
             e.editedSpans(sourceStart: p.start, sourceEnd: p.end).reduce(0) { $0 + ($1.1 - $1.0) } > 0.05
         }
     }
