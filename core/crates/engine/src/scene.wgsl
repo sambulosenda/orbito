@@ -1078,7 +1078,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let room = 2.0;
         let b = dot(at, r);
         let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-        c = diffuse + env_lod_tinted(near, env_lod(rough), tint_k) * f;
+        // The backdrop's wash is an even glow from every side: right for a satin surface, which
+        // blurs whatever it sees, wrong for a mirror, which then shows one flat tone instead of
+        // the studio's lights against a dim room. Polished metal keeps only a little of it.
+        let polish = metal * (1.0 - smoothstep(0.1, 0.3, base_rough));
+        let spec_k = tint_k * (1.0 - 0.85 * polish);
+        c = diffuse + env_lod_tinted(near, env_lod(rough), spec_k) * f;
         // A broad directional reflection lobe gives brushed titanium a satin sweep.
         // Other materials keep the existing isotropic shading path.
         if (in.uv.y < 0.0) {
@@ -1087,9 +1092,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
             let fallback = cross(n, normalize(g.model[0].xyz));
             let tangent = normalize(select(fallback, tangent_raw, dot(tangent_raw, tangent_raw) > 0.01));
             let spread = 0.18 * abs(in.uv.y);
-            let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), tint_k)
-                        + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), tint_k)) * 0.5;
-            c = diffuse + mix(env_lod_tinted(near, env_lod(rough), tint_k), streak, 0.65) * f;
+            let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), spec_k)
+                        + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), spec_k)) * 0.5;
+            c = diffuse + mix(env_lod_tinted(near, env_lod(rough), spec_k), streak, 0.65) * f;
             let brush = sin(brush_coord * 6.2831853) * sin(brush_coord * 2.3999632);
             c *= 1.0 + brush * 0.025 * brush_filter * abs(in.uv.y);
         }
@@ -1152,7 +1157,11 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f = fresnel(glass_ndv, 0.036);
         let glass_rough = sqrt(clamp(0.035 * 0.035 + spec_aa, 0.0012, 1.0));
         let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * 0.48;
-        c = vec3<f32>(0.0035) + min(glass_refl, vec3<f32>(0.24));
+        // Rolled off softly, never clipped: a hard ceiling flattened every bright reflection
+        // into one even grey band, which read as painted plastic rather than black glass.
+        // Ceiling measured off Apple's own Duo model in Matte: its border sits at ~25/255 and
+        // only lifts toward ~50 where the glass rolls over at the edge.
+        c = vec3<f32>(0.0035) + glass_refl / (vec3<f32>(1.0) + glass_refl / 0.016);
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);

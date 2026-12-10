@@ -102,6 +102,12 @@ fn main() {
         if p.len() == 3 { cfg.style.shadow_tinted = true; cfg.style.shadow_tint = [p[0], p[1], p[2]]; }
     }
     if let Some(v) = knob("ROLL") { cfg.style.device_roll_deg = v; }
+    // BG=white: a plain white backdrop (for comparing against renders made on one).
+    if std::env::var("BG").as_deref() == Ok("white") {
+        cfg.bg_top = [1.0; 3];
+        cfg.bg_bottom = [1.0; 3];
+    }
+    if std::env::var("FLAT").is_ok() { cfg.style.flat = true; }
     if let Some(v) = knob("CAM_YAW") { cfg.style.camera_yaw_deg = v; }
     if let Some(v) = knob("CAM_PITCH") { cfg.style.camera_pitch_deg = v; }
     if let Some(v) = knob("CAM_PAN_X") { cfg.style.camera_pan_x = v; }

@@ -34,6 +34,20 @@ const FOLD_GAP: f32 = 0.45 * MM;
 const OUTER_CORNER_R: f32 = 10.5 * MM;
 /// Bezel width around both displays (~3.0 mm).
 const BEZEL: f32 = 3.0 * MM;
+/// How far a leaf's edge rounds over onto its inner face. Measured off Apple's own model, as
+/// the rest of these are: face-on, only `RAIL_METAL_W` of that rounding is metal, and the rest
+/// is the lip of the raised black bumper that runs round the folding screen.
+const RAIL_FRONT_R: f32 = 1.1 * MM;
+const RAIL_METAL_W: f32 = 0.42 * MM;
+/// The dark gap between the metal and the bumper, along the rounding.
+const SEAM_W: f32 = 0.11 * MM;
+/// The bumper reaches this far in from the edge; from there to `BEZEL` is the display's own
+/// unlit margin, which is darker.
+const BUMPER_W: f32 = 2.4 * MM;
+/// How far the flat side wall's shading leans toward each face (radians), as if crowned.
+const WALL_CROWN: f32 = 0.24;
+/// Half the length of an antenna break along the rail.
+const BREAK_HALF: f32 = 0.5 * MM;
 /// Half-width of the flexible crease zone on the inner display.
 const CREASE_HALF: f32 = 4.2 * MM;
 
@@ -342,12 +356,21 @@ const fn plain(color: [f32; 3], rough: f32) -> Finish {
 const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
 const LENS_BARREL: Finish = metal([0.015, 0.015, 0.019], 0.26);
 const LENS_SEAT: Finish = metal([0.024, 0.025, 0.030], 0.18);
-const TOUCH_ID_CAP: Finish = metal([0.045, 0.048, 0.058], 0.12);
 const FLASH_RING: Finish = plain([0.70, 0.66, 0.56], 0.44);
 const FLASH_DIFFUSER: Finish = plain([0.92, 0.89, 0.78], 0.48);
 const FLASH_LED: Finish = plain([0.95, 0.80, 0.38], 0.36);
 const FLASH_CORE: Finish = plain([0.98, 0.94, 0.82], 0.28);
 const HOLE: Finish = plain([0.004, 0.004, 0.004], 0.85);
+// Metal with no colour reflects almost nothing face-on, unlike a dark plastic (4% always).
+const SEAM: Finish = metal([0.002, 0.002, 0.0025], 0.9);
+/// The satin black bumper round the folding screen: soft, even, with a fine grain.
+// Mostly "metal" with a near-black colour so it mirrors under 2% face-on (a plain plastic
+// always mirrors 4%, which reads grey under studio lights) but still lifts at a grazing angle.
+const BUMPER: Finish = Finish { kind: MAT_PBR, color: [0.005, 0.005, 0.0055], pbr: [0.88, 0.6], grain: 0.35 };
+/// The display's unlit margin inside the bumper.
+const MARGIN: Finish = metal([0.0016, 0.0016, 0.0019], 0.6);
+/// The flush sapphire Camera Control on the side.
+const CAMERA_CONTROL: Finish = metal([0.03, 0.031, 0.036], 0.08);
 const PORT_TONGUE: Finish = plain([0.11, 0.11, 0.12], 0.5);
 const FRONT_CAM_CORE: Finish = metal([0.010, 0.016, 0.052], 0.08);
 
@@ -380,12 +403,14 @@ impl DuoPalette {
         let grey = (frame_c[0] + frame_c[1] + frame_c[2]) / 3.0;
         let antenna = frame_c.map(|v| (v * 0.55 + grey * 0.45) * 0.65 + 0.012);
         DuoPalette {
-            frame: satin(frame_c, 0.43),
+            // Polished titanium, as Apple's model reads: crisp studio highlights along the rail.
+            frame: metal(frame_c, 0.09),
             // Polished brushed titanium hinge spine — slightly glossier so it gleams along the fold.
             hinge: Finish { kind: MAT_PBR, color: scaled(frame_c, 1.08), pbr: [0.96, 0.31], grain: -0.85 },
             back_glass: Finish { kind: MAT_COATED, color: glass_c, pbr: [0.0, 0.44], grain: 0.12 },
             plateau: Finish { kind: MAT_PBR, color: scaled(glass_c, 0.96), pbr: [0.18, 0.32], grain: 0.08 },
-            button: satin(scaled(frame_c, 1.04), 0.30),
+            // Polished like the rail they sit in, a touch brighter so their edges catch a line.
+            button: metal(scaled(frame_c, 1.04), 0.10),
             lens_ring: metal(scaled(frame_c, 0.94), 0.20),
             antenna: plain(antenna, 0.58),
             logo: metal(glass_c.map(|c| (c * 1.25 + 0.045).min(1.0)), 0.045),
@@ -483,6 +508,60 @@ impl Builder {
         let cap_ring: Vec<(Vec2, Vec2)> = ring.iter().map(|&(p, rn)| (p - rn * e, rn)).collect();
         self.cap(&cap_ring, z_front, Vec3::Z, front);
         self.cap(&cap_ring, z_back, -Vec3::Z, back);
+    }
+
+
+    /// A leaf's body: a wall whose two edges round over. The front edge is metal only for
+    /// `metal_w` in from the silhouette (seen face-on); then a dark seam, and `lip` carries the
+    /// rest of the rounding up to the flat face. Outline points marked in `paint` take `band`
+    /// (an antenna break) in place of `side`. Returns the outline of the flat front face.
+    #[allow(clippy::too_many_arguments)]
+    fn shell(&mut self, ring: &[(Vec2, Vec2)], paint: &[bool], z_back: f32, z_front: f32, back_r: f32, front_r: f32,
+             metal_w: f32, side: Finish, band: Finish, lip: Finish, back: Finish) -> Vec<(Vec2, Vec2)> {
+        let rows = edge_profile(z_back, z_front, back_r, front_r, metal_w);
+        let n = ring.len() as u32;
+        let base = self.mesh.vertices.len() as u32;
+        for &(inset, z, nxy, nz, part) in &rows {
+            for (i, &(p, rn)) in ring.iter().enumerate() {
+                let f = match part {
+                    EdgePart::Metal => if paint[i] { band } else { side },
+                    EdgePart::Seam => SEAM,
+                    EdgePart::Lip => lip,
+                };
+                let q = p - rn * inset;
+                self.vert(Vec3::new(q.x, q.y, z), Vec3::new(rn.x * nxy, rn.y * nxy, nz), f);
+            }
+        }
+        for j in 0..(rows.len() as u32 - 1) {
+            for i in 0..n {
+                let a = base + j * n + i;
+                let b = base + j * n + (i + 1) % n;
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
+        }
+        let back_ring: Vec<(Vec2, Vec2)> = ring.iter().map(|&(p, rn)| (p - rn * back_r, rn)).collect();
+        self.cap(&back_ring, z_back, -Vec3::Z, back);
+        ring.iter().map(|&(p, rn)| (p - rn * front_r, rn)).collect()
+    }
+
+    /// A flat band from an outline to the same outline drawn `width(point, normal)` further in.
+    fn band(&mut self, ring: &[(Vec2, Vec2)], width: impl Fn(Vec2, Vec2) -> f32, z: f32, normal: Vec3, f: Finish) {
+        let n = ring.len() as u32;
+        let base = self.mesh.vertices.len() as u32;
+        for &(p, _) in ring {
+            self.vert(Vec3::new(p.x, p.y, z), normal, f);
+        }
+        for &(p, rn) in ring {
+            let q = p - rn * width(p, rn);
+            self.vert(Vec3::new(q.x, q.y, z), normal, f);
+        }
+        for i in 0..n {
+            let a = base + i;
+            let b = base + (i + 1) % n;
+            self.tri(a, b, b + n);
+            self.tri(a, b + n, a + n);
+        }
     }
 
     fn disc(&mut self, center: Vec2, radius: f32, z: f32, normal: Vec3, segs: usize, f: Finish) {
@@ -583,6 +662,67 @@ impl Builder {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum EdgePart { Metal, Seam, Lip }
+
+/// A leaf wall's cross-section from its back face round to its front one, as rows of
+/// `(inset from the outline, z, normal's share along the outline's normal, normal's z, part)`.
+fn edge_profile(z_back: f32, z_front: f32, back_r: f32, front_r: f32, metal_w: f32) -> Vec<(f32, f32, f32, f32, EdgePart)> {
+    let mut rows = Vec::new();
+    // The wall between the two rounded edges is flat, so buttons and ports sit true on it, but
+    // it is shaded as gently crowned (`WALL_CROWN` each way): a flat mirror shows one even tone,
+    // where the real rail carries a soft gradient across its width.
+    let mut arc = |r: f32, zc: f32, a0: f32, a1: f32, steps: usize, part: EdgePart| {
+        for k in 0..=steps {
+            let phi = a0 + (a1 - a0) * k as f32 / steps as f32;
+            let toward = if a0 < 0.0 { -1.0 } else { 1.0 };
+            let shade = toward * (WALL_CROWN + phi.abs() * (1.0 - WALL_CROWN / FRAC_PI_2));
+            rows.push((r - r * phi.cos(), zc + r * phi.sin(), shade.cos(), shade.sin(), part));
+        }
+    };
+    arc(back_r, z_back + back_r, -FRAC_PI_2, 0.0, 8, EdgePart::Metal);
+    let phi_m = (1.0 - (metal_w / front_r).min(1.0)).acos();
+    let phi_s = (phi_m + SEAM_W / front_r).min(FRAC_PI_2);
+    let zc = z_front - front_r;
+    arc(front_r, zc, 0.0, phi_m, 8, EdgePart::Metal);
+    arc(front_r, zc, phi_m, phi_s, 1, EdgePart::Seam);
+    arc(front_r, zc, phi_s, FRAC_PI_2, 6, EdgePart::Lip);
+    rows
+}
+
+/// Cuts antenna breaks into an outline. Each break is a point on a straight stretch of it; the
+/// outline comes back with doubled points at each break's two ends (so its colour starts and
+/// stops sharply) and, for every point, whether it lies inside a break.
+fn with_breaks(ring: &[(Vec2, Vec2)], breaks: &[Vec2]) -> (Vec<(Vec2, Vec2)>, Vec<bool>) {
+    let mut out = Vec::with_capacity(ring.len() + breaks.len() * 4);
+    let mut paint = Vec::with_capacity(out.capacity());
+    for i in 0..ring.len() {
+        let (p, n) = ring[i];
+        let q = ring[(i + 1) % ring.len()].0;
+        out.push((p, n));
+        paint.push(false);
+        let len = (q - p).length();
+        if len < 6.0 * BREAK_HALF {
+            continue;
+        }
+        let dir = (q - p) / len;
+        let mut on: Vec<f32> = breaks
+            .iter()
+            .filter(|c| ((**c - p) - dir * (**c - p).dot(dir)).length() < 0.05 * MM)
+            .map(|c| (*c - p).dot(dir))
+            .filter(|t| *t > 2.0 * BREAK_HALF && *t < len - 2.0 * BREAK_HALF)
+            .collect();
+        on.sort_by(|a, b| a.total_cmp(b));
+        for t in on {
+            for (at, inside) in [(t - BREAK_HALF, false), (t - BREAK_HALF, true), (t + BREAK_HALF, true), (t + BREAK_HALF, false)] {
+                out.push((p + dir * at, n));
+                paint.push(inside);
+            }
+        }
+    }
+    (out, paint)
+}
+
 fn corner_sample(angle: f32) -> (Vec2, Vec2) {
     let v = Vec2::new(angle.cos(), angle.sin());
     let point = v.signum() * v.abs().powf(2.0 / 2.6);
@@ -637,12 +777,30 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
     let back_f = if flat { frame_f } else { pal.back_glass };
     let hinge_f = if flat { frame_f } else { pal.hinge };
     let edge_r = if flat { 0.8 * MM } else { 0.85 * MM };
+    // In the Realistic look the inner face follows Apple's own model: a polished rail, a dark
+    // seam, the raised bumper's lip, the bumper, then the display's unlit margin.
+    let rail_front = if flat { edge_r } else { RAIL_FRONT_R };
+    // The bumper narrows to nothing along a leaf's hinge edge (`toward` points from the leaf to
+    // the hinge), where the folding strips carry it across.
+    let bumper_w = |toward: f32| move |_: Vec2, rn: Vec2| (BUMPER_W - RAIL_FRONT_R) * (1.0 - (rn.x * toward).max(0.0)).powi(2);
 
     // 1. Left leaf (cover screen half)
     b.xf = pose_xf * left_leaf;
     let left_ring = leaf_outline(false, 0.0, OUTER_CORNER_R, 1.2 * MM, 24);
     // Front (+Z) is inner bezel glass, back (-Z) is outer cover glass!
-    b.slab(&left_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, BLACK_GLASS);
+    if flat {
+        b.slab(&left_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, BLACK_GLASS);
+    } else {
+        let c = -LEAF_W * 0.5;
+        let (ring, paint) = with_breaks(&left_ring, &[
+            Vec2::new(-LEAF_W, 44.0 * MM), Vec2::new(-LEAF_W, -44.0 * MM),
+            Vec2::new(-12.0 * MM, HALF_H), Vec2::new(-66.0 * MM, HALF_H),
+            Vec2::new(c - 9.5 * MM, -HALF_H), Vec2::new(c + 9.5 * MM, -HALF_H),
+        ]);
+        let face = b.shell(&ring, &paint, -LEAF_T, 0.0, edge_r, RAIL_FRONT_R, RAIL_METAL_W, frame_f, pal.antenna, BUMPER, BLACK_GLASS);
+        b.cap(&face, 0.0, Vec3::Z, MARGIN);
+        b.band(&face, bumper_w(1.0), 0.0004, Vec3::Z, BUMPER);
+    }
 
     if !flat {
         // Outer cover display pinhole selfie camera (real iPhone Duo uses side Touch ID instead of
@@ -664,20 +822,17 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
             .collect();
         b.cap(&shifted_ear, -LEAF_T - 0.0005, -Vec3::Z, HOLE);
 
-        // Volume buttons along left outer edge (-LEAF_W)
-        let edge_xf = b.xf * Mat4::from_cols(Vec3::Z.extend(0.0), Vec3::Y.extend(0.0), (-Vec3::X).extend(0.0), Vec3::new(-LEAF_W, 0.0, -LEAF_T * 0.5).extend(1.0));
+        // Bottom edge: the USB-C port with a microphone hole each side of it.
         let prev_xf = b.xf;
-        b.xf = edge_xf;
-        for y_mm in [22.0f32, 9.0] {
-            let btn_ring = outline(0.95 * MM, 4.6 * MM, 0.85 * MM, 6);
-            let shifted: Vec<(Vec2, Vec2)> = btn_ring.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
-            b.slab(&shifted, 0.0, 0.75 * MM, 0.35 * MM, pal.button, pal.button, pal.button);
-        }
-        // Subtle titanium antenna bands on the outer left rail
-        for y_mm in [44.0f32, -44.0] {
-            let band = outline(LEAF_T * 0.44, 0.75 * MM, 0.2 * MM, 3);
-            let shifted: Vec<(Vec2, Vec2)> = band.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
-            b.cap(&shifted, 0.0005, Vec3::Z, pal.antenna);
+        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), Vec3::Z.extend(0.0), (-Vec3::Y).extend(0.0), Vec3::new(-LEAF_W * 0.5, -HALF_H, -LEAF_T * 0.5).extend(1.0));
+        let usb_rim = outline(4.55 * MM, 1.7 * MM, 1.6 * MM, 8);
+        b.cap(&usb_rim, 0.0004, Vec3::Z, pal.button);
+        let usb_ring = outline(4.2 * MM, 1.35 * MM, 1.25 * MM, 8);
+        b.cap(&usb_ring, 0.0006, Vec3::Z, HOLE);
+        let tongue = outline(2.8 * MM, 0.35 * MM, 0.25 * MM, 4);
+        b.cap(&tongue, 0.0008, Vec3::Z, PORT_TONGUE);
+        for hx in [-6.6f32, 6.6] {
+            b.disc(Vec2::new(hx * MM, 0.0), 0.5 * MM, 0.0005, Vec3::Z, 12, HOLE);
         }
         b.xf = prev_xf;
     }
@@ -687,7 +842,18 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
     let right_ring = leaf_outline(true, 0.0, OUTER_CORNER_R, 1.2 * MM, 24);
     // Front (+Z) is inner bezel glass; back (-Z) is Grade-5 titanium perimeter rail with recessed
     // colour-matched frosted Ceramic Shield back glass panel inset cleanly inside it.
-    b.slab(&right_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, if flat { back_f } else { pal.frame });
+    if flat {
+        b.slab(&right_ring, -LEAF_T, 0.0, edge_r, frame_f, BLACK_GLASS, back_f);
+    } else {
+        let (ring, paint) = with_breaks(&right_ring, &[
+            Vec2::new(LEAF_W, 44.0 * MM), Vec2::new(LEAF_W, -44.0 * MM),
+            Vec2::new(12.0 * MM, HALF_H), Vec2::new(66.0 * MM, HALF_H),
+            Vec2::new(24.0 * MM, -HALF_H), Vec2::new(60.0 * MM, -HALF_H),
+        ]);
+        let face = b.shell(&ring, &paint, -LEAF_T, 0.0, edge_r, RAIL_FRONT_R, RAIL_METAL_W, frame_f, pal.antenna, BUMPER, pal.frame);
+        b.cap(&face, 0.0, Vec3::Z, MARGIN);
+        b.band(&face, bumper_w(-1.0), 0.0004, Vec3::Z, BUMPER);
+    }
 
     if !flat {
         // Rear Dual Fusion camera plateau on the -Z back of the right leaf (top outer corner).
@@ -781,28 +947,32 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
             }
         }
 
-        // Side Touch ID power button along right outer edge (+LEAF_W): slightly recessed dark
-        // sapphire-crystal capacitive cap framed in titanium, just like Apple's Touch ID button.
+        // Right outer edge (+LEAF_W), placed as on Apple's model: the long Touch ID power button
+        // standing proud, and below it the flush Camera Control.
         b.xf = prev_xf * Mat4::from_cols((-Vec3::Z).extend(0.0), Vec3::Y.extend(0.0), Vec3::X.extend(0.0), Vec3::new(LEAF_W, 0.0, -LEAF_T * 0.5).extend(1.0));
-        let pwr_ring = outline(1.05 * MM, 7.2 * MM, 0.95 * MM, 6);
-        let pwr_shifted: Vec<(Vec2, Vec2)> = pwr_ring.into_iter().map(|(p, n)| (p + Vec2::new(0.0, 14.0 * MM), n)).collect();
-        b.slab(&pwr_shifted, 0.0, 0.55 * MM, 0.25 * MM, pal.button, TOUCH_ID_CAP, pal.button);
-        for y_mm in [44.0f32, -44.0] {
-            let band = outline(LEAF_T * 0.44, 0.75 * MM, 0.2 * MM, 3);
-            let shifted: Vec<(Vec2, Vec2)> = band.into_iter().map(|(p, n)| (p + Vec2::new(0.0, y_mm * MM), n)).collect();
-            b.cap(&shifted, 0.0005, Vec3::Z, pal.antenna);
+        let at = |ring: Vec<(Vec2, Vec2)>, c: Vec2| -> Vec<(Vec2, Vec2)> { ring.into_iter().map(|(p, n)| (p + c, n)).collect() };
+        let well = at(outline(1.32 * MM, 9.4 * MM, 1.3 * MM, 8), Vec2::new(0.0, 15.85 * MM));
+        b.cap(&well, 0.0004, Vec3::Z, SEAM);
+        let pwr = at(outline(1.12 * MM, 9.15 * MM, 1.1 * MM, 8), Vec2::new(0.0, 15.85 * MM));
+        b.slab(&pwr, 0.0, 0.5 * MM, 0.3 * MM, pal.frame, pal.button, pal.button);
+        let cc_well = at(outline(1.3 * MM, 8.2 * MM, 1.28 * MM, 8), Vec2::new(0.0, -28.0 * MM));
+        b.cap(&cc_well, 0.0004, Vec3::Z, SEAM);
+        let cc = at(outline(1.12 * MM, 8.0 * MM, 1.1 * MM, 8), Vec2::new(0.0, -28.0 * MM));
+        b.cap(&cc, 0.0007, Vec3::Z, CAMERA_CONTROL);
+
+        // Top edge: the two volume buttons.
+        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), (-Vec3::Z).extend(0.0), Vec3::Y.extend(0.0), Vec3::new(0.0, HALF_H, -LEAF_T * 0.5).extend(1.0));
+        for x_mm in [42.65f32, 56.0] {
+            let c = Vec2::new(x_mm * MM, 0.0);
+            b.cap(&at(outline(5.6 * MM, 1.32 * MM, 1.3 * MM, 8), c), 0.0004, Vec3::Z, SEAM);
+            b.slab(&at(outline(5.35 * MM, 1.12 * MM, 1.1 * MM, 8), c), 0.0, 0.42 * MM, 0.28 * MM, pal.frame, pal.button, pal.button);
         }
 
-        // Bottom edge: USB-C port & speaker grilles
-        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), Vec3::Z.extend(0.0), (-Vec3::Y).extend(0.0), Vec3::new(LEAF_W * 0.5, -HALF_H, -LEAF_T * 0.5).extend(1.0));
-        let usb_ring = outline(4.2 * MM, 1.35 * MM, 1.25 * MM, 6);
-        b.cap(&usb_ring, 0.0005, Vec3::Z, HOLE);
-        let tongue = outline(2.8 * MM, 0.35 * MM, 0.25 * MM, 4);
-        b.cap(&tongue, 0.0007, Vec3::Z, PORT_TONGUE);
-        for side_s in [-1.0f32, 1.0] {
-            for k in 0..5 {
-                let hx = side_s * (10.0 + k as f32 * 2.1) * MM;
-                b.disc(Vec2::new(hx, 0.0), 0.55 * MM, 0.0005, Vec3::Z, 10, HOLE);
+        // Bottom edge: speaker grilles.
+        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), Vec3::Z.extend(0.0), (-Vec3::Y).extend(0.0), Vec3::new(0.0, -HALF_H, -LEAF_T * 0.5).extend(1.0));
+        for x0 in [31.0f32, 66.0] {
+            for k in 0..4 {
+                b.disc(Vec2::new((x0 + k as f32 * 1.9) * MM, 0.0), 0.5 * MM, 0.0005, Vec3::Z, 12, HOLE);
             }
         }
         b.xf = prev_xf;
@@ -889,20 +1059,69 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         }
     }
     // Flexible top and bottom bezel strips share the OLED bend, at every fold angle.
-    for &(y0, y1) in &[(HALF_H - BEZEL, HALF_H - edge_r), (-HALF_H + edge_r, -HALF_H + BEZEL)] {
+    // The folding strips carry the leaves' borders across the hinge at the top and bottom, and
+    // share the OLED's bend at every fold angle: the display's margin, then the bumper.
+    let top = HALF_H - rail_front;
+    let strips: &[(f32, f32, Finish)] = if flat {
+        &[(HALF_H - BEZEL, top, BLACK_GLASS), (-top, -HALF_H + BEZEL, BLACK_GLASS)]
+    } else {
+        &[
+            (HALF_H - BEZEL, HALF_H - BUMPER_W, MARGIN),
+            (HALF_H - BUMPER_W, top, BUMPER),
+            (-HALF_H + BUMPER_W, -HALF_H + BEZEL, MARGIN),
+            (-top, -HALF_H + BUMPER_W, BUMPER),
+        ]
+    };
+    for &(y0, y1, f) in strips {
         let base = b.mesh.vertices.len() as u32;
         let steps = 48;
         for i in 0..=steps {
             let s = -CREASE_HALF + 2.0 * CREASE_HALF * i as f32 / steps as f32;
             for y in [y0, y1] {
                 let (p, n) = inner_surface_point(s, y, state.fold_deg);
-                b.vert(p, n, BLACK_GLASS);
+                b.vert(p, n, f);
             }
         }
         for i in 0..steps {
             let a = base + i * 2;
             b.tri(a, a + 2, a + 3);
             b.tri(a, a + 3, a + 1);
+        }
+    }
+    // The hinge's end caps: the leaves' corners curl away from each other where they meet, and
+    // this carries the same wall (metal, seam, bumper lip) across the gap between two fine
+    // seams, as the real hinge's cap does. It bends with the fold like the strips above.
+    if !flat {
+        let half = 1.2 * MM * 1.2515 + 0.3 * MM;
+        let seam = 0.09 * MM;
+        let rows = edge_profile(-LEAF_T, 0.0, edge_r, RAIL_FRONT_R, RAIL_METAL_W);
+        for sign in [1.0f32, -1.0] {
+            for &(s0, s1, steps, dark) in &[(-half - seam, -half, 1u32, true), (-half, half, 12, false), (half, half + seam, 1, true)] {
+                let base = b.mesh.vertices.len() as u32;
+                for &(inset, z, nxy, nz, part) in &rows {
+                    let f = match part {
+                        _ if dark => SEAM,
+                        EdgePart::Metal => frame_f,
+                        EdgePart::Seam => SEAM,
+                        EdgePart::Lip => BUMPER,
+                    };
+                    for i in 0..=steps {
+                        let s = s0 + (s1 - s0) * i as f32 / steps as f32;
+                        let (p, n) = inner_surface_point(s, sign * (HALF_H - inset), state.fold_deg);
+                        // A hair proud of the leaves' own walls, so it wins where they overlap.
+                        let out = (Vec3::Y * sign * nxy + n * nz).normalize();
+                        b.vert(p + n * z + out * 0.0004, out, f);
+                    }
+                }
+                let row = steps + 1;
+                for j in 0..rows.len() as u32 - 1 {
+                    for i in 0..steps {
+                        let a = base + j * row + i;
+                        b.tri(a, a + 1, a + row + 1);
+                        b.tri(a, a + row + 1, a + row);
+                    }
+                }
+            }
         }
     }
 
