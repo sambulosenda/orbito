@@ -633,7 +633,22 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
+    if (floor_light()) { return light_pool(in.local); }
     return shadow_at(sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z));
+}
+
+// A pale colour of its own, on the floor: not a shadow but a light under the device.
+fn floor_light() -> bool {
+    return g.shadow_geo.x > 0.5 && g.shadow_tint.w > 0.5 && dot(g.shadow_tint.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) > 0.4;
+}
+
+// A light under the device is a pool: brightest under its middle and falling away on every
+// side, with no outline. (The device's footprint, as a shadow's is, lay on the floor as an even
+// band with an edge along its front and back: a strip light, not a glow.)
+fn light_pool(local: vec2<f32>) -> vec4<f32> {
+    let e = length((local - vec2<f32>(0.0, g.refl.w)) / (g.phone.xy + vec2<f32>(SHADOW_MARGIN - 0.1)));
+    let a = g.shadow.x * exp(-e * e * 4.5) * (1.0 - smoothstep(0.75, 1.0, e));
+    return vec4<f32>(g.shadow_tint.rgb * a, a);
 }
 
 // The shadow a distance `d` outside the device's outline (inside it when negative).
@@ -1515,6 +1530,7 @@ fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
 fn fs_shadow_outline(in: ShOut) -> @location(0) vec4<f32> {
     let uv = (in.local - ov.center.xy) / (ov.center.zw - ov.center.xy);
     let outline = textureSampleLevel(ov_tex, ov_samp, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).r;
+    if (floor_light()) { return light_pool(in.local); }
     let box = sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z);
     return shadow_at(select(outline, box, g.shadow_geo.x > 0.5));
 }

@@ -57,8 +57,9 @@ struct Look: Identifiable {
              background: .gradient, colors: (Rgb(r: 0.07, g: 0.07, b: 0.075), Rgb(r: 0.02, g: 0.02, b: 0.022)),
              adjust: { s in
                  s.shadowBelow = true; s.shadowTinted = true; s.shadowTint = Rgb(r: 0.9, g: 0.92, b: 1)
-                 // Faint and close under it: any stronger and it's a lit strip of floor.
-                 s.shadowSoftness = 0.4; s.shadowOpacity = 0.05; s.shadowDistance = 0.35
+                 // A pale colour on the floor is drawn as a pool of light, not the device's
+                 // footprint. Faint: any stronger and it's a lit floor.
+                 s.shadowSoftness = 0.4; s.shadowOpacity = 0.09; s.shadowDistance = 0.65
              }),
     ]
 }
