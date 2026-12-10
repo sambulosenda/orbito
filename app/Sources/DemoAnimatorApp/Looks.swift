@@ -25,6 +25,10 @@ struct Look: Identifiable {
         s.lightAngleDeg = d.lightAngleDeg
         s.reflection = d.reflection
         s.flat = d.flat
+        s.shadowBelow = d.shadowBelow
+        s.shadowDistance = d.shadowDistance
+        s.shadowTinted = d.shadowTinted
+        s.shadowTint = d.shadowTint
         adjust(&s)
         return s
     }
@@ -47,6 +51,15 @@ struct Look: Identifiable {
         Look(name: "Mockup", summary: "A flat, matte bezel, like a 2D mockup.",
              background: .solid, colors: (Rgb(r: 1, g: 1, b: 1), Rgb(r: 1, g: 1, b: 1)),
              adjust: { s in s.flat = true; s.shadowSoftness = 0.7; s.shadowOpacity = 0.35 }),
+        // (Last, so the looks before it keep their places.) The light under the device is its
+        // shadow, on the floor and in a pale tint: on black that reads as a glow.
+        Look(name: "Stage", summary: "A plain dark studio, a soft light on the floor under the device.",
+             background: .gradient, colors: (Rgb(r: 0.07, g: 0.07, b: 0.075), Rgb(r: 0.02, g: 0.02, b: 0.022)),
+             adjust: { s in
+                 s.shadowBelow = true; s.shadowTinted = true; s.shadowTint = Rgb(r: 0.9, g: 0.92, b: 1)
+                 // Faint and close under it: any stronger and it's a lit strip of floor.
+                 s.shadowSoftness = 0.4; s.shadowOpacity = 0.05; s.shadowDistance = 0.35
+             }),
     ]
 }
 
