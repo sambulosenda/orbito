@@ -227,6 +227,13 @@ impl Preset {
     /// `speed` scales the clock (2 = twice as fast). `bounce` 0..1 scales every spring's
     /// damping: 0.5 is the preset as designed, 0 removes overshoot, 1 is very bouncy.
     pub fn pose_tuned(self, t: f64, speed: f64, bounce: f64) -> Pose {
+        self.pose_on(false, t, speed, bounce)
+    }
+
+    /// The pose on a device that is (`laptop`) or isn't a laptop. A laptop's base lies toward the
+    /// camera, so the tilt that shows a phone from above lifts the base over the screen and shows
+    /// its underside: its orbits have tilts of their own.
+    pub fn pose_on(self, laptop: bool, t: f64, speed: f64, bounce: f64) -> Pose {
         let t = t * speed.clamp(0.25, 4.0);
         let damp = 2f64.powf((0.5 - bounce.clamp(0.0, 1.0)) * 2.0);
         let spring = |t: f64, omega: f64, zeta: f64| spring(t, omega, (zeta * damp).clamp(0.15, 2.0));
@@ -322,6 +329,11 @@ impl Preset {
                 }
             }
             Preset::OrbitGlide => orbit(t, deg(6.0), 0.0, &spring),
+            // A laptop from above: the lid leaning toward the camera over the whole keyboard.
+            Preset::OrbitHigh if laptop => orbit(t, deg(24.0), 0.22, &spring),
+            // And from low down: level with the deck, the base a thin edge under the screen. (Any
+            // lower and the base rises over the screen's foot.)
+            Preset::OrbitLow if laptop => orbit(t, deg(-7.0), 0.0, &spring),
             Preset::OrbitHigh => orbit(t, deg(-32.0), -0.1, &spring),
             Preset::OrbitLow => orbit(t, deg(22.0), 0.12, &spring),
             Preset::RiseUp => {
@@ -736,6 +748,17 @@ mod tests {
         assert!(Preset::OrbitLow.pose(3.0).pitch > 0.2, "Low Orbit should be seen from below");
         assert!(Preset::SweepUp.pose(0.1).pitch < -0.8, "Sweep Up should face up as it rises");
         assert!(Preset::FlatGlide.pose(0.5).pitch < -0.8, "Flat Glide should lie face up");
+        // A laptop's are the other way up: tipped toward the camera shows its keyboard from above,
+        // and from low down it's tipped back only a little, or its base hides the screen.
+        assert!(Preset::OrbitHigh.pose_on(true, 3.0, 1.0, 0.5).pitch > 0.3);
+        let low = Preset::OrbitLow.pose_on(true, 3.0, 1.0, 0.5).pitch;
+        assert!(low < 0.0 && low > -0.15, "{low}");
+        // Every other motion is the same on both.
+        for p in Preset::ALL {
+            if !matches!(p, Preset::OrbitHigh | Preset::OrbitLow) {
+                assert_eq!(p.pose_on(true, 2.3, 1.0, 0.5), p.pose(2.3), "{p:?}");
+            }
+        }
     }
 
     #[test]
