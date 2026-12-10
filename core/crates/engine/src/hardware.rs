@@ -111,7 +111,9 @@ impl Palette {
             screw: metal(scaled(metal_c, 0.85), 0.3),
             camera_control: metal(scaled(metal_c, 0.78), 0.10),
             // Lifted a little, or on the dark finishes a mirror would vanish into the glass.
-            logo: metal(glass_c.map(|c| (c * 1.25 + 0.042).min(1.0)), 0.045),
+            // Polished, not a mirror: a mirror is white facing the light and near black off
+            // it, and either way the first thing on the back the eye goes to.
+            logo: Finish { kind: MAT_PBR, color: glass_c.map(|c| (c * 1.2 + 0.03).min(1.0)), pbr: [0.4, 0.24], grain: 0.0 },
         }
     }
 }

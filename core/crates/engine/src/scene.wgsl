@@ -1086,10 +1086,15 @@ fn phone_color(in: VOut) -> vec3<f32> {
         var interior = vec3<f32>(0.0015, 0.002, 0.003) + element * coating * 0.085 * cavity;
         interior += rear * vec3<f32>(0.16, 0.35, 0.24) * 0.035 * cavity;
         interior *= mix(1.0, 0.12, pupil);
+        // Both rolled off: facing a softbox square on, the elements and the cover took enough
+        // of it to turn the lens a milky grey-green with its iris drawn in. A lens is black
+        // glass with light moving in it, from any side.
+        interior = interior / (vec3<f32>(1.0) + interior / 0.02);
         // Flat sapphire remains continuous across pupil and barrel, independent
         // of the internal curved reflections; its normal is the actual leaf normal.
         let cover_f = fresnel(ndv, 0.035);
-        c = interior * (1.0 - cover_f) + env_lod_at(near, env_lod(0.025)) * cover_f;
+        let cover = env_lod_at(near, env_lod(0.025)) * cover_f;
+        c = interior * (1.0 - cover_f) + cover / (vec3<f32>(1.0) + cover / 0.035);
     } else if (in.material > 2.5) {
         // A loaded model's part: its own colour, metalness and roughness. Metals tint their
         // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
@@ -1152,7 +1157,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
         if (in.material > 5.5) {
             // Frosted glass: a soft substrate beneath a separate dielectric coat.
             let coat_f = fresnel(ndv, 0.04);
-            let coat_rough = sqrt(0.16 * 0.16 + spec_aa);
+            // (Etched, the coat blurs the studio to a sheen. Smoother, it showed a softbox's
+            // edge as a line across the back when the device faced the light.)
+            let coat_rough = sqrt(0.36 * 0.36 + spec_aa);
             c = c * (1.0 - coat_f) + env_lod_tinted(near, env_lod(coat_rough), tint_k) * coat_f;
         }
         if (in.material > 3.5 && in.material < 4.5) {
@@ -1206,6 +1213,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
         c = albedo * irradiance(n) + env_lod_at(r, env_lod(0.4)) * fresnel(ndv, 0.04) * 0.8;
+    }
+    // A shoulder on the brightest tones: a pale device turned square to the key light went to
+    // flat white over its whole back, the camera plateau lost in it. Below 0.6 nothing changes.
+    let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    if (lum > 0.6) {
+        c *= (0.6 + 0.34 * (1.0 - exp(-(lum - 0.6) / 0.34))) / lum;
     }
     return c;
 }
