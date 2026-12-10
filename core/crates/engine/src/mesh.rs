@@ -363,7 +363,7 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
         return flat_body(d);
     }
     if d.model == DeviceSize::Laptop {
-        return crate::laptop::body(d, color);
+        return crate::laptop::body(d, color, logo);
     }
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
         return crate::watch::body(d, color);

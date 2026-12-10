@@ -647,7 +647,15 @@ fn floor_light() -> bool {
 // band with an edge along its front and back: a strip light, not a glow.)
 fn light_pool(local: vec2<f32>) -> vec4<f32> {
     let e = length((local - vec2<f32>(0.0, g.refl.w)) / (g.phone.xy + vec2<f32>(SHADOW_MARGIN - 0.1)));
-    let a = g.shadow.x * exp(-e * e * 4.5) * (1.0 - smoothstep(0.75, 1.0, e));
+    // Seen edge-on (a laptop's floor turns with it, and is side-on halfway through a spin) the
+    // pool was one bright line across the frame: it goes as the floor closes to a sliver.
+    let jx = dpdx(local);
+    let jy = dpdy(local);
+    let open = 2.0 * abs(jx.x * jy.y - jx.y * jy.x) / max(dot(jx, jx) + dot(jy, jy), 1e-12);
+    // (Half as strong under a laptop: its whole base lies on the floor, so the pool is wide and
+    // right against its edge, where it greyed the black the edge has to stand out from.)
+    let k = select(1.0, 0.5, g.laptop_hinge.z > 0.5);
+    let a = k * g.shadow.x * exp(-e * e * 4.5) * (1.0 - smoothstep(0.75, 1.0, e)) * smoothstep(0.02, 0.1, open);
     return vec4<f32>(g.shadow_tint.rgb * a, a);
 }
 

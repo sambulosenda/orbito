@@ -57,7 +57,7 @@ fn fonts() -> &'static [Font] {
         ]
         .iter()
         .filter_map(|p| read(p).map(|data| Font { data, index: 0, weight: None }))
-        .chain(read("/System/Library/Fonts/SFNS.ttf").map(|data| Font { data, index: 0, weight: Some(510.0) }))
+        .chain(read("/System/Library/Fonts/SFNS.ttf").map(|data| Font { data, index: 0, weight: Some(440.0) }))
         .find(Font::draws);
         if text.is_none() {
             if let Some(data) = read("/System/Library/Fonts/HelveticaNeue.ttc") {
@@ -230,8 +230,8 @@ mod system {
             if base.is_null() {
                 return None;
             }
-            // Its weight axis at 510, the Medium printed keys use.
-            let (tag, weight) = (i32::from_be_bytes(*b"wght"), 510i32);
+            // Its weight axis at 440, between Regular and Medium, as keys are printed.
+            let (tag, weight) = (i32::from_be_bytes(*b"wght"), 440i32);
             let key = CFNumberCreate(std::ptr::null(), SINT32, &tag as *const i32 as *const c_void);
             let value = CFNumberCreate(std::ptr::null(), SINT32, &weight as *const i32 as *const c_void);
             let axes = CFDictionaryCreate(std::ptr::null(), &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
