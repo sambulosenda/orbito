@@ -494,18 +494,26 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     for v in &mut mesh.vertices[hinge_from..] { v.uv[0] = 0.82; }
     // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
     // face from the top and into the deck behind it, its inside in shadow.
-    let scoop: Part = (MAT_PBR, [alu[0] * 0.74, alu[1] * 0.74, alu[2] * 0.75], alu_pbr);
-    slab(&mut mesh, Vec2::new(30.0 * MM, 1.6 * MM), 1.5 * MM, 0.0006, 0.00002,
-         frame(on_top(0.0, base.depth - 1.4 * MM, 0.0006)), scoop, scoop, scoop);
+    // (Its lip faces the key light, so it's the brightest aluminium on the base: a shade down, as
+    // it was, it read as a grey tab stuck on the deck.)
+    let lit = |k: f32| -> Part { (MAT_PBR, [(alu[0] * k).min(0.95), (alu[1] * k).min(0.95), (alu[2] * k).min(0.95)], alu_pbr) };
+    let scoop = lit(1.35);
+    slab(&mut mesh, Vec2::new(30.0 * MM, 0.9 * MM), 0.9 * MM, 0.0006, 0.00002,
+         frame(on_top(0.0, base.depth - 0.8 * MM, 0.0006)), scoop, scoop, scoop);
     let face = |at: Vec3| Mat4::from_cols(Vec3::X.extend(0.0), up.extend(0.0), along.extend(0.0), at.extend(1.0));
     // From the front: the cut's curved inside, in aluminium a shade down.
     // (About 60 mm across on a MacBook Pro; at 34 it was a slot.)
     let notch = 3.0 * MM;
     // (Its floor faces up and forward, so it's lit as the deck is: lighter than the front face
     // round it, which is turning under.)
-    let inside: Part = (MAT_PBR, [alu[0] * 1.06, alu[1] * 1.06, alu[2] * 1.06], alu_pbr);
+    let inside = lit(1.9);
+    let inside_from = mesh.vertices.len();
     slab(&mut mesh, Vec2::new(29.0 * MM, notch / 2.0), 1.5 * MM, 0.0002, 0.00005,
          face(base.point(0.0, base.depth + 0.0008, (notch / 2.0 + 0.5 * MM) / base.thickness)), inside, inside, inside);
+    // It's a hollow, so it faces up as much as forward. (Facing forward as the edge round it
+    // does, it took the edge's shade however pale its aluminium.)
+    let tilt: [f32; 3] = (up * 0.8 + along * 0.6).normalize().into();
+    for v in &mut mesh.vertices[inside_from..] { v.normal = tilt; }
 
     // The well's walls and floor.
     let keyboard_from = mesh.vertices.len();
@@ -550,7 +558,8 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let ink: Part = (MAT_PBR, [0.97, 0.97, 0.98], [0.0, 0.65]);
     // The bars on F and J, and Touch ID's sensor: a glossier black disc set in its key.
     let bar: Part = (MAT_PBR, [0.1, 0.1, 0.105], [0.0, 0.5]);
-    let sensor: Part = (MAT_PBR, [0.003, 0.003, 0.004], [0.0, 0.3]);
+    let sensor: Part = (MAT_PBR, [0.0075, 0.0075, 0.0085], [0.0, 0.36]);
+    let rim: Part = (MAT_PBR, [0.03, 0.03, 0.032], [0.0, 0.4]);
     // (A tenth of the pitch between caps, as a MacBook's: at 15% the keyboard was more gap than
     // it should be and the caps looked small.)
     let gap = pitch * 0.104;
@@ -600,8 +609,11 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
                         text(mesh, word, cap, Vec2::new(x, foot), top, ink);
                     }
                     TouchId => {
-                        let r = half_h.min(half_w) * 0.56;
+                        // The sensor: a fine ring round a disc a touch glossier than the cap.
+                        // (A black disc filling the key read as a hole in it.)
+                        let r = half_h.min(half_w) * 0.6;
                         ring(mesh, Vec2::ZERO, r / 2.0, r, top, sensor);
+                        ring(mesh, Vec2::ZERO, r, 0.22 * MM, top * Mat4::from_translation(Vec3::new(0.0, 0.0, 0.00002)), rim);
                     }
                     Fkey(icon, name) => {
                         // The icon above the key's middle, its name small at the bottom.
