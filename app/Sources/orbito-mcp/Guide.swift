@@ -525,7 +525,8 @@ let guideSections: [(title: String, body: String)] = [
       `after` (a clip's id) as the next clip on that same device: one phone showing one screen,
       then another. A device's clips share its place, look and motion.
     - **set** where it stands (x, y, z in device heights), its turn, size, `style` (screen: the
-      recording alone), name, when it shows and for how long; `linked` makes it move with Device 1.
+      recording alone), which `device` it is and its `device_color` (as `set_style`'s, for this
+      device), name, when it shows and for how long; `linked` makes it move with Device 1.
     - **split**, **delete_part**, **speed**, **freeze** cut a device's own recording, at a time on
       its clip, without touching Device 1's.
     - **move** gives any device a move of its own (no id: Device 1): it eases to a turn, a shift or

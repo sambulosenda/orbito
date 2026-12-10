@@ -311,6 +311,8 @@ let toolDefinitions: [[String: Any]] = [
                 "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
                 "pitch": ["type": "number"], "roll": ["type": "number"],
                 "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
+                "device": ["type": "string", "enum": ["laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
+                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "set: its finish. A Pixel comes in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; the others in the first six."],
                 "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
                 "hidden": ["type": "boolean"],
                 "name": ["type": "string", "description": "set: the device's name on the timeline."],

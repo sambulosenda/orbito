@@ -185,6 +185,19 @@ extension AgentBridge {
             guard d >= 0.25 else { throw Refusal("BAD_REQUEST", "duration is at least 0.25 s.") }
             t.duration = d
         }
+        // Which device it is, and its finish (as set_style's are for Device 1).
+        if let name = args["device"] as? String {
+            guard let size = Self.deviceChoices[name]?.size else {
+                throw Refusal("BAD_REQUEST", "device is laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
+            }
+            guard !t.isFaceCam else { throw Refusal("BAD_REQUEST", "A face cam has no device round it.") }
+            t.deviceSize = size
+            t.deviceColor = size.fitting(t.deviceColor)
+            t.deviceModel = ""
+        }
+        if let name = args["device_color"] as? String {
+            t.deviceColor = try Self.finish(name, on: t.deviceSize)
+        }
         if let style = args["style"] as? String {
             switch style {
             case "realistic": t.flat = false; t.screenOnly = false
@@ -208,6 +221,11 @@ extension AgentBridge {
                 "linked": lead.linked, "hidden": lead.hidden, "locked": model.isLocked(deviceTrack: lead.id),
                 "style": lead.screenOnly == true ? "screen" : lead.flat ? "flat" : "realistic",
             ]
+            if !lead.isFaceCam, lead.screenOnly != true {
+                // (Several names can mean one device: the longest is the full one.)
+                d["model"] = Self.deviceChoices.filter { $0.value.size == lead.deviceSize }.map(\.key).max { $0.count < $1.count }
+                d["device_color"] = DeviceColor.names.first { $0.1 == lead.deviceSize.fitting(lead.deviceColor) }?.0
+            }
             d["clips"] = clips.map { c -> [String: Any] in
                 var clip: [String: Any] = ["id": c.id.uuidString, "file": c.url.path,
                                            "start": c.start - t0, "end": c.start + c.duration - t0]

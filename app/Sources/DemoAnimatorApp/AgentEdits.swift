@@ -489,12 +489,7 @@ extension AgentBridge {
             }
         }
         // The device the recording plays on.
-        let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
-            "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
-            "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
-            "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
-            "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
-        ]
+        let choices = Self.deviceChoices
         if let name = args["device"] as? String {
             guard let choice = choices[name] else {
                 throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
@@ -514,11 +509,7 @@ extension AgentBridge {
         if let name = args["device_color"] as? String {
             // A finish the phone (the one this call picks, else the current one) comes in.
             let size = (args["device"] as? String).flatMap { choices[$0]?.size } ?? model.style.deviceSize
-            let finishes: [DeviceColor] = size.isAndroid ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
-            let names = finishes.compactMap { c in DeviceColor.names.first { $0.1 == c }?.0 }
-            guard let color = DeviceColor.names.first(where: { $0.0 == name })?.1, finishes.contains(color) else {
-                throw Refusal("BAD_REQUEST", "This device comes in \(names.joined(separator: ", ")).")
-            }
+            let color = try Self.finish(name, on: size)
             parts.append("Device Colour")
             changes.append {
                 model.style.deviceColor = color
@@ -670,5 +661,25 @@ extension AgentBridge {
     static func rgb(_ hex: String) throws -> Rgb {
         guard let c = Rgb(hex: hex) else { throw Refusal("BAD_REQUEST", "A colour is #RRGGBB, not “\(hex)”.") }
         return c
+    }
+}
+
+extension AgentBridge {
+    /// The devices an agent can name, for Device 1 (set_style) and the others (edit_devices).
+    static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
+            "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
+            "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
+            "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
+            "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
+    ]
+
+    /// The finish an agent named, if `size` comes in it; refused with its list otherwise.
+    static func finish(_ name: String, on size: DeviceSize) throws -> DeviceColor {
+        let finishes: [DeviceColor] = size.isAndroid ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
+        guard let color = DeviceColor.names.first(where: { $0.0 == name })?.1, finishes.contains(color) else {
+            let names = finishes.compactMap { c in DeviceColor.names.first { $0.1 == c }?.0 }
+            throw Refusal("BAD_REQUEST", "This device comes in \(names.joined(separator: ", ")).")
+        }
+        return color
     }
 }
