@@ -46,6 +46,13 @@ const SEAM_W: f32 = 0.11 * MM;
 const BUMPER_W: f32 = 2.4 * MM;
 /// How far the flat side wall's shading leans toward each face (radians), as if crowned.
 const WALL_CROWN: f32 = 0.24;
+/// The blasted spine plate's tone against the polished frame's.
+const SPINE_TONE: f32 = 0.4;
+/// How far the spine's face leans at its long sides, as a slope: shading only, the face is flat.
+const SPINE_CROWN: f32 = 0.12;
+/// The spine, measured off Apple's model: how far it stands proud of the hinge line, and its half width.
+const SPINE_PROUD: f32 = 2.0 * MM;
+const SPINE_HALF_W: f32 = 4.15 * MM;
 /// Half the length of an antenna break along the rail.
 const BREAK_HALF: f32 = 0.5 * MM;
 /// Half-width of the flexible crease zone on the inner display.
@@ -187,6 +194,56 @@ fn orientation_for(pose: DuoPose, fold_deg: f32) -> Quat {
             // outer cover display faces forward and slightly upward toward the camera.
             Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_z(-FRAC_PI_2)
         }
+    }
+}
+
+/// How far asleep each of the Duo's screens is (0 lit .. 1 off).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DuoScreens {
+    /// The inner display's half on the leaf that carries the cover screen: first to go as the
+    /// phone shuts, first to come on as it opens.
+    pub inner_lead: f32,
+    /// The inner display's other half, a moment behind.
+    pub inner_lag: f32,
+    pub cover: f32,
+}
+
+/// The inner display at rest: off while the phone's shut (fading out between 70° and 35°) and
+/// in the tent, where it faces the desk.
+fn inner_off(fold_deg: f32, outer_rotation: f32) -> f32 {
+    let folded = smoothstep(70.0, 35.0, fold_deg);
+    folded + (1.0 - folded) * outer_rotation
+}
+
+/// Which of the Duo's screens are lit at output time `t`. At rest one is: the cover while it's
+/// shut (and in the tent), the inner display otherwise. A fold that changes which is a
+/// hand-over, as on the phone: the screen being left blurs and dims out as the fold begins,
+/// neither is lit through the turn, and the other blurs in as it arrives. Shutting, the half of
+/// the inner display that swings over goes first and the cover comes on once it's shut.
+pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
+    let at_rest = |t: f64| {
+        let st = state_at(base_pose, base_fold_deg, markers, t);
+        let inner = inner_off(st.fold_deg, st.outer_rotation);
+        DuoScreens { inner_lead: inner, inner_lag: inner, cover: smoothstep(75.0, 110.0, st.fold_deg) * (1.0 - st.outer_rotation) }
+    };
+    // The fold under way, or the last one made.
+    let Some(m) = markers.iter().filter(|m| m.at <= t).max_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else {
+        return at_rest(t);
+    };
+    let from = state_at(base_pose, base_fold_deg, markers, m.at);
+    let was_off = inner_off(from.fold_deg, from.outer_rotation);
+    let will_be_off = inner_off(m.fold_deg.clamp(0.0, 180.0), if m.pose == DuoPose::Tent { 1.0 } else { 0.0 });
+    let p = ((t - m.at) / m.duration.max(0.05)) as f32;
+    if was_off > 0.5 && will_be_off < 0.5 {
+        // Opening: the hinge has barely moved by a quarter of the way through, and is nearly
+        // flat by three quarters.
+        DuoScreens { inner_lead: smoothstep(0.92, 0.6, p), inner_lag: smoothstep(1.0, 0.68, p), cover: smoothstep(0.0, 0.25, p) }
+    } else if was_off < 0.5 && will_be_off > 0.5 {
+        // Shutting: the cover starts to light as it comes shut (the hinge has all but stopped
+        // by four fifths of the way through).
+        DuoScreens { inner_lead: smoothstep(0.03, 0.3, p), inner_lag: smoothstep(0.5, 0.82, p), cover: smoothstep(1.08, 0.78, p) }
+    } else {
+        at_rest(t)
     }
 }
 
@@ -834,6 +891,11 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         for hx in [-6.6f32, 6.6] {
             b.disc(Vec2::new(hx * MM, 0.0), 0.5 * MM, 0.0005, Vec3::Z, 12, HOLE);
         }
+        // Top edge: the earpiece speaker's six holes.
+        b.xf = prev_xf * Mat4::from_cols(Vec3::X.extend(0.0), (-Vec3::Z).extend(0.0), Vec3::Y.extend(0.0), Vec3::new(-42.0 * MM, HALF_H, -LEAF_T * 0.5).extend(1.0));
+        for k in 0..6 {
+            b.disc(Vec2::new((k as f32 - 2.5) * 3.0 * MM, 0.0), 0.6 * MM, 0.0005, Vec3::Z, 12, HOLE);
+        }
         b.xf = prev_xf;
     }
 
@@ -978,84 +1040,145 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         b.xf = prev_xf;
     }
 
-    // 3. Articulated titanium hinge spine bridging the two halves seamlessly at every fold angle.
-    // The two leaves' hinge edges meet along `x = ±sep, z = 0` on the inner side and extend to
-    // `x = ±(sep + LEAF_T * sin α), z = -LEAF_T * cos α` on the outer side. Placing the curved
-    // spine right across that outer span keeps it 100% flush from 0° (closed) through 180° (open).
+    // 3. The hinge. The two leaves' hinge edges meet along `x = ±sep, z = 0` on the inner side
+    // and extend to `x = ±(sep + LEAF_T * sin α), z = -LEAF_T * cos α` on the outer side.
     b.xf = pose_xf;
     let fold_rad = ((180.0 - state.fold_deg.clamp(0.0, 180.0)) * 0.5).to_radians();
     let sep = FOLD_GAP * fold_rad.sin();
-    let outer_x = sep + (LEAF_T - edge_r * 0.4) * fold_rad.sin();
-    let outer_z = -LEAF_T * fold_rad.cos();
-    let spine_rx = outer_x.max(1.6 * MM);
-    // Protrudes smoothly behind the hinge when folded (making the iconic rounded titanium spine),
-    // and flattens nearly flush into the seam when fully unfolded at 180°.
-    let spine_rz = (LEAF_T * 0.48) * fold_rad.sin() + 0.35 * MM;
-    let spine_half_h = HALF_H - 0.95 * MM;
-    let end_round = 1.2 * MM;
-    let spine_segs = 48usize;
-    // Rounded terminal shoulders replace the old triangular caps. Each row
-    // is an elliptical section; the last rows roll inward into a flat end face.
-    let mut profile = Vec::new();
-    for sign in [-1.0f32, 1.0] {
-        for k in 0..=8 {
-            let t = if sign < 0.0 { 8 - k } else { k } as f32 / 8.0;
-            let angle = t * FRAC_PI_2;
-            let y = sign * (spine_half_h - end_round + end_round * angle.sin());
-            let inset = end_round * (1.0 - angle.cos());
-            profile.push((y, inset, angle.cos(), sign * angle.sin()));
-        }
-    }
-    let base = b.mesh.vertices.len() as u32;
-    for &(y, inset, radial_n, end_n) in &profile {
-        let rx = (spine_rx - inset).max(spine_rx * 0.25);
-        let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
-        for i in 0..=spine_segs {
-            let a = i as f32 / spine_segs as f32 * PI;
-            let (sa, ca) = a.sin_cos();
-            let radial = Vec3::new(ca / rx, 0.0, -sa / rz).normalize();
-            let n = (radial * radial_n + Vec3::Y * end_n).normalize();
-            b.vert(Vec3::new(ca * rx, y, outer_z - sa * rz), n, hinge_f);
-        }
-    }
-    let row = (spine_segs + 1) as u32;
-    for j in 0..profile.len() as u32 - 1 {
-        for i in 0..spine_segs as u32 {
-            let a = base + j * row + i;
-            b.tri(a, a + 1, a + row + 1);
-            b.tri(a, a + row + 1, a + row);
-        }
-    }
-    for &(y, inset, _, sign) in &[profile[0], profile[profile.len() - 1]] {
-        let rx = (spine_rx - inset).max(spine_rx * 0.25);
-        let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
-        let n = Vec3::Y * sign;
-        let c = b.vert(Vec3::new(0.0, y, outer_z), n, hinge_f);
-        let start = b.mesh.vertices.len() as u32;
-        for i in 0..=spine_segs {
-            let a = i as f32 / spine_segs as f32 * PI;
-            b.vert(Vec3::new(a.cos() * rx, y, outer_z - a.sin() * rz), n, hinge_f);
-        }
-        for i in 0..spine_segs as u32 { b.tri(c, start + i, start + i + 1); }
-    }
-    // Fine assembly seams near the two hinge bearings, flush with the shell.
-    if !flat {
+    if flat {
+        // The Flat look keeps a simple rounded spine right across that outer span.
+        let outer_x = sep + (LEAF_T - edge_r * 0.4) * fold_rad.sin();
+        let outer_z = -LEAF_T * fold_rad.cos();
+        let spine_rx = outer_x.max(1.6 * MM);
+        // Protrudes smoothly behind the hinge when folded (making the iconic rounded titanium spine),
+        // and flattens nearly flush into the seam when fully unfolded at 180°.
+        let spine_rz = (LEAF_T * 0.48) * fold_rad.sin() + 0.35 * MM;
+        let spine_half_h = HALF_H - 0.95 * MM;
+        let end_round = 1.2 * MM;
+        let spine_segs = 48usize;
+        // Rounded terminal shoulders replace the old triangular caps. Each row
+        // is an elliptical section; the last rows roll inward into a flat end face.
+        let mut profile = Vec::new();
         for sign in [-1.0f32, 1.0] {
-            let y = sign * (spine_half_h - 3.0 * MM);
-            let base = b.mesh.vertices.len() as u32;
-            for yy in [y - 0.08 * MM, y + 0.08 * MM] {
-                for i in 0..=spine_segs {
-                    let a = i as f32 / spine_segs as f32 * PI;
-                    let n = Vec3::new(a.cos() / spine_rx, 0.0, -a.sin() / spine_rz).normalize();
-                    let p = Vec3::new(a.cos() * spine_rx, yy, outer_z - a.sin() * spine_rz) + n * (0.012 * MM);
-                    b.vert(p, n, plain(pal.hinge.color.map(|v| v * 0.25), 0.58));
-                }
+            for k in 0..=8 {
+                let t = if sign < 0.0 { 8 - k } else { k } as f32 / 8.0;
+                let angle = t * FRAC_PI_2;
+                let y = sign * (spine_half_h - end_round + end_round * angle.sin());
+                let inset = end_round * (1.0 - angle.cos());
+                profile.push((y, inset, angle.cos(), sign * angle.sin()));
             }
+        }
+        let base = b.mesh.vertices.len() as u32;
+        for &(y, inset, radial_n, end_n) in &profile {
+            let rx = (spine_rx - inset).max(spine_rx * 0.25);
+            let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
+            for i in 0..=spine_segs {
+                let a = i as f32 / spine_segs as f32 * PI;
+                let (sa, ca) = a.sin_cos();
+                let radial = Vec3::new(ca / rx, 0.0, -sa / rz).normalize();
+                let n = (radial * radial_n + Vec3::Y * end_n).normalize();
+                b.vert(Vec3::new(ca * rx, y, outer_z - sa * rz), n, hinge_f);
+            }
+        }
+        let row = (spine_segs + 1) as u32;
+        for j in 0..profile.len() as u32 - 1 {
             for i in 0..spine_segs as u32 {
-                let a = base + i;
+                let a = base + j * row + i;
                 b.tri(a, a + 1, a + row + 1);
                 b.tri(a, a + row + 1, a + row);
             }
+        }
+        for &(y, inset, _, sign) in &[profile[0], profile[profile.len() - 1]] {
+            let rx = (spine_rx - inset).max(spine_rx * 0.25);
+            let rz = (spine_rz - inset * 0.35).max(spine_rz * 0.25);
+            let n = Vec3::Y * sign;
+            let c = b.vert(Vec3::new(0.0, y, outer_z), n, hinge_f);
+            let start = b.mesh.vertices.len() as u32;
+            for i in 0..=spine_segs {
+                let a = i as f32 / spine_segs as f32 * PI;
+                b.vert(Vec3::new(a.cos() * rx, y, outer_z - a.sin() * rz), n, hinge_f);
+            }
+            for i in 0..spine_segs as u32 { b.tri(c, start + i, start + i + 1); }
+        }
+    } else {
+        // Realistic follows Apple's own model: no barrel. Open flat, the leaves' polished back
+        // edges meet in a fine seam; as the Duo folds, a flat blasted cover plate rises between
+        // them until, shut, it is the spine. A dark core closes the hollow under the plate and
+        // shows as the gap between the leaves' rounded ends at the top and bottom.
+        let (sa, ca) = fold_rad.sin_cos();
+        // The spine never moves: a satin pillow standing proud of the hinge line. Shut, it shows
+        // whole between the two leaves' rails; as the device opens the leaves' walls close over
+        // its sides, and flat it lies wholly inside them.
+        {
+            let spine = Finish { kind: MAT_PBR, color: pal.frame.color.map(|c| c * SPINE_TONE), pbr: [1.0, 0.4], grain: 1.5 };
+            let (hw, half_h) = (SPINE_HALF_W, HALF_H - 1.3 * MM);
+            let (roll, corner) = (1.1 * MM, 1.8 * MM);
+            // Its skirt ends inside the leaves at every angle: just under the display when
+            // flat, just past the walls when shut.
+            let skirt = SPINE_PROUD - 0.3 * MM + 0.6 * MM * sa;
+            let segs = 10usize;
+            let n = 4 * (segs as u32 + 1);
+            let mut rows: Vec<(f32, f32, f32)> = vec![(0.0, -skirt, 0.0)]; // (inset, height, lean)
+            for i in 0..=8 {
+                let lean = FRAC_PI_2 * i as f32 / 8.0;
+                rows.push((roll * (1.0 - lean.cos()), roll * (lean.sin() - 1.0), lean));
+            }
+            for i in 1..=3 {
+                rows.push((roll + (hw - roll) * i as f32 / 3.0, 0.0, FRAC_PI_2));
+            }
+            let prev_xf = b.xf;
+            b.xf = pose_xf * Mat4::from_translation(Vec3::new(0.0, 0.0, -SPINE_PROUD)) * Mat4::from_rotation_y(PI);
+            let base = b.mesh.vertices.len() as u32;
+            for (k, &(d, z, lean)) in rows.iter().enumerate() {
+                b.occ = if k == 0 { 0.35 } else { 0.0 };
+                for (p, n2) in outline(hw - d, half_h - d, (corner - d).max(1e-5), segs) {
+                    // The face leans a touch toward each long side, in its shading only.
+                    let crown = Vec3::X * (SPINE_CROWN * p.x / hw * lean.sin());
+                    b.vert(Vec3::new(p.x, p.y, z), (n2 * lean.cos()).extend(lean.sin()) + crown, spine);
+                }
+            }
+            b.occ = 0.0;
+            for k in 0..rows.len() as u32 - 1 {
+                for i in 0..n {
+                    let (a0, a1) = (base + k * n + i, base + k * n + (i + 1) % n);
+                    b.tri(a0, a1, a1 + n);
+                    b.tri(a0, a1 + n, a0 + n);
+                }
+            }
+            b.xf = prev_xf;
+        }
+        // Between the leaves' rounded ends, above where the display's border strips stop, a
+        // dark ribbon follows the bend a little below the surface: without it the lit screen
+        // glows out through the gap at the top and bottom of the shut spine.
+        for sign in [1.0f32, -1.0] {
+            let base = b.mesh.vertices.len() as u32;
+            let steps = 16u32;
+            for i in 0..=steps {
+                let s = (-1.0 + 2.0 * i as f32 / steps as f32) * 1.7 * MM;
+                for y in [HALF_H - 1.25 * MM, HALF_H - 0.15 * MM] {
+                    let (p, n) = inner_surface_point(s, sign * y, state.fold_deg);
+                    b.vert(p - n * (1.2 * MM), n, SEAM);
+                    b.vert(p - n * (1.2 * MM), -n, SEAM);
+                }
+            }
+            for i in 0..steps {
+                for face in 0..2 {
+                    let a = base + i * 4 + face;
+                    b.tri(a, a + 4, a + 6);
+                    b.tri(a, a + 6, a + 2);
+                }
+            }
+        }
+        // Past the spine's ends the gap between the leaves is open, and flat there is a notch
+        // between their rounded corners: a dark floor closes both, a little above the hinge
+        // line, always wider than the gap at its depth so its long sides stay inside the leaves.
+        let z = 0.25 * MM - 1.5 * MM * ca;
+        let x = (sep + 1.5 * MM + 0.3 * MM * sa).min(SPINE_HALF_W - 0.4 * MM);
+        let y = HALF_H - 0.6 * MM;
+        for n in [-Vec3::Z, Vec3::Z] {
+            let ids = [Vec3::new(-x, -y, z), Vec3::new(x, -y, z), Vec3::new(x, y, z), Vec3::new(-x, y, z)].map(|q| b.vert(q, n, SEAM));
+            b.tri(ids[0], ids[1], ids[2]);
+            b.tri(ids[0], ids[2], ids[3]);
         }
     }
     // Flexible top and bottom bezel strips share the OLED bend, at every fold angle.
@@ -1086,42 +1209,6 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
             let a = base + i * 2;
             b.tri(a, a + 2, a + 3);
             b.tri(a, a + 3, a + 1);
-        }
-    }
-    // The hinge's end caps: the leaves' corners curl away from each other where they meet, and
-    // this carries the same wall (metal, seam, bumper lip) across the gap between two fine
-    // seams, as the real hinge's cap does. It bends with the fold like the strips above.
-    if !flat {
-        let half = 1.2 * MM * 1.2515 + 0.3 * MM;
-        let seam = 0.09 * MM;
-        let rows = edge_profile(-LEAF_T, 0.0, edge_r, RAIL_FRONT_R, RAIL_METAL_W);
-        for sign in [1.0f32, -1.0] {
-            for &(s0, s1, steps, dark) in &[(-half - seam, -half, 1u32, true), (-half, half, 12, false), (half, half + seam, 1, true)] {
-                let base = b.mesh.vertices.len() as u32;
-                for &(inset, z, nxy, nz, part) in &rows {
-                    let f = match part {
-                        _ if dark => SEAM,
-                        EdgePart::Metal => frame_f,
-                        EdgePart::Seam => SEAM,
-                        EdgePart::Lip => BUMPER,
-                    };
-                    for i in 0..=steps {
-                        let s = s0 + (s1 - s0) * i as f32 / steps as f32;
-                        let (p, n) = inner_surface_point(s, sign * (HALF_H - inset), state.fold_deg);
-                        // A hair proud of the leaves' own walls, so it wins where they overlap.
-                        let out = (Vec3::Y * sign * nxy + n * nz).normalize();
-                        b.vert(p + n * z + out * 0.0004, out, f);
-                    }
-                }
-                let row = steps + 1;
-                for j in 0..rows.len() as u32 - 1 {
-                    for i in 0..steps {
-                        let a = base + j * row + i;
-                        b.tri(a, a + 1, a + row + 1);
-                        b.tri(a, a + row + 1, a + row);
-                    }
-                }
-            }
         }
     }
 
@@ -1506,5 +1593,37 @@ mod tests {
         assert!((s1.fold_deg - 180.0).abs() < 1e-4);
         let s2 = state_at(DuoPose::Closed, 0.0, &markers, 4.0);
         assert!((s2.fold_deg - 132.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_fold_hands_over_from_one_screen_to_the_other() {
+        let open = FoldMarker { at: 1.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 0.8, turned: false };
+        let shut = FoldMarker { at: 5.0, pose: DuoPose::Closed, fold_deg: 0.0, duration: 0.8, turned: false };
+        let markers = [open, shut];
+        let at = |t: f64| screens_at(DuoPose::Closed, 0.0, &markers, t);
+        // Shut: the cover's lit, the inner display off.
+        assert_eq!(at(0.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
+        // Opening: the cover goes first, neither is lit through the turn, the inner comes on last.
+        assert!(at(1.1).cover > 0.2 && at(1.1).cover < 0.8 && at(1.1).inner_lead == 1.0);
+        assert_eq!(at(1.4), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 1.0 });
+        assert!(at(1.62).inner_lead < at(1.62).inner_lag && at(1.62).inner_lag < 1.0);
+        assert_eq!(at(3.0), DuoScreens { inner_lead: 0.0, inner_lag: 0.0, cover: 1.0 });
+        // Shutting: the half that swings over goes first, the other after it, then the cover
+        // lights once it's shut.
+        assert!(at(5.15).inner_lead > 0.3 && at(5.15).inner_lag == 0.0 && at(5.15).cover == 1.0);
+        assert!(at(5.6).inner_lead == 1.0 && at(5.6).inner_lag > 0.8 && at(5.6).cover == 1.0);
+        assert!(at(5.75).cover < 0.9 && at(5.75).cover > 0.1);
+        assert_eq!(at(6.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
+        // Nothing jumps: a frame apart is never far apart.
+        let mut t = 0.0;
+        while t < 7.0 {
+            let (a, b) = (at(t), at(t + 1.0 / 60.0));
+            assert!((a.inner_lead - b.inner_lead).abs() < 0.2 && (a.inner_lag - b.inner_lag).abs() < 0.2 && (a.cover - b.cover).abs() < 0.2, "{t}");
+            t += 1.0 / 60.0;
+        }
+        // A fold between two open poses changes nothing, and a pose at rest is as it was.
+        let book = [FoldMarker { at: 1.0, pose: DuoPose::Book, fold_deg: 110.0, duration: 0.8, turned: false }];
+        assert_eq!(screens_at(DuoPose::Open, 180.0, &book, 1.4).inner_lead, 0.0);
+        assert_eq!(screens_at(DuoPose::Tent, DuoPose::Tent.default_fold_deg(), &[], 0.0), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
     }
 }

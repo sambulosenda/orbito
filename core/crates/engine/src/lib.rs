@@ -807,6 +807,9 @@ pub struct Engine {
     bg_aspect: f32,
     /// Small blurred copy of the video: the blurred-video background and screen light.
     blur: (wgpu::TextureView, wgpu::RenderPipeline),
+    /// The iPhone Duo's inner and cover pictures, each averaged into a small texture: what a
+    /// screen going to sleep or waking is blurred from (see `screen_color`).
+    duo_soft: (wgpu::TextureView, wgpu::TextureView),
     overlay_layout: wgpu::BindGroupLayout,
     overlay_flat_pipe: wgpu::RenderPipeline,
     overlay_scene_pipe: wgpu::RenderPipeline,
@@ -1494,6 +1497,22 @@ impl Engine {
             });
             (view, pipe)
         };
+        let soft = |label: &str| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    // (Coarse enough that the blur's samples, at their widest, are no further apart than its texels.)
+                    size: wgpu::Extent3d { width: 128, height: 128, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let duo_soft = (soft("duo inner, soft"), soft("duo cover, soft"));
 
         let target = |label: &str, format: wgpu::TextureFormat| {
             device
@@ -1615,6 +1634,7 @@ impl Engine {
             bg_view,
             bg_aspect,
             blur,
+            duo_soft,
             overlay_layout,
             overlay_flat_pipe,
             overlay_scene_pipe,
@@ -2565,22 +2585,25 @@ impl Engine {
                 1.0 / self.cfg.width as f32,
                 1.0 / self.cfg.height as f32,
             ],
-            bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
+            // (Last: how much further asleep the iPhone Duo's inner display is on its second
+            // half than `style`'s sleep says of the first, plus 4 when the hinge lies across the
+            // picture. See `duo::screens_at`.)
+            bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, if self.is_duo() {
+                let dst = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                screens.inner_lag - screens.inner_lead + if dst.inner_rotation > 0.5 { 4.0 } else { 0.0 }
+            } else {
+                0.0
+            }],
             // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse), plus iPhone Duo inner screen
             // physics: Hall-effect sleep (0 awake..1 off), nano-texture matte (1.0), fold crease
             // (negative when hinge is horizontal in Tabletop pose).
             style: if self.is_duo() {
                 let dst = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
-                let sleep = if dst.outer_rotation >= 1.0 {
-                    1.0 // Tent pose: inner screen powered off so it never glows behind the open edge
-                } else {
-                    let s = ((70.0 - dst.fold_deg) / 35.0).clamp(0.0, 1.0);
-                    let folded_sleep = s * s * (3.0 - 2.0 * s);
-                    folded_sleep + (1.0 - folded_sleep) * dst.outer_rotation
-                };
-                let crease_mag = ((180.0 - dst.fold_deg) / 100.0).clamp(0.0, 1.0) * (1.0 - sleep);
+                let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let crease_mag = ((180.0 - dst.fold_deg) / 100.0).clamp(0.0, 1.0) * (1.0 - screens.inner_lead.min(screens.inner_lag));
                 let crease = crease_mag * (1.0 - 2.0 * dst.inner_rotation);
-                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), sleep, 1.0, crease]
+                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), screens.inner_lead, 1.0, crease]
             } else {
                 [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0]
             },
@@ -2930,14 +2953,9 @@ impl Engine {
                 outer.screen_uv = duo::cover_screen_uv(o_aspect, dst, o_crop, self.scroll_offset(ti));
                 outer.shadow[1] = o_turns as f32;
                 // Outer cover display uses glossy Ceramic Shield 2 (nano = 0, crease = 0), and
-                // powers off when unfolded unless a separate paired outer cover video is attached.
-                let outer_sleep = if outer_input.is_some() {
-                    0.0
-                } else {
-                    let s = ((st.fold_deg - 75.0) / 35.0).clamp(0.0, 1.0);
-                    s * s * (3.0 - 2.0 * s) * (1.0 - st.outer_rotation)
-                };
-                outer.style[1] = outer_sleep;
+                // is off while the phone's open, as the phone's is.
+                outer.style[1] = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti).cover;
+                outer.bg_params[3] = 0.0;
                 outer.style[2] = 0.0;
                 outer.style[3] = 0.0;
                 if outer_input.is_some() {
@@ -3283,7 +3301,36 @@ impl Engine {
         }
         let bg_tex = background.unwrap_or(&self.bg_view);
         let video_bg = video_group(input, bg_tex, &self.blur.0);
-        let outer_video_bg = outer_input.map(|v| video_group(v, bg_tex, &self.blur.0));
+        // The iPhone Duo's screens read their own soft copies where others read the tiny one,
+        // which are made only while a screen is part-way to sleep: nothing reads them otherwise.
+        let duo_screen_bgs = self.is_duo().then(|| {
+            let outer = outer_input.unwrap_or(input);
+            let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+            let part_way = |s: f32| s > 0.004 && s < 0.996;
+            if part_way(screens.inner_lead) || part_way(screens.inner_lag) || part_way(screens.cover) {
+                for (src, globals, to) in [(input, &self.globals_bg, &self.duo_soft.0), (outer, &self.outer_globals_bg, &self.duo_soft.1)] {
+                    let group = video_group(src, &self.bg_view, &self.black_view);
+                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("duo screen, soft"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: to,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&self.blur.1);
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_bind_group(1, &group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            (video_group(input, bg_tex, &self.duo_soft.0), video_group(outer, bg_tex, &self.duo_soft.1))
+        });
         let duo_guard = if self.is_duo() { Some(self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
         let duo_meshes = duo_guard.as_ref().and_then(|g| g.as_ref());
         // Bind groups for active extra devices that have a live frame texture.
@@ -3449,6 +3496,9 @@ impl Engine {
                     pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..pb.count, 0, 0..1);
                     pass.set_pipeline(&self.reflect_screen_pipe);
+                    if let Some((inner, _)) = &duo_screen_bgs {
+                        pass.set_bind_group(1, inner, &[]);
+                    }
                     pass.set_vertex_buffer(0, ps.vertices.slice(..));
                     pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..ps.count, 0, 0..1);
@@ -3459,7 +3509,7 @@ impl Engine {
                     }
                     if let Some(d) = duo_meshes {
                         pass.set_bind_group(0, &self.outer_globals_bg, &[]);
-                        pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                        pass.set_bind_group(1, duo_screen_bgs.as_ref().map_or(&video_bg, |b| &b.1), &[]);
                         pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
                         pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
@@ -3504,6 +3554,9 @@ impl Engine {
                 pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..pb.count, 0, 0..1);
                 pass.set_pipeline(&self.screen_pipe);
+                if let Some((inner, _)) = &duo_screen_bgs {
+                    pass.set_bind_group(1, inner, &[]);
+                }
                 pass.set_vertex_buffer(0, ps.vertices.slice(..));
                 pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..ps.count, 0, 0..1);
@@ -3514,7 +3567,7 @@ impl Engine {
                 }
                 if let Some(d) = duo_meshes {
                     pass.set_bind_group(0, &self.outer_globals_bg, &[]);
-                    pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                    pass.set_bind_group(1, duo_screen_bgs.as_ref().map_or(&video_bg, |b| &b.1), &[]);
                     pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
                     pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);

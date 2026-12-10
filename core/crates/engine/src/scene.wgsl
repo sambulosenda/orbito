@@ -89,6 +89,19 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.04045));
 }
 
+// Smooth noise 0..1 on a unit lattice, for mottled finishes.
+fn grain_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (vec3<f32>(3.0) - 2.0 * f);
+    let k = vec2<f32>(37.0, 17.0);
+    let a = i.xy + i.z * k;
+    let b = a + k;
+    let lo = mix(mix(hash(a), hash(a + vec2<f32>(1.0, 0.0)), u.x), mix(hash(a + vec2<f32>(0.0, 1.0)), hash(a + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    let hi = mix(mix(hash(b), hash(b + vec2<f32>(1.0, 0.0)), u.x), mix(hash(b + vec2<f32>(0.0, 1.0)), hash(b + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    return mix(lo, hi, u.z);
+}
+
 fn hash(p: vec2<f32>) -> f32 {
     let q = fract(p * vec2<f32>(443.897, 441.423));
     let r = q + dot(q, q.yx + 19.19);
@@ -983,7 +996,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
     // Screen-space derivatives are only defined outside branches that differ pixel to pixel, so
     // this is worked out here, before the materials part ways.
     let grain_cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
-    let grain_fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(grain_cell)));
+    let grain_step = length(fwidth(grain_cell));
+    let grain_fine = 1.0 - smoothstep(0.3, 0.8, grain_step);
+    let grain_wide = 1.0 - smoothstep(0.35, 0.9, grain_step / 3.5);
     // Negative grain selects satin-brushed metal (currently the Duo rails).
     // Evaluate derivatives before material branches to retain valid uniform control flow.
     let brush_coord = dot(grain_cell.xz, vec2<f32>(0.81, 0.59));
@@ -1107,6 +1122,11 @@ fn phone_color(in: VOut) -> vec3<f32> {
             let id = floor(grain_cell);
             let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
             c *= 1.0 + speck * 0.09 * grain_fine * in.uv.y;
+        }
+        // Grain above 1 is a coarser blast as well (the Duo's spine): soft mottling a few
+        // cells wide, which still reads when the whole device is in frame.
+        if (in.uv.y > 1.0 && grain_wide > 0.0) {
+            c *= 1.0 + (grain_noise(grain_cell / 3.5) + grain_noise(grain_cell / 1.6) - 1.0) * 0.36 * grain_wide * (in.uv.y - 1.0);
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
@@ -1335,11 +1355,45 @@ fn screen_color(in: VOut) -> vec3<f32> {
         }
     }
     c /= 9.0;
+    // How far asleep the screen is here. The iPhone Duo's inner display goes a half at a time:
+    // the second half is `bg_params.w` further asleep than the first (4 more than that when
+    // the hinge lies across the picture).
+    let across = g.bg_params.w > 2.0;
+    let second = smoothstep(-0.02, 0.02, select(in.uv.x - 0.5, 0.5 - in.uv.y, across));
+    let sleep = clamp(g.style.y + (g.bg_params.w - select(0.0, 4.0, across)) * second, 0.0, 1.0);
+    // Going to sleep, and waking, the picture goes soft before it goes dark: a disc of samples,
+    // most of the weight at its middle. Spread wide, samples of the picture itself show as so
+    // many faint copies of it (a weave, over a grid of small things), so as the disc widens
+    // they're taken from the picture averaged small instead (`small_tex`, for these screens),
+    // where each is already an area of it.
+    if (sleep > 0.004 && sleep < 0.996) {
+        let reach = 0.042 * smoothstep(0.0, 0.55, sleep);
+        let small = smoothstep(0.006, 0.016, reach);
+        let wide = vec2<f32>(1.0 / max(g.bg_params.z, 1e-3), 1.0);
+        var soft = vec3<f32>(0.0);
+        var total = 0.0;
+        for (var i = 0; i < 16; i++) {
+            let at = sqrt((f32(i) + 0.5) / 16.0);
+            let a = f32(i) * 2.3999632;
+            let w = exp(-2.0 * at * at);
+            let centre = vec2<f32>(cos(a), sin(a)) * at * reach;
+            for (var j = 0; j < 8; j++) {
+                let b = f32(j) * 0.7853982 + a * 1.7;
+                let p = d + (centre + vec2<f32>(cos(b), sin(b)) * reach * select(0.27, 0.14, (j & 1) == 1)) * wide;
+                var s = vec3<f32>(0.0);
+                if (small < 1.0) { s = textureSampleLevel(video_tex, video_samp, video_uv(p), 0.0).rgb; }
+                if (small > 0.0) { s = mix(s, textureSampleLevel(small_tex, video_samp, clamp(p, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb, small); }
+                soft += s * w;
+            }
+            total += 8.0 * w;
+        }
+        c = soft / total;
+    }
     c = censor_layer(d, c);
     c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     c = pointer_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     c = highlight_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
-    if (g.refl.z > 0.5) { return c; }
+    if (g.refl.z > 0.5) { return mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep); }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     let r = reflect(-v, n);
@@ -1350,17 +1404,17 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let room = 2.0;
     let b = dot(at, r);
     let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-    let sleep = clamp(g.style.y, 0.0, 1.0);
     let nano = clamp(g.style.z, 0.0, 1.0);
     let crease = abs(g.style.w);
     let crease_horiz = g.style.w < 0.0;
     // How much of the glass's reflection shows over the picture: a lit screen outshines the room
     // in its glass, and over a dark app what's left reads as a grey haze (round the Dynamic
     // Island, where the studio's light lands), so it's faint there and fainter over black. Asleep,
-    // the glass is a dark mirror and keeps all of it.
+    // the glass is a dark mirror: a little more of the room than over a black picture, but
+    // black glass with a soft light in it, not grey.
     let lit = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let glass = mix(mix(0.45, 1.0, smoothstep(0.02, 0.35, lit)), 1.0, sleep);
-    let glass_most = mix(0.08, 0.24, sleep);
+    let glass = mix(mix(0.45, 1.0, smoothstep(0.02, 0.35, lit)), 0.6, sleep);
+    let glass_most = mix(0.08, 0.12, sleep);
     // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
     // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
@@ -1371,17 +1425,18 @@ fn screen_color(in: VOut) -> vec3<f32> {
     }
     // Ceramic Shield 2 glossy outer glass vs. Apple Nano-Texture matte inner folding OLED:
     // nano-texture scatters studio highlights into a wider, softer satin sheen with lower glare.
-    let rough = mix(0.035, 0.24, nano);
+    // Across the bend the glass turns through the whole fold angle in a few millimetres: a sharp
+    // reflection there squeezes the studio's lights into a bright line down the hinge. The bend
+    // scatters instead, so one half's reflection runs softly into the other's.
+    var bend = 0.0;
+    if (crease > 0.001) {
+        bend = smoothstep(0.045, 0.02, abs(select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz))) * min(crease * 5.0, 1.0);
+    }
+    let rough = mix(mix(0.035, 0.24, nano), 0.8, bend);
     let f0 = mix(0.018, 0.013, nano);
     let refl_gain = mix(0.42, 0.30, nano);
     let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
     c += spec_env;
-    // Soft diffused reflection roll across the curved crease when nano-texture inner OLED bends.
-    if (crease > 0.001) {
-        let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
-        let ridge = exp(-fold_axis * fold_axis / 0.00055);
-        c += vec3<f32>(ridge * crease * 0.018 * (0.4 + 0.6 * max(dot(n, v), 0.0)));
-    }
     let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
     c += vec3<f32>(sheen * glass);
     return c;
