@@ -9,7 +9,7 @@
 //! camera and the keyboard shows below the screen. What rests on the base (the floor, its
 //! shadow, a reflection) lies in the base's plane.
 
-use crate::mesh::{outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_PBR};
+use crate::mesh::{outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_CUTOUT, MAT_GLASS, MAT_PBR};
 use glam::{Mat4, Vec2, Vec3};
 
 /// Millimetres to world units: the lid is 2 units tall, a 14-inch laptop's about 212 mm.
@@ -65,13 +65,15 @@ impl LaptopBase {
 
 /// The black strip under the screen, below the lid's ordinary bezel, and the notch's size.
 const CHIN: f32 = 6.0 * MM;
-const NOTCH: Vec2 = Vec2::new(28.0 * MM, 5.5 * MM);
+// (A 14-inch MacBook Pro's notch is an eighth of its screen across and the menu bar deep.)
+const NOTCH: Vec2 = Vec2::new(38.0 * MM, 7.0 * MM);
 
 /// A laptop whose screen has `screen_aspect` (width / height).
 pub fn dims(screen_aspect: f32) -> PhoneDims {
     let half_h = 1.0;
-    // About 4 mm of bezel round the screen (the chin's strip is added under it).
-    let screen_inset = 4.0 * MM;
+    // About 3.5 mm of black round the screen, inside the lid's rolled metal edge (the chin's
+    // strip is added under it).
+    let screen_inset = 5.0 * MM;
     let screen_half_h = half_h - screen_inset;
     let screen_half_w = screen_aspect.max(0.3) * screen_half_h;
     // The lid is about 4.5 mm thick.
@@ -105,7 +107,7 @@ fn metal(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
         // Bead-blasted aluminium: as much its own grey as a mirror of the room, so it stays silver
         // on a coloured backdrop.
         DeviceColor::Black => ([0.10, 0.10, 0.11], [0.55, 0.42]),
-        _ => ([0.66, 0.67, 0.69], [0.55, 0.36]),
+        _ => ([0.60, 0.61, 0.63], [0.55, 0.36]),
     }
 }
 
@@ -331,7 +333,9 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
     let (alu, alu_pbr) = metal(color);
     let aluminium: Part = (MAT_PBR, alu, alu_pbr);
-    let glass: Part = (MAT_GLASS, [0.0; 3], [0.0; 2]);
+    // (Its colour's red asks the shader for the deep black a phone's border has: the plain one
+    // was lighter than a dark backdrop, a grey frame round the picture.)
+    let glass: Part = (MAT_GLASS, [1.0, 0.0, 0.0], [0.0; 2]);
     let black: Part = (MAT_PBR, [0.012, 0.012, 0.014], [0.0, 0.32]);
 
     // The lid, reaching below the screen's bezel by the chin, its front black glass.
@@ -341,8 +345,19 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, aluminium, aluminium);
     // The notch: a black tab hanging into the top of the screen, over the picture.
     let notch_z = d.screen_z + 0.0006;
-    slab(&mut mesh, NOTCH / 2.0, 1.2 * MM, 0.0004, 0.0001,
-         Mat4::from_translation(Vec3::new(0.0, d.screen.y - NOTCH.y / 2.0 + 0.002, notch_z)), glass, black, black);
+    // (It runs up into the bezel by more than its corners' radius, so only its lower corners
+    // are round: stopping at the screen's edge, the upper two showed the picture round them and
+    // it read as a pill laid on the screen.)
+    let notch_y = d.screen.y - NOTCH.y / 2.0;
+    let over = 3.0 * MM;
+    slab(&mut mesh, Vec2::new(NOTCH.x / 2.0, (NOTCH.y + over) / 2.0), 2.0 * MM, 0.0004, 0.0001,
+         Mat4::from_translation(Vec3::new(0.0, notch_y + over / 2.0, notch_z)), glass, black, black);
+    // The camera in it: a small lens, a faint blue, with a black pupil.
+    for (r, c) in [(1.3 * MM, [0.0035, 0.005, 0.014]), (0.55 * MM, [0.0008, 0.001, 0.002])] {
+        let lens: Part = (MAT_CUTOUT, c, [0.0, 0.09]);
+        let z = notch_z + 0.0005 + if r < MM { 0.0001 } else { 0.0 };
+        slab(&mut mesh, Vec2::splat(r), r, 0.00005, 0.00001, Mat4::from_translation(Vec3::new(0.0, notch_y + 0.6 * MM, z)), lens, lens, lens);
+    }
 
     let Some(base) = d.base else { return mesh };
     // The base: a slab lying in its own plane, its top along `dir` from the hinge. Its local x is
@@ -362,14 +377,18 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         edges: (3.6 * MM, 1.2 * MM),
         // Bright at the top, near black where it rolls under toward the floor.
         side_shade: &|t| 0.95 * (1.0 - t).powf(1.1),
-        front_shade: &|p| 0.22 * (p.y / depth + 0.5).clamp(0.0, 1.0),
+        front_shade: &|p| 0.32 * (p.y / depth + 0.5).clamp(0.0, 1.0),
         back_shade: 0.9,
     };
     shell(&mut mesh, Vec2::new(d.half_w, depth / 2.0), 9.0 * MM, half_t, frame(base.point(0.0, depth / 2.0, 0.5)),
           (aluminium, aluminium, aluminium), &finish);
-    // The hinge: a dark bar along the lid's foot, behind the chin.
+    // The hinge: a dark bar along the lid's foot, behind the chin. Matte and in the lid's
+    // shadow: glossier, it caught the studio and read as a grey rail laid across the deck.
+    let hinge: Part = (MAT_PBR, [0.005, 0.005, 0.006], [0.0, 0.7]);
+    let hinge_from = mesh.vertices.len();
     slab(&mut mesh, Vec2::new(d.half_w * 0.84, 3.0 * MM), 2.5 * MM, d.half_depth * 1.3, 1.2 * MM,
-         Mat4::from_translation(Vec3::new(0.0, lid_bottom + 1.5 * MM, -0.5 * MM)), black, black, black);
+         Mat4::from_translation(Vec3::new(0.0, lid_bottom + 1.5 * MM, -0.5 * MM)), hinge, hinge, hinge);
+    for v in &mut mesh.vertices[hinge_from..] { v.uv[0] = 0.82; }
     // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
     // face from the top and into the deck behind it, its inside in shadow.
     let scoop: Part = (MAT_PBR, [alu[0] * 0.55, alu[1] * 0.55, alu[2] * 0.56], [1.0, 0.35]);
@@ -451,7 +470,8 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
                         let x = if let Left(_) = label { -half_w + inset * 0.8 } else { half_w - inset * 0.8 - text_width(word, cap) };
                         text(mesh, word, cap, Vec2::new(x, -half_h + inset), top, ink);
                     }
-                    TouchId => ring(mesh, Vec2::ZERO, (kh - gap) * 0.36, 0.35 * MM, top, ink),
+                    // A fine groove in the key, not a printed circle.
+                    TouchId => ring(mesh, Vec2::ZERO, (kh - gap) * 0.36, 0.3 * MM, top, (MAT_PBR, [0.035, 0.035, 0.038], [0.0, 0.4])),
                     Fkey(icon, name) => {
                         // The icon over the key's middle, its name small at the bottom.
                         let (ic, nc) = (pitch * 0.3, pitch * 0.12);
