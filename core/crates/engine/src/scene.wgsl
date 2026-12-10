@@ -1031,7 +1031,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
     } else if (in.material > 6.5) {
         // Absorbing display mask with restrained AR glass, never a grey raised sticker.
         let mask_f = fresnel(ndv, 0.008);
-        c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.018));
+        // (Its ceiling keeps it darker than a dark app's background round it: lighter, the
+        // island was a grey pill on the screen.)
+        c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.004));
     } else if (in.material > 4.5 && in.material < 5.5) {
         let determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
         let handedness = select(-1.0, 1.0, determinant >= 0.0);
@@ -1181,7 +1183,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // into one even grey band, which read as painted plastic rather than black glass.
         // Ceiling measured off Apple's own Duo model in Matte: its border sits at ~25/255 and
         // only lifts toward ~50 where the glass rolls over at the edge.
-        c = vec3<f32>(0.0035) + glass_refl / (vec3<f32>(1.0) + glass_refl / 0.016);
+        // A phone's border (its colour's red says so) is deeper: it sits against the app, and
+        // has to stay darker than a dark app's background, as Matte's iPhone border does (5-14).
+        let deep = step(0.5, in.color.r);
+        c = vec3<f32>(mix(0.0035, 0.0012, deep)) + glass_refl / (vec3<f32>(1.0) + glass_refl / mix(0.016, 0.0042, deep));
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
@@ -1413,7 +1418,9 @@ fn screen_color(in: VOut) -> vec3<f32> {
     // the glass is a dark mirror: a little more of the room than over a black picture, but
     // black glass with a soft light in it, not grey.
     let lit = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let glass = mix(mix(0.45, 1.0, smoothstep(0.02, 0.35, lit)), 0.6, sleep);
+    // (Lit, it shows a tenth of what it did: a dark app under a softbox went grey from corner to
+    // corner, where a screen that's on shows its picture and the faintest of the room.)
+    let glass = mix(mix(0.07, 0.3, smoothstep(0.02, 0.35, lit)), 0.6, sleep);
     let glass_most = mix(0.08, 0.12, sleep);
     // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);

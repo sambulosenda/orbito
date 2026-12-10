@@ -166,7 +166,7 @@ impl PhoneDims {
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.018 * k } else { 0.025 * k },
+            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.018 * k } else { IPHONE_EDGE * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
@@ -204,6 +204,15 @@ impl PhoneDims {
         }
     }
 
+    /// How far the frame's rounding runs down the side, from the front face (and up it, from the
+    /// back). `edge_r` is how far it runs in from the outline, which is all of the frame the
+    /// front shows: on an iPhone that's a millimetre, round a black border wider than it, while
+    /// the side is rounded over nearly two.
+    pub fn edge_z(&self) -> f32 {
+        let iphone = !self.flat && matches!(self.model, DeviceSize::Pro | DeviceSize::ProMax) && !is_tablet(self.screen.x / self.screen.y);
+        if iphone { self.edge_r * (IPHONE_EDGE_Z / IPHONE_EDGE) } else { self.edge_r }
+    }
+
     pub fn screen_half(&self) -> Vec2 {
         self.screen
     }
@@ -214,6 +223,10 @@ impl PhoneDims {
 }
 
 /// Tablet screens are close to 4:3 (either orientation); phones are 19.5:9 or so.
+/// An iPhone's frame as the front shows it (1.05 mm of its 150), and the rounding down its side.
+const IPHONE_EDGE: f32 = 0.014;
+const IPHONE_EDGE_Z: f32 = 0.025;
+
 pub fn is_tablet(screen_aspect: f32) -> bool {
     screen_aspect.max(1.0 / screen_aspect) < 1.7
 }

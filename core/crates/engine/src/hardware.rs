@@ -39,7 +39,8 @@ const fn plain(color: [f32; 3], rough: f32) -> Finish {
 }
 
 /// Black front glass (the bezel shader): also the camera pill over the screen.
-const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
+/// (Its colour isn't one: red set asks the bezel shader for the deeper black of a phone's border.)
+const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [1.0, 0.0, 0.0], pbr: [0.0; 2], grain: 0.0 };
 /// Cover glass over a black interior: a faint, sharp reflection (kept as a dark mirror so it
 /// reads black, not grey, under a bright studio).
 const LENS_GLASS: Finish = metal([0.011, 0.011, 0.013], 0.035);
@@ -96,7 +97,7 @@ impl Palette {
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         // Antenna lines: plastic matched to the metal, a little duller and greyer.
         let grey = (metal_c[0] + metal_c[1] + metal_c[2]) / 3.0;
-        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.62 + 0.010);
+        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.8 + 0.010);
         Palette {
             body: satin(metal_c, 0.44),
             button: satin(scaled(metal_c, 1.03), 0.34),
@@ -104,7 +105,9 @@ impl Palette {
             // Colour-matched frosted Ceramic Shield back glass: cohesive with the unibody
             // aluminium, distinguished by a cleaner, smoother satin reflection than bead-blasted metal.
             back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [0.36, 0.28], grain: 0.20 },
-            antenna: plain(antenna, 0.6),
+            // It takes the light as the metal does, or on the shaded side of the frame a matt
+            // band stands out pale and reads as a step in the edge.
+            antenna: Finish { kind: MAT_PBR, color: antenna, pbr: [0.5, 0.5], grain: 0.0 },
             screw: metal(scaled(metal_c, 0.85), 0.3),
             camera_control: metal(scaled(metal_c, 0.78), 0.10),
             // Lifted a little, or on the dark finishes a mirror would vanish into the glass.
@@ -428,16 +431,23 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
 /// unibody rail with exact analytic normals `(offset, z, n_out, n_z)` so highlights flow without
 /// a crease into the flat side walls, front glass and rear aluminium.
 fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
-    let e = d.edge_r;
+    // A quarter of an ellipse at each face: `e` in from the outline, `ez` along the side.
+    let (e, ez) = (d.edge_r, d.edge_z());
     let steps = 24usize;
     let mut path = Vec::with_capacity(2 * (steps + 1));
+    let normal = |a: f32| {
+        let n = Vec2::new(a.cos() / e, a.sin() / ez).normalize();
+        (n.x, n.y)
+    };
     for k in 0..=steps {
         let a = -FRAC_PI_2 + FRAC_PI_2 * k as f32 / steps as f32;
-        path.push((-e + e * a.cos(), -d.half_depth + e + e * a.sin(), a.cos(), a.sin()));
+        let (nx, nz) = normal(a);
+        path.push((-e + e * a.cos(), -d.half_depth + ez + ez * a.sin(), nx, nz));
     }
     for k in 0..=steps {
         let a = FRAC_PI_2 * k as f32 / steps as f32;
-        path.push((-e + e * a.cos(), d.half_depth - e + e * a.sin(), a.cos(), a.sin()));
+        let (nx, nz) = normal(a);
+        path.push((-e + e * a.cos(), d.half_depth - ez + ez * a.sin(), nx, nz));
     }
     path
 }
@@ -546,7 +556,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         // ----- sides: local +Z out of the side, local X up the phone -----
         // Each side's flat wall is a panel with a recess cut for every button; the button
         // stands in its recess with a gap all round. (centre, half length, height, finish)
-        let half_t = (hd - d.edge_r) * 0.5; // half thickness of a button
+        let half_t = (hd - d.edge_z()) * 0.5; // half thickness of a button
         // The camera control: a flush strip of dark sapphire in a polished surround.
         let sapphire = metal(pal.camera_control.color.map(|c| c * 0.55), 0.05);
         // Placed by their distance from the top edge, which is the same on every phone.
@@ -568,7 +578,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
                     .iter()
                     .map(|&(x, half_len, _, _)| (x, well(half_len).iter().map(|(p, n)| Vec2::new(x, 0.0) + *p + *n * lip).collect()))
                     .collect();
-                b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_r)), Vec2::new(side_run, hd - d.edge_r), &cut, pal.body);
+                b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_z())), Vec2::new(side_run, hd - d.edge_z()), &cut, pal.body);
                 let soft_lip = Finish { pbr: [pal.body.pbr[0] * 0.75, 0.62], ..pal.body };
                 for &(x, half_len, height, f) in &placed {
                     let flush = height < 0.002;
@@ -595,7 +605,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
 
         // ----- bottom edge: local +Z out of the bottom, local X along it, local Y front to back -----
         b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2), |b| {
-            b.at(Mat4::from_scale(Vec3::new(k, k, k / long)), |b| bottom_hardware(b, end_run / k, (hd - d.edge_r) / k));
+            b.at(Mat4::from_scale(Vec3::new(k, k, k / long)), |b| bottom_hardware(b, end_run / k, (hd - d.edge_z()) / k));
         });
 
         // ----- front: the earpiece slit in the bezel above the screen -----
@@ -603,7 +613,9 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         let glass_top = 1.0 - d.edge_r / long;
         b.at(translate(0.0, (screen_top + glass_top) * 0.5, hd + GLASS_PROUD + DECAL), |b| {
             let half = ((glass_top - screen_top) * 0.16).max(0.0015);
-            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
+            // Under the glass it's a shade off the border's black, no more: a grey bar there
+            // is the first thing the eye finds on a dark phone.
+            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, Finish { kind: MAT_CUTOUT, color: [0.0004; 3], pbr: [0.0, 0.09], grain: 0.0 });
         });
 
         // ----- front: the compact iPhone 18 Pro Dynamic Island pill over the screen -----
@@ -623,11 +635,13 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
             b.at(translate(0.0, mid, d.screen_z + 0.0012), |b| {
                 let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
                 b.cap(&outline(half_w, half_h, half_h * 0.995, 32), 0.0, 0.0, cutout);
-                // Stealth recessed front camera behind the pill's glass: stays deep obsidian head-on
-                // and catches only a subtle blue-violet optical glint at an angle.
+                // The front camera behind the pill's glass: a lens just told from the black round
+                // it by its coating's deep blue, and the dark of its opening in the middle.
                 b.at(translate(half_w * 0.50, 0.0, 0.0003), |b| {
-                    b.cap(&circle(half_h * 0.34, 32), 0.0, 0.0002,
-                        Finish { color: [0.001, 0.0017, 0.003], ..cutout });
+                    b.cap(&circle(half_h * 0.40, 32), 0.0, 0.0002,
+                        Finish { color: [0.0035, 0.005, 0.014], ..cutout });
+                    b.cap(&circle(half_h * 0.17, 24), 0.0, 0.0004,
+                        Finish { color: [0.0008, 0.001, 0.002], ..cutout });
                 });
             });
         }
