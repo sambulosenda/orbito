@@ -235,7 +235,8 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "android", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "The phone's finish. iPhone: silver, black, glacier, burgundy, blue, orange. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, cobalt-violet, silver-shadow, white."],
                 "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Orbito of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
@@ -286,6 +287,45 @@ let toolDefinitions: [[String: Any]] = [
                 "by": ["type": "number", "description": "slip: recording seconds to shift the clip's footage (negative is earlier); roll: seconds to move the cut."],
                 "in_point": ["type": "number", "description": "trim: seconds of the edited timeline where the video starts."],
                 "out_point": ["type": "number", "description": "trim: where it ends."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "edit_devices",
+        "description": "The extra devices of a project open in Orbito (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip or (whole_device) the device; reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
+                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
+                "id": ["type": "string", "description": "The device clip (ids from list). move: the device to move (none: Device 1)."],
+                "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
+                "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
+                "after": ["type": "string", "description": "add: a clip id: the files play on that device after its last clip."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence"], "description": "add, layout: how the devices are arranged."],
+                "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
+                "scale": ["type": "number", "description": "Size against Device 1 (0.9 is a little smaller)."],
+                "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
+                "pitch": ["type": "number"], "roll": ["type": "number"],
+                "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
+                "device": ["type": "string", "enum": ["laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
+                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "set: its finish. A Pixel comes in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; the others in the first six."],
+                "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
+                "hidden": ["type": "boolean"],
+                "name": ["type": "string", "description": "set: the device's name on the timeline."],
+                "start": ["type": "number", "description": "set, add: when the clip appears. move: when the move starts."],
+                "duration": ["type": "number", "description": "set: how long the clip shows. move: how long the move takes (2)."],
+                "whole_device": ["type": "boolean", "description": "delete: the device and all its clips, not only this clip."],
+                "by": ["type": "integer", "description": "reorder: -1 up, 1 down."],
+                "time": ["type": "number", "description": "split, delete_part, speed, freeze: where, on the clip's span."],
+                "rate": ["type": "number", "description": "speed: 0.1-8."],
+                "seconds": ["type": "number", "description": "freeze: how long to hold (1)."],
+                "pan_x": ["type": "number"], "pan_y": ["type": "number", "description": "move: shift across the frame, fractions of it."],
+                "zoom": ["type": "number", "description": "move: nearer (above 1) or further (0.3-3)."],
+                "hold": ["type": "boolean", "description": "move: keep the pose after (true), or ease back."]
             ],
             "required": ["project", "op"]
         ]
@@ -356,14 +396,17 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "make_video",
-        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook, big and on two lines; on an opening card for a launch or a wide recording), ends a reel of a phone's recording on an end card over the app (app_name, the headline, an App Store button), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
+        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook, big and on two lines; on an opening card for a launch or a wide recording), ends a reel of a phone's recording, or a website's hero, on an end card over the app (app_name, the headline, a button), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
                 "destination": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"], "description": "reels: 9:16, about 15 s. appStore: both App Store preview sizes, 15-30 s. website: 16:9 hero, about 12 s. launch: 16:9 and 1:1, about 20 s, with cards naming the app. walkthrough: 16:9, the whole recording."],
                 "headline": ["type": "string", "description": "The headline: a few words on what the app does (describe_project's tapped words help). Omit for none."],
-                "app_name": ["type": "string", "description": "The app's name, for a launch's opening and closing cards (the headline goes under it)."],
+                "app_name": ["type": "string", "description": "The app's name: a launch's opening and closing cards (the headline under it), and the end card a reel or a website's hero ends on."],
+                "button": ["type": "string", "description": "The end card's button, e.g. \"Try it free\" (default: the App Store's for a phone, \"Download for Mac\" for a Mac window, \"Get started\" for a website)."],
+                "logo": ["type": "string", "description": "Absolute path of the app's icon (a picture) for the end card, beside its name. Without one (or a brand kit's), the card has no icon."],
+                "logo_from_recording": ["type": "array", "items": ["type": "number"], "description": "Or the icon cut from the recording: [time (video seconds), x, y, w, h], the area 0...1 of the recorded screen (the app's own glyph, a website's logo), its corners rounded like an app icon's."],
                 "music": ["type": "string", "description": "Absolute path of a music file to add and cut to."],
                 "folder": ["type": "string", "description": "Absolute path of the folder to export into (default: the project's folder, or Movies/Orbito)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
@@ -448,7 +491,11 @@ let toolDefinitions: [[String: Any]] = [
                 "scheme": ["type": "string"],
                 "app_path": ["type": "string", "description": "Or: a .app built for the Simulator."],
                 "source": ["type": "string", "description": "The Simulator (from list_simulators); with one booted it can be left out."],
-                "headline": ["type": "string", "description": "The video's words (default: the app's first heading, if it has one of 2-7 words)."],
+                "headline": ["type": "string", "description": "The video's words (default: the one Claude gives the take, else the app's first heading, if it has one of 2-7 words)."],
+                "show": ["type": "string", "description": "What the take should show, in a sentence (\"adding a habit and ticking it off\"). Default: what the app is for, as its screens say."],
+                "explorer": ["type": "string", "enum": ["claude", "rules"], "description": "Who chooses what the take shows. claude (default when Claude Code is installed): reads each screen and picks one move at a time (taps, typing, scrolling), Orbito refusing what it never does by itself. rules: the largest safe button three deep, then the tabs. The reply's chosen_by says which it was."],
+                "look": ["type": "boolean", "description": "Send Claude a picture of every screen as well as its words. Default: only for screens drawn mostly without names (a game, a canvas, icon-only buttons), where it may then tap a spot on the picture."],
+                "keep_changes": ["type": "boolean", "description": "Default false: the app's data is copied aside once it's past its first run and put back before the take and after the run, so exploring leaves no trace (in the take or in the app). true leaves whatever the run did in the app."],
                 "location": ["type": "string", "description": "\"latitude,longitude\" for an app with a map or nearby places."],
                 "fresh": ["type": "boolean", "description": "Wipe the app's data first so it opens as on first install: onboarding, free uses not yet spent. Signs it out and loses what's in it: only for a test copy, never an app someone uses."],
                 "destinations": ["type": "array", "items": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"]], "description": "Default reels, appStore, website."],
@@ -873,6 +920,7 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     input.taps = (f.edits?.remap(f.touches) ?? f.touches).tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
     input.gestures = f.touches.tracks.map { $0.begin...max($0.begin, $0.end) }
     input.edits = f.edits
+    input.folds = f.liveFolds.map { ($0.at - t0)...($0.at - t0 + $0.duration) }
     if !scene.isStill {
         let pauses = try await IdleDetection.find(p.footage, breaks: f.touches.tracks.map(\.begin))
         let spans: [(Double, Double)]
@@ -915,7 +963,9 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
     let views = Review.closeUpViews(input.device[f.aspect] ?? [])
     if !views.isEmpty {
         let frames = await scene.recordingFrames(at: views.map { t0 + $0.time })
-        empty = Review.emptyCloseUps(views, frames: frames, taps: input.taps, shots: f.liveShots, aspect: f.aspect)
+        let pointer = (f.edits?.remap(f.touches) ?? f.touches).pointer
+        empty = Review.emptyCloseUps(views, frames: frames, taps: input.taps, shots: f.liveShots, aspect: f.aspect,
+                                     pointer: pointer.map { p in { p.position(at: t0 + $0) } })
     }
     let issues = Review.check(input) + f.liveTitles.filter { low.contains($0.id) }.map { Review.lowContrastIssue($0, aspect: f.aspect) } + empty
     return issues.sorted { ($0.start, $0.kind.rawValue) < ($1.start, $1.kind.rawValue) }
@@ -1151,7 +1201,65 @@ func parseRotationMarkers(_ raw: Any?) -> [DeviceRotation] {
 
 // MARK: - Tool Execution
 
-func callTool(name: String, args: [String: Any]) async -> [String: Any] {
+/// Set when Orbito's own Notes chat runs this server (ORBITO_NOTES_PROJECT = the window's
+/// "live:<id>"): the agent there reads words out of the project, which anyone's recording can
+/// put there, so the server itself holds it to looking at that one project and editing it,
+/// whatever it's talked into asking for. No files written where it says, no other project.
+let notesProject = ProcessInfo.processInfo.environment["ORBITO_NOTES_PROJECT"].flatMap { $0.isEmpty ? nil : $0 }
+let notesTools: Set<String> = ["describe_project", "orbito_guide", "orbito_status", "list_presets", "render_frame",
+                               "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
+                               "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
+                               "polish_project", "generate_captions", "undo"]
+
+/// Arguments that name a file or folder, in any tool: refused outright in Notes mode, whatever
+/// their value (deny by name, as well as by value below).
+let notesPathKeys: Set<String> = ["app_path", "brand_logo", "captions_file", "face_cam", "folder", "input_path", "logo",
+                                  "music_path", "output_path", "output_project_path", "path", "paths", "picture",
+                                  "project_path", "save_srt_path", "output_dir", "extra_devices"]
+
+/// A file path or file URL anywhere in a call's arguments (nested too), for Notes mode to refuse:
+/// a known path argument by its name, or any value that could resolve to a file.
+func notesPath(in value: Any, key: String? = nil) -> String? {
+    if let key, notesPathKeys.contains(key) { return key }
+    switch value {
+    case let text as String:
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        let lower = t.lowercased()
+        if t.hasPrefix("/") || t.hasPrefix("~") || t.hasPrefix("$") || lower.hasPrefix("file:") || t.contains("..") { return t }
+        // A relative path to something that's there (from where this server runs), or that reads
+        // as one ("folder/name.ext").
+        if t.contains("/") {
+            if FileManager.default.fileExists(atPath: URL(fileURLWithPath: t).standardized.path) { return t }
+            if let last = t.split(separator: "/").last, last.contains("."), !last.hasSuffix(".") { return t }
+        }
+        return nil
+    case let list as [Any]:
+        return list.lazy.compactMap { notesPath(in: $0) }.first
+    case let dict as [String: Any]:
+        return dict.lazy.compactMap { notesPath(in: $0.value, key: $0.key) }.first
+    default:
+        return nil
+    }
+}
+
+func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
+    var args = given
+    if let notesProject {
+        guard notesTools.contains(name) else {
+            return toolResult("\(name) isn't available from Orbito's Notes: it's done with the app's own buttons.", isError: true)
+        }
+        // Nor a file of its choosing, read or written, under any argument: judged by the values, not
+        // by a list of names, so a path argument added to a tool later is refused here too.
+        if let path = notesPath(in: args) {
+            return toolResult("Files can't be used from Orbito's Notes (“\(path.prefix(60))”): add pictures, music or logos with the app's own buttons.", isError: true)
+        }
+        // And nothing kept beyond this project, where Undo can't reach it (the user's brand kit).
+        if args["save_brand"] as? Bool == true {
+            return toolResult("The brand kit is changed in Settings, not from Orbito's Notes; brand_* without save_brand changes this video only.", isError: true)
+        }
+        if !["orbito_guide", "orbito_status", "list_presets"].contains(name) { args["project"] = notesProject }
+    }
     do {
         switch name {
         case "orbito_guide":
@@ -1215,7 +1323,7 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
 
-        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
+        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
             return toolResult(try AgentLink.call(op, args: args, agent: agentName))
@@ -1534,7 +1642,6 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             let media = try await MediaInput.load(inputURL)
             let px = try await media.pixelSize()
             var style = defaultStyle
-            style.deviceLogo = false
             style.deviceSize = .matching(pixels: px)
             // A Mac app or a website shows as the screen alone, as the app does.
             style.screenOnly = DeviceSize.isComputerScreen(pixels: px)
@@ -1676,7 +1783,6 @@ func callTool(name: String, args: [String: Any]) async -> [String: Any] {
             if let p = args["preset"] as? String, let found = motionPresets.first(where: { $0.name == p }) {
                 options.motion = found.preset
             }
-            options.style.deviceLogo = false
             let media = try await MediaInput.load(inputURL)
             let px = try await media.pixelSize()
             options.style.deviceSize = .matching(pixels: px)

@@ -167,8 +167,25 @@ struct CanvasDevice: View {
     let preview: PreviewController
     @State private var drag: (startX: Float, startY: Float, startYaw: Float, startPitch: Float, rotating: Bool, snapX: Float?, snapY: Float?)?
     @State private var hovering = false
+    /// The gizmo: the pointer over its handles, one held, and a moment's grace after the pointer
+    /// leaves so it doesn't flicker between the device and its rings.
+    @State private var gizmoHovering = false
+    @State private var gizmoHeld = false
+    @State private var gizmoChanged = false
+    @State private var lingering = false
+    @State private var linger: Task<Void, Never>?
+    /// View › Show Device Handles: the gizmo stays up without hovering.
+    @AppStorage("showDeviceHandles") private var pinned = false
 
     private static let snaps: [Float] = [0, -1.0 / 6, 1.0 / 6]
+
+    private var gizmoVisible: Bool {
+        !model.isLocked(.video) && (pinned || hovering || gizmoHovering || gizmoHeld || lingering || drag != nil)
+    }
+
+    private var pose: GizmoPose {
+        GizmoPose(pitch: model.style.devicePitchDeg, yaw: model.style.deviceYawDeg, roll: model.style.deviceRollDeg)
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -185,6 +202,7 @@ struct CanvasDevice: View {
                         .contentShape(shape)
                         .onHover(inside: shape) { inside in
                             hovering = inside
+                            holdGizmo()
                             if inside { NSCursor.openHand.push() } else { NSCursor.pop() }
                         }
                         .onTapGesture {
@@ -196,7 +214,7 @@ struct CanvasDevice: View {
                         .gesture(DragGesture(minimumDistance: 3)
                             .onChanged { v in model.canvasDragging = true; movePrimary(by: v.translation, in: geo.size) }
                             .onEnded { _ in drag = nil; model.canvasDragging = false })
-                        .help(model.hasMultipleDevices ? "Drag to place Device 1 · Option-drag to turn" : "Drag to place the device")
+                        .help(model.hasMultipleDevices ? "Drag to place Device 1 · use the rings to turn it" : "Drag to place the device · use the rings to turn it")
                         .accessibilityElement()
                         .accessibilityLabel(model.hasMultipleDevices ? "Device 1" : "Device")
                         .accessibilityAction(named: "Move Left") { nudge(dx: -0.02, dy: 0) }
@@ -216,6 +234,21 @@ struct CanvasDevice: View {
                                 .allowsHitTesting(false)
                         }
                     }
+                }
+                if gizmoVisible {
+                    DeviceGizmo(preview: preview, size: geo.size, pose: pose,
+                                began: { model.preview.pause(); model.canvasDragging = true; gizmoHeld = true; gizmoChanged = false },
+                                changed: { p in
+                                    if !gizmoChanged { model.checkpoint(); gizmoChanged = true }
+                                    model.style.devicePitchDeg = p.pitch
+                                    model.style.deviceYawDeg = p.yaw
+                                    model.style.deviceRollDeg = p.roll
+                                },
+                                moved: { t in movePrimary(by: t, in: geo.size, turning: false) },
+                                ended: { drag = nil; gizmoHeld = false; model.canvasDragging = false },
+                                hovering: $gizmoHovering)
+                        .transition(.opacity)
+                        .onChange(of: gizmoHovering) { holdGizmo() }
                 }
                 // Extra 3D device handles (click to select, drag to position, Option-drag to turn).
                 ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
@@ -239,12 +272,22 @@ struct CanvasDevice: View {
         return pts.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
     }
 
-    private func movePrimary(by t: CGSize, in size: CGSize) {
+    /// After the pointer leaves the device or its handles, the handles stay a moment.
+    private func holdGizmo() {
+        linger?.cancel()
+        lingering = true
+        linger = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { lingering = false }
+        }
+    }
+
+    private func movePrimary(by t: CGSize, in size: CGSize, turning: Bool? = nil) {
         guard size.width > 0, size.height > 0 else { return }
         if drag == nil {
             model.preview.pause()
             model.checkpoint()
-            let rotating = NSEvent.modifierFlags.contains(.option)
+            let rotating = turning ?? NSEvent.modifierFlags.contains(.option)
             if model.hasMultipleDevices {
                 drag = (model.primaryPlacement.posX, model.primaryPlacement.posY, model.style.deviceYawDeg, model.style.devicePitchDeg, rotating, nil, nil)
             } else {
@@ -253,8 +296,8 @@ struct CanvasDevice: View {
         }
         guard var d = drag else { return }
         if d.rotating {
-            model.style.deviceYawDeg = min(max(d.startYaw + Float(t.width / size.width) * 120, -60), 60)
-            model.style.devicePitchDeg = min(max(d.startPitch - Float(t.height / size.height) * 90, -40), 40)
+            model.style.deviceYawDeg = min(max(d.startYaw + Float(t.width / size.width) * 120, GizmoPose.yawRange.lowerBound), GizmoPose.yawRange.upperBound)
+            model.style.devicePitchDeg = min(max(d.startPitch - Float(t.height / size.height) * 90, GizmoPose.pitchRange.lowerBound), GizmoPose.pitchRange.upperBound)
             return
         }
         if model.hasMultipleDevices {

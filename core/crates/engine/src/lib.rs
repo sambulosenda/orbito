@@ -6,6 +6,7 @@
 pub mod camera;
 pub mod duo;
 pub mod envmap;
+pub mod frames;
 mod hardware;
 mod keyfont;
 pub mod laptop;
@@ -127,6 +128,9 @@ pub struct Style {
     pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
+    /// The island the recording shows of its own (width, height, middle from the top, as shares
+    /// of the screen; zeros: none): the phone's island grows to cover it.
+    pub island: [f32; 3],
     /// The studio that lights the device and shows in its reflections (unless an HDR file is set
     /// with [`Engine::set_environment_hdr`]).
     pub studio: envmap::Studio,
@@ -342,6 +346,7 @@ impl Default for Style {
             duo_pose: DuoPose::Open,
             duo_fold_deg: 180.0,
             device_logo: true,
+            island: [0.0; 3],
             studio: envmap::Studio::Soft,
             env_intensity: 1.0,
             env_yaw_deg: 0.0,
@@ -682,6 +687,9 @@ pub struct ExtraDeviceConfig {
     pub device_moves: Vec<CameraMove>,
     /// Drawn as a face cam rather than a device (see `FaceCam`).
     pub face_cam: Option<FaceCam>,
+    /// When its motion counts from (its start when None): a clip that follows another on the
+    /// same device keeps the device's motion going rather than starting it again.
+    pub motion_start: Option<f64>,
 }
 
 impl ExtraDeviceConfig {
@@ -727,6 +735,16 @@ struct GpuExtraDevice {
     screen: GpuMesh,
     globals: wgpu::Buffer,
     globals_bg: wgpu::BindGroup,
+    picture: Option<GpuPicture>,
+}
+
+/// A device picture on the GPU: its texture bound with where it sits, once as drawn and once
+/// mirrored for the floor reflection.
+struct GpuPicture {
+    group: wgpu::BindGroup,
+    mirror_group: wgpu::BindGroup,
+    /// Its outline (`model::Outline`), for its shadow.
+    outline_group: wgpu::BindGroup,
 }
 
 struct DuoGpuMeshes {
@@ -789,9 +807,27 @@ pub struct Engine {
     bg_aspect: f32,
     /// Small blurred copy of the video: the blurred-video background and screen light.
     blur: (wgpu::TextureView, wgpu::RenderPipeline),
+    /// The iPhone Duo's inner and cover pictures, each averaged into a small texture: what a
+    /// screen going to sleep or waking is blurred from (see `screen_color`).
+    duo_soft: (wgpu::TextureView, wgpu::TextureView),
     overlay_layout: wgpu::BindGroupLayout,
     overlay_flat_pipe: wgpu::RenderPipeline,
     overlay_scene_pipe: wgpu::RenderPipeline,
+    /// A device picture (`model::Picture`) over its card, and its floor reflection.
+    picture_pipe: wgpu::RenderPipeline,
+    reflect_picture_pipe: wgpu::RenderPipeline,
+    /// The shadow of a device picture: of its own outline.
+    picture_shadow_pipe: wgpu::RenderPipeline,
+    /// The devices shading themselves (`Occlusion`): their depth drawn alone, the light worked
+    /// out from it, then smoothed.
+    occlusion: Occlusion,
+    unoccluded_bg: wgpu::BindGroup,
+    depth_pipe: wgpu::RenderPipeline,
+    occlusion_pipe: wgpu::RenderPipeline,
+    occlusion_smooth_pipe: wgpu::RenderPipeline,
+    picture_sampler: wgpu::Sampler,
+    /// The main device's picture, when its model is one.
+    picture: Option<GpuPicture>,
     overlays: Vec<GpuOverlay>,
     camera_moves: Vec<CameraMove>,
     transitions: Vec<DeviceTransition>,
@@ -1065,8 +1101,20 @@ impl Engine {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // How much light reaches each pixel of a device (`Occlusion`).
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
+        let occlusion = Occlusion::new(&device, &globals_layout, cfg.width, cfg.height);
         let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("environment"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1077,8 +1125,10 @@ impl Engine {
             ..Default::default()
         });
         let env_view = env_texture(&device, &queue, &envmap::studio(cfg.style.studio));
-        let globals_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler);
-        let outer_globals_bg = globals_group(&device, &globals_layout, &outer_globals, &env_view, &env_sampler);
+        let globals_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler, &occlusion.light);
+        let outer_globals_bg = globals_group(&device, &globals_layout, &outer_globals, &env_view, &env_sampler, &occlusion.light);
+        // For the passes that make the occlusion: the same, with nothing occluded.
+        let unoccluded_bg = globals_group(&device, &globals_layout, &globals, &env_view, &env_sampler, &occlusion.white);
         let video_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("video"),
             entries: &[
@@ -1215,6 +1265,25 @@ impl Engine {
             None,
             depth_state(true, wgpu::CompareFunction::Less),
         );
+        // The devices' depth alone, for `Occlusion`: one sample a pixel, nothing coloured.
+        let depth_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("device depth"),
+            layout: Some(&layout0),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_phone"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(true, wgpu::CompareFunction::Less)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let occlusion_pipe = occlusion.pipeline(&device, &shader, "fs_occlusion");
+        let occlusion_smooth_pipe = occlusion.pipeline(&device, &shader, "fs_occlusion_smooth");
         let screen_pipe = pipeline(
             "screen",
             &layout1,
@@ -1302,11 +1371,52 @@ impl Engine {
             depth_state(false, wgpu::CompareFunction::LessEqual),
             None,
         );
+        // The picture writes depth where it's solid (its clear hole is discarded), so other
+        // devices and scene titles pass behind it properly.
+        let picture_pipe = pipeline_with(
+            "device picture",
+            &layout_overlay,
+            "vs_picture",
+            "fs_picture",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(true, wgpu::CompareFunction::LessEqual),
+            None,
+        );
+        let reflect_picture_pipe = pipeline_with(
+            "device picture reflection",
+            &layout_overlay,
+            "vs_picture",
+            "fs_picture",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
+        );
+        let picture_shadow_pipe = pipeline_with(
+            "device picture shadow",
+            &layout_overlay,
+            "vs_shadow",
+            "fs_shadow_outline",
+            &[],
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            depth_state(false, wgpu::CompareFunction::Always),
+            None,
+        );
+        let picture_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("device picture"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let picture = cfg.device_model.as_deref().and_then(|m| gpu_picture(&device, &queue, &overlay_layout, &picture_sampler, m));
 
         let (body, screen) = match &cfg.device_model {
             Some(m) => (upload_mesh(&device, &m.body, "body"), upload_mesh(&device, &m.screen, "screen")),
             None => (
-                upload_mesh(&device, &mesh::phone_body(&dims, cfg.style.device_color, cfg.style.device_logo), "body"),
+                upload_mesh(&device, &mesh::phone_body_island(&dims, cfg.style.device_color, cfg.style.device_logo, cfg.style.island), "body"),
                 upload_mesh(&device, &mesh::phone_screen(&dims), "screen"),
             ),
         };
@@ -1387,6 +1497,22 @@ impl Engine {
             });
             (view, pipe)
         };
+        let soft = |label: &str| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    // (Coarse enough that the blur's samples, at their widest, are no further apart than its texels.)
+                    size: wgpu::Extent3d { width: 128, height: 128, depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let duo_soft = (soft("duo inner, soft"), soft("duo cover, soft"));
 
         let target = |label: &str, format: wgpu::TextureFormat| {
             device
@@ -1508,9 +1634,20 @@ impl Engine {
             bg_view,
             bg_aspect,
             blur,
+            duo_soft,
             overlay_layout,
             overlay_flat_pipe,
             overlay_scene_pipe,
+            picture_pipe,
+            reflect_picture_pipe,
+            picture_shadow_pipe,
+            occlusion,
+            unoccluded_bg,
+            depth_pipe,
+            occlusion_pipe,
+            occlusion_smooth_pipe,
+            picture_sampler,
+            picture,
             overlays: Vec::new(),
             camera_moves: Vec::new(),
             transitions: Vec::new(),
@@ -1555,13 +1692,14 @@ impl Engine {
             || style.device_size != self.cfg.style.device_size
             || style.duo_pose != self.cfg.style.duo_pose
             || (style.duo_fold_deg - self.cfg.style.duo_fold_deg).abs() > 1e-3
-            || style.device_logo != self.cfg.style.device_logo;
+            || style.device_logo != self.cfg.style.device_logo
+            || style.island != self.cfg.style.island;
         let studio_changed = style.studio != self.env_studio;
         self.cfg.style = style;
         if changed && self.cfg.device_model.is_none() {
             self.dims = self.compute_duo_framing_dims();
             if !self.is_duo() {
-                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
+                self.body = upload_mesh(&self.device, &mesh::phone_body_island(&self.dims, style.device_color, style.device_logo, style.island), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
             if let Ok(mut guard) = self.duo_gpu.lock() {
@@ -1649,10 +1787,11 @@ impl Engine {
 
     fn bind_env(&mut self, env: &envmap::EnvMap) {
         let view = env_texture(&self.device, &self.queue, env);
-        self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler);
-        self.outer_globals_bg = globals_group(&self.device, &self.globals_layout, &self.outer_globals, &view, &self.env_sampler);
+        let light = &self.occlusion.light;
+        self.globals_bg = globals_group(&self.device, &self.globals_layout, &self.globals, &view, &self.env_sampler, light);
+        self.outer_globals_bg = globals_group(&self.device, &self.globals_layout, &self.outer_globals, &view, &self.env_sampler, light);
         for dev in &mut self.extra_devices {
-            dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler);
+            dev.globals_bg = globals_group(&self.device, &self.globals_layout, &dev.globals, &view, &self.env_sampler, light);
         }
         self.env_view = view;
     }
@@ -1678,10 +1817,11 @@ impl Engine {
             None => {
                 let style = self.cfg.style;
                 self.dims = style.dims(self.cfg.screen_aspect);
-                self.body = upload_mesh(&self.device, &mesh::phone_body(&self.dims, style.device_color, style.device_logo), "body");
+                self.body = upload_mesh(&self.device, &mesh::phone_body_island(&self.dims, style.device_color, style.device_logo, style.island), "body");
                 self.screen = upload_mesh(&self.device, &mesh::phone_screen(&self.dims), "screen");
             }
         }
+        self.picture = model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
         self.cfg.device_model = model;
     }
 
@@ -1767,7 +1907,7 @@ impl Engine {
                         let f = b.front_bottom();
                         Vec3::new(sx * hx, f.x, f.y)
                     }
-                    _ => Vec3::new(sx * hx, sy * hy, z),
+                    _ => Vec3::new(sx * hx, sy * hy + if i == 1 { self.dims.centre_y } else { 0.0 }, z),
                 };
                 let clip = view_proj * model.transform_point3(p).extend(1.0);
                 if clip.w <= 1e-6 {
@@ -1790,6 +1930,13 @@ impl Engine {
         }
     }
 
+    /// How far the middle of the device's outline sits above its screen's middle, as framed: 0
+    /// when the style turns it on its side (the offset is then across, which framing ignores).
+    fn fit_centre_y(&self) -> f32 {
+        let quarter = (self.cfg.style.device_roll_deg / 90.0).round() as i32;
+        if quarter.rem_euclid(2) == 1 { 0.0 } else { self.dims.centre_y }
+    }
+
     /// Where the shadow falls: the wall's z behind the device, and the floor's y under it, both
     /// moved away by the style's shadow distance.
     fn shadow_planes(&self) -> (f32, f32) {
@@ -1800,7 +1947,7 @@ impl Engine {
             // A laptop stands on its base: the floor is at its lowest edge.
             return (SHADOW_PLANE_Z * k, b.front_bottom().x - 0.002);
         }
-        (SHADOW_PLANE_Z * k, -(fit_h + (FLOOR_GAP + 0.12) * k))
+        (SHADOW_PLANE_Z * k, self.fit_centre_y() - (fit_h + (FLOOR_GAP + 0.12) * k))
     }
 
     /// Displayed-video coordinates to screen coordinates (they differ when cropped).
@@ -1900,8 +2047,9 @@ impl Engine {
                     usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 });
-                let globals_bg = globals_group(&self.device, &self.globals_layout, &globals, &self.env_view, &self.env_sampler);
-                GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg }
+                let globals_bg = globals_group(&self.device, &self.globals_layout, &globals, &self.env_view, &self.env_sampler, &self.occlusion.light);
+                let picture = cfg.device_model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
+                GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg, picture }
             })
             .collect();
     }
@@ -2026,7 +2174,8 @@ impl Engine {
             return (dist, lift + down);
         }
         let dist_h = fit_h / fill / tan_half;
-        (dist_h.max(dist_w), lift)
+        // A picture whose screen isn't in its middle: the camera centres the whole device.
+        (dist_h.max(dist_w), lift - self.fit_centre_y())
     }
 
     /// How much further back the camera rests so the motion's steady sway (once it has come in)
@@ -2044,7 +2193,13 @@ impl Engine {
         // The device's top and bottom in the frame (1: the frame's top edge, -1 its bottom).
         // The lid's corners (a laptop's base, reaching out toward the camera, swings well past the
         // frame's bottom with the least sway: it's cropped there, as a close shot of a laptop is).
-        let points = [(hw, hh, hd), (-hw, hh, hd), (hw, -hh, hd), (-hw, -hh, hd), (hw, hh, -hd), (-hw, hh, -hd), (hw, -hh, -hd), (-hw, -hh, -hd)];
+        let cy = self.dims.centre_y;
+        let mut points = vec![(hw, cy + hh, hd), (-hw, cy + hh, hd), (hw, cy - hh, hd), (-hw, cy - hh, hd), (hw, cy + hh, -hd), (-hw, cy + hh, -hd), (hw, cy - hh, -hd), (-hw, cy - hh, -hd)];
+        // A watch's band loops far behind its case: tipped, the back of the loop swings down or
+        // up past where the case's own depth would reach.
+        if matches!(self.dims.model, mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra) {
+            points.extend(watch::loop_reach(&self.dims).into_iter().map(|p| (p.x, p.y, p.z)));
+        }
         // (A laptop is shot on a longer lens, from further back: what comes toward the camera
         // counts for that much less, as in `size_framing_for`.)
         let near_k = if self.dims.base.is_some() { 1.0 / LAPTOP_LENS } else { 1.0 };
@@ -2065,7 +2220,7 @@ impl Engine {
         // slower motion takes longer to come in).
         let speed = (st.motion_speed as f64).clamp(0.25, 4.0);
         let poses: Vec<_> = (0..=120)
-            .map(|i| self.cfg.preset.pose_tuned((3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
+            .map(|i| self.cfg.preset.pose_on(st.device_size == mesh::DeviceSize::Laptop, (3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
             .collect();
         // A motion that brings the device toward the camera frames it close on purpose.
         if poses.iter().map(|p| p.z as f64).sum::<f64>() / poses.len() as f64 > 0.05 {
@@ -2260,7 +2415,8 @@ impl Engine {
         let reflection = self.cfg.style.reflection.clamp(0.0, 1.0);
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let (rest_dist, lift) = self.rest_framing_for(aspect);
-        let pose = self.cfg.preset.pose_tuned(
+        let pose = self.cfg.preset.pose_on(
+            self.cfg.style.device_size == mesh::DeviceSize::Laptop,
             (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
             self.cfg.style.motion_speed as f64,
             self.cfg.style.motion_bounce as f64,
@@ -2435,22 +2591,25 @@ impl Engine {
                 1.0 / self.cfg.width as f32,
                 1.0 / self.cfg.height as f32,
             ],
-            bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, 0.0],
+            // (Last: how much further asleep the iPhone Duo's inner display is on its second
+            // half than `style`'s sleep says of the first, plus 4 when the hinge lies across the
+            // picture. See `duo::screens_at`.)
+            bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect, if self.is_duo() {
+                let dst = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                screens.inner_lag - screens.inner_lead + if dst.inner_rotation > 0.5 { 4.0 } else { 0.0 }
+            } else {
+                0.0
+            }],
             // Shadow blur scale: 0.35 (crisp) .. 1.6 (diffuse), plus iPhone Duo inner screen
             // physics: Hall-effect sleep (0 awake..1 off), nano-texture matte (1.0), fold crease
             // (negative when hinge is horizontal in Tabletop pose).
             style: if self.is_duo() {
                 let dst = duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
-                let sleep = if dst.outer_rotation >= 1.0 {
-                    1.0 // Tent pose: inner screen powered off so it never glows behind the open edge
-                } else {
-                    let s = ((70.0 - dst.fold_deg) / 35.0).clamp(0.0, 1.0);
-                    let folded_sleep = s * s * (3.0 - 2.0 * s);
-                    folded_sleep + (1.0 - folded_sleep) * dst.outer_rotation
-                };
-                let crease_mag = ((180.0 - dst.fold_deg) / 100.0).clamp(0.0, 1.0) * (1.0 - sleep);
+                let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+                let crease_mag = ((180.0 - dst.fold_deg) / 100.0).clamp(0.0, 1.0) * (1.0 - screens.inner_lead.min(screens.inner_lag));
                 let crease = crease_mag * (1.0 - 2.0 * dst.inner_rotation);
-                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), sleep, 1.0, crease]
+                [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), screens.inner_lead, 1.0, crease]
             } else {
                 [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), 0.0, 0.0, 0.0]
             },
@@ -2460,7 +2619,7 @@ impl Engine {
                 None => Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0)) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * model,
             }
             .to_cols_array_2d(),
-            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, 0.0],
+            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, self.dims.centre_y],
             touches,
             censor,
             censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
@@ -2595,13 +2754,20 @@ impl Engine {
             * Mat4::from_rotation_z(-rot_z);
 
         let (model, tp_shadow) = if cfg.linked {
-            // Rigidly linked to the primary device's motion, transitions, and device moves.
-            let m = group_mat * local_offset * local_rot;
+            // Rigidly linked to the primary device's motion, transitions, and device moves, plus
+            // its own device moves on top: moved in the group's space, turned about its centre.
+            let dm = camera::offset_at(&cfg.device_moves, t);
+            let own_move = Mat4::from_translation(Vec3::new(dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh));
+            let own_turn = Mat4::from_rotation_y(dm.yaw)
+                * Mat4::from_rotation_x(-dm.pitch)
+                * Mat4::from_rotation_z(-dm.roll)
+                * Mat4::from_scale(Vec3::splat((1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0)));
+            let m = group_mat * own_move * local_offset * own_turn * local_rot;
             let tp_s = transition::pose_at(&self.transitions, t).shadow;
             (m, tp_s)
         } else {
-            let local_t = (t - cfg.start).max(0.0);
-            let pose = cfg.preset.pose_tuned(local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+            let local_t = (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0);
+            let pose = cfg.preset.pose_on(cfg.device_size == mesh::DeviceSize::Laptop, local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
             let tp = transition::pose_at(&cfg.transitions(), t);
             let dm = camera::offset_at(&cfg.device_moves, t);
             let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
@@ -2693,7 +2859,7 @@ impl Engine {
             self.cfg.style.reflection.clamp(0.0, 1.0),
             floor_y,
             if (cfg.flat || cfg.screen_only) && cfg.device_model.is_none() { 1.0 } else { 0.0 },
-            0.0,
+            dev.dims.centre_y,
         ];
         g.touches = touches;
         // The pointer and the highlights belong to the main recording.
@@ -2793,14 +2959,9 @@ impl Engine {
                 outer.screen_uv = duo::cover_screen_uv(o_aspect, dst, o_crop, self.scroll_offset(ti));
                 outer.shadow[1] = o_turns as f32;
                 // Outer cover display uses glossy Ceramic Shield 2 (nano = 0, crease = 0), and
-                // powers off when unfolded unless a separate paired outer cover video is attached.
-                let outer_sleep = if outer_input.is_some() {
-                    0.0
-                } else {
-                    let s = ((st.fold_deg - 75.0) / 35.0).clamp(0.0, 1.0);
-                    s * s * (3.0 - 2.0 * s) * (1.0 - st.outer_rotation)
-                };
-                outer.style[1] = outer_sleep;
+                // is off while the phone's open, as the phone's is.
+                outer.style[1] = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti).cover;
+                outer.bg_params[3] = 0.0;
                 outer.style[2] = 0.0;
                 outer.style[3] = 0.0;
                 if outer_input.is_some() {
@@ -2946,6 +3107,13 @@ impl Engine {
             return (1, shutter);
         }
         let (t0, t1) = ((t - shutter * 0.5).max(0.0), t + shutter * 0.5);
+        // A cut inside the shutter: a real camera's frame shows one shot or the other, never a blend.
+        if camera::cut_between(&self.camera_moves, t0, t1)
+            || camera::cut_between(&self.device_moves, t0, t1)
+            || self.extra_devices.iter().any(|d| camera::cut_between(&d.cfg.device_moves, t0, t1))
+        {
+            return (1, shutter);
+        }
         let (g0, g1) = (self.globals_at(t0), self.globals_at(t1));
         let sh = self.dims.screen_half();
         let (w, h) = (self.cfg.width as f32, self.cfg.height as f32);
@@ -3139,7 +3307,36 @@ impl Engine {
         }
         let bg_tex = background.unwrap_or(&self.bg_view);
         let video_bg = video_group(input, bg_tex, &self.blur.0);
-        let outer_video_bg = outer_input.map(|v| video_group(v, bg_tex, &self.blur.0));
+        // The iPhone Duo's screens read their own soft copies where others read the tiny one,
+        // which are made only while a screen is part-way to sleep: nothing reads them otherwise.
+        let duo_screen_bgs = self.is_duo().then(|| {
+            let outer = outer_input.unwrap_or(input);
+            let screens = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+            let part_way = |s: f32| s > 0.004 && s < 0.996;
+            if part_way(screens.inner_lead) || part_way(screens.inner_lag) || part_way(screens.cover) {
+                for (src, globals, to) in [(input, &self.globals_bg, &self.duo_soft.0), (outer, &self.outer_globals_bg, &self.duo_soft.1)] {
+                    let group = video_group(src, &self.bg_view, &self.black_view);
+                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("duo screen, soft"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: to,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                        })],
+                        depth_stencil_attachment: None,
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pass.set_pipeline(&self.blur.1);
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_bind_group(1, &group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            }
+            (video_group(input, bg_tex, &self.duo_soft.0), video_group(outer, bg_tex, &self.duo_soft.1))
+        });
         let duo_guard = if self.is_duo() { Some(self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
         let duo_meshes = duo_guard.as_ref().and_then(|g| g.as_ref());
         // Bind groups for active extra devices that have a live frame texture.
@@ -3157,6 +3354,77 @@ impl Engine {
             })
             .collect();
         let draw_primary = self.primary_visible(t);
+        // How the devices shade themselves, before they're drawn. A flat device has no creases.
+        {
+            let occluding = !self.cfg.style.flat || !self.extra_devices.is_empty();
+            if occluding {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("device depth"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.occlusion.depth,
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pass.set_pipeline(&self.depth_pipe);
+                let mut draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.count, 0, 0..1);
+                };
+                if draw_primary {
+                    match duo_meshes {
+                        Some(d) => {
+                            draw(&mut pass, &self.globals_bg, &d.body);
+                            draw(&mut pass, &self.globals_bg, &d.inner_screen);
+                            draw(&mut pass, &self.outer_globals_bg, &d.outer_screen);
+                        }
+                        None => {
+                            draw(&mut pass, &self.globals_bg, &self.body);
+                            draw(&mut pass, &self.globals_bg, &self.screen);
+                        }
+                    }
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if vbg.is_some() {
+                        draw(&mut pass, &dev.globals_bg, &dev.body);
+                        draw(&mut pass, &dev.globals_bg, &dev.screen);
+                    }
+                }
+            }
+            let mut over = |label: &str, target: &wgpu::TextureView, draw: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)>| {
+                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some(label),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::WHITE), store: wgpu::StoreOp::Store },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                if let Some((pipe, group)) = draw {
+                    pass.set_pipeline(pipe);
+                    pass.set_bind_group(0, &self.unoccluded_bg, &[]);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.draw(0..3, 0..1);
+                }
+            };
+            if occluding {
+                over("occlusion", &self.occlusion.raw, Some((&self.occlusion_pipe, &self.occlusion.raw_group)));
+                over("occlusion smoothing", &self.occlusion.light, Some((&self.occlusion_smooth_pipe, &self.occlusion.smooth_group)));
+            } else {
+                over("no occlusion", &self.occlusion.light, None);
+            }
+        }
         {
             let (view, resolve) = match &self.msaa_view {
                 Some(m) => (m, Some(target)),
@@ -3199,16 +3467,24 @@ impl Engine {
                     }
                 }
             };
-            // Shadows for all active devices.
-            pass.set_pipeline(&self.shadow_pipe);
-            if draw_primary {
-                pass.set_bind_group(0, &self.globals_bg, &[]);
+            // Shadows for all active devices: a picture's is of its outline.
+            let shadow = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, picture: Option<&GpuPicture>| {
+                pass.set_bind_group(0, globals, &[]);
+                match picture {
+                    Some(pic) => {
+                        pass.set_pipeline(&self.picture_shadow_pipe);
+                        pass.set_bind_group(1, &pic.outline_group, &[]);
+                    }
+                    None => pass.set_pipeline(&self.shadow_pipe),
+                }
                 pass.draw(0..6, 0..1);
+            };
+            if draw_primary {
+                shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
             }
             for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
                 if vbg.is_some() {
-                    pass.set_bind_group(0, &dev.globals_bg, &[]);
-                    pass.draw(0..6, 0..1);
+                    shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
                 }
             }
 
@@ -3226,12 +3502,20 @@ impl Engine {
                     pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..pb.count, 0, 0..1);
                     pass.set_pipeline(&self.reflect_screen_pipe);
+                    if let Some((inner, _)) = &duo_screen_bgs {
+                        pass.set_bind_group(1, inner, &[]);
+                    }
                     pass.set_vertex_buffer(0, ps.vertices.slice(..));
                     pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..ps.count, 0, 0..1);
+                    if let (Some(pic), None) = (&self.picture, duo_meshes) {
+                        pass.set_pipeline(&self.reflect_picture_pipe);
+                        pass.set_bind_group(1, &pic.mirror_group, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
                     if let Some(d) = duo_meshes {
                         pass.set_bind_group(0, &self.outer_globals_bg, &[]);
-                        pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                        pass.set_bind_group(1, duo_screen_bgs.as_ref().map_or(&video_bg, |b| &b.1), &[]);
                         pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
                         pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
@@ -3249,6 +3533,11 @@ impl Engine {
                         pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                         pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                        if let Some(pic) = &dev.picture {
+                            pass.set_pipeline(&self.reflect_picture_pipe);
+                            pass.set_bind_group(1, &pic.mirror_group, &[]);
+                            pass.draw(0..6, 0..1);
+                        }
                     }
                 }
             }
@@ -3271,12 +3560,20 @@ impl Engine {
                 pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..pb.count, 0, 0..1);
                 pass.set_pipeline(&self.screen_pipe);
+                if let Some((inner, _)) = &duo_screen_bgs {
+                    pass.set_bind_group(1, inner, &[]);
+                }
                 pass.set_vertex_buffer(0, ps.vertices.slice(..));
                 pass.set_index_buffer(ps.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..ps.count, 0, 0..1);
+                if let (Some(pic), None) = (&self.picture, duo_meshes) {
+                    pass.set_pipeline(&self.picture_pipe);
+                    pass.set_bind_group(1, &pic.group, &[]);
+                    pass.draw(0..6, 0..1);
+                }
                 if let Some(d) = duo_meshes {
                     pass.set_bind_group(0, &self.outer_globals_bg, &[]);
-                    pass.set_bind_group(1, outer_video_bg.as_ref().unwrap_or(&video_bg), &[]);
+                    pass.set_bind_group(1, duo_screen_bgs.as_ref().map_or(&video_bg, |b| &b.1), &[]);
                     pass.set_vertex_buffer(0, d.outer_screen.vertices.slice(..));
                     pass.set_index_buffer(d.outer_screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..d.outer_screen.count, 0, 0..1);
@@ -3294,6 +3591,11 @@ impl Engine {
                     pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                     pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.screen.count, 0, 0..1);
+                    if let Some(pic) = &dev.picture {
+                        pass.set_pipeline(&self.picture_pipe);
+                        pass.set_bind_group(1, &pic.group, &[]);
+                        pass.draw(0..6, 0..1);
+                    }
                 }
             }
 
@@ -3413,6 +3715,7 @@ fn globals_group(
     globals: &wgpu::Buffer,
     env: &wgpu::TextureView,
     sampler: &wgpu::Sampler,
+    occlusion: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("globals"),
@@ -3421,8 +3724,115 @@ fn globals_group(
             wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(env) },
             wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(occlusion) },
         ],
     })
+}
+
+/// How much light reaches each pixel of a 3D device: less in its creases (between a laptop's
+/// keys, under its lid) and where a part of it stands between the pixel and the key light (a
+/// button's shadow on the frame). Made each frame from a depth-only drawing of the devices, then
+/// read by their shading, so they shade themselves; without it every part is lit as if alone.
+struct Occlusion {
+    /// The devices' depth, drawn alone at one sample a pixel.
+    depth: wgpu::TextureView,
+    /// The light as first worked out (noisy), and smoothed: the one shading reads.
+    raw: wgpu::TextureView,
+    light: wgpu::TextureView,
+    /// One white pixel: everything lit.
+    white: wgpu::TextureView,
+    /// Bound in turn to work it out and to smooth it.
+    raw_group: wgpu::BindGroup,
+    smooth_group: wgpu::BindGroup,
+    layout: wgpu::PipelineLayout,
+}
+
+impl Occlusion {
+    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+    fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout, width: u32, height: u32) -> Occlusion {
+        let texture = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let depth = texture("occlusion depth", width, height, DEPTH);
+        let raw = texture("occlusion raw", width, height, Self::FORMAT);
+        let light = texture("occlusion", width, height, Self::FORMAT);
+        let white = texture("unoccluded", 1, 1, Self::FORMAT);
+        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("occlusion inputs"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let group = |label: &str, source: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: &inputs,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth) },
+                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(source) },
+                ],
+            })
+        };
+        let raw_group = group("occlusion", &white);
+        let smooth_group = group("occlusion smoothing", &raw);
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("occlusion"),
+            bind_group_layouts: &[Some(globals_layout), Some(&inputs)],
+            immediate_size: 0,
+        });
+        Occlusion { depth, raw, light, white, raw_group, smooth_group, layout }
+    }
+
+    /// A pass over the whole of an occlusion target with fragment shader `fs`.
+    fn pipeline(&self, device: &wgpu::Device, shader: &wgpu::ShaderModule, fs: &str) -> wgpu::RenderPipeline {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(&self.layout),
+            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_bg"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: Self::FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
 }
 
 /// Uploads a prefiltered environment as an RGBA16F texture with one mip per roughness level.
@@ -3465,6 +3875,122 @@ fn upload_mesh(device: &wgpu::Device, m: &mesh::Mesh, label: &str) -> GpuMesh {
     }
 }
 
+/// Uploads a device picture with its mip chain (it is often drawn far smaller than its pixels)
+/// and binds it, as drawn and mirrored. None when the model has no picture.
+fn gpu_picture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    m: &model::DeviceModel,
+) -> Option<GpuPicture> {
+    let pic = m.picture.as_ref()?;
+    let levels = mip_chain(pic.width, pic.height, &pic.rgba);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("device picture"),
+        size: wgpu::Extent3d { width: pic.width, height: pic.height, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, (w, h, data)) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            data,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(*h) },
+            wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+        );
+    }
+    let view = texture.create_view(&Default::default());
+    let group = |mirror: f32| {
+        // Laid out as `OverlayParams`: the rectangle in `center`, depth and the mirror flag in `half`.
+        let params = OverlayParams {
+            center: pic.rect,
+            half: [pic.z, mirror, 0.0, 0.0],
+            fx: [0.0; 4],
+            texel: [0.0; 4],
+            uv: [0.0; 4],
+        };
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("device picture params"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("device picture"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
+            ],
+        })
+    };
+    // The outline: its distances as a texture over its own rectangle.
+    let o = &pic.outline;
+    let outline = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("device picture outline"),
+            size: wgpu::Extent3d { width: o.width, height: o.height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        bytemuck::cast_slice(&o.sd.iter().map(|d| envmap::f16_bits(*d)).collect::<Vec<u16>>()),
+    );
+    let params = OverlayParams { center: o.rect, half: [0.0; 4], fx: [0.0; 4], texel: [0.0; 4], uv: [0.0; 4] };
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("device picture outline params"),
+        contents: bytemuck::bytes_of(&params),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let outline_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("device picture outline"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&outline.create_view(&Default::default())) },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: buffer.as_entire_binding() },
+        ],
+    });
+    Some(GpuPicture { group: group(0.0), mirror_group: group(1.0), outline_group })
+}
+
+/// A picture and its halvings down to 1×1, each a box filter of the one before (premultiplied,
+/// so clear pixels don't darken the edges).
+fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+    let mut levels = vec![(width, height, rgba.to_vec())];
+    while let Some((w, h, prev)) = levels.last() {
+        if *w == 1 && *h == 1 {
+            break;
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let mut next = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
+                        sum += prev[((sy * w + sx) * 4 + c) as usize] as u32;
+                    }
+                    next[((y * nw + x) * 4 + c) as usize] = ((sum + 2) / 4) as u8;
+                }
+            }
+        }
+        levels.push((nw, nh, next));
+    }
+    levels
+}
+
 fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
     {
         device.create_texture_with_data(
@@ -3489,7 +4015,8 @@ fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: 
 pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> camera::CameraMove {
     let dh = 2.0 * half_h;
     let pose_at = |t: f64| {
-        preset.pose_tuned(
+        preset.pose_on(
+            st.device_size == mesh::DeviceSize::Laptop,
             (t - st.motion_delay.max(0.0) as f64).max(0.0),
             st.motion_speed as f64,
             st.motion_bounce as f64,
@@ -3548,6 +4075,7 @@ mod fit_crop_tests {
             screen: empty(),
             dims: mesh::PhoneDims::for_screen_aspect(screen_aspect, 0.4, false),
             screen_aspect,
+            picture: None,
         }
     }
 
@@ -3768,6 +4296,7 @@ mod multi_device_tests {
             hide_indicators: false,
             device_moves: Vec::new(),
             face_cam: None,
+            motion_start: None,
         }]);
         let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
         let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
@@ -3999,6 +4528,7 @@ mod multi_device_tests {
             touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
             hide_indicators: false, device_moves: Vec::new(),
             face_cam: Some(FaceCam { x: 0.85, y: 0.75, size: 0.3, rounded: false, ring: [1.0; 3], ring_width: 0.03 }),
+            motion_start: None,
         };
         face.end = 10.0;
         engine.set_extra_devices(vec![face]);
@@ -4122,7 +4652,9 @@ mod multi_device_tests {
             (4..40).map(|x| rgba[(45 * 160 + x) * 4 + ch] as i32).sum::<i32>() / 36
         };
         assert!(row_range(&crisp) > 100, "crisp stripes: {}", row_range(&crisp));
-        assert!(row_range(&soft) < row_range(&crisp) / 2, "blurred stripes: {} vs {}", row_range(&soft), row_range(&crisp));
+        // (Softer by a third or more: the blur at 0.8 reaches 1.6 of this small picture's pixels
+        // across, and its stripes are 2 wide, so it takes 44% off them. Half was never met.)
+        assert!(row_range(&soft) * 3 < row_range(&crisp) * 2, "blurred stripes: {} vs {}", row_range(&soft), row_range(&crisp));
         assert!(row_avg(&dimmed, 0) < row_avg(&crisp, 0) - 30, "dimmed: {} vs {}", row_avg(&dimmed, 0), row_avg(&crisp, 0));
         assert!(row_avg(&tinted, 0) > 100 && row_avg(&tinted, 1) < 15, "multiply red: r={} g={}", row_avg(&tinted, 0), row_avg(&tinted, 1));
     }

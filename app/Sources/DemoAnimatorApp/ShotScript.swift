@@ -616,8 +616,26 @@ enum ShotScript {
                 model.switchMode(to: .style)
                 print("music: \(model.musicShape.map { "\($0)" } ?? "no beat")")
             }
+            // DEMO_ANIMATOR_SCALE / DEMO_ANIMATOR_DEVICE_X: the device smaller and aside, as beside a headline.
+            if let v = env["DEMO_ANIMATOR_SCALE"].flatMap(Float.init) { model.style.deviceScale = v }
+            if let v = env["DEMO_ANIMATOR_DEVICE_X"].flatMap(Float.init) { model.style.deviceX = v }
+            print("video \(model.preview.videoSize)")
             await model.findTapTargets()
-            model.directCamera()
+            // DEMO_ANIMATOR_PLAN=1: as a storyboard frames it, one "auto" shot per tap (an agent's
+            // board), so close-ups are made on taps the director alone would leave wide.
+            if env["DEMO_ANIMATOR_PLAN"] != nil {
+                let taps = model.touches.tracks.sorted { $0.begin < $1.begin }
+                let plan = taps.enumerated().map { i, tap in
+                    PlannedBeat(from: i == 0 ? model.preview.trimStart : taps[i - 1].begin + 0.5,
+                                to: i + 1 < taps.count ? taps[i + 1].begin + 0.5 : model.preview.trimEnd, at: tap.begin,
+                                target: model.tapTargets.first { abs($0.sourceTime - tap.begin) < 0.25 }?.rect,
+                                point: tap.points.first.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }, result: true)
+                }
+                model.checkpoint()
+                model.applyDirector(plan: plan)
+            } else {
+                model.directCamera()
+            }
             await wait(0.5)
             let directed = model.shots.first { !$0.isDevice }
             print("director: taps \(model.editedTouches.tracks.count), keys \(directed?.keys.count ?? 0), length \(String(format: "%.1f", directed?.duration ?? 0))")
@@ -628,6 +646,16 @@ enum ShotScript {
                     model.preview.pause()
                     model.preview.seek(to: model.preview.trimStart + directed.start + k.at * directed.duration)
                     await shot(String(format: "d-%d-zoom%.1f-pan%.2f,%.2f", i, k.zoom, k.panX, k.panY))
+                }
+                // DEMO_ANIMATOR_AROUND_TAPS=1: the picture before each tap, as the camera arrives.
+                if env["DEMO_ANIMATOR_AROUND_TAPS"] != nil {
+                    for (i, tap) in model.editedTouches.tracks.enumerated() {
+                        for before in [0.6, 0.4, 0.2, 0.0] {
+                            model.preview.pause()
+                            model.preview.seek(to: tap.begin - before)
+                            await shot(String(format: "t%d-minus%.1f", i + 1, before))
+                        }
+                    }
                 }
             }
             fflush(stdout)

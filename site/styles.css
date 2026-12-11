@@ -2699,3 +2699,161 @@ button { font: inherit; color: inherit; }
   .hero2-film { aspect-ratio: 4 / 5; }
   .stats-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Before / after: the raw recording beside the demo Orbito made ── */
+.sec-ba { padding-block: clamp(24px, 3vw, 48px) 0; }
+.sec-ba .sec-center-head h2,
+.sec-film .sec-center-head h2 {
+  max-width: 900px;
+  font-family: var(--display);
+  font-size: clamp(38px, 4.9vw, 70px);
+  font-weight: 600;
+  letter-spacing: -0.036em;
+  line-height: 1.02;
+  color: var(--ink);
+}
+.sec-ba .sec-center-head p,
+.sec-film .sec-center-head p {
+  max-width: 600px;
+  font-size: 19px;
+  line-height: 30px;
+  color: var(--slate);
+  text-wrap: balance;
+}
+.ba {
+  display: grid;
+  grid-template-columns: minmax(0, 0.818fr) auto minmax(0, 1fr);
+  align-items: end;
+  gap: clamp(16px, 3vw, 48px);
+  max-width: 820px;
+  margin: clamp(40px, 4.4vw, 64px) auto 0;
+}
+.ba-side { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.ba-frame {
+  width: 100%;
+  aspect-ratio: 9 / 16;
+  border-radius: 24px;
+  overflow: clip;
+  background: var(--surface);
+}
+.ba-frame { position: relative; }
+.ba-frame video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.ba-before .ba-frame { aspect-ratio: 1206 / 2622; box-shadow: 0 0 0 1px var(--rule); }
+.ba-after .ba-frame { background: #3A43B0; box-shadow: 0 34px 70px -28px rgba(12, 13, 36, 0.45); }
+.ba-side figcaption { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
+.ba-side figcaption b {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.ba-side figcaption span { font-size: 15px; line-height: 22px; color: var(--slate); }
+.ba-arrow { align-self: center; color: var(--ink); margin-bottom: 60px; }
+@media (max-width: 640px) {
+  .ba { gap: 10px; }
+  .ba-frame { border-radius: 16px; }
+  .ba-arrow svg { width: 24px; height: 24px; }
+  .ba-side figcaption b { font-size: 17px; }
+  .ba-side figcaption span { font-size: 13px; line-height: 18px; }
+}
+
+/* ── The full film, with sound, played on request ── */
+.sec-film { padding-block: clamp(72px, 8vw, 120px); }
+.film-frame {
+  position: relative;
+  max-width: 1040px;
+  margin: clamp(40px, 4.4vw, 64px) auto 0;
+  aspect-ratio: 16 / 9;
+  border-radius: clamp(18px, 2.2vw, 28px);
+  overflow: clip;
+  background: #F1ECE3;
+  box-shadow: 0 34px 70px -28px rgba(12, 13, 36, 0.45);
+}
+.film-frame video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.film-play {
+  position: absolute;
+  left: clamp(16px, 3%, 32px);
+  bottom: clamp(16px, 4%, 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 26px 0 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--white);
+  font: 600 17px/1 var(--font);
+  cursor: pointer;
+  box-shadow: 0 14px 30px -12px rgba(12, 13, 36, 0.6);
+  transition: scale 0.2s var(--ease), background 0.2s var(--ease);
+}
+.film-play:hover { background: #24264D; scale: 1.03; }
+.film-play:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; }
+.film-frame.is-playing .film-play { display: none; }
+.hero-film-link {
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-color: var(--amber);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+.hero-film-link:hover { color: var(--blue); }
+
+/* ── Who it's for: one card per kind of team, each on a different device ── */
+.sec-for { padding-block: clamp(72px, 8vw, 120px) 0; }
+.for-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: clamp(40px, 4.4vw, 64px);
+}
+.for-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: 28px;
+  overflow: clip;
+}
+.for-card video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  background: var(--ink);
+}
+.for-copy { display: flex; flex-direction: column; gap: 6px; padding: 24px 28px 28px; }
+.for-copy h3 {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--ink);
+}
+.for-copy p { font-size: 16px; line-height: 25px; color: var(--slate); }
+@media (max-width: 860px) {
+  .for-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Price contrast with the subscription alternative */
+.sec-price .sec-center-head p.price-vs {
+  display: inline-block;
+  max-width: none;
+  margin-top: 4px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: #FFF4DE;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink);
+}
+.price-vs b { font-weight: 700; }
+.price-vs a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 640px) {
+  .sec-price .sec-center-head p.price-vs { border-radius: 16px; }
+}

@@ -68,6 +68,8 @@ struct Template: Identifiable {
         Template(name: "Launch", summary: "Opens and closes on a card with your app's name, with the app on a bright, drifting background between.",
                  look: "Daylight", motion: .float, wide: .center, headline: false, exit: nil, cards: true,
                  background: .aurora),
+        Template(name: "Stage", summary: "The device centred in a plain dark studio, a soft light under it. Nothing but the app.",
+                 look: "Stage", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8),
     ]
 
     var builtInLook: Look? { Look.all.first { $0.name == look } }

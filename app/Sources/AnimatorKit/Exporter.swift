@@ -371,7 +371,7 @@ public final class Exporter: @unchecked Sendable {
         var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
         for track in options.extraTracks where !track.hidden {
             do {
-                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration)
+                let loaded = try await MediaInput.load(track.url, stillDuration: track.duration, edits: track.edits)
                 extraMedia.append((track, loaded))
             } catch {
                 // Named, so the failure says which device's file to put back (or hide).
@@ -454,7 +454,10 @@ public final class Exporter: @unchecked Sendable {
                   extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
-            let outerPb = try outerScreen.map { try $0.frame(at: max(0, start + videoTime(t) + options.outerVideoOffset)) }
+            // The cover screen's recording isn't cut with the video: it's read at the recording's
+            // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
+            let edited = start + videoTime(t)
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, (options.edits?.sourceTime(at: edited) ?? edited) + options.outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
             let samples: UInt32 = frameDuration > 0 ? Exporter.motionBlurSamples : 1
             if extraMedia.isEmpty && outerPtr == 0 {
@@ -483,6 +486,7 @@ public final class Exporter: @unchecked Sendable {
             settings.apply(crop: options.crop, displayAspect: media.displayAspect)
             settings.preset = options.motion
             background.apply(to: &settings)
+            Bezels.prepare(deviceModel: options.style.deviceModel)
             settings.style = options.style
             settings.style.motionDelay = Float(timing.lead)
             settings.style.bgLoop = Float(timing.total)
@@ -493,11 +497,20 @@ public final class Exporter: @unchecked Sendable {
             // Everything is timed from the video's start, which the intro moves `lead` in.
             let lead = timing.lead, origin = start - lead
             func moves(_ device: Bool) -> [CameraMove] {
-                options.cameraShots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+                options.cameraShots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
             }
             renderer.setCameraMoves(moves: moves(false))
             // An outro over the app lowers the device under its words.
-            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX).map { s -> CameraMove in
+            // Where the device stands under the card at the end (its own moves and the camera's on, the
+            // camera settled there), for how far to drop it.
+            let standing = options.cards.productStanding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX) { trial in
+                var trial = trial
+                trial.start += lead
+                renderer.setDeviceMoves(moves: moves(true) + [trial.move])
+                return CardSettings.bodyExtent(renderer.deviceOutlines(times: [timing.total - 0.05], aspect: Float(width) / Float(height)))?.top
+            }
+            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX,
+                                                     device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in
                 var s = s
                 s.start += lead
                 return s.move
@@ -522,8 +535,12 @@ public final class Exporter: @unchecked Sendable {
                 renderer.setOuterScreenInfo(screenAspect: outer.displayAspect, inputQuarterTurns: outer.quarterTurns)
             }
             if !extraMedia.isEmpty {
-                renderer.setExtraDevices(devices: extraMedia.map { $0.track.layerConfig(media: $0.media, trimStart: origin, baseStyle: options.style,
-                                                                                         frameAspect: Float(width) / Float(max(1, height))) })
+                renderer.setExtraDevices(devices: extraMedia.map { e in
+                    e.track.layerConfig(media: e.media, trimStart: origin, baseStyle: options.style,
+                                        frameAspect: Float(width) / Float(max(1, height)),
+                                        moves: options.cameraShots.filter { $0.moves(track: e.track.id) }.map { var s = $0; s.start += lead; return s.move },
+                                        rowStart: e.track.rowStart(in: options.extraTracks))
+                })
             }
             let frame = CGSize(width: width, height: height)
             let palette = (background.top, background.bottom)

@@ -18,6 +18,8 @@ final class AppModel {
     let preview = PreviewController()
     /// This window's name for agents: orbito-mcp's project "live:<id>" (see AgentBridge).
     let agentID = String(UUID().uuidString.prefix(6)).lowercased()
+    /// Notes given on this window's cut (⌘K, then a sentence), and what came of them.
+    let notes = NoteSession()
     let thumbnails = ThumbnailRenderer()
 
     /// The project's recordings, played back to back (one clip for most projects).
@@ -125,12 +127,12 @@ final class AppModel {
         s.deviceScale = Self.restingScale(for: aspect)
         return s
     }
-    /// The look a recording starts with. The device's back is plain: the mark on it is Apple's
-    /// trademark, and a tool should not draw it unasked, in either copy of the app. The Logo
-    /// switch puts it on for those who may use it. (A project saved with it on keeps it.)
+    /// The look a recording starts with. The device's back carries its maker's mark, as a real
+    /// one does; the App Store copy starts plain (the mark is Apple's trademark, and App Review
+    /// is where that matters). The Logo switch changes it either way, and a project keeps it.
     static var startingStyle: Style {
         var s = defaultStyle
-        s.deviceLogo = false
+        s.deviceLogo = !FileAccess.sandboxed
         // A new project's background answers the camera, as a distant backdrop does; one made
         // before parallax opens flat, as it was.
         s.bgParallax = restingParallax
@@ -176,6 +178,9 @@ final class AppModel {
     /// Additional 3D device tracks composited in the same scene.
     var extraTracks: [DeviceTrack] = [] {
         didSet {
+            // A row's clips are one device: a change to one goes to the others.
+            let synced = DeviceTrack.syncRows(extraTracks, from: oldValue)
+            if synced != extraTracks { extraTracks = synced }
             preview.setExtraTracks(extraTracks)
             updateSummary() // the title's length is the scene's, which the device tracks can change
         }
@@ -277,6 +282,14 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
+    /// The controls Orbito tapped itself in this recording (a zero-touch take), which it read
+    /// off the app: where a tap is one of these, `tapTargets` takes its place and name from here.
+    @ObservationIgnored var knownControls: [KnownControl] = []
+    /// What's on a page once each scroll settles (by the scroll's start, recording seconds): where
+    /// the director's close-up on it goes. See `findSections`.
+    /// `settled`: when the page stopped (recording seconds), which can be before the scroll's
+    /// changes end.
+    @ObservationIgnored var sections: [(sourceTime: Double, settled: Double, map: Review.DetailMap)] = []
     /// What each tap changed on the screen (TapOutcome), for the director to show once it's made.
     @ObservationIgnored var tapOutcomes: [TapOutcome] = []
     /// Taps on a blank part of the screen (their start, in seconds of the recording): nothing
@@ -640,9 +653,16 @@ final class AppModel {
         // Sandboxed, the recording was handed over but the folder it is in was not: nothing can
         // be written beside it. The Orbito folder in Movies is the one place open without asking.
         if FileAccess.sandboxed { return movies.appendingPathComponent("Orbito", isDirectory: true) }
-        guard let dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
-        guard isBundled(dir.appendingPathComponent("x")) else { return dir }
-        return movies
+        guard var dir = input?.deletingLastPathComponent() else { return FileManager.default.homeDirectoryForCurrentUser }
+        guard !isBundled(dir.appendingPathComponent("x")) else { return movies }
+        // A recording opened from inside a project's package (its Media folder): beside that
+        // project, not inside it, where a new project would be hidden within the other.
+        var above = dir
+        while above.path != "/" {
+            if above.pathExtension == "orbito" { dir = above.deletingLastPathComponent(); break }
+            above = above.deletingLastPathComponent()
+        }
+        return dir
     }
 
     func noteRecent(_ url: URL) {
@@ -699,6 +719,9 @@ final class AppModel {
 
     /// A saved project is being put on screen (see `loadProject`).
     @ObservationIgnored private var loadingProject = false
+    /// A saved project is still going on screen: what's changed before it's there is lost (its
+    /// history starts once it is), so an agent waits for this.
+    var isLoadingProject: Bool { loadingProject }
 
     /// The window is closing: nothing of this project keeps running or listening after it.
     func tearDown() {
@@ -732,6 +755,7 @@ final class AppModel {
         autoSteps = []
         directsAfterScan = false
         activities = []
+        sections = []
         pauses = nil
         dismissedSuggestions = []
         clearSelections()
@@ -788,6 +812,7 @@ final class AppModel {
                              callouts: file.callouts ?? []))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
+            notes.load(file.notes ?? [])
             preview.setTouches(editedTouches)
             preview.setTrim(start: file.trimStart, end: file.trimEnd)
             preview.seek(to: file.trimStart)
@@ -931,6 +956,8 @@ final class AppModel {
         case 49: preview.togglePlay()                           // space
         case 123: step(frames: shift ? -fpsForStepping : -1)    // left
         case 124: step(frames: shift ? fpsForStepping : 1)      // right
+        case 53 where timelineTool != .select && !(drawingZoom || drawingCensor || addingTaps):
+            timelineTool = .select
         case 53:                                                // escape
             guard drawingZoom || drawingCensor || addingTaps else { return false }
             drawingZoom = false; drawingCensor = false; addingTaps = false
@@ -941,6 +968,10 @@ final class AppModel {
             case "j": preview.pause(); preview.seek(to: max(0, preview.time - 1))
             case "k": preview.pause()
             case "l": if !preview.isPlaying { preview.play() }
+            case "v": timelineTool = .select
+            case "b": timelineTool = timelineTool == .blade ? .select : .blade
+            case "y": timelineTool = timelineTool == .slip ? .select : .slip
+            case "n": toggleSnapping()
             default: return false
             }
         }
@@ -948,6 +979,43 @@ final class AppModel {
     }
 
     private let fpsForStepping = 30
+
+    // MARK: Timeline tools
+
+    /// What a click or drag on a video clip does: select and move it, cut it where clicked
+    /// (Blade), or slide its footage under it (Slip).
+    enum TimelineTool: String, CaseIterable { case select, blade, slip }
+    var timelineTool: TimelineTool = .select
+
+    nonisolated static let snappingSetting = "timelineSnapping"
+    static let effectsFollowSetting = "effectsFollowClips"
+    /// Whether dragged clips, bars and keyframes snap to the playhead, cuts, taps and beats (N).
+    var snapping: Bool = UserDefaults.standard.object(forKey: AppModel.snappingSetting) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(snapping, forKey: Self.snappingSetting) }
+    }
+    /// Whether titles, moves, captions and sounds keep to their footage when clips are cut,
+    /// moved or sped up on the timeline. Off, they stay at their times.
+    /// A selected custom move opens lanes under it on the timeline, one per group of values
+    /// (rotation, framing, lens), each with its own keyframes.
+    var showKeyLanes: Bool = UserDefaults.standard.object(forKey: "timeline.keyLanes") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showKeyLanes, forKey: "timeline.keyLanes") }
+    }
+    var effectsFollowClips: Bool = UserDefaults.standard.object(forKey: AppModel.effectsFollowSetting) as? Bool ?? true {
+        didSet { UserDefaults.standard.set(effectsFollowClips, forKey: Self.effectsFollowSetting) }
+    }
+
+    /// The Blade tool's click: a cut at `t` (timeline seconds) in the clip there.
+    func blade(at t: Double) {
+        guard !refuseLocked(.video) else { return }
+        preview.pause()
+        preview.seek(to: t)
+        splitAtPlayhead()
+    }
+
+    func toggleSnapping() {
+        snapping.toggle()
+        notify(snapping ? "Snapping on" : "Snapping off: drags go exactly where you let go")
+    }
 
     /// Moves the playhead by whole frames (at 30 fps) and pauses.
     func step(frames: Int) {
@@ -1376,6 +1444,13 @@ final class AppModel {
         return true
     }
 
+    /// Ends the agents' current group: the next step is its own, even if it names the same group.
+    /// (Each note is one step; an agent that reuses the last note's group must not join it.)
+    func sealAgentGroup() {
+        guard let last = agentSteps.last else { return }
+        agentSteps[agentSteps.count - 1] = (last.from, last.to, nil)
+    }
+
     /// Takes back the agents' last step. Refuses when the step Undo would take is the user's.
     /// What was undone, as the Undo item named it.
     func agentUndo() throws -> String {
@@ -1498,6 +1573,7 @@ final class AppModel {
         videoSummary = ""
         touches = TouchSet()
         activities = []
+        sections = []
         pauses = nil
         edits = nil
         censors = []
@@ -1574,6 +1650,7 @@ final class AppModel {
                 || (DeviceSize.isComputerScreen(pixels: size) && !DeviceSize.isWholeScreen(pixels: size))
             if DeviceSize.isComputerScreen(pixels: size) { style.deviceSize = .laptop }
             style.screenOnly = window
+            pickBezel()
             // The look taken from the window in front was made for another kind of recording (a
             // phone's, and this a website): its shape and where the device stood don't suit this
             // one (a 16:9 page opened in 9:16), so those start afresh; the look stays.
@@ -1586,9 +1663,45 @@ final class AppModel {
             documentLog.info("device for \(Int(self.preview.videoSize.width))×\(Int(self.preview.videoSize.height)): \(self.style.screenOnly ? "screen only" : "device", privacy: .public)")
             resetHistory()
             if !preview.isStill { detectTaps() }
+            findRecordedIsland()
             updateSummary()
             refreshThumbnails()
             document?.projectLoaded()
+        }
+    }
+
+    /// The Flat look shows the recording in an installed device picture (Settings › Device
+    /// Frames) of its kind, held its way round, keeping the device and colour picked before where
+    /// they fit. With none of its kind it's the drawn flat device. A model file is left alone.
+    func pickBezel() {
+        guard style.flat, !style.screenOnly, input != nil else { return }
+        let current = Bezels.bezelID(deviceModel: style.deviceModel).flatMap { Bezels.bezel(id: $0) }
+        guard current != nil || style.deviceModel.isEmpty else { return }
+        let picked = Bezels.pick(forScreen: preview.videoSize, among: Bezels.devices(), current: current,
+                                 size: style.deviceSize, color: style.deviceColor.title)
+        let id = picked.map(Bezels.modelID) ?? ""
+        if style.deviceModel != id { style.deviceModel = id }
+    }
+
+    /// The island the recording shows of its own (an earlier iPhone's is wider than the one drawn
+    /// round it), for the phone's island to cover: looked for in three frames, kept when two agree.
+    /// Whatever the look came with (another recording's) is replaced, also by none.
+    func findRecordedIsland() {
+        guard let footage else { return }
+        let size = preview.videoSize, length = preview.duration
+        let phone = size.height > 0 && (0.43...0.49).contains(size.width / size.height)
+        Task {
+            var found: (width: Float, height: Float, y: Float)?
+            if phone {
+                let frames = await preview.videoFrames(at: [0.1, 0.5, 0.9].map { $0 * length }, maxSize: 800)
+                let seen = frames.compactMap { $0.flatMap(RecordedIsland.find) }.sorted { $0.width < $1.width }
+                if seen.count >= 2 { found = seen[seen.count / 2] }
+            }
+            guard sameFootage(footage) else { return }
+            let island = found ?? (0, 0, 0)
+            if style.islandWidth != island.width || style.islandHeight != island.height || style.islandY != island.y {
+                (style.islandWidth, style.islandHeight, style.islandY) = island
+            }
         }
     }
 
@@ -1886,7 +1999,14 @@ final class AppModel {
     /// (skipping pauses that have already been cut from the current edits).
     func pauseCuts(keep: Double) -> [Pause] {
         let e = workingEdits
-        return IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration).filter { p in
+        // A foldable's fold is part of the action, though the screen recorded shows nothing of
+        // it (the phone turns, and the cover's recording is another file): it's never cut, nor
+        // the moment before it and a beat on the screen it lights.
+        let folds = foldMarkers.map { fold -> Pause in
+            let at = e.sourceTime(at: fold.at)
+            return Pause(start: at - 0.4, end: at + fold.duration + 1.0)
+        }
+        return IdleDetection.cuts(IdleDetection.cuts(for: pauses ?? [], keep: keep, sourceDuration: sourceDuration), keeping: folds).filter { p in
             e.editedSpans(sourceStart: p.start, sourceEnd: p.end).reduce(0) { $0 + ($1.1 - $1.0) } > 0.05
         }
     }
@@ -1927,11 +2047,14 @@ final class AppModel {
 
     var canEdit: Bool { input != nil && !preview.isStill && sourceDuration > 0 }
     var hasEdits: Bool { edits != nil }
-    var canDeleteClip: Bool { (edits?.segments.count ?? 1) > 1 }
+    var canDeleteClip: Bool {
+        if let id = editableDeviceTrack { return (extraTracks.first { $0.id == id }?.edits?.segments.count ?? 1) > 1 }
+        return (edits?.segments.count ?? 1) > 1
+    }
 
     private func apply(_ new: EditList) {
         checkpoint()
-        ripple(from: workingEdits, to: new)
+        if effectsFollowClips { ripple(from: workingEdits, to: new) }
         reload(edits: new)
     }
 
@@ -2028,6 +2151,11 @@ final class AppModel {
     func splitAtPlayhead() {
         // A selected audio clip under the playhead splits instead of the video.
         if selectedAudio != nil, splitAudioAtPlayhead() { return }
+        // So does a selected device track's recording.
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Split") { e, t in e.split(at: t) }
+            return
+        }
         guard canEdit else {
             if splitAudioAtPlayhead() { return }
             notify(preview.isStill ? "A screenshot has nothing to split. Split works on recordings and on audio clips."
@@ -2047,6 +2175,14 @@ final class AppModel {
     }
 
     func deleteClipAtPlayhead() {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Delete Clip") { e, t in
+                guard e.segments.count > 1, let i = e.segmentIndex(at: t) else { return false }
+                e.delete(segment: i)
+                return true
+            }
+            return
+        }
         checkpoint()
         var e = workingEdits
         guard let i = targetClip(in: e), e.segments.count > 1 else {
@@ -2067,7 +2203,7 @@ final class AppModel {
         var e = workingEdits
         e.cut(from: start, to: end)
         checkpoint()
-        ripple(from: workingEdits, to: e)
+        if effectsFollowClips { ripple(from: workingEdits, to: e) }
         let task = reload(edits: e)
         Task {
             await task?.value
@@ -2196,6 +2332,14 @@ final class AppModel {
     }
 
     func setClipSpeed(_ speed: Double) {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Speed") { e, t in
+                guard let i = e.segmentIndex(at: t), !e.segments[i].freeze else { return false }
+                e.setSpeed(speed, segment: i)
+                return true
+            }
+            return
+        }
         checkpoint()
         var e = workingEdits
         guard let i = targetClip(in: e), !e.segments[i].freeze else { NSSound.beep(); return }
@@ -2204,11 +2348,20 @@ final class AppModel {
     }
 
     var speedAtPlayhead: Double? {
+        if let id = editableDeviceTrack, let t = extraTracks.first(where: { $0.id == id }) {
+            guard let e = t.edits else { return 1 }
+            guard let i = e.segmentIndex(at: preview.time - t.start + t.sourceIn) else { return nil }
+            return e.segments[i].freeze ? nil : e.segments[i].speed
+        }
         guard let e = edits, let i = targetClip(in: e) else { return edits == nil ? 1 : nil }
         return e.segments[i].freeze ? nil : e.segments[i].speed
     }
 
     func freezeAtPlayhead(seconds: Double) {
+        if let id = editableDeviceTrack {
+            editDeviceTrack(id, "Freeze Frame") { e, t in e.freeze(at: t, seconds: seconds); return true }
+            return
+        }
         var e = workingEdits
         e.freeze(at: preview.time, seconds: seconds)
         apply(e)
@@ -2283,6 +2436,7 @@ final class AppModel {
                     activities = moments
                 } else {
                     activities = []
+                    sections = []
                 }
                 if touches.source == .manual || touches.source == .imported, found.isEmpty {
                     tapStatus = "No recorded touch indicators found"
@@ -2648,12 +2802,16 @@ final class AppModel {
         selectedShot = s.id
     }
 
-    /// Adds a device move (the device's own keyframed pose) at the playhead.
+    /// Adds a device move (the device's own keyframed pose) at the playhead: for the selected
+    /// device, the main one if none of the others is selected.
     func addDeviceMove() {
         guard !refuseLocked(.device) else { return }
         checkpoint()
         let start = max(0, preview.time - preview.trimStart)
-        let s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
+        var s = CameraShot.deviceMove(start: start, duration: min(3, max(1, preview.trimEnd - preview.trimStart - start)))
+        if let id = selectedDeviceTrack, extraTracks.contains(where: { $0.id == id && !$0.isFaceCam }) {
+            s.deviceTrack = id
+        }
         shots.append(s)
         selectedShot = s.id
     }
@@ -2957,7 +3115,7 @@ final class AppModel {
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
         let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
-        let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.count + 1) Devices"
+        let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.filter { $0.lane == nil }.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)
         // Set only when it changes: a device drag rebuilds it on every step.
@@ -3010,6 +3168,9 @@ final class AppModel {
     }
 
     /// Options for the current project, before any per-format overrides.
+    /// What a still of the video as it is now is rendered with (a note's before and after).
+    func stillOptions() -> ExportOptions { baseOptions() }
+
     private func baseOptions() -> ExportOptions {
         var options = ExportOptions()
         options.preset = quality

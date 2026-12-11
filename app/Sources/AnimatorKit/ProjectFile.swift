@@ -60,6 +60,21 @@ public enum TrackLane: String, Codable, CaseIterable, Sendable {
 /// Project.json in an `.orbito` package (version 4), or the whole `.orbito` file before that.
 /// The app, its exports and the agent server (orbito-mcp) all read projects through this, and
 /// render them through `renderOptions`, so what each draws is the same.
+/// A note given on the cut, and what Orbito said it did about it.
+public struct ProjectNote: Codable, Sendable, Equatable {
+    public var text: String
+    /// Seconds of the video where the playhead was, and the same moment on the timeline's clock.
+    public var at: Double
+    public var pin: Double
+    public var about: String?
+    public var said: String
+    public var undone: Bool
+
+    public init(text: String, at: Double, pin: Double, about: String?, said: String, undone: Bool) {
+        self.text = text; self.at = at; self.pin = pin; self.about = about; self.said = said; self.undone = undone
+    }
+}
+
 public struct ProjectFile: Codable, Sendable {
     /// The newest form of the file this build writes and fully understands.
     public static let currentVersion = 4
@@ -105,6 +120,8 @@ public struct ProjectFile: Codable, Sendable {
     /// Seconds offset for the paired outer screen recording relative to the primary video.
     public var outerVideoOffset: Double? = nil
     public var captions: CaptionTrack? = nil
+    /// Notes given on the cut (⌘K, a sentence), pinned where they were given.
+    public var notes: [ProjectNote]? = nil
     /// Callouts pointing at controls on the screen (none before they existed).
     public var callouts: [Callout]? = nil
     /// Timeline rows switched off (left out of the export) and locked, as the timeline shows them.

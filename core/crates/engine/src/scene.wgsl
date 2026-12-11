@@ -14,7 +14,7 @@ struct Globals {
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
     style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), nano-texture matte (0..1), fold crease shading (0..1)
     mirror: mat4x4<f32>,    // model mirrored about the floor
-    refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), unused
+    refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), outline's middle above the screen's (`PhoneDims::centre_y`)
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
     touches: array<vec4<f32>, 16>,
     censor: array<vec4<f32>, 32>,  // x, y, w, h in displayed-video coordinates (MAX_CENSORS)
@@ -52,6 +52,8 @@ struct Globals {
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var env_tex: texture_2d<f32>;
 @group(0) @binding(2) var env_samp: sampler;
+// How much light reaches each pixel of a device (see "occlusion" below): 1 where nothing is in its way.
+@group(0) @binding(3) var occl_tex: texture_2d<f32>;
 @group(1) @binding(0) var video_tex: texture_2d<f32>;
 @group(1) @binding(1) var video_samp: sampler;
 @group(1) @binding(2) var bg_tex: texture_2d<f32>;
@@ -85,6 +87,19 @@ fn to_linear(c: vec3<f32>) -> vec3<f32> {
     let lo = c / 12.92;
     let hi = pow((max(c, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));
     return select(hi, lo, c <= vec3<f32>(0.04045));
+}
+
+// Smooth noise 0..1 on a unit lattice, for mottled finishes.
+fn grain_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (vec3<f32>(3.0) - 2.0 * f);
+    let k = vec2<f32>(37.0, 17.0);
+    let a = i.xy + i.z * k;
+    let b = a + k;
+    let lo = mix(mix(hash(a), hash(a + vec2<f32>(1.0, 0.0)), u.x), mix(hash(a + vec2<f32>(0.0, 1.0)), hash(a + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    let hi = mix(mix(hash(b), hash(b + vec2<f32>(1.0, 0.0)), u.x), mix(hash(b + vec2<f32>(0.0, 1.0)), hash(b + vec2<f32>(1.0, 1.0)), u.x), u.y);
+    return mix(lo, hi, u.z);
 }
 
 fn hash(p: vec2<f32>) -> f32 {
@@ -537,7 +552,7 @@ fn screen_glow(frag: vec2<f32>) -> vec3<f32> {
     if (s <= 0.0) { return vec3<f32>(0.0); }
     let p = ray[0] + ray[1] * s;
     let local = (g.inv_model * vec4<f32>(p, 1.0)).xyz;
-    let d = max(sd_round_rect(local.xy, g.phone.xy, g.phone.z), 0.0) / max(g.phone.y, 1e-3);
+    let d = max(sd_round_rect(local.xy - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z), 0.0) / max(g.phone.y, 1e-3);
     let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
     let normal = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
     let toward = p.xy - centre.xy;
@@ -573,7 +588,7 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
+    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN)) + vec2<f32>(0.0, g.refl.w);
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
@@ -582,9 +597,9 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
         let centre = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
         let depth = g.shadow_geo.z;
         var across = local.x;
-        var along = local.y / (g.phone.y + SHADOW_MARGIN);
+        var along = (local.y - g.refl.w) / (g.phone.y + SHADOW_MARGIN);
         if (g.shadow_geo.w > 0.5) {
-            across = local.y;
+            across = local.y - g.refl.w;
             along = local.x / (g.phone.x + SHADOW_MARGIN);
         }
         p = vec3<f32>(centre.x + across - g.light_dir.x * depth * 0.5,
@@ -618,7 +633,34 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
-    let d = sd_round_rect(in.local, g.phone.xy, g.phone.z);
+    if (floor_light()) { return light_pool(in.local); }
+    return shadow_at(sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z));
+}
+
+// A pale colour of its own, on the floor: not a shadow but a light under the device.
+fn floor_light() -> bool {
+    return g.shadow_geo.x > 0.5 && g.shadow_tint.w > 0.5 && dot(g.shadow_tint.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)) > 0.4;
+}
+
+// A light under the device is a pool: brightest under its middle and falling away on every
+// side, with no outline. (The device's footprint, as a shadow's is, lay on the floor as an even
+// band with an edge along its front and back: a strip light, not a glow.)
+fn light_pool(local: vec2<f32>) -> vec4<f32> {
+    let e = length((local - vec2<f32>(0.0, g.refl.w)) / (g.phone.xy + vec2<f32>(SHADOW_MARGIN - 0.1)));
+    // Seen edge-on (a laptop's floor turns with it, and is side-on halfway through a spin) the
+    // pool was one bright line across the frame: it goes as the floor closes to a sliver.
+    let jx = dpdx(local);
+    let jy = dpdy(local);
+    let open = 2.0 * abs(jx.x * jy.y - jx.y * jy.x) / max(dot(jx, jx) + dot(jy, jy), 1e-12);
+    // (Half as strong under a laptop: its whole base lies on the floor, so the pool is wide and
+    // right against its edge, where it greyed the black the edge has to stand out from.)
+    let k = select(1.0, 0.5, g.laptop_hinge.z > 0.5);
+    let a = k * g.shadow.x * exp(-e * e * 4.5) * (1.0 - smoothstep(0.75, 1.0, e)) * smoothstep(0.02, 0.1, open);
+    return vec4<f32>(g.shadow_tint.rgb * a, a);
+}
+
+// The shadow a distance `d` outside the device's outline (inside it when negative).
+fn shadow_at(d: f32) -> vec4<f32> {
     // Two lobes: a tighter contact-ish shadow and a wide ambient one.
     let k = g.style.x;
     let tight = 1.0 - smoothstep(-0.12 * k, 0.28 * k, d);
@@ -626,6 +668,133 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     let a = g.shadow.x * (0.55 * tight + 0.45 * wide * wide);
     let tint = select(g.bg_bottom.rgb * 0.25, g.shadow_tint.rgb, g.shadow_tint.w > 0.5);
     return vec4<f32>(tint * a, a);
+}
+
+// ---------- occlusion ----------
+// The devices shading themselves. Their depth is drawn alone first (`occl_depth`); from it, for
+// each pixel of a device: how much of the room's light its surroundings keep from it (it's in a
+// crease: between keys, under a lid), and whether a part of the device stands between it and the
+// key light (a button's shadow on the frame). The result is the share of light left, which the
+// device's shading multiplies by.
+
+@group(1) @binding(4) var occl_depth: texture_depth_2d;
+@group(1) @binding(5) var occl_raw: texture_2d<f32>;
+
+// The point of a device seen at a pixel (world space); w is 0 where there's none.
+fn occl_point(px: vec2<i32>) -> vec4<f32> {
+    let q = clamp(px, vec2<i32>(0), vec2<i32>(textureDimensions(occl_depth)) - vec2<i32>(1));
+    let d = textureLoad(occl_depth, q, 0);
+    if (d >= 1.0) { return vec4<f32>(0.0); }
+    let ndc = vec2<f32>((f32(q.x) + 0.5) * g.resolution.z * 2.0 - 1.0, 1.0 - (f32(q.y) + 0.5) * g.resolution.w * 2.0);
+    let p = g.inv_view_proj * vec4<f32>(ndc, d, 1.0);
+    return vec4<f32>(p.xyz / p.w, 1.0);
+}
+
+// How far a point is from the camera along its view (the w of its clip position).
+fn view_distance(p: vec3<f32>) -> f32 {
+    return dot(vec4<f32>(g.view_proj[0].w, g.view_proj[1].w, g.view_proj[2].w, g.view_proj[3].w), vec4<f32>(p, 1.0));
+}
+
+const OCCL_TAPS: i32 = 10;
+const SHADOW_STEPS: i32 = 14;
+
+@fragment
+fn fs_occlusion(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let here = occl_point(px);
+    if (here.w < 0.5) { return vec4<f32>(1.0); }
+    let p = here.xyz;
+    // The surface's facing, from its neighbours: across and down, each from the nearer side so
+    // an edge doesn't bend it.
+    let left = occl_point(px - vec2<i32>(1, 0));
+    let right = occl_point(px + vec2<i32>(1, 0));
+    let up = occl_point(px - vec2<i32>(0, 1));
+    let down = occl_point(px + vec2<i32>(0, 1));
+    var dx = right.xyz - p;
+    let dxl = p - left.xyz;
+    if (right.w < 0.5 || (left.w > 0.5 && dot(dxl, dxl) < dot(dx, dx))) { dx = dxl; }
+    var dy = down.xyz - p;
+    let dyu = p - up.xyz;
+    if (down.w < 0.5 || (up.w > 0.5 && dot(dyu, dyu) < dot(dy, dy))) { dy = dyu; }
+    let view = normalize(g.cam_pos.xyz - p);
+    var n = cross(dy, dx);
+    if (dot(n, n) < 1e-14) { return vec4<f32>(1.0); }
+    n = normalize(n);
+    if (dot(n, view) < 0.0) { n = -n; }
+
+    // Pixels to a unit of length here.
+    let clip = g.view_proj * vec4<f32>(p, 1.0);
+    let beside = g.view_proj * vec4<f32>(p + normalize(cross(view, vec3<f32>(0.0, 1.0, 0.0))), 1.0);
+    let per_unit = length((beside.xy / beside.w - clip.xy / clip.w) * 0.5 * g.resolution.xy);
+    // A different turn and step at each pixel; the smoothing pass evens it out.
+    let noise = fract(52.9829189 * fract(dot(in.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+
+    // Creases, at two sizes (a device is 2 units tall): fine ones (round a key, a button) and
+    // broad ones (a lid over its keyboard). Each tap asks how far above this surface its
+    // neighbour stands, for how near it is.
+    var blocked = 0.0;
+    for (var s = 0; s < 2; s++) {
+        let radius = select(0.035, 0.22, s == 1);
+        let reach = radius * per_unit;
+        if (reach < 1.5) { continue; }
+        var sum = 0.0;
+        for (var i = 0; i < OCCL_TAPS; i++) {
+            let turn = (f32(i) + noise) * 2.3999632 + f32(s) * 1.3;
+            let away = sqrt((f32(i) + 0.5) / f32(OCCL_TAPS)) * reach;
+            let q = occl_point(px + vec2<i32>(round(vec2<f32>(cos(turn), sin(turn)) * away)));
+            if (q.w < 0.5) { continue; }
+            let v = (q.xyz - p) / radius;
+            let vv = dot(v, v);
+            sum += max(dot(v, n) - 0.05, 0.0) / (vv + 0.06) * (1.0 - smoothstep(0.5, 1.0, vv));
+        }
+        blocked += sum / f32(OCCL_TAPS) * select(0.95, 1.15, s == 1);
+    }
+    let clear = clamp(1.0 - blocked, 0.0, 1.0);
+
+    // The key light: walk toward it and see whether the device is in the way, nearer steps
+    // first; a nearer blocker makes a darker shadow.
+    let l = normalize(g.light_dir.xyz);
+    var shade = 0.0;
+    if (dot(n, l) > 0.03) {
+        let start = p + n * 0.006;
+        for (var i = 0; i < SHADOW_STEPS; i++) {
+            let k = (f32(i) + noise) / f32(SHADOW_STEPS);
+            let at = start + l * (0.004 + k * k * 0.32);
+            let c = g.view_proj * vec4<f32>(at, 1.0);
+            let spot = vec2<i32>((c.xy / c.w * vec2<f32>(0.5, -0.5) + 0.5) * g.resolution.xy);
+            let q = occl_point(spot);
+            if (q.w < 0.5) { continue; }
+            // In the way when the device there is nearer the camera than this step, by no more
+            // than a part of it is thick.
+            let gap = c.w - view_distance(q.xyz);
+            if (gap > 0.004 && gap < 0.1) { shade = max(shade, 1.0 - k); }
+        }
+    }
+    return vec4<f32>(clear * (1.0 - 0.55 * shade));
+}
+
+// Evens out the noise over each 4 x 4 pixels, keeping to the pixel's own surface (those about
+// as far away as it is) so a shadow doesn't leak round an edge.
+@fragment
+fn fs_occlusion_smooth(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    let size = vec2<i32>(textureDimensions(occl_depth));
+    let d = textureLoad(occl_depth, px, 0);
+    if (d >= 1.0) { return vec4<f32>(1.0); }
+    var sum = 0.0;
+    var weight = 0.0;
+    for (var j = -2; j < 2; j++) {
+        for (var i = -2; i < 2; i++) {
+            let q = clamp(px + vec2<i32>(i, j), vec2<i32>(0), size - vec2<i32>(1));
+            let dq = textureLoad(occl_depth, q, 0);
+            // 1 - depth falls as 1 / distance, so their ratio compares distances.
+            let apart = abs((1.0 - dq) / max(1.0 - d, 1e-7) - 1.0) * 350.0;
+            let w = exp(-apart * apart);
+            sum += textureLoad(occl_raw, q, 0).r * w;
+            weight += w;
+        }
+    }
+    return vec4<f32>(sum / max(weight, 1e-4));
 }
 
 // ---------- phone body ----------
@@ -723,7 +892,7 @@ fn fs_coc(in: BgOut) -> @location(0) vec4<f32> {
     if (abs(ld.z) > 1e-5) {
         let s = (g.dof.z - lo.z) / ld.z;
         let lp = lo + ld * s;
-        if (s > 0.0 && sd_round_rect(lp.xy, g.phone.xy, g.phone.z) <= 0.0) {
+        if (s > 0.0 && sd_round_rect(lp.xy - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z) <= 0.0) {
             let world = (g.model * vec4<f32>(lp, 1.0)).xyz;
             let depth = distance(world, g.cam_pos.xyz);
             let k = clamp(abs(depth - g.dof.y) / g.dof.y * 5.0, 0.0, 1.0);
@@ -834,7 +1003,8 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(shoulder(phone_color(in)), 1.0);
+    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
+    return vec4<f32>(shoulder(phone_color(in) * lit), 1.0);
 }
 
 fn phone_color(in: VOut) -> vec3<f32> {
@@ -849,7 +1019,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
     // Screen-space derivatives are only defined outside branches that differ pixel to pixel, so
     // this is worked out here, before the materials part ways.
     let grain_cell = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz * 620.0;
-    let grain_fine = 1.0 - smoothstep(0.3, 0.8, length(fwidth(grain_cell)));
+    let grain_step = length(fwidth(grain_cell));
+    let grain_fine = 1.0 - smoothstep(0.3, 0.8, grain_step);
+    let grain_wide = 1.0 - smoothstep(0.35, 0.9, grain_step / 3.5);
     // Negative grain selects satin-brushed metal (currently the Duo rails).
     // Evaluate derivatives before material branches to retain valid uniform control flow.
     let brush_coord = dot(grain_cell.xz, vec2<f32>(0.81, 0.59));
@@ -882,7 +1054,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
     } else if (in.material > 6.5) {
         // Absorbing display mask with restrained AR glass, never a grey raised sticker.
         let mask_f = fresnel(ndv, 0.008);
-        c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.018));
+        // (Its ceiling keeps it darker than a dark app's background round it: lighter, the
+        // island was a grey pill on the screen.)
+        c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.004));
     } else if (in.material > 4.5 && in.material < 5.5) {
         let determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
         let handedness = select(-1.0, 1.0, determinant >= 0.0);
@@ -920,10 +1094,15 @@ fn phone_color(in: VOut) -> vec3<f32> {
         var interior = vec3<f32>(0.0015, 0.002, 0.003) + element * coating * 0.085 * cavity;
         interior += rear * vec3<f32>(0.16, 0.35, 0.24) * 0.035 * cavity;
         interior *= mix(1.0, 0.12, pupil);
+        // Both rolled off: facing a softbox square on, the elements and the cover took enough
+        // of it to turn the lens a milky grey-green with its iris drawn in. A lens is black
+        // glass with light moving in it, from any side.
+        interior = interior / (vec3<f32>(1.0) + interior / 0.02);
         // Flat sapphire remains continuous across pupil and barrel, independent
         // of the internal curved reflections; its normal is the actual leaf normal.
         let cover_f = fresnel(ndv, 0.035);
-        c = interior * (1.0 - cover_f) + env_lod_at(near, env_lod(0.025)) * cover_f;
+        let cover = env_lod_at(near, env_lod(0.025)) * cover_f;
+        c = interior * (1.0 - cover_f) + cover / (vec3<f32>(1.0) + cover / 0.035);
     } else if (in.material > 2.5) {
         // A loaded model's part: its own colour, metalness and roughness. Metals tint their
         // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
@@ -944,7 +1123,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let room = 2.0;
         let b = dot(at, r);
         let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-        c = diffuse + env_lod_tinted(near, env_lod(rough), tint_k) * f;
+        // The backdrop's wash is an even glow from every side: right for a satin surface, which
+        // blurs whatever it sees, wrong for a mirror, which then shows one flat tone instead of
+        // the studio's lights against a dim room. Polished metal keeps only a little of it.
+        let polish = metal * (1.0 - smoothstep(0.1, 0.3, base_rough));
+        let spec_k = tint_k * (1.0 - 0.85 * polish);
+        c = diffuse + env_lod_tinted(near, env_lod(rough), spec_k) * f;
         // A broad directional reflection lobe gives brushed titanium a satin sweep.
         // Other materials keep the existing isotropic shading path.
         if (in.uv.y < 0.0) {
@@ -953,9 +1137,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
             let fallback = cross(n, normalize(g.model[0].xyz));
             let tangent = normalize(select(fallback, tangent_raw, dot(tangent_raw, tangent_raw) > 0.01));
             let spread = 0.18 * abs(in.uv.y);
-            let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), tint_k)
-                        + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), tint_k)) * 0.5;
-            c = diffuse + mix(env_lod_tinted(near, env_lod(rough), tint_k), streak, 0.65) * f;
+            let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), spec_k)
+                        + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), spec_k)) * 0.5;
+            c = diffuse + mix(env_lod_tinted(near, env_lod(rough), spec_k), streak, 0.65) * f;
             let brush = sin(brush_coord * 6.2831853) * sin(brush_coord * 2.3999632);
             c *= 1.0 + brush * 0.025 * brush_filter * abs(in.uv.y);
         }
@@ -969,6 +1153,11 @@ fn phone_color(in: VOut) -> vec3<f32> {
             let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
             c *= 1.0 + speck * 0.09 * grain_fine * in.uv.y;
         }
+        // Grain above 1 is a coarser blast as well (the Duo's spine): soft mottling a few
+        // cells wide, which still reads when the whole device is in frame.
+        if (in.uv.y > 1.0 && grain_wide > 0.0) {
+            c *= 1.0 + (grain_noise(grain_cell / 3.5) + grain_noise(grain_cell / 1.6) - 1.0) * 0.36 * grain_wide * (in.uv.y - 1.0);
+        }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
         // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
@@ -976,7 +1165,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
         if (in.material > 5.5) {
             // Frosted glass: a soft substrate beneath a separate dielectric coat.
             let coat_f = fresnel(ndv, 0.04);
-            let coat_rough = sqrt(0.16 * 0.16 + spec_aa);
+            // (Etched, the coat blurs the studio to a sheen. Smoother, it showed a softbox's
+            // edge as a line across the back when the device faced the light.)
+            let coat_rough = sqrt(0.36 * 0.36 + spec_aa);
             c = c * (1.0 - coat_f) + env_lod_tinted(near, env_lod(coat_rough), tint_k) * coat_f;
         }
         if (in.material > 3.5 && in.material < 4.5) {
@@ -1018,11 +1209,24 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f = fresnel(glass_ndv, 0.036);
         let glass_rough = sqrt(clamp(0.035 * 0.035 + spec_aa, 0.0012, 1.0));
         let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * 0.48;
-        c = vec3<f32>(0.0035) + min(glass_refl, vec3<f32>(0.24));
+        // Rolled off softly, never clipped: a hard ceiling flattened every bright reflection
+        // into one even grey band, which read as painted plastic rather than black glass.
+        // Ceiling measured off Apple's own Duo model in Matte: its border sits at ~25/255 and
+        // only lifts toward ~50 where the glass rolls over at the edge.
+        // A phone's border (its colour's red says so) is deeper: it sits against the app, and
+        // has to stay darker than a dark app's background, as Matte's iPhone border does (5-14).
+        let deep = step(0.5, in.color.r);
+        c = vec3<f32>(mix(0.0035, 0.0012, deep)) + glass_refl / (vec3<f32>(1.0) + glass_refl / mix(0.016, 0.0042, deep));
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
         c = albedo * irradiance(n) + env_lod_at(r, env_lod(0.4)) * fresnel(ndv, 0.04) * 0.8;
+    }
+    // A shoulder on the brightest tones: a pale device turned square to the key light went to
+    // flat white over its whole back, the camera plateau lost in it. Below 0.6 nothing changes.
+    let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    if (lum > 0.6) {
+        c *= (0.6 + 0.34 * (1.0 - exp(-(lum - 0.6) / 0.34))) / lum;
     }
     return c;
 }
@@ -1192,11 +1396,45 @@ fn screen_color(in: VOut) -> vec3<f32> {
         }
     }
     c /= 9.0;
+    // How far asleep the screen is here. The iPhone Duo's inner display goes a half at a time:
+    // the second half is `bg_params.w` further asleep than the first (4 more than that when
+    // the hinge lies across the picture).
+    let across = g.bg_params.w > 2.0;
+    let second = smoothstep(-0.02, 0.02, select(in.uv.x - 0.5, 0.5 - in.uv.y, across));
+    let sleep = clamp(g.style.y + (g.bg_params.w - select(0.0, 4.0, across)) * second, 0.0, 1.0);
+    // Going to sleep, and waking, the picture goes soft before it goes dark: a disc of samples,
+    // most of the weight at its middle. Spread wide, samples of the picture itself show as so
+    // many faint copies of it (a weave, over a grid of small things), so as the disc widens
+    // they're taken from the picture averaged small instead (`small_tex`, for these screens),
+    // where each is already an area of it.
+    if (sleep > 0.004 && sleep < 0.996) {
+        let reach = 0.042 * smoothstep(0.0, 0.55, sleep);
+        let small = smoothstep(0.006, 0.016, reach);
+        let wide = vec2<f32>(1.0 / max(g.bg_params.z, 1e-3), 1.0);
+        var soft = vec3<f32>(0.0);
+        var total = 0.0;
+        for (var i = 0; i < 16; i++) {
+            let at = sqrt((f32(i) + 0.5) / 16.0);
+            let a = f32(i) * 2.3999632;
+            let w = exp(-2.0 * at * at);
+            let centre = vec2<f32>(cos(a), sin(a)) * at * reach;
+            for (var j = 0; j < 8; j++) {
+                let b = f32(j) * 0.7853982 + a * 1.7;
+                let p = d + (centre + vec2<f32>(cos(b), sin(b)) * reach * select(0.27, 0.14, (j & 1) == 1)) * wide;
+                var s = vec3<f32>(0.0);
+                if (small < 1.0) { s = textureSampleLevel(video_tex, video_samp, video_uv(p), 0.0).rgb; }
+                if (small > 0.0) { s = mix(s, textureSampleLevel(small_tex, video_samp, clamp(p, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb, small); }
+                soft += s * w;
+            }
+            total += 8.0 * w;
+        }
+        c = soft / total;
+    }
     c = censor_layer(d, c);
     c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     c = pointer_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
     c = highlight_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
-    if (g.refl.z > 0.5) { return c; }
+    if (g.refl.z > 0.5) { return mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep); }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     let r = reflect(-v, n);
@@ -1207,10 +1445,19 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let room = 2.0;
     let b = dot(at, r);
     let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-    let sleep = clamp(g.style.y, 0.0, 1.0);
     let nano = clamp(g.style.z, 0.0, 1.0);
     let crease = abs(g.style.w);
     let crease_horiz = g.style.w < 0.0;
+    // How much of the glass's reflection shows over the picture: a lit screen outshines the room
+    // in its glass, and over a dark app what's left reads as a grey haze (round the Dynamic
+    // Island, where the studio's light lands), so it's faint there and fainter over black. Asleep,
+    // the glass is a dark mirror: a little more of the room than over a black picture, but
+    // black glass with a soft light in it, not grey.
+    let lit = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    // (Lit, it shows a tenth of what it did: a dark app under a softbox went grey from corner to
+    // corner, where a screen that's on shows its picture and the faintest of the room.)
+    let glass = mix(mix(0.07, 0.3, smoothstep(0.02, 0.35, lit)), 0.6, sleep);
+    let glass_most = mix(0.08, 0.12, sleep);
     // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
     // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
@@ -1221,19 +1468,20 @@ fn screen_color(in: VOut) -> vec3<f32> {
     }
     // Ceramic Shield 2 glossy outer glass vs. Apple Nano-Texture matte inner folding OLED:
     // nano-texture scatters studio highlights into a wider, softer satin sheen with lower glare.
-    let rough = mix(0.035, 0.24, nano);
+    // Across the bend the glass turns through the whole fold angle in a few millimetres: a sharp
+    // reflection there squeezes the studio's lights into a bright line down the hinge. The bend
+    // scatters instead, so one half's reflection runs softly into the other's.
+    var bend = 0.0;
+    if (crease > 0.001) {
+        bend = smoothstep(0.045, 0.02, abs(select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz))) * min(crease * 5.0, 1.0);
+    }
+    let rough = mix(mix(0.035, 0.24, nano), 0.8, bend);
     let f0 = mix(0.018, 0.013, nano);
     let refl_gain = mix(0.42, 0.30, nano);
-    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(0.24));
+    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
     c += spec_env;
-    // Soft diffused reflection roll across the curved crease when nano-texture inner OLED bends.
-    if (crease > 0.001) {
-        let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
-        let ridge = exp(-fold_axis * fold_axis / 0.00055);
-        c += vec3<f32>(ridge * crease * 0.018 * (0.4 + 0.6 * max(dot(n, v), 0.0)));
-    }
     let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
-    c += vec3<f32>(sheen);
+    c += vec3<f32>(sheen * glass);
     return c;
 }
 
@@ -1295,6 +1543,59 @@ fn fs_overlay(in: OvOut) -> @location(0) vec4<f32> {
     }
     let reveal = 1.0 - smoothstep(ov.fx.z - 0.06, ov.fx.z, in.uv.x);
     return c * (ov.fx.x * reveal);
+}
+
+// A device picture's shadow on the wall: of its outline, whose distances are `ov_tex` over the
+// rectangle `ov.center` (left, bottom, right, top). On the floor it's a footprint of its box.
+@fragment
+fn fs_shadow_outline(in: ShOut) -> @location(0) vec4<f32> {
+    let uv = (in.local - ov.center.xy) / (ov.center.zw - ov.center.xy);
+    let outline = textureSampleLevel(ov_tex, ov_samp, vec2<f32>(uv.x, 1.0 - uv.y), 0.0).r;
+    if (floor_light()) { return light_pool(in.local); }
+    let box = sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z);
+    return shadow_at(select(outline, box, g.shadow_geo.x > 0.5));
+}
+
+// ---------- device picture ----------
+// A picture of the device (a product bezel) over its card, in the device's own space: `ov.center`
+// is its rectangle (left, bottom, right, top), `ov.half.x` its depth, `ov.half.y` 1 when drawn as
+// the floor reflection.
+
+struct PicOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) world: vec3<f32>,
+};
+
+@vertex
+fn vs_picture(@builtin(vertex_index) i: u32) -> PicOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0));
+    let c = corners[i];
+    let local = vec4<f32>(mix(ov.center.x, ov.center.z, c.x), mix(ov.center.y, ov.center.w, c.y), ov.half.x, 1.0);
+    var world = g.model * local;
+    if (ov.half.y > 0.5) {
+        world = g.mirror * local;
+    }
+    var o: PicOut;
+    o.pos = g.view_proj * world;
+    o.uv = vec2<f32>(c.x, 1.0 - c.y);
+    o.world = world.xyz;
+    return o;
+}
+
+@fragment
+fn fs_picture(in: PicOut) -> @location(0) vec4<f32> {
+    // Premultiplied. The clear hole is discarded so it writes no depth over the screen.
+    let c = textureSample(ov_tex, ov_samp, in.uv);
+    if (c.a < 0.004) { discard; }
+    if (ov.half.y > 0.5) {
+        let a = reflection_alpha(in.world.y);
+        if (a <= 0.0) { discard; }
+        return c * a;
+    }
+    return c;
 }
 
 // ---------- face cam ----------

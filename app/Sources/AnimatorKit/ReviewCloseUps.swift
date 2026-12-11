@@ -64,18 +64,91 @@ extension Review {
         return Double(busy) / Double(cells * cells)
     }
 
+    /// Where a picture has something in it: a grid of cells, each marked when it holds an edge
+    /// (see `detail`). Kept for a settled page, so a close-up of any size can be aimed at the
+    /// part of it with the most to read, never at a flat box or a margin.
+    public struct DetailMap: Equatable, Sendable {
+        public static let columns = 48, rows = 30
+        /// Row by row from the top left, `columns` to a row.
+        public var busy: [Bool]
+
+        public init?(_ image: CGImage) {
+            guard let pixels = LumaGrid(image) else { return nil }
+            let c = Self.columns, r = Self.rows, per = 3
+            let w = c * per, h = r * per
+            var g = [Double](repeating: 0, count: w * h)
+            for j in 0..<h {
+                for i in 0..<w {
+                    g[j * w + i] = pixels.brightness(x: (Float(i) + 0.5) / Float(w), y: (Float(j) + 0.5) / Float(h))
+                }
+            }
+            var out = [Bool](repeating: false, count: c * r)
+            for j in 0..<h {
+                for i in 0..<w {
+                    let here = g[j * w + i]
+                    if (i + 1 < w && abs(g[j * w + i + 1] - here) > 0.06) || (j + 1 < h && abs(g[(j + 1) * w + i] - here) > 0.06) {
+                        out[(j / per) * c + i / per] = true
+                    }
+                }
+            }
+            busy = out
+        }
+
+        public init(busy: [Bool]) { self.busy = busy }
+
+        /// The same page, where it was: nine cells in ten as they are in `other` (a figure
+        /// counting up changes a few; a page still scrolling, most of them).
+        public func matches(_ other: DetailMap) -> Bool {
+            guard busy.count == other.busy.count, !busy.isEmpty else { return false }
+            return Double(zip(busy, other.busy).filter { $0 == $1 }.count) >= 0.9 * Double(busy.count)
+        }
+
+        /// The window of `size` (0...1 of the picture each way) with the most in it, and the
+        /// share of its cells that have something. Between windows as full, the one nearest
+        /// `near` (a tenth of the picture away costs as much as 3% of the cells).
+        public func fullest(size: CGSize, near: CGPoint) -> (rect: CGRect, share: Double)? {
+            let c = Self.columns, r = Self.rows
+            guard busy.count == c * r else { return nil }
+            let w = min(c, max(2, Int((size.width * CGFloat(c)).rounded()))), h = min(r, max(2, Int((size.height * CGFloat(r)).rounded())))
+            var sum = [Int](repeating: 0, count: (c + 1) * (r + 1))
+            for j in 0..<r {
+                for i in 0..<c {
+                    sum[(j + 1) * (c + 1) + i + 1] = (busy[j * c + i] ? 1 : 0) + sum[j * (c + 1) + i + 1] + sum[(j + 1) * (c + 1) + i] - sum[j * (c + 1) + i]
+                }
+            }
+            var best: (score: Double, rect: CGRect, share: Double)?
+            for j in 0...(r - h) {
+                for i in 0...(c - w) {
+                    let n = sum[(j + h) * (c + 1) + i + w] - sum[j * (c + 1) + i + w] - sum[(j + h) * (c + 1) + i] + sum[j * (c + 1) + i]
+                    let share = Double(n) / Double(w * h)
+                    let rect = CGRect(x: CGFloat(i) / CGFloat(c), y: CGFloat(j) / CGFloat(r), width: CGFloat(w) / CGFloat(c), height: CGFloat(h) / CGFloat(r))
+                    let score = share - 0.3 * Double(hypot(rect.midX - near.x, rect.midY - near.y))
+                    if best.map({ score > $0.score }) ?? true { best = (score, rect, share) }
+                }
+            }
+            return best.map { ($0.rect, $0.share) }
+        }
+    }
+
     /// Below this, a close-up shows nothing (calibrated on recordings: an empty video box 0, its
     /// border and the margin past it 0.33 at most; text, cards, controls and screenshots 0.42 and
     /// up; a lone target on a plain canvas 0.1-0.2, a tap's close-up, which isn't checked).
     public static let emptyDetail = 0.25
+    /// The least an empty close-up lasts to count: two of the review's samples (a quarter second
+    /// apart) in a row, so one stray frame isn't reported.
+    public static let emptyCloseUpSeconds = 0.45
 
     /// Close-ups that show an empty part of the screen for half a second or more: a flat box, a
     /// blank canvas. `views` from `closeUpViews`, each with what the recording shows then
     /// (`frames`). A close-up on a tap isn't one: the tap is what it's about.
+    /// `pointer`: a Mac recording's pointer (content seconds to 0..1 of the screen), which the
+    /// recording leaves out: a view it's in isn't empty, and one it isn't in is, near a click or not
+    /// (the camera in before the pointer gets there).
     public static func emptyCloseUps(_ views: [CloseUpView], frames: [CGImage?], taps: [Double], shots: [CameraShot],
-                                     aspect: OutputAspect) -> [ReviewIssue] {
+                                     aspect: OutputAspect, pointer: ((Double) -> CGPoint?)? = nil) -> [ReviewIssue] {
         let empty = zip(views, frames).compactMap { v, f -> Double? in
             guard let f else { return nil }
+            if let p = pointer?(v.time), v.view.contains(p) { return nil }
             return detail(f, in: v.view) < emptyDetail ? v.time : nil
         }
         var runs: [ClosedRange<Double>] = []
@@ -84,7 +157,9 @@ extension Review {
         }
         return runs.compactMap { r in
             let a = r.lowerBound, b = r.upperBound + 0.25
-            guard b - a >= 0.45, !taps.contains(where: { $0 > a - 0.3 && $0 < b + 0.3 }) else { return nil }
+            // A close-up on a tap is about the tap; with the pointer known, only once it's there.
+            let onTap = pointer == nil ? taps.contains { $0 > a - 0.3 && $0 < b + 0.3 } : taps.contains { $0 > a - 0.05 && $0 < b - 0.05 }
+            guard b - a >= Self.emptyCloseUpSeconds, !onTap else { return nil }
             let shot = shots.first { !$0.isDevice && $0.start <= b && $0.start + $0.duration >= a }
             return ReviewIssue(kind: .closeUpEmpty, start: a, end: b, target: shot.map { .shot($0.id) }, aspect: aspect,
                                message: String(format: "The close-up from %.1f s to %.1f s shows an empty part of the screen. ", a, b)

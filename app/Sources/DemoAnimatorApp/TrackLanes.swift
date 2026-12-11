@@ -62,7 +62,10 @@ extension AppModel {
         }
     }
 
-    func isLocked(deviceTrack id: UUID) -> Bool { lockedDeviceTracks.contains(id) }
+    /// A clip is locked with its row (the lock beside the row's name).
+    func isLocked(deviceTrack id: UUID) -> Bool {
+        lockedDeviceTracks.contains(id) || extraTracks.first { $0.id == id }.map { lockedDeviceTracks.contains($0.row) } ?? false
+    }
 
     /// The row a selected item sits in (nil for a device track, which has its own lock).
     func lane(of s: Selection) -> TrackLane? {
@@ -98,7 +101,7 @@ extension AppModel {
     func setLocked(deviceTrack id: UUID, _ locked: Bool) {
         if locked {
             lockedDeviceTracks.insert(id)
-            if case .deviceTrack(id) = selection { select(nil) }
+            if case .deviceTrack(let s) = selection, isLocked(deviceTrack: s) { select(nil) }
         } else {
             lockedDeviceTracks.remove(id)
         }

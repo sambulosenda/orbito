@@ -154,7 +154,7 @@ extension AppModel {
         // long enough to follow; a video without any gets the director's move.
         let content = max(0.1, preview.trimEnd - preview.trimStart)
         // The controls tapped, if not read yet (taps added since the recording opened).
-        if !isLocked(.camera), tapTargets.count < touches.tracks.count { await findTapTargets() }
+        if !isLocked(.camera), tapTargets.count < touches.tracks.count { await findTapTargets() } else if !isLocked(.camera) { await findSections() }
         if !isLocked(.camera) {
             if !shots.contains(where: { !$0.isDevice }) {
                 // Not where its zooms would bring the device over a title that can't be moved
@@ -307,8 +307,15 @@ extension AppModel {
             if issue.kind == .titleOnDevice, case .title(let id) = issue.target { return id }
             return nil
         })
-        let off = clearedOff.subtracting(stillOn).count
-        if off > 0 { did.insert("moved \(Self.count(off, "title")) off the device", at: min(clearedAt, did.count)) }
+        // Those brought in front of the device on a backing (hidden behind it only in a close-up)
+        // weren't moved off it: said as what happened.
+        let cleared = clearedOff.subtracting(stillOn)
+        let fronted = cleared.filter { id in titles.contains { $0.id == id && $0.depth == .front && $0.background != .none } }.count
+        let off = cleared.count - fronted
+        var said: [String] = []
+        if off > 0 { said.append("moved \(Self.count(off, "title")) off the device") }
+        if fronted > 0 { said.append("brought \(Self.count(fronted, "title")) in front of the device on a backing, as the close-up hid \(fronted == 1 ? "it" : "them")") }
+        for (k, line) in said.enumerated() { did.insert(line, at: min(clearedAt + k, did.count)) }
         let text = made != nil ? Self.sentence(did) : "Nothing needed fixing"
         showDirectedSummary(text, for: left.isEmpty ? 12 : nil, undoable: made != nil,
                             undoHelp: "Put the video back as it was before it was polished")
@@ -378,6 +385,7 @@ extension AppModel {
         i.taps = editedTouches.tracks.map { $0.begin - t0 }.filter { $0 > -1 && $0 < content + 1 }
         i.gestures = touches.tracks.map { $0.begin...max($0.begin, $0.end) }
         i.edits = workingEdits
+        i.folds = foldMarkers.map { ($0.at - t0)...($0.at - t0 + $0.duration) }
         i.moments = activities.compactMap { a in
             guard let s = editedTime(ofSource: a.start), let e = editedTime(ofSource: a.end) else { return nil }
             return (s - t0)...(max(s, e) - t0)
@@ -464,7 +472,9 @@ extension AppModel {
         guard !views.isEmpty else { return [] }
         let frames = await preview.videoFrames(at: views.map { t0 + $0.time })
         let taps = editedTouches.tracks.map { $0.begin - t0 }
-        return Review.emptyCloseUps(views, frames: frames, taps: taps, shots: shots, aspect: aspect)
+        let pointer = editedTouches.pointer
+        return Review.emptyCloseUps(views, frames: frames, taps: taps, shots: shots, aspect: aspect,
+                                    pointer: pointer.map { p in { p.position(at: t0 + $0) } })
     }
 
     /// Goes to where an issue is, and selects what it's about.

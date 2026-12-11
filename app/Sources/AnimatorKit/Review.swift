@@ -31,8 +31,16 @@ public enum Review {
     public static func deviceTimes(content: Double, entrance: Bool, exit: Bool) -> [Double] {
         let from = entrance ? 1.0 : 0, to = exit ? content - exitLength : content
         guard to > from else { return [] }
-        return Array(stride(from: from, through: to, by: 0.25))
+        return Array(stride(from: from, through: to, by: sampleStep))
     }
+    /// How far apart `deviceTimes` are.
+    public static let sampleStep = 0.25
+    /// How long a run of samples (first to last) lasts: each stands for its own quarter second, so
+    /// a title hidden for 0.6 s that two samples catch counts as half a second, not a quarter.
+    public static func lasts(_ run: ClosedRange<Double>) -> Double { run.upperBound - run.lowerBound + sampleStep }
+    /// A headline hidden by the device this long is missed: the review lists it and the director
+    /// pulls back the shot that does it.
+    public static let hiddenTitleSeconds = 0.5
     /// A zoom shorter than this flashes by.
     public static let briefZoom = 1.2
     /// The smallest title, as a fraction of the frame's shorter side (44 px in a 1080 px frame).
@@ -85,6 +93,9 @@ public struct ReviewInput: Sendable {
     public var stills: [ClosedRange<Double>]?
     /// Voice-over and sound clips, which are something happening even over a still screen.
     public var sounds: [ClosedRange<Double>] = []
+    /// A foldable opening or shutting (video seconds): the screen recorded shows nothing of it,
+    /// but the device is turning, and the screen it lights needs a beat.
+    public var folds: [ClosedRange<Double>] = []
     /// The device has an entrance in its first second.
     public var entrance = true
     /// The device leaves at the end.
@@ -265,6 +276,7 @@ extension Review {
         }
         for m in input.moments { add(m.lowerBound - 0.2, m.upperBound + 0.6) }
         for s in input.sounds { add(s.lowerBound, s.upperBound) }
+        for f in input.folds { add(f.lowerBound - 0.4, f.upperBound + 1.0) }
         for t in input.titles where !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             add(t.start, t.start + min(t.duration, readingTime(t.text) + 0.3))
             add(t.start + t.duration - 0.4, t.start + t.duration)
@@ -453,11 +465,28 @@ extension Review {
     }
 
     /// `onDevice` for a title's box `b`, with the moments it's on screen. A title behind the
-    /// device also counts when the device hides most of it for a second or more at a time (the
-    /// camera pushing in on the device while a headline sits behind it), however long the rest.
+    /// device also counts when the device hides most of it for half a second or more at a time
+    /// (the camera pushing in on the device while a headline sits behind it), however long the
+    /// rest: as long as the director lets a beat cover a title before it pulls that beat back.
     static func onDevice(_ b: CGRect, behind: Bool, shown: [DeviceSample]) -> Bool {
+        let (most, hiddenFor) = deviceOver(b, behind: behind, shown: shown)
+        return most || hiddenFor >= hiddenTitleSeconds
+    }
+
+    /// A title behind the device that only a close-up hides (the device clear of it the rest of
+    /// the time): the camera, not where it stands, is what hides it.
+    static func hiddenByCloseUp(_ t: Title, aspect: OutputAspect, content: Double, device: [DeviceSample]) -> Bool {
+        guard t.depth == .back, checksDevice(t), !device.isEmpty else { return false }
+        let (most, hiddenFor) = deviceOver(bounds(t, aspect: aspect), behind: true,
+                                           shown: device.filter { $0.time >= t.start && $0.time <= min(t.start + t.duration, content) })
+        return !most && hiddenFor >= hiddenTitleSeconds
+    }
+
+    /// Whether the device is on title box `b` for half the moments it's on screen or more, and the
+    /// longest it hides most of a title behind it at a time (seconds).
+    private static func deviceOver(_ b: CGRect, behind: Bool, shown: [DeviceSample]) -> (most: Bool, hiddenFor: Double) {
         let whole = b.width * b.height
-        guard !shown.isEmpty, whole > 0 else { return false }
+        guard !shown.isEmpty, whole > 0 else { return (false, 0) }
         var hits = 0
         var hidden: ClosedRange<Double>?
         var longest = 0.0
@@ -467,12 +496,12 @@ extension Review {
             if on > 0.05 * whole, behind || area(clipped(s.screen, to: b)) < 0.95 * whole { hits += 1 }
             if behind, on > 0.5 * whole {
                 hidden = hidden.map { $0.lowerBound...s.time } ?? s.time...s.time
-                longest = max(longest, hidden!.upperBound - hidden!.lowerBound)
+                longest = max(longest, lasts(hidden!))
             } else {
                 hidden = nil
             }
         }
-        return hits * 2 >= shown.count || longest >= 1
+        return (hits * 2 >= shown.count, longest)
     }
 
     /// Whether the device at `s` covers title `t` (or runs across it): what the director checks
@@ -700,6 +729,14 @@ extension Review {
             t.y = Float(y)
         }
         guard onDevice(t, aspect: aspect, content: content, device: device) else { return (!fits, false) }
+        // Behind the device and hidden only while the camera's in close: in front of it on a
+        // backing, where it stands (as a storyboard's titles over close-ups are). Moved away it
+        // would only go to a corner the close-up crops anyway.
+        if hiddenByCloseUp(t, aspect: aspect, content: content, device: device) {
+            t = backed(t)
+            t.depth = .front
+            return (true, true)
+        }
         if let spot = clearSpot(t, near: before, aspect: aspect, content: content, device: device, others: others) {
             t = spot
             // Off the device only if it was on it: one moved in from the edge (out from under a
@@ -856,7 +893,7 @@ extension Review {
     /// framing the camera chooses, not the device's place.
     public static func cameraBusy(_ shots: [CameraShot], content: Double) -> [ClosedRange<Double>] {
         shots.filter { !$0.isDevice }.map { s in
-            (s.start - s.blend - 0.3)...((s.kind == .keyframes && s.hold) ? content : s.start + s.duration + s.blend + 0.3)
+            (s.start - s.blend - 0.3)...((s.kind == .keyframes && s.hold) ? content : s.start + s.duration + (s.blendOut ?? s.blend) + 0.3)
         }
     }
 

@@ -30,6 +30,54 @@ pub enum DeviceColor {
     Orange,
     Burgundy,
     Glacier,
+    /// Pixel 10 Pro's: a dark charcoal, a warm near-white, a blue-grey and a pale green.
+    Obsidian,
+    Porcelain,
+    Moonstone,
+    Jade,
+    /// Galaxy S26 Ultra's (it comes in `Black` too).
+    CobaltViolet,
+    SilverShadow,
+    White,
+}
+
+impl DeviceColor {
+    /// The nearest of the finishes Apple's devices come in, for a device that doesn't come in
+    /// this one (an Android phone's colours on a watch).
+    pub fn nearest_apple(self) -> DeviceColor {
+        match self {
+            DeviceColor::Obsidian => DeviceColor::Black,
+            DeviceColor::Porcelain | DeviceColor::SilverShadow | DeviceColor::White => DeviceColor::Silver,
+            DeviceColor::Moonstone | DeviceColor::Jade => DeviceColor::Glacier,
+            DeviceColor::CobaltViolet => DeviceColor::Blue,
+            c => c,
+        }
+    }
+}
+
+impl DeviceSize {
+    /// `color` if this phone comes in it, else the nearest finish it does: a light one for a light
+    /// one, a dark one for a dark one. (An older project's plain Android phone, silver or black,
+    /// is a Pixel 10 Pro in Porcelain or Obsidian.) Mirrors `DeviceSize.fitting` in the app.
+    pub fn fit(self, color: DeviceColor) -> DeviceColor {
+        use DeviceColor::*;
+        let light = matches!(color, Silver | Porcelain | SilverShadow | White);
+        match self {
+            DeviceSize::Android | DeviceSize::PixelXl => match color {
+                Obsidian | Porcelain | Moonstone | Jade => color,
+                Glacier | Blue => Moonstone,
+                _ if light => Porcelain,
+                _ => Obsidian,
+            },
+            DeviceSize::Galaxy => match color {
+                Black | CobaltViolet | SilverShadow | White => color,
+                Blue | Burgundy | Moonstone => CobaltViolet,
+                _ if light => SilverShadow,
+                _ => Black,
+            },
+            _ => color.nearest_apple(),
+        }
+    }
 }
 
 /// Which phone the procedural device is. The screen always takes the recording's shape; this
@@ -41,9 +89,15 @@ pub enum DeviceSize {
     Pro,
     /// 163.4 mm tall: the same hardware on a larger body, so it all sits smaller on it.
     ProMax,
-    /// An Android phone, about 153 mm tall: a camera bar across the back, both buttons on the
-    /// right, a punch-hole front camera. A different phone, not a size of the others.
+    /// Pixel 10 Pro, 152.8 × 72.0 × 8.6 mm: a camera bar across the back, both buttons on the
+    /// right, a punch-hole front camera. (Kept under this name: projects from before there were
+    /// other Android phones open as it.)
     Android,
+    /// Pixel 10 Pro XL, 162.8 × 76.6 × 8.5 mm: the same hardware on a larger body.
+    PixelXl,
+    /// Galaxy S26 Ultra, 163.6 × 78.1 × 7.9 mm: flat sides, tighter corners, its lenses standing
+    /// in a column at the top left of the back.
+    Galaxy,
     /// A laptop (see `laptop.rs`): the screen in its lid, a base with a keyboard and trackpad.
     Laptop,
     /// Foldable iPhone Duo (see `duo.rs`): dual titanium halves, articulated hinge, curved inner
@@ -57,12 +111,19 @@ pub enum DeviceSize {
 }
 
 impl DeviceSize {
+    /// Any of the Android phones.
+    pub fn android(self) -> bool {
+        matches!(self, DeviceSize::Android | DeviceSize::PixelXl | DeviceSize::Galaxy)
+    }
+
     /// The size of the hardware against the body, the Pro being 1.
     fn hardware_scale(self) -> f32 {
         match self {
             DeviceSize::Pro => 1.0,
             DeviceSize::ProMax => 150.0 / 163.4,
             DeviceSize::Android => 150.0 / 152.8,
+            DeviceSize::PixelXl => 150.0 / 162.8,
+            DeviceSize::Galaxy => 150.0 / 163.6,
             DeviceSize::Laptop => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
@@ -116,6 +177,10 @@ pub struct PhoneDims {
     pub model: DeviceSize,
     /// A laptop's base, under and in front of its lid (the lid being the device).
     pub base: Option<crate::laptop::LaptopBase>,
+    /// How far the middle of the outline (`half_w` × `half_h` round it) sits above the screen's
+    /// middle: 0 but for a device picture whose screen isn't centred in it (a desktop's chin
+    /// and stand below the screen make it negative).
+    pub centre_y: f32,
 }
 
 impl PhoneDims {
@@ -149,20 +214,29 @@ impl PhoneDims {
         let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
         let half_h = 1.0;
         // A tablet's bezel is about 8 mm to its 250 mm of height; iPhone 18 Pro is 71.9 × 150.0 mm.
-        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if size == DeviceSize::Android { 0.03 * k } else { 0.0355 * k };
+        // Measured in millimetres, as the rest of a phone is (a unit being 75 mm on the Pro): an
+        // Android phone's border round its screen, its corner, its thickness and the roundness
+        // of its edge. A Pixel's border is 2.9 mm and its corner runs 11 mm; a Galaxy's border is
+        // 2.5 mm and its corner a tighter 7.2 mm, its sides flat with barely rounded edges.
+        let android = (!tablet && !flat && size.android()).then(|| match size {
+            DeviceSize::Galaxy => (2.5, 5.75, 3.95, 0.6),
+            DeviceSize::PixelXl => (2.9, 8.8, 4.25, 1.35),
+            _ => (2.9, 8.8, 4.3, 1.35),
+        }).map(|(border, corner, half_depth, edge): (f32, f32, f32, f32)| (border / 75.0 * k, corner / 75.0 * k, half_depth / 75.0 * k, edge / 75.0 * k));
+        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if let Some(a) = android { a.0 } else { 0.0355 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         // Real iPhones keep the same physical corner radius in mm across Pro and Pro Max, so on a
         // taller body it is `k` times smaller; tablets carry a tighter ratio against their 250 mm height.
-        let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else { corner_r * k };
+        let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else if let Some(a) = android { a.1 } else { corner_r * k };
         // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if size == DeviceSize::Android { 0.0567 * k } else { 0.05833 * k };
+        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if let Some(a) = android { a.2 } else { 0.05833 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if size == DeviceSize::Android { 0.018 * k } else { 0.025 * k },
+            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if let Some(a) = android { a.3 } else { IPHONE_EDGE * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
@@ -171,6 +245,7 @@ impl PhoneDims {
             hardware_scale: k,
             model: size,
             base: None,
+            centre_y: 0.0,
         }
     }
 
@@ -195,7 +270,17 @@ impl PhoneDims {
             hardware_scale: 1.0,
             model: DeviceSize::Pro,
             base: None,
+            centre_y: 0.0,
         }
+    }
+
+    /// How far the frame's rounding runs down the side, from the front face (and up it, from the
+    /// back). `edge_r` is how far it runs in from the outline, which is all of the frame the
+    /// front shows: on an iPhone that's a millimetre, round a black border wider than it, while
+    /// the side is rounded over nearly two.
+    pub fn edge_z(&self) -> f32 {
+        let iphone = !self.flat && matches!(self.model, DeviceSize::Pro | DeviceSize::ProMax) && !is_tablet(self.screen.x / self.screen.y);
+        if iphone { self.edge_r * (IPHONE_EDGE_Z / IPHONE_EDGE) } else { self.edge_r }
     }
 
     pub fn screen_half(&self) -> Vec2 {
@@ -208,6 +293,10 @@ impl PhoneDims {
 }
 
 /// Tablet screens are close to 4:3 (either orientation); phones are 19.5:9 or so.
+/// An iPhone's frame as the front shows it (1.05 mm of its 150), and the rounding down its side.
+const IPHONE_EDGE: f32 = 0.014;
+const IPHONE_EDGE_Z: f32 = 0.025;
+
 pub fn is_tablet(screen_aspect: f32) -> bool {
     screen_aspect.max(1.0 / screen_aspect) < 1.7
 }
@@ -331,6 +420,11 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
 /// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
 /// phone pipeline. The flat look stays a plain slab.
 pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+    phone_body_island(d, color, logo, [0.0; 3])
+}
+
+/// `phone_body` with the island its recording shows (see `hardware::detailed_body_island`).
+pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
     if d.model == DeviceSize::Duo {
         let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
         return crate::duo::body(&st, color, logo, d.flat);
@@ -339,12 +433,12 @@ pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
         return flat_body(d);
     }
     if d.model == DeviceSize::Laptop {
-        return crate::laptop::body(d, color);
+        return crate::laptop::body(d, color, logo);
     }
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
         return crate::watch::body(d, color);
     }
-    crate::hardware::detailed_body(d, color, logo)
+    crate::hardware::detailed_body_island(d, color, logo, island)
 }
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.

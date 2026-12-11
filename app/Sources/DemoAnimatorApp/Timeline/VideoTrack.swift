@@ -190,6 +190,11 @@ struct VideoTrack: View {
 
             TapMarks(preview: preview, scale: scale, height: height)
 
+            // Blade (B): a cut line follows the pointer; click cuts the clip there.
+            if model.timelineTool == .blade && !preview.isStill && !model.isLocked(.video) {
+                BladeLayer(scale: scale, height: height) { t in model.blade(at: t) }
+            }
+
             if model.skimAnchor != nil {
                 SkimLine(preview: preview, scale: scale, height: height)
             }
@@ -220,7 +225,7 @@ struct VideoTrack: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .named("videoTrack"))
             .onChanged { v in
                 preview.pause()
-                if slipDrag != nil || (moveDrag == nil && NSEvent.modifierFlags.contains(.option) && segs[i].label != "Freeze") {
+                if slipDrag != nil || (moveDrag == nil && (NSEvent.modifierFlags.contains(.option) || model.timelineTool == .slip) && segs[i].label != "Freeze") {
                     slipDrag = (i, v.translation.width)
                 } else {
                     moveDrag = (i, v.location.x)
@@ -928,6 +933,36 @@ extension TransitionKind: CaseIterable {
         case .tumble: "arrow.up.arrow.down.circle"
         case .drop: "arrow.down.to.line"
         case .push: "arrow.up.left.and.arrow.down.right"
+        }
+    }
+}
+
+/// The Blade tool over the video: a red line where the cut would go, a click makes it.
+private struct BladeLayer: View {
+    let scale: TimelineScale
+    let height: CGFloat
+    let cut: (Double) -> Void
+    @State private var x: CGFloat?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: scale.width, height: height)
+                .contentShape(Rectangle())
+                .onContinuousHover(coordinateSpace: .local) { phase in
+                    switch phase {
+                    case .active(let p): x = p.x; NSCursor.crosshair.set()
+                    case .ended: x = nil; NSCursor.arrow.set()
+                    }
+                }
+                .onTapGesture(coordinateSpace: .local) { p in cut(scale.t(p.x)) }
+                .help("Click to cut the clip here (B or Esc to stop)")
+                .accessibilityLabel("Blade")
+            if let x {
+                Rectangle().fill(Color.red).frame(width: 2, height: height + 8)
+                    .offset(x: x - 1, y: -4)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }

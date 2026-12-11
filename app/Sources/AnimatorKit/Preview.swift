@@ -101,6 +101,8 @@ public final class PreviewController {
     @MainActor
     private final class ExtraTrackState {
         let url: URL
+        /// The edit the media was loaded with: a different one reloads it.
+        var edits: EditList?
         let media: MediaInput
         var player: AVPlayer?
         var videoOutput: AVPlayerItemVideoOutput?
@@ -386,11 +388,27 @@ public final class PreviewController {
     private func pushShots() {
         let lead = introLead
         func moves(_ device: Bool) -> [CameraMove] {
-            shots.filter { $0.isDevice == device }.map { var s = $0; s.start += lead; return s.move }
+            shots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
         }
         renderer?.setCameraMoves(moves: moves(false))
+        // Other devices' own moves travel with their layers.
+        if shots.contains(where: { $0.isDevice && $0.deviceTrack != nil }) || extraHadMoves {
+            extraHadMoves = shots.contains { $0.isDevice && $0.deviceTrack != nil }
+            pushExtraDevices()
+        }
         // An outro over the app lowers the device under its words.
-        let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX).map { s -> CameraMove in
+        // Where the device stands under the card at the end (its own moves and the camera's on, the
+        // camera settled there), for how far to drop it.
+        let standing = renderer.flatMap { renderer in
+            cards.productStanding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX) { trial in
+                var trial = trial
+                trial.start += lead
+                renderer.setDeviceMoves(moves: moves(true) + [trial.move])
+                return CardSettings.bodyExtent(renderer.deviceOutlines(times: [cardTiming.total - 0.05], aspect: Float(width) / Float(height)))?.top
+            }
+        }
+        let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX,
+                                         device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in
             var s = s
             s.start += lead
             return s.move
@@ -735,11 +753,17 @@ public final class PreviewController {
         renderer?.setPrimaryVisibleEnd(end: shown.end)
     }
 
+    /// Whether the extra devices were last sent moves of their own (so removing the last one resends).
+    @ObservationIgnored private var extraHadMoves = false
+
     private func pushExtraDevices() {
+        let lead = introLead
         let configs: [DeviceLayerConfig] = extraTracks.compactMap { track in
             guard !track.hidden, let state = extraStates[track.id] else { return nil }
             return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style,
-                                     frameAspect: Float(width) / Float(max(1, height)))
+                                     frameAspect: Float(width) / Float(max(1, height)),
+                                     moves: shots.filter { $0.moves(track: track.id) }.map { var s = $0; s.start += lead; return s.move },
+                                     rowStart: track.rowStart(in: extraTracks))
         }
         renderer?.setExtraDevices(devices: configs)
     }
@@ -761,15 +785,17 @@ public final class PreviewController {
         // Update total scene duration when extra tracks extend past the primary recording.
         updateSceneDuration()
         // Load any new or changed track URLs asynchronously.
-        let toLoad = tracks.filter { t in extraStates[t.id]?.url != t.url }
+        let toLoad = tracks.filter { t in extraStates[t.id].map { $0.url != t.url || $0.edits != t.edits } ?? true }
         pushExtraDevices()
         renderCurrent()
         for track in toLoad {
-            let id = track.id, url = track.url, dur = track.duration
+            let id = track.id, url = track.url, dur = track.duration, edits = track.edits
             Task {
-                guard let loaded = try? await MediaInput.load(url, stillDuration: dur) else { return }
-                guard self.extraTracks.contains(where: { $0.id == id && $0.url == url }) else { return }
+                guard let loaded = try? await MediaInput.load(url, stillDuration: dur, edits: edits) else { return }
+                guard self.extraTracks.contains(where: { $0.id == id && $0.url == url && $0.edits == edits }) else { return }
+                self.extraStates[id]?.player?.pause()
                 let state = ExtraTrackState(url: url, media: loaded)
+                state.edits = edits
                 self.extraStates[id] = state
                 self.extraPosters[id] = loaded.poster
                 self.extraDeviceNames[id] = loaded.deviceName
@@ -933,8 +959,29 @@ public final class PreviewController {
         if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 
+    /// How fast the preview plays (0.5 = half speed). Only the preview: exports play at 1.
+    public var playbackRate: Float = 1 {
+        didSet {
+            guard playbackRate != oldValue else { return }
+            // Restart the clocks from where the playhead is, at the new speed.
+            if isPlaying { pause(); play() }
+        }
+    }
+
+    private func applyRate() {
+        player?.defaultRate = playbackRate
+        musicPlayer?.defaultRate = playbackRate
+        for st in extraStates.values { st.player?.defaultRate = playbackRate }
+    }
+
+    /// Seconds of video since a clock started `start`, at the playback speed.
+    private func elapsed(since start: CFTimeInterval) -> Double {
+        (CACurrentMediaTime() - start) * Double(playbackRate)
+    }
+
     public func play() {
         guard media != nil else { return }
+        applyRate()
         // From the start at the end, or outside what plays (footage the trim leaves out).
         if time >= playEnd - 0.05 || !isPlayable(time) { seek(to: playStart) }
         isPlaying = true
@@ -1062,6 +1109,7 @@ public final class PreviewController {
     /// The style as the renderer takes it: the motion waits for the intro card, and the
     /// background's motion loops over the whole video (so a looping video has no seam).
     private func rendered(_ s: Style) -> Style {
+        Bezels.prepare(deviceModel: s.deviceModel)
         var s = s
         s.motionDelay = cards.motionDelay
         s.bgLoop = Float(cardTiming.total)
@@ -1111,7 +1159,7 @@ public final class PreviewController {
     func tick() {
         guard media != nil, isPlaying else { return }
         if let start = sceneClockStart {
-            time = sceneClockOrigin + (CACurrentMediaTime() - start)
+            time = sceneClockOrigin + elapsed(since: start)
             // Keep extra track AVPlayers running when the playhead enters their span.
             for track in extraTracks where !track.hidden {
                 guard let st = extraStates[track.id], let p = st.player else { continue }
@@ -1138,7 +1186,7 @@ public final class PreviewController {
                 }
             }
         } else if let start = stillClockStart {
-            time = stillClockOrigin + (CACurrentMediaTime() - start)
+            time = stillClockOrigin + elapsed(since: start)
         }
         // The intro hands over to the video, the video to the outro, and the end goes round again.
         if introLead > 0, sceneClockStart != nil, sceneClockOrigin < 0, time >= 0 {
@@ -1186,7 +1234,9 @@ public final class PreviewController {
             let t = outputTime(at: time)
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
-            let outerPb = try outerScreen.map { try $0.frame(at: max(0, time + outerVideoOffset)) }
+            // The cover screen's recording isn't cut with the video: it's read at the recording's
+            // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
+            let outerPb = try outerScreen.map { try $0.frame(at: max(0, (edits?.sourceTime(at: time) ?? time) + outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
             if visibleExtras.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,

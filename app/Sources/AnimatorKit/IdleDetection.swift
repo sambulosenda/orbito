@@ -77,14 +77,21 @@ public enum IdleDetection {
             // Still runs: from the last moving frame to the next one.
             var pauses: [Pause] = []
             var stillFrom: Double?
+            // A frame shows until the next: a recording with none for a while (a Simulator's,
+            // which writes one only when the screen changes) was still since its last.
+            var seen: Double?
             for s in samples {
+                let gap = seen.flatMap { s.t - $0 > 0.5 ? $0 : nil }
                 if s.moving {
-                    if let from = stillFrom { pauses.append(Pause(start: from, end: s.t)) }
+                    if let from = stillFrom ?? gap { pauses.append(Pause(start: from, end: s.t)) }
                     stillFrom = nil
                 } else if stillFrom == nil {
-                    stillFrom = s.t
+                    stillFrom = gap ?? s.t
                 }
+                seen = s.t
             }
+            // (And one whose last frame came well before its end was still from there.)
+            if stillFrom == nil, let seen, duration - seen > 0.5 { stillFrom = seen }
             if let from = stillFrom { pauses.append(Pause(start: from, end: max(from, duration))) }
 
             // A tap can land before the screen reacts: split pauses around taps.
@@ -129,6 +136,19 @@ public enum IdleDetection {
                 return rest
             }
         }
+    }
+
+    /// `cuts` without the stretches in `kept`: what's left of each either side of them.
+    public static func cuts(_ cuts: [Pause], keeping kept: [Pause]) -> [Pause] {
+        kept.reduce(cuts) { cuts, k in
+            cuts.flatMap { c -> [Pause] in
+                guard k.end > c.start && k.start < c.end else { return [c] }
+                var rest: [Pause] = []
+                if k.start > c.start { rest.append(Pause(start: c.start, end: k.start)) }
+                if k.end < c.end { rest.append(Pause(start: k.end, end: c.end)) }
+                return rest
+            }
+        }.filter { $0.duration > 0.1 }
     }
 
     /// What to cut from each pause so it lasts `keep` seconds: a beat after the last change

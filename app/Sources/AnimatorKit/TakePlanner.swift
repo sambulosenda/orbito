@@ -7,8 +7,14 @@ import Foundation
 public enum TakePlanner {
     /// One thing done in a take, found again on the screen by its words when it's played.
     public enum Step: Equatable, Sendable {
-        /// A tap on the element with this label (a tab, a button).
-        case tap(label: String)
+        /// A tap on the element with this label (a tab, a button): of several with the same
+        /// label, the `nth` down the screen.
+        case tap(label: String, nth: Int = 0)
+        /// A tap on a spot of the screen (0...1 from its top left) where something is drawn that
+        /// the app gives no name to: `what` is what's there, as whoever chose it saw it.
+        case tapAt(x: Double, y: Double, what: String)
+        /// Text typed into the field with this label, and return pressed after it or not.
+        case type(label: String, nth: Int = 0, text: String, submit: Bool)
         /// A finger drawn up the screen, to show what's below.
         case scroll
         /// Back to the screen before: the back button, else a swipe from the left edge.
@@ -54,12 +60,23 @@ public enum TakePlanner {
 
     /// Whether a button with `label` may be tapped by itself.
     public static func isSafe(_ label: String) -> Bool {
-        let lower = label.lowercased()
-        if ["$", "£", "€", "/month", "/year"].contains(where: lower.contains) { return false }
+        if ["$", "£", "€", "/month", "/year"].contains(where: label.lowercased().contains) { return false }
+        // A control named only by its identifier runs its words together (buyButton,
+        // deleteAccount2): split where the case changes or a digit starts, so they're seen.
+        var spaced = ""
+        var before: Character?
+        for c in label {
+            if let b = before, (b.isLowercase && c.isUppercase) || (b.isLetter && c.isNumber) || (b.isNumber && c.isLetter) { spaced.append(" ") }
+            spaced.append(c)
+            before = c
+        }
         // Whole words: "order" stops "Order now", not "Reorder".
-        let words = " " + lower.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
+        let words = " " + spaced.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ") + " "
         return !unsafe.contains { words.contains(" " + $0 + " ") }
     }
+
+    /// The words of a paywall: a price by the week, month or year, a trial, a subscription.
+    static let paywallWords = ["free trial", "restore purchase", "/month", "/year", "/week", "per month", "per year", "per week", "subscribe", "subscription"]
 
     /// Buttons that are only furniture: a screen's own controls round its edge, not its content.
     static let furniture = ["back", "close", "cancel", "done", "dismiss", "settings", "more", "menu", "edit", "search", "filter",
@@ -155,6 +172,16 @@ public enum TakePlanner {
         }
     }
 
+    /// Whether a screen is a paywall: it offers a trial or a subscription. (Narrower than
+    /// `sells`, which any price sets off: a shop's own screens are full of prices and are what
+    /// its video shows.)
+    public static func paywall(_ tree: SimulatorTree) -> Bool {
+        tree.elements.contains { e in
+            let words = ((e.label ?? "") + " " + (e.value ?? "")).lowercased()
+            return paywallWords.contains(where: words.contains)
+        }
+    }
+
     /// The screen's main button: what a person would tap first to see the app do its thing. The
     /// largest safe button in the content (not the tab bar, not a screen's own furniture), wide
     /// buttons first (a call to action), then low on the screen (where they sit).
@@ -201,9 +228,12 @@ public enum TakePlanner {
         return nil
     }
 
-    /// The element labelled `label` on the screen now (exactly, else the first that starts with it).
-    public static func find(_ label: String, in tree: SimulatorTree) -> SimulatorTree.Element? {
-        tree.elements.first { $0.label == label } ?? tree.elements.first { $0.label?.hasPrefix(label) == true }
+    /// The element labelled `label` on the screen now: exactly (the `nth` of them, when several
+    /// are; one with no label goes by its identifier), else the first that starts with it.
+    public static func find(_ label: String, nth: Int = 0, in tree: SimulatorTree) -> SimulatorTree.Element? {
+        let exact = tree.elements.filter { $0.label == label || TakeBrain.name(of: $0) == label }
+        if !exact.isEmpty { return exact.indices.contains(nth) ? exact[nth] : exact[0] }
+        return tree.elements.first { $0.label?.hasPrefix(label) == true }
     }
 
     /// A headline from the app's own words on its first screen: its first heading of two to

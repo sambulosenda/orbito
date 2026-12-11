@@ -53,15 +53,23 @@ fn panel(az_deg: f32, el_deg: f32, half: [f32; 2], intensity: f32) -> Panel {
 fn studio_panels(s: Studio) -> (Vec<Panel>, [f32; 3], [f32; 3]) {
     // (panels, ceiling/horizon ambient, floor ambient), linear.
     match s {
+        // A product shoot: a big key overhead, soft fills either side, and a tall narrow strip
+        // out to each side and a little behind, which draws the crisp line down a rounded metal
+        // edge. They're kept that far round so a screen facing the camera doesn't mirror them:
+        // a streak across the app is a distraction, a line along the frame is the metal. The
+        // room itself is dim, so a surface facing no light goes dark: metal's look is the
+        // contrast between the lights and the room.
         Studio::Soft => (
             vec![
-                panel(0.0, 38.0, [0.6, 0.45], 5.0),
-                Panel { soft: 0.7, ..panel(-75.0, 10.0, [0.9, 1.1], 1.6) },
-                Panel { soft: 0.7, ..panel(95.0, 15.0, [0.7, 1.0], 0.9) },
+                Panel { soft: 0.3, ..panel(0.0, 38.0, [0.6, 0.45], 5.4) },
+                Panel { soft: 0.7, ..panel(-78.0, 10.0, [0.8, 1.1], 1.3) },
+                Panel { soft: 0.7, ..panel(98.0, 15.0, [0.6, 1.0], 0.7) },
+                Panel { soft: 0.15, ..panel(-108.0, 6.0, [0.06, 0.95], 7.0) },
+                Panel { soft: 0.15, ..panel(112.0, 10.0, [0.05, 0.9], 5.0) },
                 Panel { soft: 0.8, ..panel(180.0, 30.0, [1.2, 0.8], 0.5) },
             ],
-            [0.16, 0.165, 0.18],
-            [0.22, 0.215, 0.21],
+            [0.095, 0.098, 0.108],
+            [0.135, 0.132, 0.128],
         ),
         Studio::Strips => (
             vec![
@@ -206,7 +214,7 @@ fn convolve(src: &Level, w: u32, h: u32, sigma: f32) -> Level {
     Level { w, h, px }
 }
 
-fn f16_bits(f: f32) -> u16 {
+pub(crate) fn f16_bits(f: f32) -> u16 {
     let x = f.to_bits();
     let sign = ((x >> 16) & 0x8000) as u16;
     let v = f.abs().min(65000.0);

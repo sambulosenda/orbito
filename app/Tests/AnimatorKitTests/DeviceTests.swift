@@ -15,10 +15,25 @@ final class DeviceChoiceTests: XCTestCase {
         }
     }
 
-    func testAnAndroidRecordingOpensOnTheAndroidPhone() {
-        for (w, h) in [(1080, 2400), (1440, 3120), (1280, 2856), (1344, 2992), (720, 1600), (2400, 1080)] {
-            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .android, "\(w)×\(h)")
+    func testAnAndroidRecordingOpensOnItsOwnPhone() {
+        // (width, height, the phone): each phone's screen at full and at its lower resolution,
+        // on its side too; any other Android screen on Pixel 10 Pro.
+        let cases: [(CGFloat, CGFloat, DeviceSize)] = [
+            (1280, 2856, .android), (960, 2142, .android), (2856, 1280, .android),
+            (1344, 2992, .pixelXl), (1008, 2244, .pixelXl), (2992, 1344, .pixelXl),
+            (1440, 3120, .galaxy), (3120, 1440, .galaxy),
+            (1080, 2400, .android), (720, 1600, .android), (2400, 1080, .android),
+        ]
+        for (w, h, expected) in cases {
+            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), expected, "\(Int(w))×\(Int(h))")
         }
+        // Each phone comes in its own finishes; a finish it hasn't is swapped for its first.
+        XCTAssertEqual(DeviceSize.galaxy.fitting(.obsidian), .black)
+        XCTAssertEqual(DeviceSize.android.fitting(.jade), .jade)
+        XCTAssertEqual(DeviceSize.android.fitting(.silver), .porcelain, "an older project's silver Android phone")
+        XCTAssertEqual(DeviceSize.android.fitting(.black), .obsidian)
+        XCTAssertEqual(DeviceSize.pro.fitting(.cobaltViolet), .blue)
+        XCTAssertEqual(DeviceSize.pro.fitting(.orange), .orange)
     }
 
     func testAnIPhoneDuoRecordingOpensOnIPhoneDuo() {
@@ -114,8 +129,11 @@ final class StyleCodingTests: XCTestCase {
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "laptop", "duo", "watch", "watch-ultra"])
-        XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "duo", "watch", "watch-ultra"])
+        XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange",
+                                                         "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"])
+        // Every finish a phone comes in can be saved.
+        for size in DeviceSize.names.map(\.1) { for color in size.colors { XCTAssertNotNil(DeviceColor.names.first { $0.1 == color }) } }
         XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent", "open-portrait", "handheld"])
         XCTAssertEqual(Set(DuoPose.allCases), Set(DuoPose.names.map(\.1)))
         for (name, value) in DeviceSize.names { XCTAssertEqual(DeviceSize.named(name), value) }
@@ -215,9 +233,18 @@ final class DuoSimulatorTests: XCTestCase {
         // A fold that opened the phone is marked where its screen lit, a moment before; one
         // whose screen lit at once, and the closing before it, stay where they were.
         let shut = DeviceFold(at: 0, pose: .closed), opened = DeviceFold(at: 8.0, pose: .open)
-        XCTAssertEqual(SimulatorRecording.folds([shut, opened], openingAt: 7.96, litAt: 10.9).map(\.at), [0, 10.55])
-        XCTAssertEqual(SimulatorRecording.folds([shut, opened], openingAt: 7.96, litAt: 8.2).map(\.at), [0, 8.0])
-        XCTAssertEqual(SimulatorRecording.folds([shut], openingAt: 7.96, litAt: 10.9), [shut])
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened], lighting: true, litAt: 10.9).map(\.at), [0, 10.55])
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened], lighting: true, litAt: 8.2).map(\.at), [0, 8.0])
+        XCTAssertEqual(SimulatorRecording.folds([shut], lighting: true, litAt: 10.9), [shut])
+        // Shutting it is the same: the cover lights seconds after (4.5 s on a real take), and
+        // the fold is marked there. Only the fold that lit that screen moves.
+        let reshut = DeviceFold(at: 36.04, pose: .closed)
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened, reshut], lighting: false, litAt: 40.5).map(\.at), [0, 8.0, 40.15])
+        XCTAssertEqual(SimulatorRecording.folds([shut, opened], lighting: false, litAt: 40.5).map(\.at), [0, 8.0])
+        // A slow simulator wouldn't record the inner screen until it was on, 9 s after the
+        // fold was asked for: the fold still moves to where it lit.
+        let asked = DeviceFold(at: 1.06, pose: .open)
+        XCTAssertEqual(SimulatorRecording.folds([shut, asked], lighting: true, litAt: 10.2).map(\.at), [0, 9.85])
         // The shading's first, faint frame goes too.
         XCTAssertEqual(SimulatorRecording.lastLit([0.02, 0.695, 0.85, 0.902, 0.902, 0.902, 0.902, 0.902]), 6)
     }
@@ -229,6 +256,33 @@ final class DuoSimulatorTests: XCTestCase {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path))
         let cut = await SimulatorRecording.lastLit(asset, lasting: CMTime(seconds: end, preferredTimescale: 600))
         print("COVER cut \(cut.map { String(format: "%.2f", $0.seconds) } ?? "none")")
+    }
+
+    /// A screen's recording, when SCREEN_FILE names one (a diagnostic): how long it was still off.
+    func testAScreenRecordingNamedInTheEnvironment() async throws {
+        guard let path = ProcessInfo.processInfo.environment["SCREEN_FILE"] else { throw XCTSkip("SCREEN_FILE not set") }
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        let dark = await SimulatorRecording.firstLit(asset, lasting: try await asset.load(.duration))
+        print("SCREEN lit after \(dark.map { String(format: "%.2f", $0) } ?? "never")")
+        // SCREEN_FROM, SCREEN_TO: its mean brightness a tenth of a second apart between them.
+        guard let from = ProcessInfo.processInfo.environment["SCREEN_FROM"].flatMap(Double.init),
+              let to = ProcessInfo.processInfo.environment["SCREEN_TO"].flatMap(Double.init) else { return }
+        let pictures = AVAssetImageGenerator(asset: asset)
+        pictures.maximumSize = CGSize(width: 48, height: 48)
+        pictures.requestedTimeToleranceBefore = .zero
+        pictures.requestedTimeToleranceAfter = .zero
+        var line = "SCREEN levels"
+        for time in stride(from: from, to: to, by: 0.1) {
+            guard let image = try? await pictures.image(at: CMTime(seconds: time, preferredTimescale: 600)).image else { continue }
+            var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+            guard let context = CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { continue }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            var sum = 0
+            for i in stride(from: 0, to: pixels.count, by: 4) { sum += Int(pixels[i]) + Int(pixels[i + 1]) + Int(pixels[i + 2]) }
+            line += String(format: " %.1f:%.3f", time, Double(sum) / Double(pixels.count / 4 * 3 * 255))
+        }
+        print(line)
     }
 
     /// A real take of a booted foldable Simulator, when DUO_SIM names one (a diagnostic): the

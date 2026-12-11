@@ -244,8 +244,10 @@ final class AgentBridge {
             controller.openDocument(withContentsOf: url, display: true) { document, _, _ in done.resume(returning: document) }
         }
         guard let model = (document as? ProjectDocument)?.model else { throw Refusal("FAILED", "Orbito couldn't open \(url.lastPathComponent).") }
-        // Ready once the recording is loaded and its first pass (taps, pauses) is done.
-        for _ in 0..<300 where model.input == nil || model.preview.duration == 0 || model.detectingTaps {
+        // Ready once the recording is loaded and its first pass (taps, pauses) is done; a saved
+        // project, once it's all on screen (a change made sooner was dropped as its history began:
+        // a template set straight after opening came back "changed: false" and half applied).
+        for _ in 0..<300 where model.input == nil || model.preview.duration == 0 || model.detectingTaps || model.isLoadingProject {
             try await Task.sleep(for: .milliseconds(100))
         }
         guard model.input != nil else { throw Refusal("FAILED", "\(url.lastPathComponent) didn't open in 30 s.") }

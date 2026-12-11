@@ -178,7 +178,8 @@ struct AxisField: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(letter)
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(["X": GizmoColor.x, "Y": GizmoColor.y, "Z": GizmoColor.z][letter] ?? .primary)
                 .frame(width: 11, alignment: .leading)
                 .accessibilityHidden(true)
             ScrubValue(title: name, value: $value, range: range, format: format, look: .box, resetTo: resetTo)

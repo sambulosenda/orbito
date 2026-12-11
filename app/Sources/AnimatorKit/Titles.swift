@@ -388,7 +388,11 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     /// start to the end, in video seconds; nil for any other ending.
     /// `deviceSide`: where the device rests across the frame (`Style.deviceX`); beside it in a
     /// wide frame the words take the free side and the device stays where it is.
-    public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0) -> CameraShot? {
+    /// `device`: where its body stands at the outro's end without the drop, and how far a device
+    /// height's drop moves it (0..1 of `frame`, from `productStanding`): it drops at least far enough that its top clears the card's words
+    /// (a wide window drops a little and its top stays up under the line and button).
+    public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
+                              device: (top: Float, height: Float)? = nil, frame: CGSize? = nil) -> CameraShot? {
         guard background == .product, shows(.outro), timing.outro > 0 else { return nil }
         guard tall || abs(deviceSide) < 0.05 else { return nil }
         var s = CameraShot(kind: .keyframes, start: timing.outroStart - timing.lead, duration: max(0.5, timing.total - timing.outroStart))
@@ -399,6 +403,15 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
         // on two lines: the device makes room for it.
         low.panY = tall ? Self.productDrop.tall + endLineDrop : Self.productDrop.wide
         low.zoom = 1.08
+        if let device, device.height > 0.01, let frame,
+           let bottom = TitleRenderer.card(self, .outro, colors: (Rgb(r: 0, g: 0, b: 0), Rgb(r: 0, g: 0, b: 0)), frame: frame,
+                                  start: timing.outroStart, end: timing.total, entering: true, deviceSide: deviceSide)
+               .map({ $0.y + $0.size / 2 }).max() {
+            // Its top, dropped by panY device heights and grown about its middle, under the words
+            // with a gap; never so far that the device is mostly gone.
+            let need = (bottom + Self.productGap - device.top) / device.height + (low.zoom - 1) / 2
+            low.panY = max(low.panY, min(Self.productMostDrop, need))
+        }
         var held = low
         held.at = 1
         s.keys = [rest, low, held]
@@ -407,6 +420,36 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
 
     /// How far the device drops under an outro over the app, in device heights.
     public static let productDrop: (tall: Float, wide: Float) = (0.34, 0.3)
+    /// The gap between an end card's words and the device's top under them (0..1 of the frame),
+    /// and the furthest the device drops for it (device heights).
+    static let productGap: Float = 0.04, productMostDrop: Float = 0.75
+
+    /// Where the device stands under the outro, for `productEnding`'s `device`: its top as it'd be
+    /// without a drop, and how far a device height's drop moves it (0..1 of the frame). Measured
+    /// with the ending itself at two drops (`top`: the device's top in the frame at the end with
+    /// that ending on), as a laptop's body reaches past the lid a drop is counted in.
+    public func productStanding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
+                                top: (CameraShot) -> Float?) -> (top: Float, height: Float)? {
+        guard let shot = productEnding(timing: timing, tall: tall, deviceSide: deviceSide) else { return nil }
+        func at(_ drop: Float) -> Float? {
+            var s = shot
+            for i in s.keys.indices where i > 0 { s.keys[i].panY = drop }
+            return top(s)
+        }
+        guard let none = at(0), let half = at(0.5), half - none > 0.005 else { return nil }
+        let height = (half - none) / 0.5
+        // productEnding counts its zoom as growing the device about its middle: measured with it on.
+        return (none + height * (shot.keys[1].zoom - 1) / 2, height)
+    }
+
+    /// The top and height of the device's body (0..1 of the frame) from one time of the engine's
+    /// `deviceOutlines` (16 numbers: the screen's corners, then the body's); nil while hidden.
+    public static func bodyExtent(_ n: [Float]) -> (top: Float, height: Float)? {
+        guard n.count >= 16 else { return nil }
+        let ys = (0..<4).map { n[8 + $0 * 2 + 1] }
+        guard ys.allSatisfy(\.isFinite), let top = ys.min(), let bottom = ys.max(), bottom - top > 0.01 else { return nil }
+        return (top, bottom - top)
+    }
 
     /// An end card's line (`outroLine`, on the outro), at its size in `frame`. In a tall frame
     /// it's what the video says last, and reads from a phone held at arm's length: a third

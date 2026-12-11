@@ -106,26 +106,36 @@ extension AppModel {
         return (best.from, best.from + length)
     }
 
+    /// How long a reel's opening headline is up (seconds).
+    static let reelHook = 2.6
+
     /// How long an end card is up.
     static let endCardLength = 2.5
 
     /// The video ends on the app: an end card over its last screen with its name (and your
     /// brand's logo), a line under it and where to get it.
-    func endOnCard(name: String, line: String) {
+    /// `button`: its words (nil: the App Store's).
+    func endOnCard(name: String, line: String, button: String? = nil) {
         cards.outro = true
         cards.outroStyle = .endCard
         cards.background = .product
         cards.outroName = name
         cards.outroLine = line.split(whereSeparator: \.isNewline).joined(separator: " ")
         cards.outroDuration = Self.endCardLength
+        if let button { cards.outroTagline = button }
         if cards.logo == nil { cards.logo = brandKit.logo }
     }
+
+    /// An end card's button for a computer's screen, which the App Store's wouldn't suit: a Mac
+    /// app's window is downloaded; anything else (a website) is started.
+    var computerButton: String { style.screenOnly ? "Download for Mac" : "Get started" }
 
     /// Make It for Me: a finished video for `destination`, exported in each shape it needs (the
     /// caller makes it one undo step). `headline`: the words, nil or empty for none. `appName`
     /// names the cards of a launch.
+    /// `button`: the end card's button words (nil: what suits the recording).
     func makeVideo(for destination: Destination, headline: String?, appName: String?, music: URL?, folder: URL?,
-                   progress: @escaping (String) -> Void = { _ in }) async throws -> MadeVideo {
+                   button: String? = nil, logo: URL? = nil, progress: @escaping (String) -> Void = { _ in }) async throws -> MadeVideo {
         guard input != nil else { throw AgentBridge.Refusal("NO_VIDEO", "Open a recording first.") }
         var made = MadeVideo()
 
@@ -134,10 +144,18 @@ extension AppModel {
         let name = typed.isEmpty ? brandKit.name.trimmingCharacters(in: .whitespacesAndNewlines) : typed
         // A reel's end card (see below) plays on after the video: the length aimed at is the
         // whole of it, card included, so the video itself is fitted to what's left.
-        let endsOnCard = destination == .reels && !name.isEmpty && !recordingIsWide
+        // A website's hero ends on one too: what it is, the headline and the way in, rather than
+        // on whatever the page last showed.
+        let endsOnCard = !name.isEmpty && (destination == .reels && !recordingIsWide || destination == .website)
+        let typedButton = button?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let cardButton: String? = !typedButton.isEmpty ? typedButton : recordingIsWide || destination == .website ? computerButton : nil
         let cardTail = endsOnCard ? Self.endCardLength - CardTiming.outroOverlap : 0
 
         // The length: the stretch where the most happens, as an edit (so the ending can hold).
+        // The camera as the director left it (nobody's changed it since) is made again for the
+        // video once it's cut to length: carried through the cuts instead, its shots no longer
+        // land when the taps and the page's sections do.
+        let directed = hasUntouchedDirectorMove && !isLocked(.camera)
         if let length = destination.length, canEdit, !isLocked(.video) {
             let fit = length.aim - cardTail
             // First the waits between the taps, shortened: every tap stays in the video.
@@ -165,16 +183,23 @@ extension AppModel {
             }
         }
 
+        if directed, shots.contains(where: { !$0.isDevice }), lastDirected.map({ made in shots.first { $0.id == made.id } != made }) ?? true {
+            applyDirector()
+        }
+
         // The words: only what was typed (words read off the screen make poor headlines). Beside or
         // over the device; on the opening card for a launch, and for a wide recording in a wide
         // frame, which leaves no room for them beside it.
         let words = headline?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape)
+        // (Not a website's hero: its words go beside the page or window from the first frame, as
+        // the Headline template lays a wide screen out. A card of words alone held the product
+        // back two seconds, on a first frame that was empty.)
+        let onCard = destination == .launch || (recordingIsWide && destination.shapes.first == .landscape && destination != .website)
         let template = Template.all.first { $0.name == destination.template(headline: !words.isEmpty && !onCard) }
         if let template { made.did.append("used the \(template.name) template") }
         if !words.isEmpty { made.did.append("titled it “\(words)”\(onCard ? " on its opening card" : "")") }
         if destination == .launch, name.isEmpty { made.notes.append("Give your app's name for the closing card (and the opening one).") }
-        if destination == .reels, !recordingIsWide {
+        if destination == .reels && !recordingIsWide || destination == .website {
             if name.isEmpty { made.notes.append("Give your app's name for an end card.") } else { made.did.append("ended it on \(name)'s end card") }
         }
 
@@ -236,16 +261,21 @@ extension AppModel {
                     // not arriving once the phone has.
                     if destination == .reels {
                         titles[i].start = 0
-                        titles[i].duration += 0.4
                         titles[i].animIn = .none
+                        // Long enough to read twice, and gone in time for the camera to close in
+                        // on the first taps: behind the phone, it holds the camera wide while it's up.
+                        titles[i].duration = min(titles[i].duration + 0.4, Self.reelHook)
                     }
                 }
             }
             titles.removeAll { standIns.contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines)) }
             (selectedTitle, editingTitle) = (nil, nil)
             if onCard, !(name.isEmpty && words.isEmpty) {
-                cards.name = name.isEmpty ? words : name
-                cards.tagline = name.isEmpty ? "" : words
+                // A website's opening card is its hook: the headline alone, large (the end card
+                // names the app). A launch opens on the app's name with the headline under it.
+                let hook = destination == .website && !words.isEmpty
+                cards.name = hook || name.isEmpty ? words : name
+                cards.tagline = hook || name.isEmpty ? "" : words
                 cards.intro = true
                 cards.outro = destination == .launch && !name.isEmpty
             }
@@ -253,7 +283,11 @@ extension AppModel {
             // get it, over its last screen. Not for a computer's screen, which the App Store
             // button wouldn't suit.
             if endsOnCard {
-                endOnCard(name: name, line: words)
+                if let logo { cards.logo = logo }
+                endOnCard(name: name, line: words, button: cardButton)
+                if cards.logo == nil, shape == destination.shapes.first {
+                    made.notes.append("The end card has no icon: give the app's (logo: a picture file, or logo_from_recording: [time, x, y, w, h] to cut it from the recording).")
+                }
                 // The card says the headline: not the template's again over the ending as well,
                 // which would cross the card's words as it arrives.
                 if !words.isEmpty, let head = titles.first(where: { !$0.isPicture }) {

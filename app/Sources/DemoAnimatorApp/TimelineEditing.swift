@@ -180,7 +180,7 @@ extension AppModel {
                 return
             }
             checkpoint()
-            shots[i].keys.removeAll { $0.id == key }
+            shots[i].removeKey(key)
             selectedKeyframe = nil
             return
         }
@@ -195,7 +195,9 @@ extension AppModel {
             case .audio(let id): audio.clips.removeAll { $0.id == id }
             case .tap(let t): if let i = tapIndex(atEdited: t) { tapIndices.append(i) }
             case .music: audio.music = nil
-            case .deviceTrack(let id): extraTracks.removeAll { $0.id == id }
+            case .deviceTrack(let id):
+                extraTracks.removeAll { $0.id == id }
+                shots.removeAll { $0.moves(track: id) }
             case .rotation(let id): rotationMarkers.removeAll { $0.id == id }
             case .fold(let id): foldMarkers.removeAll { $0.id == id }
             case .cover:

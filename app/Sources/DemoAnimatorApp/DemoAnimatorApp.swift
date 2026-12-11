@@ -49,6 +49,8 @@ struct DemoAnimatorApp: App {
 
 /// The menus. They act on the project whose window is in front (none: they're disabled).
 struct ProjectCommands: Commands {
+    @AppStorage("showDeviceHandles") private var deviceHandles = false
+
     var body: some Commands {
         let model = ActiveProject.shared.model
         // A recording or project is open in the window in front.
@@ -294,6 +296,9 @@ struct ProjectCommands: Commands {
             Button("Search Actions…") { model?.showCommands.toggle() }
                 .keyboardShortcut("k")
                 .disabled(model == nil)
+            Button("Give a Note…") { model?.openNote() }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+                .disabled(model?.input == nil)
             Divider()
             ForEach(AppMode.allCases) { mode in
                 Button(mode.title) { model?.switchMode(to: mode) }
@@ -306,6 +311,8 @@ struct ProjectCommands: Commands {
                 set: { model?.showSafeZones = $0 }))
                 .keyboardShortcut("'", modifiers: [.command])
                 .disabled(model == nil)
+            Toggle("Show Device Handles", isOn: $deviceHandles)
+                .help("Keep the rings and arrows on the device, not only while the pointer is over it")
             Button(model?.showInspector == true ? "Hide Inspector" : "Show Inspector") { model?.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(model == nil)
@@ -335,6 +342,8 @@ struct SettingsView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Divider().padding(.vertical, 8)
+            BezelSettings()
             if Licence.offered {
                 Divider().padding(.vertical, 8)
                 LicenceSettings()

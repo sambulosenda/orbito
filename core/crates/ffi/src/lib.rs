@@ -62,6 +62,11 @@ pub struct Style {
     pub duo_fold_deg: f32,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
+    /// The island the recording shows of its own, which the phone's grows to cover: its width,
+    /// height and middle from the top, as shares of the screen (zeros: none).
+    pub island_width: f32,
+    pub island_height: f32,
+    pub island_y: f32,
     /// The studio lighting the device and showing in its reflections.
     pub studio: Studio,
     /// Environment light multiplier (1 = as designed, 0..4).
@@ -282,6 +287,10 @@ pub struct DeviceLayerConfig {
     /// than on a device in the scene.
     #[uniffi(default = None)]
     pub face_cam: Option<FaceCamLayout>,
+    /// When the device's motion counts from (its start when None): a clip following another on
+    /// the same device keeps the motion going.
+    #[uniffi(default = None)]
+    pub motion_start: Option<f64>,
 }
 
 /// Where a face cam sits and how it looks: its centre (fractions of the frame, y down), its
@@ -313,13 +322,27 @@ pub enum DeviceColor {
     Orange,
     Burgundy,
     Glacier,
+    /// Pixel 10 Pro's colours.
+    Obsidian,
+    Porcelain,
+    Moonstone,
+    Jade,
+    /// Galaxy S26 Ultra's (with Black).
+    CobaltViolet,
+    SilverShadow,
+    White,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceSize {
     Pro,
     ProMax,
+    /// Pixel 10 Pro (projects from before there were other Android phones open as it).
     Android,
+    /// Pixel 10 Pro XL.
+    PixelXl,
+    /// Galaxy S26 Ultra.
+    Galaxy,
     /// A laptop: the screen in its lid, a base with a keyboard and trackpad.
     Laptop,
     /// Foldable iPhone Duo: dual titanium halves, articulated hinge, inner + outer displays.
@@ -379,6 +402,8 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
+        DeviceSize::PixelXl => engine::mesh::DeviceSize::PixelXl,
+        DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
@@ -394,6 +419,13 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::Orange => engine::mesh::DeviceColor::Orange,
         DeviceColor::Burgundy => engine::mesh::DeviceColor::Burgundy,
         DeviceColor::Glacier => engine::mesh::DeviceColor::Glacier,
+        DeviceColor::Obsidian => engine::mesh::DeviceColor::Obsidian,
+        DeviceColor::Porcelain => engine::mesh::DeviceColor::Porcelain,
+        DeviceColor::Moonstone => engine::mesh::DeviceColor::Moonstone,
+        DeviceColor::Jade => engine::mesh::DeviceColor::Jade,
+        DeviceColor::CobaltViolet => engine::mesh::DeviceColor::CobaltViolet,
+        DeviceColor::SilverShadow => engine::mesh::DeviceColor::SilverShadow,
+        DeviceColor::White => engine::mesh::DeviceColor::White,
     }
 }
 
@@ -489,6 +521,10 @@ pub struct CameraKey {
     pub y1: f32,
     pub x2: f32,
     pub y2: f32,
+    /// Which values this keyframe sets, a bit each: yaw, pitch, roll, zoom, pan x, pan y, lens,
+    /// focus, blur (0x1FF = all). A value it doesn't set passes through, between the keyframes
+    /// either side that set it.
+    pub mask: u16,
 }
 
 /// A camera move on the timeline (output seconds), layered over the motion preset.
@@ -509,6 +545,8 @@ pub struct CameraMove {
     /// Keyframes: keep the last pose until the next keyframe move instead of easing back.
     pub hold: bool,    /// Keyframes: seconds to blend in from rest before the first keyframe and out after the last.
     pub blend: f64,
+    /// Keyframes: seconds for the way back out after the last keyframe, when it differs from `blend`.
+    pub blend_out: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -760,6 +798,11 @@ impl From<Style> for engine::Style {
             duo_pose: map_duo_pose(s.duo_pose),
             duo_fold_deg: s.duo_fold_deg,
             device_logo: s.device_logo,
+            island: if [s.island_width, s.island_height, s.island_y].iter().all(|v| v.is_finite() && *v > 0.0 && *v < 0.6) {
+                [s.island_width, s.island_height, s.island_y]
+            } else {
+                [0.0; 3]
+            },
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
             env_yaw_deg: s.env_yaw_deg,
@@ -919,15 +962,17 @@ fn to_engine_move(m: &CameraMove) -> engine::CameraMove {
                     CameraEase::Smooth => engine::Ease::Smooth,
                     CameraEase::Custom => engine::Ease::Bezier([k.x1, k.y1, k.x2, k.y2]),
                 },
+                mask: k.mask,
             })
             .collect(),
         hold: m.hold,
         blend: m.blend,
+        blend_out: m.blend_out,
     }
 }
 
 /// A camera move's effect at output time `t`: [yaw degrees, pitch degrees, zoom (1 = resting),
-/// pan x, pan y (device heights), focal length mm (50 = resting)]. Used to turn a preset move into
+/// pan x, pan y (device heights), focal length mm (50 = resting), roll degrees, focus, blur]. Used to turn a preset move into
 /// editable keyframes with the same shape, and to show the keyframed camera at the playhead.
 #[uniffi::export]
 pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
@@ -939,6 +984,9 @@ pub fn sample_camera_move(mv: CameraMove, t: f64) -> Vec<f32> {
         o.pan[0],
         o.pan[1],
         o.lens * 50.0,
+        o.roll.to_degrees(),
+        o.focus,
+        o.blur,
     ]
 }
 
@@ -948,6 +996,8 @@ pub enum RenderError {
     Gpu { message: String },
     #[error("invalid surface: {message}")]
     InvalidSurface { message: String },
+    #[error("{message}")]
+    InvalidInput { message: String },
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Enum)]
@@ -1096,6 +1146,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 duo_pose: DuoPose::Open,
                 duo_fold_deg: 180.0,
                 device_logo: d.device_logo,
+                island_width: 0.0,
+                island_height: 0.0,
+                island_y: 0.0,
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
                 env_yaw_deg: d.env_yaw_deg,
@@ -1295,11 +1348,13 @@ impl FrameRenderer {
                         y1: c[1],
                         x2: c[2],
                         y2: c[3],
+                        mask: k.mask,
                     }
                 })
                 .collect(),
             hold: m.hold,
             blend: m.blend,
+            blend_out: m.blend_out,
         }
     }
 
@@ -1423,6 +1478,7 @@ impl FrameRenderer {
                         ring: [f.ring.r, f.ring.g, f.ring.b],
                         ring_width: if f.ring_width.is_finite() { f.ring_width } else { 0.0 },
                     }),
+                    motion_start: d.motion_start.filter(|v| v.is_finite()),
                 }
             })
             .collect();
@@ -1799,7 +1855,86 @@ static DEVICE_MODELS: Mutex<Option<ModelCache>> = Mutex::new(None);
 #[uniffi::export]
 pub fn set_device_model_folder(path: String) {
     *DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
-    *DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    // Forget the models read from the old folder; keep the registered pictures.
+    if let Some(cache) = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        cache.retain(|id, _| id.starts_with(BEZEL_PREFIX) || id.starts_with(engine::frames::MODEL_PREFIX));
+    }
+}
+
+/// Makes a device picture (a product bezel) available as the device model `bezel:<id>`:
+/// `rgba` is `width` × `height` premultiplied RGBA8 (sRGB, rows from the top), `hole` its clear
+/// screen (x, y, width, height in pixels from the top left) with corners of `corner` pixels.
+/// Registering the same id again replaces it; renderers made after pick it up.
+#[uniffi::export]
+pub fn register_bezel(id: String, width: u32, height: u32, rgba: Vec<u8>, hole: Vec<f32>, corner: f32) -> Result<(), RenderError> {
+    if hole.len() != 4 {
+        return Err(RenderError::InvalidInput { message: format!("bezel {id}: hole needs 4 numbers, got {}", hole.len()) });
+    }
+    let model = engine::model::DeviceModel::from_bezel(width, height, rgba, [hole[0], hole[1], hole[2], hole[3]], corner)
+        .map_err(|message| RenderError::InvalidInput { message })?;
+    let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.get_or_insert_with(Default::default).insert(format!("{BEZEL_PREFIX}{id}"), Some(Arc::new(model)));
+    Ok(())
+}
+
+/// Whether a device picture is registered as `bezel:<id>`.
+#[uniffi::export]
+pub fn bezel_registered(id: String) -> bool {
+    let cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    cache.as_ref().is_some_and(|c| matches!(c.get(&format!("{BEZEL_PREFIX}{id}")), Some(Some(_))))
+}
+
+const BEZEL_PREFIX: &str = "bezel:";
+
+/// One of Orbito's own device frames (see `engine::frames`), as a picker lists it.
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct BuiltinFrame {
+    /// The device model id that draws it: `frame:<device>/<colour>[/landscape]`.
+    pub model_id: String,
+    pub device: String,
+    pub color: String,
+    /// "iPhone", "iPad", "Mac", "Watch", "Android" or "Other".
+    pub category: String,
+    /// Whether the device is also held the other way round (a phone, not a desktop).
+    pub turns: bool,
+    pub landscape: bool,
+    /// The picture's size in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The screen hole in pixels from the top left: x, y, width, height.
+    pub screen: Vec<f32>,
+    pub screen_corner: f32,
+}
+
+/// Every frame Orbito draws itself: each device in each of its colours, both ways round where
+/// it turns. Nothing is drawn to list them.
+#[uniffi::export]
+pub fn builtin_frames() -> Vec<BuiltinFrame> {
+    use engine::frames::{layout, model_id, FrameKind};
+    let mut out = Vec::new();
+    for kind in FrameKind::ALL {
+        for &color in kind.colors() {
+            for landscape in [false, true] {
+                if landscape && !kind.turns() {
+                    continue;
+                }
+                let (width, height, hole, screen_corner) = layout(kind, landscape);
+                out.push(BuiltinFrame {
+                    model_id: model_id(kind, color, landscape),
+                    device: kind.name().to_string(),
+                    color: color.to_string(),
+                    category: kind.category().to_string(),
+                    turns: kind.turns(),
+                    landscape,
+                    width,
+                    height,
+                    screen: hole.to_vec(),
+                    screen_corner,
+                });
+            }
+        }
+    }
+    out
 }
 
 /// The model with this id, loaded once and shared by every renderer. None for an empty id, or
@@ -1812,6 +1947,23 @@ fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
     let cache = cache.get_or_insert_with(Default::default);
     if let Some(m) = cache.get(id) {
         return m.clone();
+    }
+    // A picture is registered by the host (`register_bezel`), never read from the folder.
+    if id.starts_with(BEZEL_PREFIX) {
+        eprintln!("[device-model] {id} isn't registered");
+        return None;
+    }
+    // One of Orbito's own frames is drawn the first time it's asked for.
+    if id.starts_with(engine::frames::MODEL_PREFIX) {
+        let drawn = engine::frames::parse_model_id(id).and_then(|(kind, color, landscape)| {
+            let f = engine::frames::draw(kind, color, landscape);
+            engine::model::DeviceModel::from_bezel(f.width, f.height, f.rgba, f.hole, f.corner).ok().map(Arc::new)
+        });
+        if drawn.is_none() {
+            eprintln!("[device-model] no frame {id}");
+        }
+        cache.insert(id.to_string(), drawn.clone());
+        return drawn;
     }
     let folder = DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let loaded = match folder {

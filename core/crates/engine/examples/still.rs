@@ -16,10 +16,20 @@ fn main() {
 
     // Fake app screen: header bar, cards, checker in a corner so cropping/orientation is visible.
     // SCREEN=WxH: the recording's size, e.g. 2622x1206 for a landscape phone, 2048x2732 for a tablet.
-    let (sw, sh) = std::env::var("SCREEN")
+    let (mut sw, mut sh) = std::env::var("SCREEN")
         .ok()
         .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
         .unwrap_or((1206u32, 2622u32));
+    // SCREEN_IMAGE=<file.png>: that picture on the screen (8-bit RGB or RGBA), at its own size.
+    let picture = std::env::var("SCREEN_IMAGE").ok().map(|path| {
+        let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).expect("SCREEN_IMAGE"))).read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let n = match info.color_type { png::ColorType::Rgba => 4, png::ColorType::Rgb => 3, other => panic!("SCREEN_IMAGE is {other:?}: RGB or RGBA") };
+        let rgba: Vec<u8> = buf[..info.buffer_size()].chunks(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        (info.width, info.height, rgba)
+    });
+    if let Some((w, h, _)) = &picture { (sw, sh) = (*w, *h); }
     let gradient = std::env::var("SCREEN_PATTERN").as_deref() == Ok("gradient");
     let mut img = vec![0u8; (sw * sh * 4) as usize];
     for y in 0..sh {
@@ -50,10 +60,35 @@ fn main() {
         }
     }
 
+    if let Some((_, _, rgba)) = picture { img = rgba; }
+
     let mut cfg = EngineConfig::new(w, h, sw as f32 / sh as f32);
     // DEVICE_MODEL=<file.glb>: a loaded device in place of the procedural phone.
     if let Ok(path) = std::env::var("DEVICE_MODEL") {
         let m = engine::model::DeviceModel::load(std::path::Path::new(&path)).expect("device model");
+        println!("{m:?}");
+        cfg.device_model = Some(std::sync::Arc::new(m));
+    }
+    // BEZEL=<picture.png> BEZEL_HOLE=x,y,w,h,corner: a device picture with its screen cut out.
+    if let Ok(path) = std::env::var("BEZEL") {
+        let hole: Vec<f32> = std::env::var("BEZEL_HOLE").expect("BEZEL_HOLE=x,y,w,h,corner").split(',').map(|v| v.trim().parse().unwrap()).collect();
+        let decoder = png::Decoder::new(std::fs::File::open(&path).expect("bezel png"));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!(info.bit_depth, png::BitDepth::Eight, "8-bit PNGs only");
+        let px = (info.width * info.height) as usize;
+        let mut rgba = Vec::with_capacity(px * 4);
+        for i in 0..px {
+            let (r, g, b, a) = match info.color_type {
+                png::ColorType::Rgba => (buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], buf[i * 4 + 3]),
+                png::ColorType::Rgb => (buf[i * 3], buf[i * 3 + 1], buf[i * 3 + 2], 255),
+                t => panic!("unsupported PNG colour type {t:?}"),
+            };
+            let pm = |c: u8| ((c as u32 * a as u32 + 127) / 255) as u8;
+            rgba.extend_from_slice(&[pm(r), pm(g), pm(b), a]);
+        }
+        let m = engine::model::DeviceModel::from_bezel(info.width, info.height, rgba, [hole[0], hole[1], hole[2], hole[3]], hole[4]).expect("bezel");
         println!("{m:?}");
         cfg.device_model = Some(std::sync::Arc::new(m));
     }
@@ -79,6 +114,12 @@ fn main() {
         if p.len() == 3 { cfg.style.shadow_tinted = true; cfg.style.shadow_tint = [p[0], p[1], p[2]]; }
     }
     if let Some(v) = knob("ROLL") { cfg.style.device_roll_deg = v; }
+    // BG=white: a plain white backdrop (for comparing against renders made on one).
+    if std::env::var("BG").as_deref() == Ok("white") {
+        cfg.bg_top = [1.0; 3];
+        cfg.bg_bottom = [1.0; 3];
+    }
+    if std::env::var("FLAT").is_ok() { cfg.style.flat = true; }
     if let Some(v) = knob("CAM_YAW") { cfg.style.camera_yaw_deg = v; }
     if let Some(v) = knob("CAM_PITCH") { cfg.style.camera_pitch_deg = v; }
     if let Some(v) = knob("CAM_PAN_X") { cfg.style.camera_pan_x = v; }
@@ -86,10 +127,12 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: the Android phone. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
+    // SIZE=max: the larger phone. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
+        Ok("pixel-xl") => cfg.style.device_size = engine::mesh::DeviceSize::PixelXl,
+        Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
@@ -150,6 +193,18 @@ fn main() {
             at: 0.5 + i as f64 * 1.5, pose, fold_deg: pose.default_fold_deg(), duration: 1.2, turned: false,
         }).collect());
         times = (0..240).map(|i| i as f64 / 24.0).collect();
+    }
+    // CUT_DEMO=1: a director-style cut (two keyframes a 60 fps frame apart) from wide to a close-up
+    // at t = 2, with frames either side of it (use with MOTION_BLUR=1).
+    if std::env::var("CUT_DEMO").is_ok() {
+        use engine::camera::{CameraKey, CameraMove, Ease, MoveKind};
+        let k = |t: f64, zoom: f32, yaw: f32| CameraKey { t, yaw, pitch: 0.0, roll: 0.0, zoom, pan: [0.0, 0.3 * (zoom - 1.0)], lens: 50.0, focus: 0.0, blur: 0.0, ease: Ease::Linear, mask: engine::camera::ALL_CHANNELS };
+        engine.set_camera_moves(vec![CameraMove {
+            kind: MoveKind::Keyframes, start: 0.0, end: 4.0, amount: 1.0, rect: [0.0; 4],
+            keys: vec![k(0.0, 1.0, 0.2), k(2.0 - 1.0 / 60.0, 1.0, 0.2), k(2.0, 2.5, -0.3), k(4.0, 2.5, -0.3)],
+            hold: true, blend: 0.0, blend_out: None,
+        }]);
+        times = vec![1.97, 1.983, 1.99, 2.0, 2.01, 2.017];
     }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());

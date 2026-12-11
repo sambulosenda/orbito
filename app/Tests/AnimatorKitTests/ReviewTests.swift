@@ -35,6 +35,18 @@ final class ReviewTests: XCTestCase {
     }
 
     /// A title over a still screen is being read, so only the time after reading it is dead.
+    func testAFoldIsNotDeadAir() {
+        // A foldable's inner screen holds still all the way through; it opens at 14 and shuts at 32.
+        var i = input(length: 50)
+        i.stills = [0.0...50.0]
+        i.folds = [14.0...14.75, 32.0...32.75]
+        let cuts = Review.deadAirCuts(i)
+        XCTAssertFalse(cuts.isEmpty)
+        for fold in i.folds {
+            XCTAssertFalse(cuts.contains { $0.lowerBound < fold.upperBound + 0.9 && $0.upperBound > fold.lowerBound - 0.3 }, "\(cuts)")
+        }
+    }
+
     func testATitleIsReadBeforeTheStillCountsAsDead() {
         var i = input()
         i.taps = [1, 9]
@@ -244,10 +256,10 @@ final class ReviewTests: XCTestCase {
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
     }
 
-    /// A headline behind the device that the device hides for a second or more (the camera
+    /// A headline behind the device that the device hides for half a second or more (the camera
     /// pushing in on it) is listed, though the device is clear of it most of the time; a moment
     /// isn't.
-    func testAHeadlineHiddenBehindTheDeviceForASecondIsListed() {
+    func testAHeadlineHiddenBehindTheDeviceForHalfASecondIsListed() {
         var t = title("Plan the week", at: 0.5, for: 10, y: 0.17)
         t.depth = .back
         var i = input(.portrait)
@@ -255,8 +267,27 @@ final class ReviewTests: XCTestCase {
         let clear = CGRect(x: 0.15, y: 0.3, width: 0.7, height: 0.6), close = CGRect(x: 0.05, y: 0.04, width: 0.9, height: 0.9)
         i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 6.5) + device(clear, from: 6.75, to: 12)]
         XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
-        i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 5.5) + device(clear, from: 5.75, to: 12)]
-        XCTAssertTrue(Review.check(i).isEmpty)
+        i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 5.25) + device(clear, from: 5.5, to: 12)]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice], "two samples: about half a second")
+        i.device = [.portrait: device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 5) + device(clear, from: 5.25, to: 12)]
+        XCTAssertTrue(Review.check(i).isEmpty, "one sample: a moment")
+    }
+
+    /// A headline behind the device that only a close-up hides comes in front of it on a backing,
+    /// where it stands, rather than off to a corner the close-up crops anyway.
+    func testAHeadlineHiddenOnlyByACloseUpComesInFront() {
+        var t = title("Plan the week", at: 0.5, for: 10, y: 0.17)
+        t.depth = .back
+        let clear = CGRect(x: 0.15, y: 0.3, width: 0.7, height: 0.6), close = CGRect(x: 0.05, y: 0.04, width: 0.9, height: 0.9)
+        let device = device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 6) + device(clear, from: 6.25, to: 12)
+        var placed = t
+        let r = Review.place(&placed, aspect: .portrait, content: 12, device: device)
+        XCTAssertTrue(r.cleared)
+        XCTAssertEqual(placed.depth, .front)
+        XCTAssertEqual(placed.background, .pill)
+        XCTAssertEqual(placed.x, t.x)
+        XCTAssertEqual(placed.y, t.y)
+        XCTAssertFalse(Review.onDevice(placed, aspect: .portrait, content: 12, device: device))
     }
 
     /// The device passing over a title for a moment (a move, its entrance) isn't listed.

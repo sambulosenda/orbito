@@ -121,6 +121,90 @@ public enum SimulatorApps {
         }
     }
 
+    // MARK: An app's data, kept and put back
+
+    /// An app's own data (its data container on the simulator) as it was at one moment, copied
+    /// aside. Playing an app changes it: a puzzle part solved, an item added, a tip dismissed.
+    /// Put back before the app is opened again, every opening starts from the same place, so
+    /// what was found exploring is what the take records, and the app is left as it was found.
+    public struct KeptData: Sendable {
+        /// Each folder of the app's (its data container, and those it shares with its own
+        /// widgets and extensions: an app group is where many keep what they save), and its copy.
+        let folders: [(container: URL, copy: URL)]
+    }
+
+    /// The app's folders on the simulator that hold what it saves: its data container and its
+    /// app groups'.
+    static func dataFolders(of bundleID: String, on device: SimulatorDevice) async -> [URL] {
+        var paths: [String] = []
+        let data = await run("/usr/bin/xcrun", ["simctl", "get_app_container", device.id, bundleID, "data"], within: 30)
+        if data.status == 0 { paths.append(data.out.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        // "group.com.example.app<tab>/path" a line.
+        let groups = await run("/usr/bin/xcrun", ["simctl", "get_app_container", device.id, bundleID, "groups"], within: 30)
+        if groups.status == 0 {
+            paths += groups.out.split(separator: "\n").compactMap { $0.split(separator: "\t").last.map { $0.trimmingCharacters(in: .whitespaces) } }
+        }
+        return paths.filter { path in
+            var isFolder: ObjCBool = false
+            return path.hasPrefix("/") && FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
+        }.map { URL(fileURLWithPath: $0) }
+    }
+
+    /// Copies `bundleID`'s data aside. Nil when it has none to find, or more than `megabytes` of
+    /// it (a library of downloads isn't copied for every opening).
+    public static func keepData(of bundleID: String, on device: SimulatorDevice, atMost megabytes: Int = 400) async -> KeptData? {
+        let folders = await dataFolders(of: bundleID, on: device)
+        guard !folders.isEmpty else { return nil }
+        // Closed first, and a moment given: an open app's stores and settings are part in
+        // memory, and a copy of the files alone would be of some earlier, mixed state.
+        _ = await run("/usr/bin/xcrun", ["simctl", "terminate", device.id, bundleID], within: 30)
+        try? await Task.sleep(for: .seconds(1.5))
+        let size = await run("/usr/bin/du", ["-sk"] + folders.map(\.path), within: 30)
+        let kilobytes = size.out.split(separator: "\n").compactMap { Int($0.split(whereSeparator: \.isWhitespace).first ?? "") }.reduce(0, +)
+        guard size.status == 0, kilobytes / 1024 <= megabytes else { return nil }
+        let aside = FileManager.default.temporaryDirectory.appendingPathComponent("orbito-kept-\(UUID().uuidString)")
+        var kept: [(container: URL, copy: URL)] = []
+        for (i, folder) in folders.enumerated() {
+            let copy = aside.appendingPathComponent("\(i)")
+            guard await run("/usr/bin/ditto", [folder.path, copy.path], within: 180).status == 0 else {
+                try? FileManager.default.removeItem(at: aside)
+                return nil
+            }
+            kept.append((folder, copy))
+        }
+        return KeptData(folders: kept)
+    }
+
+    /// Puts kept data back, the app closed first: each folder emptied and filled from its copy.
+    /// The simulator's preferences daemon is restarted too, or it would hand the app the
+    /// settings it remembers rather than the ones put back. False if a copy couldn't be made.
+    @discardableResult
+    public static func restore(_ kept: KeptData, of bundleID: String, on device: SimulatorDevice) async -> Bool {
+        _ = await run("/usr/bin/xcrun", ["simctl", "terminate", device.id, bundleID], within: 30)
+        let files = FileManager.default
+        var whole = true
+        for (container, copy) in kept.folders {
+            guard files.fileExists(atPath: copy.path) else { whole = false; continue }
+            for item in (try? files.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)) ?? [] {
+                try? files.removeItem(at: item)
+            }
+            if await run("/usr/bin/ditto", [copy.path, container.path], within: 180).status != 0 { whole = false }
+        }
+        // This simulator's own daemon, by its process number there (another simulator's is left alone).
+        let listed = await run("/usr/bin/xcrun", ["simctl", "spawn", device.id, "launchctl", "list"], within: 30)
+        for line in listed.out.split(separator: "\n") where line.contains("com.apple.cfprefsd") {
+            if let pid = Int32(line.split(whereSeparator: \.isWhitespace).first ?? ""), pid > 1 { kill(pid, SIGKILL) }
+        }
+        // A moment for it to come back before the app is opened and asks it for its settings.
+        try? await Task.sleep(for: .seconds(0.8))
+        return whole
+    }
+
+    /// Throws the copy away.
+    public static func discard(_ kept: KeptData) {
+        if let aside = kept.folders.first?.copy.deletingLastPathComponent() { try? FileManager.default.removeItem(at: aside) }
+    }
+
     /// Readies `device` for a take of `bundleID`: the status bar as Apple's own pictures show it
     /// (9:41, full signal and battery, no carrier), and the app given the permissions it asks
     /// for (`grant`), so no permission alert comes up in the middle of the video; and where the

@@ -30,6 +30,8 @@ struct TimelineScale {
 
     /// Snaps `v` to the nearest target within `threshold` points.
     func snap(_ v: Double, to targets: [Double], threshold: CGFloat = 8) -> Double {
+        // Snapping off (N, or the magnet in the timeline's bar): exactly where the pointer is.
+        guard UserDefaults.standard.object(forKey: AppModel.snappingSetting) as? Bool ?? true else { return v }
         let limit = seconds(threshold)
         guard let best = targets.min(by: { abs($0 - v) < abs($1 - v) }), abs(best - v) < limit else { return v }
         return best

@@ -40,6 +40,8 @@ extension AppModel {
         var cut: Double?
         /// A storyboard's tap left to the director (PlannedBeat.result).
         var result = false
+        /// When what it frames goes (edited time): a page's section, as the next scroll starts.
+        var leave: Double?
         /// Where the shot centres: the target's middle, else the middle of the points.
         var focus: (x: Float, y: Float) {
             target.map { (Float($0.midX), Float($0.midY)) } ?? center
@@ -71,14 +73,14 @@ extension AppModel {
     private func directorBeats(spacing: Double) -> [Beat] {
         let t0 = preview.trimStart, t1 = preview.trimEnd
         var out: [Beat] = []
-        func add(_ t: Double, end: Double, _ points: [(x: Float, y: Float)], target: CGRect? = nil) {
+        func add(_ t: Double, end: Double, _ points: [(x: Float, y: Float)], target: CGRect? = nil, area: Bool = false) {
             guard t >= t0 + 0.6, t <= t1 - 0.8, !points.isEmpty else { return }
             if let last = out.last, t - last.t < spacing {
                 out[out.count - 1].end = max(last.end, end)
                 out[out.count - 1].points += points
                 if let target { out[out.count - 1].target = last.target.map { $0.union(target) } ?? target }
             } else {
-                out.append(Beat(t: t, end: end, points: points, target: target))
+                out.append(Beat(t: t, end: end, points: points, target: target, area: area))
             }
         }
         // The control each tap is on, where it was read (by when and where the finger lands).
@@ -100,6 +102,31 @@ extension AppModel {
                 guard let t = editedTime(ofSource: a.kind == .scroll ? a.end + 0.2 : a.start) else { continue }
                 // The part of the screen that changed, framed whole (but never a sliver).
                 let r = CGRect(x: CGFloat(a.rect[0]), y: CGFloat(a.rect[1]), width: CGFloat(a.rect[2]), height: CGFloat(a.rect[3]))
+                // A page a scroll brought up: the part of it with the most to read, the size the
+                // closest shot shows whole, so its words fill the frame (not the page's full width
+                // with them small in the middle, or a close-up of an empty box).
+                if a.kind == .scroll, let section = sections.first(where: { $0.sourceTime == a.start }) {
+                    let map = section.map
+                    let (close, screen) = directorZoom()
+                    let size = CGSize(width: CGFloat(min(1, 0.75 / (close * screen.w))), height: CGFloat(min(1, 0.75 / (close * screen.h))))
+                    if let found = map.fullest(size: size, near: CGPoint(x: r.midX, y: r.midY)), found.share >= 0.3 {
+                        // A section the video ends on within two seconds has no time for a
+                        // close-up and the pull back from it: it's seen whole, as the video ends.
+                        guard t <= t1 - 2.2 else { continue }
+                        // In as the page stops, which can be well before the scroll's changes end
+                        // (see `findSections`): a short stay isn't half over as the camera gets there.
+                        // And a scroll eases to its stop: over its last half second the page moves
+                        // a twentieth of the screen, which the camera lands through.
+                        let t = max(t0 + 0.6, min(t, editedTime(ofSource: section.settled + 0.3) ?? t) - 0.35)
+                        add(t, end: t, [(Float(found.rect.midX), Float(found.rect.midY))], target: found.rect, area: true)
+                        // Until the page moves on: the framing is of this section, not of whatever
+                        // scrolls through it next (an empty box, half a heading).
+                        if out.last?.t == t {
+                            out[out.count - 1].leave = activities.filter { $0.start > a.end }.map(\.start).min().flatMap { editedTime(ofSource: $0) }
+                        }
+                        continue
+                    }
+                }
                 add(t, end: t, [(a.rect[0] + a.rect[2] / 2, a.rect[1] + a.rect[3] / 2)],
                     target: r.width > 0.15 && r.height > 0.08 ? r : nil)
             }
@@ -170,6 +197,43 @@ extension AppModel {
         return (most, (Float(width), Float(height)))
     }
 
+    /// A move between shots: quick out, landing soft. Leaving at about 2.3 times its average speed
+    /// (it was 3.6, which smeared the picture for five frames at 60 fps); still quick, but text
+    /// reads again within two or three frames.
+    static let fastOut: [Float] = [0.3, 0.7, 0.3, 1]
+
+    /// Whether the director can make a close-up at all (the recording big enough to stay sharp).
+    var directorClosesIn: Bool { directorZoom().close >= 1.25 }
+
+    /// Where a zoom (content seconds) onto a tap with nothing round it to see beforehand should
+    /// start so it doesn't open on an empty patch: about 0.6 s before the tap, or as the pointer
+    /// comes into its area if that's sooner (a Mac recording's pointer path). nil when it already starts no earlier.
+    func pointerReadyStart(_ s: CameraShot) -> Double? {
+        guard s.kind == .zoomToArea, s.rect.count == 4 else { return nil }
+        let t0 = preview.trimStart, e = workingEdits, touched = editedTouches
+        let area = CGRect(x: CGFloat(s.rect[0]), y: CGFloat(s.rect[1]), width: CGFloat(s.rect[2]), height: CGFloat(s.rect[3]))
+        guard let tap = touched.tracks.sorted(by: { $0.begin < $1.begin }).first(where: { track in
+            let at = track.begin - t0
+            guard at >= s.start, at <= s.start + s.duration, let p = track.points.first,
+                  area.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y))) else { return false }
+            let source = e.sourceTime(at: track.begin)
+            return blankTaps.contains { abs($0 - source) < 0.25 }
+        }) else { return nil }
+        let at = tap.begin - t0
+        // In by the tap, as the director's own close-ups on such taps are (most of the way in
+        // within about half a second).
+        var want = at - 0.6
+        // The last moment before the tap the pointer was outside the area: it comes in then, and
+        // the zoom with it, not after it if that's later.
+        if let out = touched.pointer?.path.points.last(where: { p in
+            Double(p.t) - t0 < at && !area.contains(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)))
+        }) {
+            want = min(want, Double(out.t) - t0 - 0.3)
+        }
+        want = max(0, want)
+        return want > s.start + 0.05 ? want : nil
+    }
+
     /// The closest the camera goes and stays sharp: until the screen is a tenth wider in the
     /// video (1080 across) than it was recorded. Past it, a close-up magnifies the recording's
     /// own pixels (a Simulator's 1206 across, a 2.8x close-up with its punch at 3.5x: blurred).
@@ -177,7 +241,10 @@ extension AppModel {
         let recorded = preview.videoSize.width
         guard recorded > 0, screenWidth > 0 else { return .infinity }
         let across = CGFloat(aspect.size(.hd1080).width) * screenWidth
-        return Float(1.1 * recorded / across)
+        // A page or a window is mostly words, large and plain: three times over still reads (as
+        // Matte shows them), where a phone's small controls blur. A small window's recording (800
+        // across) had no close-ups at all by the phone's rule.
+        return Float((recorded > preview.videoSize.height ? 3 : 1.1) * recorded / across)
     }
 
     /// The screen's height as a share of the device's at `t` (video seconds), from their outlines'
@@ -193,8 +260,42 @@ extension AppModel {
         return Float(min(1, max(0.5, side(s.screen) / body)))
     }
 
+    /// Reads a wide screen (a page, a window) as each scroll settles for where its content is,
+    /// so the close-up there frames what's to read and not a margin or an empty box.
+    func findSections() async {
+        guard let footage, preview.videoSize.width > preview.videoSize.height else {
+            sections = []
+            return
+        }
+        let scrolls = activities.filter { $0.kind == .scroll }
+        let known = Set(sections.map(\.sourceTime))
+        guard Set(scrolls.map(\.start)) != known else { return }
+        // The page as the scroll ends, and at moments before that: what "a scroll" takes in can
+        // run on after the page has stopped (figures counting up, a video starting), and the
+        // close-up is due when the page stops, not when the last of that does.
+        let back = [0, 0.3, 0.6, 0.9, 1.2, 1.5, 1.8]
+        var found: [(sourceTime: Double, settled: Double, map: Review.DetailMap)] = []
+        for a in scrolls {
+            let at = back.map { a.end + 0.2 - $0 }.filter { $0 > a.start + 0.3 }
+            let times = at.compactMap { editedTime(ofSource: $0) }
+            guard times.count == at.count, !times.isEmpty else { continue }
+            let frames = await preview.videoFrames(at: times, maxSize: 480)
+            guard sameFootage(footage) else { return }
+            let maps = frames.map { $0.flatMap(Review.DetailMap.init) }
+            guard let last = maps.first ?? nil else { continue }
+            var settled = at[0]
+            for (t, m) in zip(at, maps).dropFirst() {
+                guard let m, m.matches(last) else { break }
+                settled = t
+            }
+            found.append((a.start, settled, last))
+        }
+        sections = found
+    }
+
     /// Reads the screen at each tap for the control under the finger (TapTargets), on this Mac.
     func findTapTargets() async {
+        await findSections()
         guard let footage else { return }
         var times: [Double] = [], points: [CGPoint] = [], sources: [Double] = []
         for track in touches.tracks {
@@ -211,8 +312,16 @@ extension AppModel {
         }
         let frames = await preview.videoFrames(at: times, maxSize: 1100)
         guard sameFootage(footage) else { return }
+        let known = knownControls
         let found: [TapTarget] = await Task.detached(priority: .userInitiated) {
             zip(frames.indices, frames).compactMap { i, frame in
+                // A tap Orbito made itself: the control it read off the app, not one guessed from
+                // the picture (whose words, read back off small type, come out wrong). A name
+                // that's no good for a callout leaves it without one: words read off the picture
+                // there may be something else's (a street name on the map under a button).
+                if let sure = TapTargets.known(at: points[i], among: known) {
+                    return TapTarget(sourceTime: sources[i], point: points[i], rect: sure.rect, text: TapTargets.calloutName(sure.label))
+                }
                 guard let frame, let hit = TapTargets.locate(in: frame, at: points[i]) else { return nil }
                 return TapTarget(sourceTime: sources[i], point: points[i], rect: hit.rect, text: hit.text)
             }
@@ -276,10 +385,15 @@ extension AppModel {
     @discardableResult
     func applyDirector(plan given: [PlannedBeat]? = nil) -> Bool {
         let plan = given ?? boardPlan.flatMap { b in shots.contains { $0.id == b.shot } ? b.beats : nil }
-        let (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
-        guard !beats.isEmpty else { return false }
-        // Measured without the moves it replaces.
+        // Measured without the moves it replaces (a page's sections are sized by how close the
+        // camera can go, so before the beats are found).
+        let had = shots
         shots.removeAll { !$0.isDevice }
+        let (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
+        guard !beats.isEmpty else {
+            shots = had
+            return false
+        }
         let (close, onScreen) = directorZoom()
         let sharp = sharpest(screenWidth: CGFloat(onScreen.w))
         let t0 = preview.trimStart
@@ -306,7 +420,7 @@ extension AppModel {
             k.panY = f.panY
             k.blur = f.zoom > 1.05 && !headlineBehind(t) ? 0.35 : 0
             k.easing = ease
-            if ease == .custom { k.curve = [0.25, 0.9, 0.35, 1] } // fast out, landing soft
+            if ease == .custom { k.curve = Self.fastOut }
             return k
         }
         // How close each beat goes: as close as shows all of it, what's spread across the screen
@@ -339,7 +453,9 @@ extension AppModel {
             let z = max(1, min(close, fitW, fitH))
             // A tap on nothing (no control read under it, nothing round it to see) that changes
             // nothing there either: no close-up of an empty patch of screen.
-            if z >= 1.25, b.target == nil, plan == nil {
+            // (On a wide screen, a window's or a page's, the click comes with a pointer: it and
+            // its click are what the close-up shows, the camera arriving as it does.)
+            if z >= 1.25, b.target == nil, plan == nil, !wideScreen {
                 let source = workingEdits.sourceTime(at: b.t)
                 if blankTaps.contains(where: { abs($0 - source) < 0.25 }) {
                     let c = b.focus
@@ -384,6 +500,10 @@ extension AppModel {
         var turns: [Float] = beats.indices.map { (22 + Float(($0 * 5) % 7)) * turnScale }
         // A page or a window tilted as far reads as text leaning away: half as much.
         let tilts: [Float] = beats.indices.map { [6, 9, 4, 8][$0 % 4] * (wideScreen ? 0.5 : 1) }
+        // A close-up faces the camera nearly flat, so what it frames reads (Matte's do): the turn
+        // and tilt are the wide shots', and fade as the camera closes in, to a fifth of them at
+        // 1.3x and closer.
+        func flat(_ zoom: Float) -> Float { 1 - 0.8 * min(1, max(0, (zoom - 1) / 0.3)) }
         // On the music's beat, when there's music with one: each shot lands on the beat nearest
         // where it would (never after its tap).
         let grid = musicBeats.map { $0 }
@@ -417,6 +537,9 @@ extension AppModel {
             return tapOutcomes.contains { $0.sourceTime > from - 0.25 && $0.sourceTime < to + 0.25
                 && ($0.rect.width * $0.rect.height >= 0.4 || TapOutcomes.leavesOut($0.rect, view: view)) }
         }
+        // When each line of words comes on: a close-up still held then would cover one beside the
+        // device (the headline back for the ending), so the camera is whole again as it arrives.
+        let arrivals = (offLanes.contains(.titles) ? [] : titles).filter { !$0.isPicture }.map(\.start)
         func move() -> CameraShot {
             let first = sides.first ?? 1
             let hero = Framing(zoom: 1, yaw: 14 * first * turnScale, pitch: 6, panX: 0, panY: 0)
@@ -429,11 +552,11 @@ extension AppModel {
                 if leave > at + 0.1 {
                     // A slow sideways drift while it holds.
                     var drift = now
-                    drift.yaw += now.yaw >= 0 ? 2 : -2
+                    drift.yaw += (now.yaw >= 0 ? 2 : -2) * flat(now.zoom)
                     keys.append(key(leave, drift, ease: .custom))
                 } else {
                     keys[keys.count - 1].easing = .custom
-                    keys[keys.count - 1].curve = [0.25, 0.9, 0.35, 1]
+                    keys[keys.count - 1].curve = Self.fastOut
                 }
                 keys.append(key(t, f, ease: .linear))
                 now = f
@@ -446,7 +569,7 @@ extension AppModel {
                     let wide = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: wide, at: at + (tap - at) / 2, takes: 0.7)
                 }
-                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i], pitch: tilts[i],
+                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i] * flat(zooms[i]), pitch: tilts[i] * flat(zooms[i]),
                                    panX: zooms[i] > 1 ? aims[i].x : 0, panY: zooms[i] > 1 ? aims[i].y : 0)
                 // Into a close-up from a wide framing, every other time: a cut on the action, the
                 // framing changing on the tap itself, as an editor would cut, instead of a move.
@@ -463,7 +586,14 @@ extension AppModel {
                     // the camera arrives with it, not ahead of it to hold on an empty frame.
                     cut(to: shot, at: max(at + 0.3, tap - 0.12), takes: 0.6)
                 } else {
-                    let land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                    var land = onBeat(max(at + 0.3, tap - 0.45), before: tap)
+                    // A headline behind the device still up as the camera would start in: it
+                    // waits for it to go, landing by just after the tap, rather than the close-up
+                    // hiding it (and being pulled back wide for that).
+                    if zooms[i] > 1, let gone = behind.filter({ $0.start < land && $0.start + $0.duration > land - 0.6 })
+                        .map({ $0.start + $0.duration }).max(), gone + 0.6 <= tap + 0.35 {
+                        land = max(land, gone + 0.6)
+                    }
                     cut(to: shot, at: land, takes: zooms[i] > 1 ? 0.6 : 0.8)
                 }
                 // A punch inside a held close-up: a quarter closer in a fifth of a second, fast out,
@@ -473,7 +603,9 @@ extension AppModel {
                 // Up to the next clip's cut where a wide shot opens it (see above).
                 let cutAhead = i + 1 < beats.count && zooms[i + 1] <= 1 ? beats[i + 1].cut.map { $0 - t0 - 0.15 } : nil
                 let result = showsResult(i)
-                let holdEnd = min(end - 1.2, b.end - t0 + (result ? 0.3 : 0.6), cutAhead ?? .infinity)
+                let nextTap = i + 1 < beats.count ? beats[i + 1].t - t0 : end
+                let words = zooms[i] > 1 ? arrivals.filter { $0 > tap + 0.8 && $0 < nextTap - 0.5 && $0 < end - 0.8 }.min() : nil
+                let holdEnd = min(end - 1.5, b.end - t0 + (result ? 0.3 : 0.6), cutAhead ?? .infinity, words.map { $0 - 0.6 } ?? .infinity)
                 if zooms[i] > 1, !result {
                     let punchAt = barLines.isEmpty
                         ? (i == beats.count - 1 ? tap : nil)
@@ -492,8 +624,8 @@ extension AppModel {
                 let held = holdEnd
                 if held > at + 0.2 {
                     var drift = now
-                    drift.yaw += now.yaw >= 0 ? 3 : -3
-                    drift.panX += now.yaw >= 0 ? -0.01 : 0.01
+                    drift.yaw += (now.yaw >= 0 ? 3 : -3) * flat(now.zoom)
+                    drift.panX += (now.yaw >= 0 ? -0.01 : 0.01) * flat(now.zoom)
                     keys.append(key(held, drift, ease: .linear))
                     now = drift
                     at = held
@@ -502,11 +634,23 @@ extension AppModel {
                     // Back to the whole screen, from the other side, as what the tap did appears.
                     let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: whole, at: at + 0.6, takes: 0.6)
+                } else if let words, words > at {
+                    // Words coming on while it holds: whole again as they arrive, not covering them
+                    // (or backed off to wide for the whole shot, as the check below would have it).
+                    let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
+                    cut(to: whole, at: max(at + 0.5, words), takes: 0.6)
+                } else if zooms[i] > 1, let gone = b.leave.map({ $0 - t0 }), gone > at, gone < end - 1.5 {
+                    // A page's section, as the page scrolls on: out to the whole screen while it
+                    // moves, holding on the section until then.
+                    let whole = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
+                    cut(to: whole, at: gone + 0.75, takes: 0.6)
                 }
             }
             // The ending: back to a whole view of the device from the other side, settled.
             let last = Framing(zoom: 1, yaw: -12 * (sides.last ?? 1) * turnScale, pitch: 5, panX: 0, panY: 0)
-            if end - at > 0.9 { cut(to: last, at: max(at + 0.6, end - 0.6), takes: 0.9) }
+            // (Whole by 0.8 s before the end: an end card over the product starts arriving 0.6 s
+            // before it, and over a close-up still pulling back it sat on the screen's words.)
+            if end - at > 0.9 { cut(to: last, at: max(at + 0.6, end - 0.8), takes: 0.8) }
             keys.append(key(end, now, ease: .linear))
             // Keep keys in order and apart (beats can crowd the end).
             keys.sort { $0.at < $1.at }
@@ -531,22 +675,34 @@ extension AppModel {
         let base = zooms
         var pushes = Array(repeating: 0, count: beats.count)
         var flipped = Array(repeating: false, count: beats.count)
+        // Where the device is at the edge with every shot wide (a laptop's base at the bottom of
+        // the frame, as the layout stands it): not a close-up's to put right by backing off, which
+        // never clears it and took the close-ups before and after such a stretch out to wide.
+        zooms = zooms.map { _ in 1 }
+        shots = others + [move()]
+        let wideGraze = Review.deviceAtEdge(deviceSamples())
+        zooms = base
         var shot = move()
         for _ in 0..<14 {
             shots = others + [shot]
             let samples = deviceSamples().sorted { $0.time < $1.time }
-            let grazing = Review.deviceAtEdge(samples)
+            let grazing = Review.deviceAtEdge(samples.filter { s in
+                guard wideGraze.contains(where: { $0.contains(s.time) }) else { return true }
+                let p = s.screen
+                let tall = (hypot(p[3].x - p[0].x, p[3].y - p[0].y) + hypot(p[2].x - p[1].x, p[2].y - p[1].y)) / 2
+                return Float(tall) > 1.15 * onScreen.h
+            })
             var hidden: [ClosedRange<Double>] = []
             var covered: ClosedRange<Double>?
             for s in samples {
                 if shown.contains(where: { Review.blocks(s, $0, aspect: self.aspect) }) {
                     covered = covered.map { $0.lowerBound...s.time } ?? s.time...s.time
                 } else {
-                    if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+                    if let c = covered, Review.lasts(c) >= Review.hiddenTitleSeconds { hidden.append(c) }
                     covered = nil
                 }
             }
-            if let c = covered, c.upperBound - c.lowerBound >= 0.5 { hidden.append(c) }
+            if let c = covered, Review.lasts(c) >= Review.hiddenTitleSeconds { hidden.append(c) }
             // A title beside the device that a shot turns the device away from: that shot turns the
             // other way, toward it.
             // A screen turned so far it can't be read (past about 40 degrees, from how much
@@ -576,7 +732,14 @@ extension AppModel {
                 // goes wrong in the next shot is the next shot's to put right).
                 let next = i + 1 < beats.count ? beats[i + 1].t - t0 - 0.45 : .infinity
                 let from = max(start, b.t - t0 - 0.35 - 0.6), to = max(b.t - t0, min(b.end - t0 + 0.6 + 0.6, next))
-                func hits(_ r: [ClosedRange<Double>]) -> Bool { r.contains { $0.upperBound >= from && $0.lowerBound <= to } }
+                // Each stretch is this shot's to put right only if it begins with this shot (its move
+                // in under way, about 1.1 s before its tap, until the next shot's): one the shot
+                // before began, running on into this one, is that shot's.
+                let own = (from: i == 0 ? -Double.infinity : b.t - t0 - 1.1,
+                           to: i + 1 < beats.count ? beats[i + 1].t - t0 - 1.1 : .infinity)
+                func hits(_ r: [ClosedRange<Double>]) -> Bool {
+                    r.contains { $0.upperBound >= from && $0.lowerBound <= to && $0.lowerBound >= own.from && $0.lowerBound < own.to }
+                }
                 if !flipped[i], hits(turnedFrom) {
                     sides[i] = -sides[i]
                     flipped[i] = true

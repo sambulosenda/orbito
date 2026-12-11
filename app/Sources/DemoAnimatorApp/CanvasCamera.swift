@@ -17,6 +17,7 @@ struct CanvasCamera: View {
     @State private var zoomStart: Float?
     /// Device moves: how much of the canvas height one unit of Move covers, measured when a drag starts.
     @State private var moveUnit: Float = 0.7
+    @State private var gizmoHovering = false
 
     /// Degrees of turn for dragging across the whole canvas.
     private static let turnPerWidth: Float = 120
@@ -36,7 +37,7 @@ struct CanvasCamera: View {
                 .simultaneousGesture(RotateGesture()
                     .onChanged { v in twist(Float(v.rotation.degrees)) }
                     .onEnded { _ in rollStart = nil })
-                .help(isDevice ? "Drag to turn the device, Option-drag to move it, Shift-drag or twist to roll it, pinch to scale. Sets the keyframe at the playhead"
+                .help(isDevice ? "Drag a ring to turn the device round that axis, an arrow to move it; or drag anywhere to turn it, Option-drag to move it, Shift-drag or twist to roll it, pinch to scale. Sets the keyframe at the playhead"
                                : "Drag to turn the camera, Option-drag to look across, pinch to zoom. Sets the keyframe at the playhead")
                 .accessibilityElement()
                 .accessibilityLabel(isDevice ? "Device" : "Camera")
@@ -47,8 +48,26 @@ struct CanvasCamera: View {
                 .accessibilityAction(named: "Tilt Down") { nudge { $0.pitch -= 5 } }
                 .accessibilityAction(named: "Zoom In") { nudge { $0.zoom *= 1.1 } }
                 .accessibilityAction(named: "Zoom Out") { nudge { $0.zoom /= 1.1 } }
+            // A device move: the same rings and arrows as the resting device, setting the keyframe
+            // at the playhead (one is made there if there isn't one).
+            if let shot = selectedShot, shot.isDevice, !model.isLocked(.video) {
+                let k = shot.poseKey(at: min(max(local(shot), 0), 1))
+                DeviceGizmo(preview: preview, size: geo.size, track: shot.deviceTrack,
+                            pose: GizmoPose(pitch: k.pitch, yaw: k.yaw, roll: k.roll), keyframing: true,
+                            began: { model.canvasDragging = true },
+                            changed: { p in editKey { key, _ in key.pitch = p.pitch; key.yaw = p.yaw; key.roll = p.roll } },
+                            moved: { t in
+                                let dx = Float(t.width / geo.size.width), dy = Float(t.height / geo.size.height)
+                                let unit = moveUnit, aspect = Float(geo.size.width / geo.size.height)
+                                editKey { key, from in
+                                    key = Self.dragged(from, dx: dx, dy: dy, aspect: aspect, panning: true, device: true, unit: unit)
+                                }
+                            },
+                            ended: { start = nil; model.canvasDragging = false },
+                            hovering: $gizmoHovering)
+            }
             // Over the posing layer, so a keyframe's dot takes the click; the rest lets drags through.
-            if let shot = selectedShot, shot.isDevice {
+            if let shot = selectedShot, shot.movesMainDevice {
                 DevicePath(preview: preview, shot: shot, size: geo.size)
             }
         }
@@ -64,7 +83,7 @@ struct CanvasCamera: View {
     }
 
     private var hint: String {
-        let (move, zoom) = isDevice ? ("⌥-drag to move · ⇧-drag to roll", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
+        let (move, zoom) = isDevice ? ("rings turn it · arrows move it", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
         guard let shot = selectedShot, let i = keyIndex(in: shot) else {
             return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
         }
@@ -95,18 +114,26 @@ struct CanvasCamera: View {
         guard let s = shotIndex else { return }
         var shot = model.shots[s]
         let l = min(max(local(shot), 0), 1)
-        let i = shot.keyframe(at: l, snap: snap(shot))
+        // Only what the drag changes gets keyed here: the other values keep their own timing.
+        let i = shot.touchKey(at: l, snap: snap(shot))
         if start == nil {
             model.preview.pause()
             start = shot.keys[i]
             panning = NSEvent.modifierFlags.contains(.option)
             rolling = shot.isDevice && !panning && NSEvent.modifierFlags.contains(.shift)
             model.selectedKeyframe = shot.keys[i].id
-            if shot.isDevice { moveUnit = Self.moveUnit(preview, scale: shot.keys[i].zoom) }
+            if shot.isDevice {
+                let m = model
+                moveUnit = Self.moveUnit(scale: shot.keys[i].zoom) { m.devicePoint(for: shot, x: $0, y: $1) }
+            }
         }
         guard let from = start else { return }
         change(&shot.keys[i], from)
         shot.keys[i] = Self.clamped(shot.keys[i], device: shot.isDevice)
+        for c in CameraChannel.allCases where abs(shot.keys[i][keyPath: c.keyPath] - from[keyPath: c.keyPath]) > 1e-5 {
+            shot.keys[i].keyed |= c.bit
+        }
+        shot.settle()
         model.shots[s] = shot
     }
 
@@ -154,7 +181,11 @@ struct CanvasCamera: View {
     /// The canvas height one unit of a device move's Move covers: the device's height on screen
     /// at Scale 1 (Move is in device heights and doesn't grow with Scale).
     static func moveUnit(_ preview: PreviewController, scale: Float) -> Float {
-        guard let top = preview.framePoint(x: 0.5, y: 0), let bottom = preview.framePoint(x: 0.5, y: 1) else { return 0.7 }
+        moveUnit(scale: scale) { preview.framePoint(x: $0, y: $1) }
+    }
+
+    static func moveUnit(scale: Float, point: (Float, Float) -> CGPoint?) -> Float {
+        guard let top = point(0.5, 0), let bottom = point(0.5, 1) else { return 0.7 }
         let height = Float(abs(bottom.y - top.y))
         return height > 0.05 ? height / max(scale, 0.05) : 0.7
     }
@@ -202,8 +233,7 @@ struct CanvasCamera: View {
 private extension CameraShot {
     /// The pose a new keyframe at `local` would start from.
     func poseKey(at local: Double) -> CameraKeyframe {
-        var copy = self
-        return copy.keys[copy.keyframe(at: local, snap: 0)]
+        framing(at: local)
     }
 
     /// The zoom a new keyframe at `local` would start from.

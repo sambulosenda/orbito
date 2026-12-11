@@ -156,6 +156,7 @@ extension AgentBridge {
         try unlocked(model, .camera)
         let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
         var touched: UUID?
+        var waited: String?
         switch op {
         case "add":
             let kindName = args["kind"] as? String ?? "zoom"
@@ -168,6 +169,8 @@ extension AgentBridge {
             if kind == .zoomToArea, args["area"] == nil, args["target_x"] == nil {
                 throw Refusal("BAD_REQUEST", "A zoom needs where: area [x, y, w, h] or target_x, target_y (fractions of the recorded screen, from its top left; taps from describe_project are good targets).")
             }
+            if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
+            waited = Self.waitForPointer(&s, model)
             let made = s
             touched = made.id
             _ = try await model.agentStep(kind == .zoomToArea ? "Add Zoom" : "Add Camera Move", agent: agent, group: group(args)) {
@@ -176,7 +179,10 @@ extension AgentBridge {
         case "set":
             let ids = try targets(args, in: model.shots.map(\.id))
             var changed = model.shots
-            for i in changed.indices where ids.contains(changed[i].id) { try apply(args, to: &changed[i], content: content) }
+            for i in changed.indices where ids.contains(changed[i].id) {
+                try apply(args, to: &changed[i], content: content)
+                if let w = Self.waitForPointer(&changed[i], model) { waited = w }
+            }
             touched = ids.count == 1 ? ids[0] : nil
             _ = try await model.agentStep("Camera Move Change", agent: agent, group: group(args)) { model.shots = changed }
         case "delete":
@@ -186,6 +192,9 @@ extension AgentBridge {
             }
         case "direct":
             // Orbito's director: one move that follows every tap, in place of the camera moves.
+            // What each tap is on, read first (as a video's first pass does): without it a tap on
+            // a blank canvas is framed like any other, ahead of the pointer.
+            if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
             var directed = false
             _ = try await model.agentStep("Direct Camera", agent: agent, group: group(args)) { directed = model.applyDirector() }
             guard directed else { throw Refusal("NOTHING_TO_DIRECT", "There are no taps to direct the camera to.") }
@@ -194,7 +203,19 @@ extension AgentBridge {
         }
         var r = describe(model)
         if let touched, let s = model.shots.first(where: { $0.id == touched }) { r["camera_move"] = Self.move(s) }
+        if let waited { r["note"] = waited }
         return r
+    }
+
+    /// A zoom onto a tap with nothing round it beforehand starts as the pointer gets there (it
+    /// would open on an empty patch of screen): moved, keeping its end, and said.
+    private static func waitForPointer(_ s: inout CameraShot, _ model: AppModel) -> String? {
+        guard let start = model.pointerReadyStart(s) else { return nil }
+        let end = s.start + s.duration
+        let was = s.start
+        s.start = start
+        s.duration = max(0.5, end - start)
+        return String(format: "The zoom starts at %.2f s, not %.2f s: before then its area is empty (nothing has come into it yet).", start, was)
     }
 
     private func apply(_ args: [String: Any], to s: inout CameraShot, content: Double) throws {
@@ -467,22 +488,34 @@ extension AgentBridge {
                 }
             }
         }
+        // The device the recording plays on.
+        let choices = Self.deviceChoices
         if let name = args["device"] as? String {
-            // The device the recording plays on.
-            let choices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
-                "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
-                "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
-                "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
-            ]
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, android, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
                 model.style.screenOnly = choice.screenOnly
                 if let size = choice.size {
                     model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
                     model.style.deviceModel = ""
+                    // The Flat look shows the new phone's own frame.
+                    if model.style.flat { model.pickBezel() }
+                }
+            }
+        }
+        if let name = args["device_color"] as? String {
+            // A finish the phone (the one this call picks, else the current one) comes in.
+            let size = (args["device"] as? String).flatMap { choices[$0]?.size } ?? model.style.deviceSize
+            let color = try Self.finish(name, on: size)
+            parts.append("Device Colour")
+            changes.append {
+                model.style.deviceColor = color
+                if model.style.flat, Bezels.bezelID(deviceModel: model.style.deviceModel)?.hasPrefix(Bezels.builtInPrefix) == true {
+                    model.style.deviceModel = ""
+                    model.pickBezel()
                 }
             }
         }
@@ -529,7 +562,10 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "android", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+        if !model.style.screenOnly, ![.laptop, .duo].contains(model.style.deviceSize) {
+            r["device_color"] = DeviceColor.names.first { $0.1 == model.style.deviceColor }?.0
+        }
         if model.style.deviceSize == .duo {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
@@ -625,5 +661,25 @@ extension AgentBridge {
     static func rgb(_ hex: String) throws -> Rgb {
         guard let c = Rgb(hex: hex) else { throw Refusal("BAD_REQUEST", "A colour is #RRGGBB, not “\(hex)”.") }
         return c
+    }
+}
+
+extension AgentBridge {
+    /// The devices an agent can name, for Device 1 (set_style) and the others (edit_devices).
+    static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
+            "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
+            "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
+            "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
+            "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
+    ]
+
+    /// The finish an agent named, if `size` comes in it; refused with its list otherwise.
+    static func finish(_ name: String, on size: DeviceSize) throws -> DeviceColor {
+        let finishes: [DeviceColor] = size.isAndroid ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
+        guard let color = DeviceColor.names.first(where: { $0.0 == name })?.1, finishes.contains(color) else {
+            let names = finishes.compactMap { c in DeviceColor.names.first { $0.1 == c }?.0 }
+            throw Refusal("BAD_REQUEST", "This device comes in \(names.joined(separator: ", ")).")
+        }
+        return color
     }
 }

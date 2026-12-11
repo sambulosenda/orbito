@@ -39,7 +39,8 @@ const fn plain(color: [f32; 3], rough: f32) -> Finish {
 }
 
 /// Black front glass (the bezel shader): also the camera pill over the screen.
-const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
+/// (Its colour isn't one: red set asks the bezel shader for the deeper black of a phone's border.)
+const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [1.0, 0.0, 0.0], pbr: [0.0; 2], grain: 0.0 };
 /// Cover glass over a black interior: a faint, sharp reflection (kept as a dark mirror so it
 /// reads black, not grey, under a bright studio).
 const LENS_GLASS: Finish = metal([0.011, 0.011, 0.013], 0.035);
@@ -92,11 +93,21 @@ impl Palette {
             DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
             DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
             DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.82, 0.29, 0.10]),
+            // Pixel 10 Pro: a gunmetal frame round greenish charcoal glass, cream, blue-grey and
+            // pale green, each glass a shade paler than its polished frame.
+            DeviceColor::Obsidian => ([0.10, 0.108, 0.108], [0.027, 0.032, 0.032]),
+            DeviceColor::Porcelain => ([0.70, 0.67, 0.61], [0.76, 0.72, 0.63]),
+            DeviceColor::Moonstone => ([0.36, 0.41, 0.47], [0.18, 0.22, 0.27]),
+            DeviceColor::Jade => ([0.58, 0.66, 0.57], [0.55, 0.67, 0.55]),
+            // Galaxy S26 Ultra's.
+            DeviceColor::CobaltViolet => ([0.14, 0.12, 0.26], [0.097, 0.08, 0.216]),
+            DeviceColor::SilverShadow => ([0.45, 0.46, 0.48], [0.40, 0.41, 0.43]),
+            DeviceColor::White => ([0.62, 0.62, 0.62], [0.80, 0.80, 0.79]),
         };
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         // Antenna lines: plastic matched to the metal, a little duller and greyer.
         let grey = (metal_c[0] + metal_c[1] + metal_c[2]) / 3.0;
-        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.62 + 0.010);
+        let antenna = metal_c.map(|v| (v * 0.6 + grey * 0.4) * 0.8 + 0.010);
         Palette {
             body: satin(metal_c, 0.44),
             button: satin(scaled(metal_c, 1.03), 0.34),
@@ -104,11 +115,15 @@ impl Palette {
             // Colour-matched frosted Ceramic Shield back glass: cohesive with the unibody
             // aluminium, distinguished by a cleaner, smoother satin reflection than bead-blasted metal.
             back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [0.36, 0.28], grain: 0.20 },
-            antenna: plain(antenna, 0.6),
+            // It takes the light as the metal does, or on the shaded side of the frame a matt
+            // band stands out pale and reads as a step in the edge.
+            antenna: Finish { kind: MAT_PBR, color: antenna, pbr: [0.5, 0.5], grain: 0.0 },
             screw: metal(scaled(metal_c, 0.85), 0.3),
             camera_control: metal(scaled(metal_c, 0.78), 0.10),
             // Lifted a little, or on the dark finishes a mirror would vanish into the glass.
-            logo: metal(glass_c.map(|c| (c * 1.25 + 0.042).min(1.0)), 0.045),
+            // Polished, not a mirror: a mirror is white facing the light and near black off
+            // it, and either way the first thing on the back the eye goes to.
+            logo: Finish { kind: MAT_PBR, color: glass_c.map(|c| (c * 1.2 + 0.03).min(1.0)), pbr: [0.4, 0.24], grain: 0.0 },
         }
     }
 }
@@ -428,24 +443,38 @@ fn translate(x: f32, y: f32, z: f32) -> Mat4 {
 /// unibody rail with exact analytic normals `(offset, z, n_out, n_z)` so highlights flow without
 /// a crease into the flat side walls, front glass and rear aluminium.
 fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
-    let e = d.edge_r;
+    // A quarter of an ellipse at each face: `e` in from the outline, `ez` along the side.
+    let (e, ez) = (d.edge_r, d.edge_z());
     let steps = 24usize;
     let mut path = Vec::with_capacity(2 * (steps + 1));
+    let normal = |a: f32| {
+        let n = Vec2::new(a.cos() / e, a.sin() / ez).normalize();
+        (n.x, n.y)
+    };
     for k in 0..=steps {
         let a = -FRAC_PI_2 + FRAC_PI_2 * k as f32 / steps as f32;
-        path.push((-e + e * a.cos(), -d.half_depth + e + e * a.sin(), a.cos(), a.sin()));
+        let (nx, nz) = normal(a);
+        path.push((-e + e * a.cos(), -d.half_depth + ez + ez * a.sin(), nx, nz));
     }
     for k in 0..=steps {
         let a = FRAC_PI_2 * k as f32 / steps as f32;
-        path.push((-e + e * a.cos(), d.half_depth - e + e * a.sin(), a.cos(), a.sin()));
+        let (nx, nz) = normal(a);
+        path.push((-e + e * a.cos(), d.half_depth - ez + ez * a.sin(), nx, nz));
     }
     path
 }
 
 pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
-    let mut pal = Palette::of(color);
+    detailed_body_island(d, color, logo, [0.0; 3])
+}
+
+/// `island`: the island a recording shows of its own (an earlier iPhone's is wider than this
+/// one's), as its width, height and middle from the top, each a share of the screen's (zeros:
+/// none). The pill grows to cover it, so there's one island, not one inside another.
+pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
+    let mut pal = Palette::of(d.model.fit(color));
     let tablet = is_tablet(d.screen.x / d.screen.y);
-    let android = !tablet && d.model == DeviceSize::Android;
+    let android = !tablet && d.model.android();
     if !tablet && !android {
         // Clean, smooth bead-blasted unibody aluminium and satin frosted back glass with zero
         // blocky procedural grain so edges and rails stay crisp and smooth at every zoom level.
@@ -457,10 +486,17 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
         pal.back_glass.pbr = [0.0, 0.40];
         pal.back_glass.grain = 0.0;
     }
-    if android {
-        // Its frame is polished, where the others' is blasted.
+    if android && d.model == DeviceSize::Galaxy {
+        // Satin metal round frosted glass, a Galaxy Black darker than an iPhone's.
+        let dark = if color == DeviceColor::Black { 0.7 } else { 1.0 };
+        pal.body = Finish { kind: MAT_PBR, color: pal.body.color.map(|c| c * dark), pbr: [0.85, 0.34], grain: 0.0 };
+        pal.button = Finish { pbr: [0.85, 0.3], ..pal.body };
+        pal.back_glass = Finish { kind: MAT_COATED, color: pal.back_glass.color.map(|c| c * dark), pbr: [0.0, 0.42], grain: 0.0 };
+    } else if android {
+        // A Pixel's frame is polished, where the others' is blasted; its back frosted glass.
         pal.body = metal(pal.body.color, 0.2);
         pal.button = metal(pal.button.color, 0.16);
+        pal.back_glass = Finish { kind: MAT_COATED, color: pal.back_glass.color, pbr: [0.0, 0.42], grain: 0.0 };
     }
     let mut b = Builder { mesh: Mesh { vertices: Vec::new(), indices: Vec::new() }, pal, occ: 0.0, glazed: false, xf: Mat4::IDENTITY };
 
@@ -502,7 +538,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
         return b.mesh;
     }
     if android {
-        android_hardware(&mut b, d);
+        android_hardware(&mut b, d, logo);
         return b.mesh;
     }
 
@@ -539,7 +575,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
         // ----- sides: local +Z out of the side, local X up the phone -----
         // Each side's flat wall is a panel with a recess cut for every button; the button
         // stands in its recess with a gap all round. (centre, half length, height, finish)
-        let half_t = (hd - d.edge_r) * 0.5; // half thickness of a button
+        let half_t = (hd - d.edge_z()) * 0.5; // half thickness of a button
         // The camera control: a flush strip of dark sapphire in a polished surround.
         let sapphire = metal(pal.camera_control.color.map(|c| c * 0.55), 0.05);
         // Placed by their distance from the top edge, which is the same on every phone.
@@ -561,7 +597,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
                     .iter()
                     .map(|&(x, half_len, _, _)| (x, well(half_len).iter().map(|(p, n)| Vec2::new(x, 0.0) + *p + *n * lip).collect()))
                     .collect();
-                b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_r)), Vec2::new(side_run, hd - d.edge_r), &cut, pal.body);
+                b.panel_with_holes(Vec2::new(-side_run, -(hd - d.edge_z())), Vec2::new(side_run, hd - d.edge_z()), &cut, pal.body);
                 let soft_lip = Finish { pbr: [pal.body.pbr[0] * 0.75, 0.62], ..pal.body };
                 for &(x, half_len, height, f) in &placed {
                     let flush = height < 0.002;
@@ -588,7 +624,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
 
         // ----- bottom edge: local +Z out of the bottom, local X along it, local Y front to back -----
         b.at(translate(0.0, -1.0, 0.0) * Mat4::from_rotation_x(FRAC_PI_2), |b| {
-            b.at(Mat4::from_scale(Vec3::new(k, k, k / long)), |b| bottom_hardware(b, end_run / k, (hd - d.edge_r) / k));
+            b.at(Mat4::from_scale(Vec3::new(k, k, k / long)), |b| bottom_hardware(b, end_run / k, (hd - d.edge_z()) / k));
         });
 
         // ----- front: the earpiece slit in the bezel above the screen -----
@@ -596,22 +632,35 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
         let glass_top = 1.0 - d.edge_r / long;
         b.at(translate(0.0, (screen_top + glass_top) * 0.5, hd + GLASS_PROUD + DECAL), |b| {
             let half = ((glass_top - screen_top) * 0.16).max(0.0015);
-            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
+            // Under the glass it's a shade off the border's black, no more: a grey bar there
+            // is the first thing the eye finds on a dark phone.
+            b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, Finish { kind: MAT_CUTOUT, color: [0.0004; 3], pbr: [0.0, 0.09], grain: 0.0 });
         });
 
         // ----- front: the compact iPhone 18 Pro Dynamic Island pill over the screen -----
         if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
             // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
-            let (half_w, half_h) = (0.205 * sw * k, 0.039 * sh * k);
-            b.at(translate(0.0, sh * (1.0 - 0.068 * k), d.screen_z + 0.0012), |b| {
+            let (mut half_w, mut half_h) = (0.205 * sw * k, 0.039 * sh * k);
+            let mut mid = sh * (1.0 - 0.068 * k);
+            if island[0] > 0.0 && island[1] > 0.0 {
+                // The recording's island, a touch over (its edge is soft), and this one, as one pill.
+                let (w, h, y) = (island[0] * sw * 1.03, island[1] * sh * 1.06, sh * (1.0 - 2.0 * island[2]));
+                let (top, bottom) = ((mid + half_h).max(y + h), (mid - half_h).min(y - h));
+                half_w = half_w.max(w);
+                half_h = (top - bottom) / 2.0;
+                mid = (top + bottom) / 2.0;
+            }
+            b.at(translate(0.0, mid, d.screen_z + 0.0012), |b| {
                 let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
                 b.cap(&outline(half_w, half_h, half_h * 0.995, 32), 0.0, 0.0, cutout);
-                // Stealth recessed front camera behind the pill's glass: stays deep obsidian head-on
-                // and catches only a subtle blue-violet optical glint at an angle.
+                // The front camera behind the pill's glass: a lens just told from the black round
+                // it by its coating's deep blue, and the dark of its opening in the middle.
                 b.at(translate(half_w * 0.50, 0.0, 0.0003), |b| {
-                    b.cap(&circle(half_h * 0.34, 32), 0.0, 0.0002,
-                        Finish { color: [0.001, 0.0017, 0.003], ..cutout });
+                    b.cap(&circle(half_h * 0.40, 32), 0.0, 0.0002,
+                        Finish { color: [0.0035, 0.005, 0.014], ..cutout });
+                    b.cap(&circle(half_h * 0.17, 24), 0.0, 0.0004,
+                        Finish { color: [0.0008, 0.001, 0.002], ..cutout });
                 });
             });
         }
@@ -763,6 +812,24 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     });
 }
 
+/// A camera's cover glass and what's seen through it, drawn by the shader (`MAT_OPTIC`): a disc
+/// of `radius` at `z`, its UV running out to the unit circle at its edge.
+fn optic(b: &mut Builder, radius: f32, z: f32, kind: LensKind) {
+    let pupil = match kind { LensKind::VariableAperture => 0.37, LensKind::Tetraprism => 0.30, LensKind::Standard => 0.43 };
+    let depth = match kind { LensKind::Tetraprism => 0.32, _ => 0.21 };
+    let material = match kind { LensKind::VariableAperture => MAT_OPTIC + 0.1, LensKind::Tetraprism => MAT_OPTIC + 0.2, LensKind::Standard => MAT_OPTIC };
+    let finish = Finish { kind: material, color: [0.20, 0.38, 0.52], pbr: [pupil, depth], grain: 0.0 };
+    let center = b.vert(Vec3::new(0.0, 0.0, z), Vec3::Z, finish);
+    b.mesh.vertices[center as usize].uv = [0.0, 0.0];
+    for i in 0..96u32 {
+        let a = i as f32 / 96.0 * 2.0 * PI;
+        let uv = Vec2::new(a.cos(), a.sin());
+        let id = b.vert(Vec3::new(uv.x * radius, uv.y * radius, z), Vec3::Z, finish);
+        b.mesh.vertices[id as usize].uv = uv.to_array();
+    }
+    for i in 0..96u32 { b.tri(center, center + 1 + i, center + 1 + (i + 1) % 96); }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LensKind {
     Standard,
@@ -808,20 +875,7 @@ fn lens(b: &mut Builder, r: f32, barrel: f32, element: f32, kind: LensKind, grou
     });
 
     if pal.back_glass.kind == MAT_COATED {
-        let pupil = match kind { LensKind::VariableAperture => 0.37, LensKind::Tetraprism => 0.30, LensKind::Standard => 0.43 };
-        let depth = match kind { LensKind::Tetraprism => 0.32, _ => 0.21 };
-        let material = match kind { LensKind::VariableAperture => MAT_OPTIC + 0.1, LensKind::Tetraprism => MAT_OPTIC + 0.2, LensKind::Standard => MAT_OPTIC };
-        let finish = Finish { kind: material, color: [0.20, 0.38, 0.52], pbr: [pupil, depth], grain: 0.0 };
-        let radius = r - wall;
-        let center = b.vert(Vec3::new(0.0, 0.0, glass_z), Vec3::Z, finish);
-        b.mesh.vertices[center as usize].uv = [0.0, 0.0];
-        for i in 0..96u32 {
-            let a = i as f32 / 96.0 * 2.0 * PI;
-            let uv = Vec2::new(a.cos(), a.sin());
-            let id = b.vert(Vec3::new(uv.x * radius, uv.y * radius, glass_z), Vec3::Z, finish);
-            b.mesh.vertices[id as usize].uv = uv.to_array();
-        }
-        for i in 0..96u32 { b.tri(center, center + 1 + i, center + 1 + (i + 1) % 96); }
+        optic(b, r - wall, glass_z, kind);
         return;
     }
 
@@ -1161,13 +1215,13 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
     });
 }
 
-/// An Android phone's hardware, laid out for one held upright, 2 units tall (about 153 mm): a
-/// raised camera bar across the upper back holding three lenses under one pane of glass, with
-/// the flash and a sensor beside it; power and volume on the right edge; a port, a speaker slot
-/// and a microphone on the bottom; a punch-hole camera at the top of the screen. It carries no
-/// maker's mark.
-fn android_hardware(b: &mut Builder, d: &PhoneDims) {
+/// An Android phone's hardware, laid out for one held upright, 2 units tall: its camera on the
+/// back (`pixel_back`, `galaxy_back`), power and volume on the right edge, a port, a speaker and
+/// a microphone on the bottom, and a punch-hole camera at the top of the screen. Placed as on
+/// Matte's models of them, measured straight on at 4K.
+fn android_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
     let pal = b.pal;
+    let galaxy = d.model == DeviceSize::Galaxy;
     let landscape = d.half_w > d.half_h;
     let (short, long) = if landscape { (d.half_h, d.half_w) } else { (d.half_w, d.half_h) };
     let frame = if landscape {
@@ -1179,79 +1233,32 @@ fn android_hardware(b: &mut Builder, d: &PhoneDims) {
     let flat = hd - d.edge_r;
     let corner_span = squircle_span(short, long, d.corner_r) / long;
     let (side_run, end_run) = (1.0 - corner_span, w - corner_span);
+    // A millimetre in these units: the phone is 2 tall.
+    let mm = 2.0 / if galaxy { 163.6 } else if d.model == DeviceSize::PixelXl { 162.8 } else { 152.8 };
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
         b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
-            // The back is one sheet of frosted glass inside the polished frame.
+            // The back is one sheet of frosted glass inside the frame.
             let inset = d.edge_r / long + 0.004;
             let sheet = squircle_outline(w - inset, 1.0 - inset, (corner - inset).max(0.02), 24);
             b.skirt(&sheet, 0.003, DECAL, pal.body, 0.5);
             b.cap(&sheet, 0.0, DECAL, pal.back_glass);
-
-            // Camera bar: a long rounded bar standing off the back, clear of both sides.
-            let (bar_len, bar_h, lift) = ((w - 0.085).max(0.2), 0.118, 0.03);
-            let bar_y = 1.0 - 0.15 - bar_h;
-            b.at(translate(0.0, bar_y, DECAL), |b| {
-                let bar = outline(bar_len, bar_h, bar_h * 0.995, 16);
-                b.skirt(&bar, 0.014, DECAL, pal.back_glass, 0.45);
-                // A hollow foot, a polished wall, a rounded shoulder.
-                let (foot, shoulder) = (0.006, 0.01);
-                let mut rise = Vec::new();
-                arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
-                b.shaded(0.16, |b| b.sweep(&bar, &rise, pal.lens_ring));
-                let mut top = vec![(0.0, foot)];
-                arc(&mut top, -shoulder, lift - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
-                b.sweep(&bar, &top, pal.lens_ring);
-                b.cap(&bar, -shoulder, lift, pal.body);
-
-                // One pane of black glass over the three lenses, towards the left; the flash and
-                // a sensor share the metal to its right.
-                let aux = 0.105; // room kept at the right for the flash
-                let (pane_len, pane_h) = (bar_len - 0.016 - aux * 0.5, bar_h - 0.02);
-                let pane_x = -aux * 0.5;
-                b.at(translate(pane_x, 0.0, lift), |b| {
-                    let pane = outline(pane_len, pane_h, pane_h * 0.995, 14);
-                    b.sweep(&pane, &[(0.003, DECAL), (0.0, DECAL)], LENS_TRIM);
-                    b.cap(&pane, 0.0, DECAL, LENS_GLASS);
-                    // The lenses lie flush under the glass.
-                    let lens_r = pane_h * 0.78;
-                    let reach = pane_len - pane_h; // centres of the pane's round ends
-                    b.glazed = true;
-                    for (x, element) in [(-reach, 0.46), (0.0, 0.56), (reach, 0.4)] {
-                        b.at(translate(x, 0.0, 2.0 * DECAL), |b| {
-                            let ring = circle(lens_r, 48);
-                            let o = |share: f32| lens_r * (share - 1.0);
-                            b.sweep(&ring, &[(0.0, 0.0), (o(0.9), 0.0)], LENS_TRIM);
-                            b.cap(&ring, o(0.9), 0.0, LENS_BARREL);
-                            b.cap(&ring, o(element * 1.35), DECAL * 0.4, LENS_STOP);
-                            b.cap(&ring, o(element * 1.15), DECAL * 0.8, LENS_TINT);
-                            b.cap(&ring, o(element), DECAL * 1.2, LENS_COATING);
-                            b.cap(&ring, o(element * 0.34), DECAL * 1.6, LENS_GLASS);
-                        });
-                    }
-                    b.glazed = false;
-                });
-                let aux_x = bar_len - 0.016 - aux * 0.45;
-                b.at(translate(aux_x, bar_h * 0.36, lift), |b| {
-                    let ring = circle(0.026, 28);
-                    b.sweep(&ring, &[(0.003, DECAL), (0.0, DECAL)], LENS_TRIM);
-                    b.cap(&ring, 0.0, DECAL, FLASH_DIFFUSER);
-                    b.cap(&ring, -0.016, 2.0 * DECAL, FLASH_LED);
-                });
-                b.at(translate(aux_x, -bar_h * 0.4, lift), |b| b.cap(&circle(0.019, 24), 0.0, DECAL, SENSOR));
-            });
+            if galaxy { galaxy_back(b, w, mm) } else { pixel_back(b, w, mm) }
+            // The maker's mark, as Matte's is: Google's G in the middle of a Pixel's back, 14 mm
+            // across; SAMSUNG 81.5% of the way down a Galaxy's, 23.8 mm wide.
+            if logo {
+                if galaxy { samsung_mark(b, mm) } else { google_mark(b, mm) }
+            }
         });
 
         // ----- edges -----
         let out = Mat4::from_scale(Vec3::new(1.0, 1.0, 1.0 / long));
         let half_t = flat * 0.42;
-        // Right edge (local X runs up the phone): the volume rocker, and power above it.
-        let power = (0.42f32).min(side_run - 0.07);
-        let right = [
-            Cut::Button { x: power - 0.21, half_len: 0.1, half_t, height: 0.006, finish: pal.button },
-            Cut::Button { x: power, half_len: 0.05, half_t, height: 0.006, finish: pal.button },
-        ];
+        // Right edge (local X runs up the phone): a Pixel's power key above its long volume key,
+        // a Galaxy's volume key above its power key.
+        let key = |x: f32, half_len: f32| Cut::Button { x: x.min(side_run - half_len - 0.02), half_len, half_t, height: 0.006, finish: pal.button };
+        let right = if galaxy { [key(0.186, 0.08), key(0.506, 0.123)] } else { [key(0.058, 0.134), key(0.368, 0.08)] };
         let side = translate(w, 0.0, 0.0) * Mat4::from_rotation_y(FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
         b.at(side * out, |b| edge(b, side_run, flat, &right));
 
@@ -1271,10 +1278,16 @@ fn android_hardware(b: &mut Builder, d: &PhoneDims) {
             let half = ((glass_top - screen_top) * 0.16).max(0.0015);
             b.cap(&outline(0.05, half, half * 0.99, 6), 0.0, 0.0, HOLE);
         });
-        b.at(translate(0.0, screen_top - 0.05, d.screen_z + 0.0012), |b| {
-            b.cap(&circle(0.017, 28), 0.0, 0.0, BLACK_GLASS);
-            b.cap(&circle(0.0085, 20), 0.0, 0.0004, LENS_GLASS);
-            b.cap(&circle(0.004, 14), 0.0, 0.0007, LENS_COATING);
+        // The front camera, 4.4 mm across on a Pixel and 3.2 on a Galaxy, its middle 8.1 and
+        // 6.1 mm from the top (Matte's, flat-on): a black hole with the lens a shade lighter in it.
+        let (hole, below) = if galaxy { (1.6 * mm, 6.1 * mm) } else { (2.2 * mm, 8.1 * mm) };
+        b.at(translate(0.0, 1.0 - below, d.screen_z + 0.0012), |b| {
+            // A cutout as the iPhone's island is (plain paint here caught the screen glass's
+            // light and read as a grey button): the lens told from the black by its coating's blue.
+            let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
+            b.cap(&circle(hole, 40), 0.0, 0.0, cutout);
+            b.cap(&circle(hole * 0.6, 32), 0.0, 0.0002, Finish { color: [0.0035, 0.005, 0.014], ..cutout });
+            b.cap(&circle(hole * 0.26, 24), 0.0, 0.0004, Finish { color: [0.0008, 0.001, 0.002], ..cutout });
         });
     });
 
@@ -1287,6 +1300,168 @@ fn android_hardware(b: &mut Builder, d: &PhoneDims) {
         for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
             antenna_band(b, &profile, Vec3::new(sx * short, sy * side_y, 0.0), Vec3::new(sx, 0.0, 0.0), Vec3::Y * half_band);
         }
+    });
+}
+
+/// A Pixel 10 Pro's camera bar: a polished pill across the back, 3.5 mm in from each side,
+/// 22.7 mm tall with its top 13 mm from the phone's, standing 3 mm off it. A window of black
+/// glass fills its left three quarters, over the ultra wide, the main camera and the periscope
+/// telephoto's square window; the flash and a sensor share the metal at its right.
+/// Google's G, 14 mm across, at the middle of a Pixel's back: a ring open at its upper right, a
+/// bar into it from the right. Its proportions measured off Matte's (the ring 0.45 of the radius
+/// thick, the bar from 0.11 above the middle to 0.27 below, the cut at about 45°).
+fn google_mark(b: &mut Builder, mm: f32) {
+    let r_out = 7.0 * mm;
+    let r_in = 0.55 * r_out;
+    let (top, bottom, left) = (0.11 * r_out, -0.27 * r_out, 0.02 * r_out);
+    let at = |r: f32, deg: f32| Vec2::new(deg.to_radians().cos(), deg.to_radians().sin()) * r;
+    let mut points = Vec::new();
+    // Round the outside from the cut to where the bar's top meets it.
+    let end = 360.0 + (top / r_out).asin().to_degrees();
+    for i in 0..=96 {
+        points.push(at(r_out, 48.0 + (end - 48.0) * i as f32 / 96.0));
+    }
+    // Along the bar's top, down its end, back along its bottom to the inside of the ring.
+    points.push(Vec2::new(left, top));
+    points.push(Vec2::new(left, bottom));
+    let start = (bottom / r_in).asin().to_degrees();
+    // Round the inside back to the cut.
+    for i in 0..=72 {
+        points.push(at(r_in, start - (start + 360.0 - 43.0) * i as f32 / 72.0));
+    }
+    // Polished and pale on every finish, as Matte's reads (~190/255 on Obsidian's ~47).
+    let pal = b.pal;
+    let mark = Finish { kind: MAT_PBR, color: pal.back_glass.color.map(|c| (c * 0.4 + 0.45).min(1.0)), pbr: [0.6, 0.18], grain: 0.0 };
+    b.fill(&points, 2.0 * DECAL, mark);
+}
+
+/// SAMSUNG, set bold and extended with the A open at its foot as the wordmark is, 3.5 mm tall and
+/// 23.8 mm wide, 81.5% of the way down a Galaxy's back: printed in the glass a shade glossier
+/// than it, with a fine dark edge (as Matte's reads).
+fn samsung_mark(b: &mut Builder, mm: f32) {
+    let word: Vec<String> = "SΛMSUNG".chars().map(String::from).collect();
+    let word: Vec<String> = if word.iter().all(|c| crate::keyfont::filled_bold(c).is_some()) { word } else { "SAMSUNG".chars().map(String::from).collect() };
+    let letters: Vec<_> = word.iter().filter_map(|c| crate::keyfont::filled_bold(c)).collect();
+    let (cap, stretch, width) = (3.5 * mm, 1.2, 23.8 * mm);
+    let set: f32 = letters.iter().map(|l| l.2).sum::<f32>() * cap * stretch;
+    let gap = ((width - set) / (letters.len() as f32 - 1.0)).max(0.0);
+    let pal = b.pal;
+    // The same frosted glass, a shade lighter, so only the edge tells the letters apart.
+    let ink = Finish { color: pal.back_glass.color.map(|c| (c * 1.12 + 0.002).min(1.0)), ..pal.back_glass };
+    let edge = Finish { kind: MAT_PBR, color: pal.back_glass.color.map(|c| c * 0.35), pbr: [0.0, 0.5], grain: 0.0 };
+    let base = Vec2::new(-(set + gap * (letters.len() as f32 - 1.0)) * 0.5, -0.63 - cap * 0.5);
+    // The edge: the letters again just under them, nudged a hair each way.
+    let hair = 0.07 * mm;
+    for (nudge, z, finish) in [
+        (Vec2::new(hair, 0.0), 1.5 * DECAL, edge),
+        (Vec2::new(-hair, 0.0), 1.5 * DECAL, edge),
+        (Vec2::new(0.0, hair), 1.5 * DECAL, edge),
+        (Vec2::new(0.0, -hair), 1.5 * DECAL, edge),
+        (Vec2::ZERO, 2.0 * DECAL, ink),
+    ] {
+        let mut x = base.x;
+        for (corners, indices, advance) in &letters {
+            let ids: Vec<u32> = corners
+                .iter()
+                .map(|c| b.vert(Vec3::new(x + c[0] * cap * stretch + nudge.x, base.y + c[1] * cap + nudge.y, z), Vec3::Z, finish))
+                .collect();
+            for t in indices.chunks_exact(3) {
+                b.tri(ids[t[0] as usize], ids[t[1] as usize], ids[t[2] as usize]);
+            }
+            x += advance * cap * stretch + gap;
+        }
+    }
+}
+
+fn pixel_back(b: &mut Builder, w: f32, mm: f32) {
+    let pal = b.pal;
+    let (bar_len, bar_h, lift) = (w - 3.5 * mm, 11.35 * mm, 3.0 * mm);
+    let bar_y = 1.0 - 13.1 * mm - bar_h;
+    // Along the bar from its left end, as a share of its length.
+    let along = |share: f32| -bar_len + 2.0 * bar_len * share;
+    b.at(translate(0.0, bar_y, DECAL), |b| {
+        let bar = outline(bar_len, bar_h, bar_h * 0.995, 24);
+        b.skirt(&bar, 0.014, DECAL, pal.back_glass, 0.45);
+        // A hollow foot, a polished wall, a rounded shoulder.
+        let (foot, shoulder) = (0.006, 0.012);
+        let mut rise = Vec::new();
+        arc(&mut rise, foot, foot, foot, -FRAC_PI_2, -PI, 6);
+        b.shaded(0.16, |b| b.sweep(&bar, &rise, pal.lens_ring));
+        let mut top = vec![(0.0, foot)];
+        arc(&mut top, -shoulder, lift - shoulder, shoulder, 0.0, FRAC_PI_2, 8);
+        b.sweep(&bar, &top, pal.lens_ring);
+        // Its top bead-blasted where the wall is polished, as Matte's is.
+        b.cap(&bar, -shoulder, lift, Finish { pbr: [pal.lens_ring.pbr[0], 0.42], grain: 0.15, ..pal.lens_ring });
+
+        // The window: its left end follows the bar's, its right end three quarters along.
+        let rim = 0.8 * mm;
+        let (left, right) = (-bar_len + shoulder + rim, along(0.748));
+        let (win_len, win_h) = ((right - left) * 0.5, bar_h - shoulder - rim);
+        b.at(translate((left + right) * 0.5, 0.0, lift), |b| {
+            let pane = outline(win_len, win_h, win_h * 0.995, 24);
+            b.sweep(&pane, &[(0.0015, DECAL), (0.0, DECAL)], LENS_SEAT);
+            b.cap(&pane, 0.0, DECAL, LENS_GLASS);
+        });
+        // The cameras lie flush under it: each a dark well with a grey ring round its glass.
+        // (Not glazed: the pane's reflection over them washed them out to a pale grey.)
+        for (share, ring_r, glass_r) in [(0.154, 4.05 * mm, 3.1 * mm), (0.397, 6.5 * mm, 5.5 * mm)] {
+            b.at(translate(along(share), 0.0, lift + 2.0 * DECAL), |b| {
+                b.cap(&circle(ring_r, 64), 0.0, 0.0, plain([0.006, 0.006, 0.007], 0.5));
+                b.cap(&circle(glass_r + 0.3 * mm, 64), 0.0, DECAL * 0.4, plain([0.03, 0.03, 0.032], 0.4));
+                optic(b, glass_r, DECAL * 0.8, LensKind::Standard);
+            });
+        }
+        // The periscope telephoto's square window, a paler grey inside a darker frame.
+        b.at(translate(along(0.592), 0.0, lift + 2.0 * DECAL), |b| {
+            b.cap(&outline(3.75 * mm, 5.0 * mm, 1.2 * mm, 8), 0.0, 0.0, plain([0.01, 0.01, 0.011], 0.4));
+            b.cap(&outline(2.45 * mm, 3.75 * mm, 0.8 * mm, 8), 0.0, DECAL * 0.4, plain([0.04, 0.04, 0.042], 0.3));
+        });
+
+        // The flash above a sensor on the metal.
+        let aux_x = along(0.855);
+        b.at(translate(aux_x, 4.5 * mm, lift), |b| {
+            let ring = circle(2.8 * mm, 40);
+            b.sweep(&ring, &[(0.0012, DECAL), (0.0, DECAL)], LENS_SEAT);
+            b.cap(&ring, 0.0, DECAL, FLASH_DIFFUSER);
+            b.cap(&circle(0.5 * mm, 16), 0.0, 2.0 * DECAL, FLASH_LED);
+        });
+        // A pale grey disc, as Matte's is.
+        b.at(translate(aux_x, -4.6 * mm, lift), |b| {
+            let ring = circle(3.1 * mm, 40);
+            b.sweep(&ring, &[(0.0012, DECAL), (0.0, DECAL)], LENS_SEAT);
+            b.cap(&ring, 0.0, DECAL, plain([0.13, 0.13, 0.13], 0.45));
+        });
+    });
+}
+
+/// A Galaxy S26 Ultra's cameras: three large lenses in a column on a raised black island
+/// 21 by 58 mm, 4.3 mm from the left edge (seen from behind) and 3.9 mm from the top, and two
+/// smaller lenses standing on the glass beside it with the flash between them.
+fn galaxy_back(b: &mut Builder, w: f32, mm: f32) {
+    let pal = b.pal;
+    let (half_w, half_h, rise) = (10.5 * mm, 28.9 * mm, 0.9 * mm);
+    let (x, y) = (-w + 4.3 * mm + half_w, 1.0 - 3.9 * mm - half_h);
+    // The same glass as the back, a shade darker, edged in polished metal.
+    let island = Finish { color: pal.back_glass.color.map(|c| c * 0.85), ..pal.back_glass };
+    b.at(translate(x, y, DECAL), |b| {
+        let pill = outline(half_w, half_h, half_w * 0.995, 32);
+        b.skirt(&pill, 0.012, DECAL, pal.back_glass, 0.4);
+        let mut wall = Vec::new();
+        arc(&mut wall, -0.003, rise - 0.003, 0.003, 0.0, FRAC_PI_2, 6);
+        b.sweep(&pill, &[(0.0, 0.0)].into_iter().chain(wall).collect::<Vec<_>>(), pal.lens_ring);
+        b.cap(&pill, -0.003, rise, island);
+    });
+    for from_top in [14.1, 32.3, 50.7] {
+        b.at(translate(x, 1.0 - from_top * mm, DECAL + rise), |b| lens(b, 8.5 * mm, 0.6, 0.34, LensKind::Standard, island));
+    }
+    let side_x = -w + 33.0 * mm;
+    for from_top in [14.5, 32.8] {
+        b.at(translate(side_x, 1.0 - from_top * mm, DECAL), |b| lens(b, 4.6 * mm, 0.62, 0.3, LensKind::Standard, pal.back_glass));
+    }
+    b.at(translate(side_x, 1.0 - 23.8 * mm, DECAL), |b| {
+        let ring = circle(1.9 * mm, 28);
+        b.sweep(&ring, &[(0.0015, DECAL), (0.0, DECAL)], LENS_TRIM);
+        b.cap(&ring, 0.0, DECAL, FLASH_DIFFUSER);
     });
 }
 
@@ -1318,7 +1493,7 @@ mod tests {
 
     #[test]
     fn optical_windows_have_valid_tangent_frames_in_both_orientations() {
-        for model in [DeviceSize::Pro, DeviceSize::ProMax] {
+        for model in [DeviceSize::Pro, DeviceSize::ProMax, DeviceSize::Android, DeviceSize::PixelXl, DeviceSize::Galaxy] {
             for aspect in [1206.0 / 2622.0, 2622.0 / 1206.0] {
                 let dims = PhoneDims::for_device(aspect, 0.134, false, model);
                 let mesh = detailed_body(&dims, DeviceColor::Black, true);
@@ -1340,12 +1515,10 @@ mod tests {
                 assert!(optical_triangles > 0);
             }
         }
-        // These material changes are specific to the iPhone hardware.
-        for (model, aspect) in [(DeviceSize::Android, 0.46), (DeviceSize::Pro, 0.75)] {
-            let dims = PhoneDims::for_device(aspect, 0.134, false, model);
-            let mesh = detailed_body(&dims, DeviceColor::Black, true);
-            assert!(mesh.vertices.iter().all(|v| v.material < MAT_OPTIC));
-        }
+        // A tablet's camera is drawn plainly.
+        let dims = PhoneDims::for_device(0.75, 0.134, false, DeviceSize::Pro);
+        let mesh = detailed_body(&dims, DeviceColor::Black, true);
+        assert!(mesh.vertices.iter().all(|v| v.material < MAT_OPTIC));
     }
 
     #[test]
@@ -1434,22 +1607,35 @@ mod tests {
     }
 
     #[test]
-    fn an_android_phone_has_its_own_hardware() {
-        for aspect in [1280.0 / 2856.0, 2856.0 / 1280.0, 0.5625] {
-            let d = PhoneDims::for_device(aspect, 0.134, false, DeviceSize::Android);
-            let m = detailed_body(&d, DeviceColor::Black, true);
-            assert_sound(&m);
-            let (lo, hi) = bounds(&m);
-            // The camera bar stands off the back; nothing else leaves the body by more than a button.
-            assert!(lo.z < -d.half_depth - 0.025 && lo.z > -d.half_depth - 0.05, "bar depth {}", lo.z);
-            assert!(hi.x <= d.half_w + 0.01 && lo.x >= -d.half_w - 0.01 && hi.y <= d.half_h + 0.01 && lo.y >= -d.half_h - 0.01);
-            // It carries no maker's mark, whatever the switch says.
-            assert_eq!(m.vertices.len(), detailed_body(&d, DeviceColor::Black, false).vertices.len());
+    fn each_android_phone_has_its_own_hardware() {
+        for model in [DeviceSize::Android, DeviceSize::PixelXl, DeviceSize::Galaxy] {
+            for aspect in [1280.0 / 2856.0, 2856.0 / 1280.0, 0.5625] {
+                let d = PhoneDims::for_device(aspect, 0.134, false, model);
+                let m = detailed_body(&d, DeviceColor::Black, true);
+                assert_sound(&m);
+                let (lo, hi) = bounds(&m);
+                // The cameras stand 2.5 to 4 mm off the back; nothing else leaves the body by
+                // more than a button.
+                assert!(lo.z < -d.half_depth - 0.025 && lo.z > -d.half_depth - 0.05, "{model:?}: camera depth {}", lo.z + d.half_depth);
+                assert!(hi.x <= d.half_w + 0.01 && lo.x >= -d.half_w - 0.01 && hi.y <= d.half_h + 0.01 && lo.y >= -d.half_h - 0.01);
+                // Its maker's mark, only while the switch is on.
+                assert!(m.vertices.len() > detailed_body(&d, DeviceColor::Black, false).vertices.len() + 100, "{model:?}: no mark");
+            }
+            // Only an antenna line stands off its left edge: both buttons are on the right.
+            let d = PhoneDims::for_device(0.448, 0.134, false, model);
+            let (lo, hi) = bounds(&detailed_body(&d, DeviceColor::Obsidian, true));
+            assert!(lo.x >= -d.half_w - 1.5 * DECAL && hi.x > d.half_w + 0.003, "{model:?}: {} .. {}", lo.x + d.half_w, hi.x - d.half_w);
         }
-        // Only an antenna line stands off its left edge: both buttons are on the right.
-        let d = PhoneDims::for_device(0.448, 0.134, false, DeviceSize::Android);
-        let (lo, hi) = bounds(&detailed_body(&d, DeviceColor::Silver, true));
-        assert!(lo.x >= -d.half_w - 1.5 * DECAL && hi.x > d.half_w + 0.003, "{} .. {}", lo.x + d.half_w, hi.x - d.half_w);
+        // True to size: 8.6, 8.5 and 7.9 mm thick, a Galaxy's corners tighter than a Pixel's.
+        let mm = |model: DeviceSize, height: f32| {
+            let d = PhoneDims::for_device(0.45, 0.134, false, model);
+            (d.half_depth * height, d.corner_r * height / 2.0)
+        };
+        let (pixel, xl, galaxy) = (mm(DeviceSize::Android, 152.8), mm(DeviceSize::PixelXl, 162.8), mm(DeviceSize::Galaxy, 163.6));
+        for (got, want) in [(pixel.0, 8.6), (xl.0, 8.5), (galaxy.0, 7.9)] {
+            assert!((got - want).abs() < 0.05, "{got} mm thick, not {want}");
+        }
+        assert!((pixel.1 - xl.1).abs() < 0.05 && galaxy.1 < pixel.1 * 0.7, "corners {pixel:?} {xl:?} {galaxy:?}");
     }
 
     #[test]

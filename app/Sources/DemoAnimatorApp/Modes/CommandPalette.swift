@@ -101,8 +101,13 @@ struct CommandPalette: View {
     @FocusState private var fieldFocused: Bool
 
     private var results: [PaletteCommand] {
-        let all = model.paletteCommands.filter(\.enabled)
         let words = query.lowercased().split(separator: " ").map(String.init)
+        var all = model.paletteCommands.filter(\.enabled)
+        if model.input != nil, NoteSession.unavailable() == nil {
+            all.insert(PaletteCommand(title: "Give a Note…", group: "Say what to change, in the Notes tab", symbol: "text.bubble.fill", shortcut: "⇧⌘K") {
+                model.openNote()
+            }, at: 0)
+        }
         guard !words.isEmpty else { return all }
         let scored = all.compactMap { cmd -> (PaletteCommand, Int)? in
             let hay = (cmd.title + " " + cmd.group).lowercased()
@@ -113,16 +118,39 @@ struct CommandPalette: View {
         return scored.sorted { $0.1 < $1.1 }.map(\.0)
     }
 
+    /// What's typed, as a note for Orbito: offered once it reads like a sentence (two words or
+    /// more), under any actions it also matches, and on its own when it matches none.
+    private var note: PaletteCommand? {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard model.input != nil, text.split(separator: " ").count >= 2 else { return nil }
+        let busy = model.notes.working
+        let aim = model.notes.spot != nil ? "about what you pointed at" : model.selectionInWords == nil ? "at the playhead" : "about the selection"
+        return PaletteCommand(title: busy ? "Orbito is still on the last note" : "Give this note: “\(text)”",
+                              group: busy ? "" : aim,
+                              symbol: "text.bubble.fill", shortcut: "⌘↩", enabled: !busy) {
+            model.notes.give(text, model: model)
+        }
+    }
+
     var body: some View {
-        let list = results
+        let note = note
+        let list = results + (note.map { [$0] } ?? [])
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search actions", text: $query)
+                Image(systemName: note != nil && results.isEmpty ? "text.bubble" : "magnifyingglass").foregroundStyle(.secondary)
+                    .frame(width: 18)
+                TextField(model.input == nil ? "Search actions" : "Search actions, or tell Orbito what to change", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 16))
                     .focused($fieldFocused)
                     .onSubmit { run(list) }
+                    // ⌘↩ gives what's typed as a note, whatever is highlighted.
+                    .onKeyPress(keys: [.return]) { press in
+                        guard press.modifiers.contains(.command), let note, note.enabled else { return .ignored }
+                        close()
+                        DispatchQueue.main.async { note.run() }
+                        return .handled
+                    }
                     .onKeyPress(.downArrow) { highlighted = min(highlighted + 1, max(0, list.count - 1)); return .handled }
                     .onKeyPress(.upArrow) { highlighted = max(highlighted - 1, 0); return .handled }
                     .onKeyPress(.escape) { close(); return .handled }
@@ -144,6 +172,8 @@ struct CommandPalette: View {
                                 row(cmd, highlighted: i == highlighted)
                                     .id(cmd.id)
                                     .onTapGesture { highlighted = i; run(list) }
+                                    // VoiceOver and other assistive presses run it too (a tap gesture alone doesn't).
+                                    .accessibilityAction { highlighted = i; run(list) }
                                     .onHover { if $0 { highlighted = i } }
                             }
                         }
@@ -191,6 +221,7 @@ struct CommandPalette: View {
     private func run(_ list: [PaletteCommand]) {
         guard list.indices.contains(highlighted) else { return }
         let cmd = list[highlighted]
+        guard cmd.enabled else { return }
         close()
         DispatchQueue.main.async { cmd.run() }
     }

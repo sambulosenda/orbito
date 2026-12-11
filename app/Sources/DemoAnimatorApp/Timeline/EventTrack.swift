@@ -53,6 +53,8 @@ enum EventKind {
 struct KeyMark: Hashable {
     let id: UUID
     let at: Double
+    /// False for a keyframe that sets only some values: drawn hollow.
+    var whole = true
 }
 
 struct TimelineEvent: Identifiable {
@@ -71,6 +73,22 @@ struct TimelineEvent: Identifiable {
     var row = 0
     /// The bar's own symbol, where it isn't its kind's (a picture among the titles).
     var symbol: String? = nil
+    /// A lane under a selected custom move: one group of its values, with their keyframes.
+    var lane: KeyLane? = nil
+}
+
+/// One group of a custom move's values (rotation, framing, lens), as a lane of the timeline.
+struct KeyLane: Equatable {
+    let title: String
+    /// The `CameraChannel` bits in the group.
+    let mask: UInt16
+    let color: Color
+
+    static func lanes(device: Bool) -> [KeyLane] {
+        ChannelSpec.rows(device: device).map { row in
+            KeyLane(title: row.title, mask: row.specs.reduce(0) { $0 | $1.channel.bit }, color: row.specs[0].color)
+        }
+    }
 }
 
 /// Titles, camera moves and blurs on as few rows as they need: a new row only where bars overlap.
@@ -105,7 +123,7 @@ struct EventTrack: View {
         for shot in model.shots {
             out.append(TimelineEvent(id: "s" + shot.id.uuidString, kind: shot.isDevice ? .device : .camera, modelID: shot.id,
                                      start: t0 + shot.start, end: t0 + shot.start + shot.duration,
-                                     label: shot.displayTitle, marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at) } : []))
+                                     label: model.deviceMoveTitle(shot), marks: shot.kind == .keyframes ? shot.keys.map { KeyMark(id: $0.id, at: $0.at, whole: $0.isWhole) } : []))
         }
         // Mid-clip turns: a bar for the turn, in a lane of their own rather than a badge over the filmstrip.
         for m in model.rotationMarkers {
@@ -134,7 +152,30 @@ struct EventTrack: View {
             }
             base += rowEnds.count
         }
+        return withKeyLanes(out, model)
+    }
+
+    /// The selected custom move's lanes, in rows of their own right under it (everything below
+    /// moves down to make room).
+    private static func withKeyLanes(_ events: [TimelineEvent], _ model: AppModel) -> [TimelineEvent] {
+        guard model.showKeyLanes, let id = model.selectedShot, model.allSelected.count <= 1,
+              let shot = model.shots.first(where: { $0.id == id }), shot.kind == .keyframes,
+              let parent = events.first(where: { $0.modelID == id && ($0.kind == .camera || $0.kind == .device) }) else { return events }
+        let lanes = KeyLane.lanes(device: shot.isDevice)
+        var out = events
+        for i in out.indices where out[i].row > parent.row { out[i].row += lanes.count }
+        for (n, lane) in lanes.enumerated() {
+            let marks = shot.keys.filter { $0.keyed & lane.mask != 0 }
+                .map { KeyMark(id: $0.id, at: $0.at, whole: $0.keyed & lane.mask == lane.mask) }
+            out.append(TimelineEvent(id: parent.id + "-lane\(n)", kind: parent.kind, modelID: id, start: parent.start, end: parent.end,
+                                     label: lane.title, marks: marks, movable: false, row: parent.row + 1 + n, lane: lane))
+        }
         return out
+    }
+
+    /// The names of the rows that are a custom move's lanes.
+    static func laneTitles(_ events: [TimelineEvent]) -> [Int: String] {
+        Dictionary(events.compactMap { e in e.lane.map { (e.row, $0.title) } }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Blur bars. The scan makes a new blur each time what it found moves (an email address in
@@ -254,7 +295,15 @@ struct EventTrack: View {
                     .padding(.leading, 4)
                     .allowsHitTesting(false)
             }
-            ForEach(events) { event in
+            ForEach(events.filter { $0.lane != nil }) { event in
+                if let lane = event.lane {
+                    KeyLaneRow(event: event, lane: lane, scale: scale, snap: { snap($0, excluding: event.modelID) })
+                        .offset(x: scale.x(event.start), y: CGFloat(event.row) * Self.rowStep)
+                        .allowsHitTesting(!model.isLocked(TrackLane(event.kind)))
+                        .transition(.opacity)
+                }
+            }
+            ForEach(events.filter { $0.lane == nil }) { event in
                 EventPill(event: event, selected: isSelected(event), scale: scale,
                           selectedKey: model.selectedKeyframe,
                           snap: { snap($0, excluding: event.modelID) },
@@ -376,6 +425,7 @@ struct EventTrack: View {
                 guard let i = model.shots.firstIndex(where: { $0.id == id }),
                       let j = model.shots[i].keys.firstIndex(where: { $0.id == key }) else { return }
                 model.shots[i].keys[j].at = min(1, max(0, at))
+                model.shots[i].settle()
                 let shot = model.shots[i]
                 model.preview.seek(to: model.preview.trimStart + shot.start + shot.keys[j].at * shot.duration)
             },
@@ -395,7 +445,7 @@ struct EventTrack: View {
                     return
                 }
                 model.checkpoint()
-                model.shots[i].keys.removeAll { $0.id == key }
+                model.shots[i].removeKey(key)
                 if model.selectedKeyframe == key { model.selectedKeyframe = nil }
             })
     }
@@ -542,6 +592,97 @@ struct EventTrack: View {
 }
 
 /// What a bar's keyframe diamonds do.
+/// A lane under a selected custom move: the keyframes of one group of its values. Drag a
+/// diamond to move just those values in time (they split off from the rest of their keyframe,
+/// and join another dropped onto); click to go to it; right-click to remove them.
+struct KeyLaneRow: View {
+    @Environment(AppModel.self) private var model
+    let event: TimelineEvent
+    let lane: KeyLane
+    let scale: TimelineScale
+    let snap: (Double) -> Double
+    /// The keyframe holding the dragged values now (it changes when they split off), where the
+    /// drag started, and whether it has moved.
+    @State private var drag: (id: UUID, at: Double, moved: Bool)?
+
+    private var shotIndex: Int? { model.shots.firstIndex { $0.id == event.modelID } }
+
+    var body: some View {
+        let width = max(14, scale.x(event.end) - scale.x(event.start))
+        ZStack(alignment: .leading) {
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                .fill(lane.color.opacity(0.1))
+                .frame(width: width, height: TimelineMetrics.eventRow - 8)
+                .allowsHitTesting(false)
+            ForEach(event.marks, id: \.id) { m in diamond(m, width: width) }
+        }
+        .frame(width: width, height: TimelineMetrics.eventRow, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(lane.title) keyframes")
+    }
+
+    private func diamond(_ m: KeyMark, width: CGFloat) -> some View {
+        let isSel = m.id == model.selectedKeyframe
+        let inset = min(7, width * 0.25)
+        let x = min(max(CGFloat(m.at) * width, inset), width - inset)
+        return Image(systemName: m.whole ? "diamond.fill" : "diamond.lefthalf.filled")
+            .font(.system(size: isSel ? 10 : 8))
+            .foregroundStyle(lane.color)
+            .overlay { if isSel { Image(systemName: "diamond").font(.system(size: 13, weight: .bold)).foregroundStyle(.white) } }
+            .frame(width: 14, height: TimelineMetrics.eventRow)
+            .contentShape(Rectangle())
+            .offset(x: x - 7)
+            .hoverCursor(.pointingHand)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                .onChanged { v in
+                    guard let s = shotIndex else { return }
+                    var d = drag ?? (m.id, m.at, false)
+                    if !d.moved, abs(v.translation.width) > 2 {
+                        d.moved = true
+                        model.checkpoint()
+                        model.preview.pause()
+                    }
+                    if d.moved {
+                        let length = event.end - event.start
+                        let t = snap(event.start + (d.at + Double(v.translation.width / width)) * length)
+                        d.id = model.shots[s].moveChannels(lane.mask, ofKey: d.id, to: (t - event.start) / max(length, 1e-6))
+                        model.selectedKeyframe = d.id
+                        seek(to: d.id)
+                    }
+                    drag = d
+                }
+                .onEnded { _ in
+                    if let d = drag, let s = shotIndex {
+                        if d.moved {
+                            let frame = (1.0 / 30) / max(model.shots[s].duration, 0.01)
+                            model.selectedKeyframe = model.shots[s].mergeKey(d.id, snap: frame)
+                        } else {
+                            model.selectedKeyframe = m.id
+                            model.showInspector = true
+                            seek(to: m.id)
+                        }
+                    }
+                    drag = nil
+                })
+            .contextMenu {
+                Button("Remove \(lane.title) Keyframe", role: .destructive) {
+                    guard let s = shotIndex else { return }
+                    model.checkpoint()
+                    if !model.shots[s].clear(lane.mask, ofKey: m.id) {
+                        model.notify("These values need a keyframe somewhere in the move.")
+                    }
+                }
+            }
+            .help("\(lane.title) keyframe: click to go to it, drag to move just these values in time, right-click to remove")
+            .accessibilityLabel("\(lane.title) keyframe")
+    }
+
+    private func seek(to key: UUID) {
+        guard let s = shotIndex, let k = model.shots[s].keys.first(where: { $0.id == key }) else { return }
+        model.preview.seek(to: model.preview.trimStart + model.shots[s].start + k.at * model.shots[s].duration)
+    }
+}
+
 struct KeyActions {
     let select: (UUID) -> Void
     let move: (UUID, Double) -> Void
@@ -689,10 +830,11 @@ struct EventPill: View {
         // Inset from the outer resize strips so keyframe diamonds at 0 and 1 don't block resizing.
         let inset = min(9, width * 0.25)
         let x = min(max(CGFloat(m.at) * width, inset), width - inset)
-        return Image(systemName: "diamond.fill")
+        return Image(systemName: m.whole ? "diamond.fill" : "diamond")
+            .fontWeight(m.whole ? .regular : .heavy)
             // Small dots until the bar is selected, so twenty of them don't crowd its name; along the
             // foot of the bar, clear of its border (lower, they read as clipped by the edge).
-            .font(.system(size: isSel ? 9 : selected ? 6 : 5))
+            .font(.system(size: (isSel ? 9 : selected ? 6 : 5) + (m.whole ? 0 : 1)))
             .foregroundStyle(isSel ? Color.accentColor : Color.primary.opacity(selected ? 0.9 : 0.75))
             .frame(width: 12, height: 10)
             .contentShape(Rectangle())
@@ -721,7 +863,8 @@ struct EventPill: View {
                 Button("Edit Keyframe") { keys?.select(m.id) }
                 Button("Delete Keyframe", role: .destructive) { keys?.delete(m.id) }
             }
-            .help("Keyframe: click to edit, drag to retime, right-click to delete")
+            .help(m.whole ? "Keyframe: click to edit, drag to retime, right-click to delete"
+                  : "Keyframe that sets some values: click to edit, drag to retime, right-click to delete")
     }
 
     private func nudge(_ d: Double, resize: Bool) {

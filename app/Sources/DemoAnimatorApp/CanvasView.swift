@@ -61,7 +61,30 @@ struct CanvasView: View {
                                 }
                             }
                         }
+                        .overlay {
+                            if model.notes.picking || model.notes.spot != nil { NotePointer() }
+                        }
+                        // A reply's picture pointed at in the Notes tab, in place of the preview.
+                        .overlay {
+                            if let peek = model.notes.peek {
+                                Image(decorative: peek.image, scale: 1)
+                                    .resizable()
+                                    .overlay(alignment: .topLeading) {
+                                        Text(peek.label)
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .padding(.horizontal, 9).padding(.vertical, 5)
+                                            .background(Capsule().fill(.black.opacity(0.6)))
+                                            .foregroundStyle(.white)
+                                            .padding(10)
+                                    }
+                                    .allowsHitTesting(false)
+                                    .transition(.opacity)
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contextMenu {
+                            Button("Copy Snapshot") { model.copySnapshot() }
+                        }
                         .shadow(color: .black.opacity(0.25), radius: 18, y: 6)
                         .overlay {
                             if model.showSafeZones { SafeZones(aspect: model.aspect) }
@@ -88,6 +111,20 @@ struct CanvasView: View {
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 14)
                             .allowsHitTesting(false)
+                    }
+                    if model.notes.picking {
+                        HStack(spacing: 10) {
+                            Label("Click what the note is about", systemImage: "scope")
+                                .font(.callout)
+                            Button("Cancel") { model.notes.picking = false }
+                                .controlSize(.small)
+                        }
+                        .padding(.leading, 12)
+                        .padding(.trailing, 8)
+                        .padding(.vertical, 6)
+                        .floatingGlass(in: Capsule())
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 14)
                     }
                     if model.addingTaps {
                         HStack(spacing: 10) {

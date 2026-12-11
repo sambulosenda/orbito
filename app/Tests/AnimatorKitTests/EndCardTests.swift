@@ -59,4 +59,33 @@ final class EndCardTests: XCTestCase {
         let right = layers.map { $0.x + $0.size * Float($0.width) / Float($0.height) * 1080 / 1920 / 2 }.max() ?? 1
         XCTAssertLessThanOrEqual(right, 0.08 + 0.32 + 0.005)
     }
+
+    /// A wide window under the card in a wide frame drops until its top clears the button, where
+    /// the fixed drop left the line and button over its title bar; a small device keeps that drop.
+    func testOverTheAppTheDeviceDropsClearOfTheWords() throws {
+        let c = cards(logo: try icon())
+        let frame = CGSize(width: 1920, height: 1080)
+        let timing = c.timing(content: 8)
+        let bottom = TitleRenderer.card(c, .outro, colors: (Rgb(r: 0, g: 0, b: 0), Rgb(r: 0, g: 0, b: 0)), frame: frame,
+                                        start: timing.outroStart, end: timing.total, entering: true).map { $0.y + $0.size / 2 }.max()!
+        let window = (top: Float(0.2), height: Float(0.7))
+        let drop = try XCTUnwrap(c.productEnding(timing: timing, tall: false, device: window, frame: frame)?.keys[1].panY)
+        XCTAssertGreaterThan(drop, CardSettings.productDrop.wide)
+        XCTAssertGreaterThanOrEqual(window.top + drop * window.height - 0.04 * window.height, bottom, "its top under the words")
+        let low = (top: Float(0.7), height: Float(0.25))
+        XCTAssertEqual(c.productEnding(timing: timing, tall: false, device: low, frame: frame)?.keys[1].panY, CardSettings.productDrop.wide)
+    }
+
+    /// Where the device stands is measured with the ending on at two drops: a laptop, whose body
+    /// reaches down past the lid the drop is counted in, still drops clear of the words.
+    func testHowFarADropMovesTheDeviceIsMeasured() throws {
+        let c = cards(logo: try icon())
+        let timing = c.timing(content: 8)
+        // The device's top at the end: 0.35 of the frame with no drop, 0.3 lower for each device
+        // height dropped (a lid 0.3 tall, on a body measuring 0.6 with its base).
+        let standing = try XCTUnwrap(c.productStanding(timing: timing, tall: false) { s in 0.35 + 0.3 * s.keys[1].panY })
+        XCTAssertEqual(standing.height, 0.3, accuracy: 1e-4)
+        XCTAssertEqual(standing.top, 0.35 + 0.3 * 0.04, accuracy: 1e-4, "measured with the ending's zoom on")
+        XCTAssertNil(c.productStanding(timing: timing, tall: false) { _ in 0.4 }, "a drop that doesn't move it: nothing to go by")
+    }
 }

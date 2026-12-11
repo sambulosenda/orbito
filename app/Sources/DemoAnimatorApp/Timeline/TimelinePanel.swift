@@ -115,8 +115,11 @@ struct TrackLabels: View {
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
         let kinds = EventTrack.rowKinds(events)
+        let laneTitles = EventTrack.laneTitles(events)
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: TimelineMetrics.rulerHeight + TimelineMetrics.trackGap)
+            AddTrackMenu()
+                .frame(height: TimelineMetrics.rulerHeight, alignment: .leading)
+                .padding(.bottom, TimelineMetrics.trackGap)
             if kinds.isEmpty {
                 LaneLabel(text: "Overlays", symbol: "square.stack")
                     .frame(height: TimelineMetrics.eventRow)
@@ -125,7 +128,14 @@ struct TrackLabels: View {
                 // The first row of a kind is named and carries its switches; further rows of the
                 // same kind (bars that overlap) show its icon, so no row is unnamed.
                 let first = r == 0 || kinds[r - 1] != kind
-                LaneLabel(text: first ? kind.lane : nil, symbol: kind.symbol, lane: first ? TrackLane(kind) : nil, dimmed: model.isOff(TrackLane(kind)))
+                Group {
+                    if let title = laneTitles[r] {
+                        // A selected custom move's lanes: named, a step in from their move.
+                        LaneLabel(text: title, symbol: "diamond", dimmed: true).padding(.leading, 10)
+                    } else {
+                        LaneLabel(text: first ? kind.lane : nil, symbol: kind.symbol, lane: first ? TrackLane(kind) : nil, dimmed: model.isOff(TrackLane(kind)))
+                    }
+                }
                     .frame(height: TimelineMetrics.eventRow)
                     .padding(.bottom, r < kinds.count - 1 ? TimelineMetrics.eventGap : 0)
             }
@@ -152,15 +162,16 @@ struct TrackLabels: View {
             }
             if !model.extraTracks.isEmpty {
                 Color.clear.frame(height: TimelineMetrics.trackGap)
-                ForEach(Array(model.extraTracks.enumerated()), id: \.element.id) { idx, track in
-                    LaneLabel(text: track.isFaceCam ? "Face Cam" : "Device \(model.deviceNumber(track.id))",
+                ForEach(Array(model.deviceRows.enumerated()), id: \.element[0].row) { idx, clips in
+                    let track = model.rowLeader(clips[0].id) ?? clips[0]
+                    LaneLabel(text: model.trackTitle(track),
                               symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
                               deviceTrack: track.id, dimmed: track.hidden,
-                              highlighted: model.selectedDeviceTrack == track.id) {
-                        model.select(.deviceTrack(track.id))
+                              highlighted: clips.contains { $0.id == model.selectedDeviceTrack }) {
+                        model.select(.deviceTrack(clips[0].id))
                     }
                     .frame(height: DeviceTracksView.rowHeight)
-                    .padding(.bottom, idx < model.extraTracks.count - 1 ? TimelineMetrics.eventGap : 0)
+                    .padding(.bottom, idx < model.deviceRows.count - 1 ? TimelineMetrics.eventGap : 0)
                 }
             }
             Color.clear.frame(height: TimelineMetrics.trackGap)
@@ -197,6 +208,9 @@ struct LaneLabel: View {
     /// Clicking the name (a device track's selects it).
     var action: (() -> Void)?
     @State private var hovering = false
+    /// A device track's name being typed (double-click or Rename… to start).
+    @State private var renaming: String?
+    @FocusState private var nameFocused: Bool
 
     var body: some View {
         HStack(spacing: 5) {
@@ -206,13 +220,38 @@ struct LaneLabel: View {
                     .foregroundStyle(highlighted ? Color.accentColor : .secondary)
                     .frame(width: 16)
                     .opacity(text == nil ? 0.55 : 1)
-                if let text {
+                if let deviceTrack, renaming != nil {
+                    TextField("Name", text: Binding(get: { renaming ?? "" }, set: { renaming = $0 }))
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 12))
+                        .focused($nameFocused)
+                        .onSubmit { finishRename(deviceTrack) }
+                        .onExitCommand { renaming = nil }
+                        .onChange(of: nameFocused) { if !nameFocused { finishRename(deviceTrack) } }
+                        .onAppear { nameFocused = true }
+                } else if let text {
                     Text(text).font(.system(size: 12)).foregroundStyle(highlighted ? .primary : .secondary).lineLimit(1)
+                        .help(deviceTrack != nil ? "\(text) · double-click to rename" : text)
                 }
             }
             .opacity(dimmed ? 0.45 : 1)
             .contentShape(Rectangle())
+            .onTapGesture(count: 2) { if deviceTrack != nil { renaming = text ?? "" } }
             .onTapGesture { action?() }
+            .contextMenu {
+                if let deviceTrack {
+                    Button("Rename…") { renaming = text ?? "" }
+                    Button("Move Up") { model.moveDeviceTrack(deviceTrack, by: -1) }
+                        .disabled(!model.canMoveDeviceTrack(deviceTrack, by: -1))
+                    Button("Move Down") { model.moveDeviceTrack(deviceTrack, by: 1) }
+                        .disabled(!model.canMoveDeviceTrack(deviceTrack, by: 1))
+                    if model.extraTracks.first(where: { $0.id == deviceTrack })?.isFaceCam == false {
+                        Button("Add Clip…") { model.chooseClip(after: deviceTrack) }
+                    }
+                    Divider()
+                    Button("Delete Track", role: .destructive) { model.removeDeviceRow(deviceTrack) }
+                }
+            }
             Spacer(minLength: 2)
             HStack(spacing: 0) {
                 if hasEye { eye.opacity(hovering || isOff ? 1 : 0.45) }
@@ -227,6 +266,12 @@ struct LaneLabel: View {
     }
 
     private var name: String { text ?? lane?.title ?? "this track" }
+
+    private func finishRename(_ id: UUID) {
+        guard let r = renaming else { return }
+        renaming = nil
+        model.renameDeviceTrack(id, to: r)
+    }
 
     private var hasEye: Bool { deviceTrack != nil || (lane?.canSwitchOff ?? false) }
     private var hasLock: Bool { deviceTrack != nil || lane != nil }
@@ -319,6 +364,7 @@ struct TimelineContent: View {
             // the whole timeline, not only on the video. Brackets on the ruler set them.
             TrimShade(preview: preview, scale: scale, height: total)
             RulerTrimMarks(preview: preview, scale: scale)
+            if !model.notes.notes.isEmpty { NotePins(preview: preview, scale: scale) }
             TimelinePlayhead(preview: preview, scale: scale, height: total)
         }
         .frame(width: scale.width, height: total, alignment: .topLeading)
@@ -437,6 +483,7 @@ struct ClipTools: View {
 
     var body: some View {
         HStack(spacing: 2) {
+            if !model.preview.isStill { ToolModes() }
             // Split stays clickable: on a screenshot it explains why it can't, and it splits audio.
             ToolButton(symbol: "scissors", title: labels > 0 ? "Split" : nil, help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
             // Speed, freeze, delete clip and pauses only mean something for recordings.
@@ -677,8 +724,9 @@ struct ToolButton: View {
     }
 }
 
-/// Back to start, play, and the time.
+/// Back to start, a frame back, play, a frame on, the time, and the preview's speed.
 struct Transport: View {
+    @Environment(AppModel.self) private var model
     let preview: PreviewController
 
     var body: some View {
@@ -690,6 +738,13 @@ struct Transport: View {
             .buttonStyle(.borderless)
             .help("Back to the start")
             .accessibilityLabel("Back to start")
+            Button { model.step(frames: -1) } label: {
+                Image(systemName: "backward.frame.fill").font(.system(size: 12))
+                    .frame(width: 24, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Previous frame (←, ⇧← a second)")
+            .accessibilityLabel("Previous frame")
             Button { preview.togglePlay() } label: {
                 Image(systemName: preview.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -701,12 +756,70 @@ struct Transport: View {
             .buttonStyle(.borderless)
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
+            .contextMenu { SpeedChoices(preview: preview) }
+            Button { model.step(frames: 1) } label: {
+                Image(systemName: "forward.frame.fill").font(.system(size: 12))
+                    .frame(width: 24, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .help("Next frame (→, ⇧→ a second)")
+            .accessibilityLabel("Next frame")
             // In a recessed field, as an editor's timecode is: the one thing in the row that's a readout.
             TimeReadout(preview: preview)
                 .padding(.horizontal, 8)
                 .frame(height: 26)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.22)))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+            Menu { SpeedChoices(preview: preview) } label: {
+                Text(SpeedChoices.label(preview.playbackRate))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(preview.playbackRate == 1 ? Color.secondary : Color.accentColor)
+                    .accessibilityLabel("Preview speed")
+                    .accessibilityValue(SpeedChoices.label(preview.playbackRate))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Preview speed (exports always play at normal speed)")
+            .accessibilityLabel("Preview speed")
+            // Say what should change, here: the way in to notes, beside the moment they're about.
+            // While one is being worked on, the button is its status, with a way to stop it.
+            if let working = model.notes.notes.first(where: { $0.state == .working }) {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(working.status + "…").font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        .frame(maxWidth: 190)
+                        .contentTransition(.opacity)
+                    Button { model.notes.stop(model: model) } label: {
+                        Image(systemName: "stop.fill").font(.system(size: 9))
+                            .frame(width: 18, height: 18).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Stop this note")
+                    .accessibilityLabel("Stop")
+                }
+                .padding(.leading, 9).padding(.trailing, 4)
+                .frame(height: 26)
+                .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                .help("“\(working.text)”")
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Note in progress")
+            } else {
+                Button { model.openNote() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "text.bubble.fill").font(.system(size: 11))
+                        Text("Note").font(.system(size: 11, weight: .semibold))
+                    }
+                    .padding(.horizontal, 9)
+                    .frame(height: 26)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.input == nil)
+                .help("Tell Orbito what to change here (⇧⌘K)")
+                .accessibilityLabel("Give a note")
+            }
         }
         .foregroundStyle(.primary)
     }
@@ -722,6 +835,12 @@ struct ZoomControls: View {
         HStack(spacing: 6) {
             SuggestionChip(compact: compact > 0)
                 .padding(.trailing, compact > 0 ? 0 : 6)
+            ModeToggle(on: model.snapping, symbol: "arrow.right.and.line.vertical.and.arrow.left",
+                       name: "Snapping", help: "Snapping: drags snap to the playhead, cuts, taps and beats (N)") { model.toggleSnapping() }
+            ModeToggle(on: model.effectsFollowClips, symbol: "link",
+                       name: "Effects Follow Clips", help: "Effects follow clips: titles, moves, captions and sounds keep to their footage when clips are cut, moved or sped up") {
+                model.effectsFollowClips.toggle()
+            }
             Button { model.zoomTimeline(by: 1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .disabled(model.timelineZoom <= 1.01)
                 .help("Zoom out (⌘−)")
@@ -787,5 +906,99 @@ struct PlayheadAccessibilityValue: ViewModifier {
             let time = formatTime(preview.displayTime(preview.time))
             content.accessibilityValue(prefix.map { "\($0), \(time)" } ?? "\(time) of \(formatTime(preview.displayLength))")
         }
+    }
+}
+
+/// The preview's speeds, for the Play button's right-click and the speed menu.
+struct SpeedChoices: View {
+    let preview: PreviewController
+    static let rates: [Float] = [0.25, 0.5, 1, 1.5, 2]
+    static func label(_ r: Float) -> String { r == 1 ? "1×" : String(format: "%g×", r) }
+
+    var body: some View {
+        ForEach(Self.rates, id: \.self) { r in
+            Toggle(Self.label(r), isOn: Binding(get: { preview.playbackRate == r }, set: { if $0 { preview.playbackRate = r } }))
+        }
+    }
+}
+
+/// Select (V), Blade (B) and Slip (Y): what a click or drag on a video clip does.
+struct ToolModes: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 0) {
+            mode(.select, "cursorarrow", "Select (V): click to select, drag to move clips")
+            mode(.blade, "scissors.badge.ellipsis", "Blade (B): click a clip to cut it there")
+            mode(.slip, "arrow.left.and.right.square", "Slip (Y): drag a clip to slide its footage under it")
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .padding(.trailing, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Timeline tool")
+    }
+
+    private func mode(_ t: AppModel.TimelineTool, _ symbol: String, _ help: String) -> some View {
+        let on = model.timelineTool == t
+        return Button { model.timelineTool = t } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? Color.white : Color.primary)
+                .frame(width: 26, height: 22)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? Color.accentColor : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+        .accessibilityLabel(String(help.prefix { $0 != ":" }))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// An on/off switch in the timeline's bar, lit when on.
+struct ModeToggle: View {
+    let on: Bool
+    let symbol: String
+    let name: String
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12))
+                .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(help + (on ? " · On" : " · Off"))
+        .accessibilityLabel(name)
+        .accessibilityValue(on ? "On" : "Off")
+    }
+}
+
+/// "+ Track" over the track names: what can be added as a track of its own.
+struct AddTrackMenu: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Menu {
+            Button("Device Track…") { model.chooseDeviceTrack() }
+            Button("Face Cam…") { model.chooseFaceCam() }
+            Divider()
+            Button("Title at Playhead") { model.addTitle() }
+            Button("Music…") { model.chooseMusic() }
+        } label: {
+            Label("Track", systemImage: "plus")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.input == nil)
+        .help("Add a track: another device, a face cam, a title or music")
+        .accessibilityLabel("Add Track")
     }
 }

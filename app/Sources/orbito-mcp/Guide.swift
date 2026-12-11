@@ -379,7 +379,7 @@ let guideSections: [(title: String, body: String)] = [
     - **The scene:** one recording (or several clips of it, back to back) plays on the screen of
       a 3D device in a studio: the device model and size, its finish and placement, the light,
       the background, a reflection. `set_style` changes the look; Orbito picks the device from
-      the recording's size: the iPhone or Android phone it was made on, a tablet, a watch, or for a Mac
+      the recording's size: the iPhone, Pixel or Galaxy phone it was made on, a tablet, a watch, or for a Mac
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
       recorded with Orbito's window recorder, or at a size no display has) floating as itself
       (`set_style` device: screen shows the recording alone, laptop, a phone, watch or watch-ultra;
@@ -516,6 +516,22 @@ let guideSections: [(title: String, body: String)] = [
       - Keep them clear of titles: a label goes on the side the control is nearer; put the
         headline on the other side, or set `side`.
       - Callouts ride the Titles row: switching it off or locking it covers them too.
+    """),
+    ("More devices", """
+    `edit_devices` works on Device 2, 3… (and a face cam) as `edit_timeline` and the canvas do on
+    Device 1.
+
+    - **add** a recording or screenshot as another device (`layout` arranges them all), or with
+      `after` (a clip's id) as the next clip on that same device: one phone showing one screen,
+      then another. A device's clips share its place, look and motion.
+    - **set** where it stands (x, y, z in device heights), its turn, size, `style` (screen: the
+      recording alone), which `device` it is and its `device_color` (as `set_style`'s, for this
+      device), name, when it shows and for how long; `linked` makes it move with Device 1.
+    - **split**, **delete_part**, **speed**, **freeze** cut a device's own recording, at a time on
+      its clip, without touching Device 1's.
+    - **move** gives any device a move of its own (no id: Device 1): it eases to a turn, a shift or
+      a zoom over `duration` and holds it. One or two per device; they read as deliberate.
+    - **list** shows each device: place, style, clips with their parts, moves.
     """),
     ("The timeline", """
     `edit_timeline` cuts the recording. Titles, camera moves and sounds follow the footage they're

@@ -8,6 +8,7 @@ extension AgentBridge {
     func editMore(_ op: String, args: [String: Any], agent: String) async throws -> [String: Any]? {
         switch op {
         case "edit_timeline": return try await editTimeline(args, agent: agent)
+        case "edit_devices": return try await editDevices(args, agent: agent)
         case "edit_audio": return try await editAudio(args, agent: agent)
         case "edit_captions": return try await editCaptions(args, agent: agent)
         case "polish": return try await polish(args, agent: agent)
@@ -388,10 +389,19 @@ extension AgentBridge {
             guard path.hasPrefix("/") else { throw Refusal("BAD_REQUEST", "folder is an absolute path.") }
             folder = URL(fileURLWithPath: path, isDirectory: true)
         }
+        // The end card's icon: a picture file, or cut from the recording (as set_style takes them).
+        var logo: URL?
+        if let path = args["logo"] as? String, !path.isEmpty {
+            guard FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No picture at \(path).") }
+            logo = URL(fileURLWithPath: path)
+        } else if let spec = args["logo_from_recording"] {
+            logo = try await logoFromRecording(spec, model: model)
+        }
         var made = MadeVideo()
         _ = try await model.agentStep("Make It for Me", agent: agent, group: group(args)) {
             made = try await model.makeVideo(for: destination, headline: args["headline"] as? String,
-                                             appName: args["app_name"] as? String, music: music, folder: folder)
+                                             appName: args["app_name"] as? String, music: music, folder: folder,
+                                             button: args["button"] as? String, logo: logo)
         }
         return describe(model).merging([
             "did": made.summary,
@@ -571,8 +581,12 @@ extension AgentBridge {
         }
         let left = await model.fullReview()
         let starts = model.workingEdits.starts, segs = model.workingEdits.segments
+        // A recording too small to close in on sharply: the director keeps every shot wide. Said,
+        // so the board isn't read as framed close when it plays wide.
+        let wideOnly = !model.directorClosesIn
+        let small = "wide: the recording is \(Int(model.preview.videoSize.width)) px across, too few to close in without blurring"
         let list: [[String: Any]] = shots.indices.map { i in
-            var d: [String: Any] = ["shot": i + 1, "framed": framed[i]]
+            var d: [String: Any] = ["shot": i + 1, "framed": wideOnly && close[i] ? small : framed[i]]
             if i < starts.count { d["start"] = starts[i] - model.preview.trimStart; d["end"] = starts[i] + segs[i].duration - model.preview.trimStart }
             if let w = shots[i].words { d["words"] = w }
             if let h = hints[i] { d["hint"] = h }
@@ -585,6 +599,9 @@ extension AgentBridge {
             "shots": list,
             "clips": clips(model),
             "left_to_check": left.map { ["kind": $0.kind.rawValue, "start": $0.start, "end": $0.end, "message": $0.message] },
+            "close_ups": wideOnly && close.contains(true)
+                ? "None: the recording is \(Int(model.preview.videoSize.width)) px across, so every shot plays wide. A recording at the Mac's full (Retina) size closes in; a zoom added with edit_camera magnifies the recording's pixels." as Any
+                : NSNull(),
             "note": "The camera is the director's, made from your board, and is made again from it when the shape or template changes. polish_project keeps it, holds the ending, lines it up with the music and makes the titles readable; it also cuts stretches inside your shots where nothing happens.",
         ]) { $1 }
     }
