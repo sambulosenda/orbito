@@ -217,6 +217,31 @@ fn loop_point(angle: f32, centre_z: f32) -> Vec2 {
     Vec2::new((1.0 - BAND_T / 2.0) * bend(s), centre_z + LOOP_DEPTH * bend(c))
 }
 
+/// Where the band leaves the case (the loop's angle there) and the loop's middle, front to back.
+fn loop_lug(d: &PhoneDims) -> (f32, f32) {
+    let k = spec(d.model);
+    let lug_y = case_half(d).y - 3.0 * k.mm;
+    let lug = (lug_y / (1.0 - BAND_T / 2.0)).clamp(0.0, 1.0).powf(1.0 / LOOP_ROUND).asin();
+    (lug, -0.25 * k.half_depth - loop_point(lug, 0.0).y)
+}
+
+/// The band's loop behind the case, as points round it (x, y, z), for keeping the whole watch in
+/// the frame as it turns: it reaches well behind the case, where the device's own depth doesn't.
+/// None in the flat look, which has no band.
+pub fn loop_reach(d: &PhoneDims) -> Vec<Vec3> {
+    if d.flat {
+        return Vec::new();
+    }
+    let (lug, centre_z) = loop_lug(d);
+    let half_w = case_half(d).x * 0.6;
+    (0..=16)
+        .flat_map(|i| {
+            let p = loop_point(lug + i as f32 / 16.0 * (std::f32::consts::TAU - 2.0 * lug), centre_z);
+            [Vec3::new(half_w, p.x, p.y), Vec3::new(-half_w, p.x, p.y)]
+        })
+        .collect()
+}
+
 /// The screen: flat over the middle of the glass, and on the smaller watch following the
 /// glass down where its dome begins, so the picture's edge bends away with it and catches the
 /// light as the glass does. UV (0,0) is the top-left of the video frame.
@@ -404,9 +429,7 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     // and as wide as the case lets it be; it narrows over the first centimetre. It's shaded as
     // it stands (the shader's baked shadow): darker inside the loop, toward its back, and
     // where it goes into the case.
-    let lug_y = half.y - 3.0 * mm;
-    let lug = (lug_y / (1.0 - BAND_T / 2.0)).clamp(0.0, 1.0).powf(1.0 / LOOP_ROUND).asin();
-    let centre_z = -0.25 * hd - (loop_point(lug, 0.0).y);
+    let (lug, centre_z) = loop_lug(d);
     let centre = Vec2::new(0.0, centre_z);
     let section = outline(1.0, BAND_T / 2.0, BAND_T * 0.46, 6);
     // Enough steps that the loop's turn is a curve at 4K, not a run of flats. (The larger one's
@@ -529,6 +552,11 @@ mod tests {
             let (lo, hi) = s.vertices.iter().fold((1.0f32, 0.0f32), |(lo, hi), v| (lo.min(v.uv[0]).min(v.uv[1]), hi.max(v.uv[0]).max(v.uv[1])));
             assert!(lo.abs() < 1e-4 && (hi - 1.0).abs() < 1e-4, "{lo} {hi}");
         }
+        // The loop's reach is the band's own: as tall as the device, well behind the case, and
+        // none in the flat look.
+        let reach = loop_reach(&d);
+        assert!(reach.iter().all(|p| p.y.abs() <= 1.0) && reach.iter().any(|p| p.z < -1.2), "{reach:?}");
+        assert!(loop_reach(&flat_dims(0.84, DeviceSize::Watch)).is_empty());
         // The flat look keeps which watch it is.
         assert_eq!(flat_dims(0.82, DeviceSize::WatchUltra).model, DeviceSize::WatchUltra);
     }

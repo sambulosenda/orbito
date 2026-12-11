@@ -2194,7 +2194,12 @@ impl Engine {
         // The lid's corners (a laptop's base, reaching out toward the camera, swings well past the
         // frame's bottom with the least sway: it's cropped there, as a close shot of a laptop is).
         let cy = self.dims.centre_y;
-        let points = [(hw, cy + hh, hd), (-hw, cy + hh, hd), (hw, cy - hh, hd), (-hw, cy - hh, hd), (hw, cy + hh, -hd), (-hw, cy + hh, -hd), (hw, cy - hh, -hd), (-hw, cy - hh, -hd)];
+        let mut points = vec![(hw, cy + hh, hd), (-hw, cy + hh, hd), (hw, cy - hh, hd), (-hw, cy - hh, hd), (hw, cy + hh, -hd), (-hw, cy + hh, -hd), (hw, cy - hh, -hd), (-hw, cy - hh, -hd)];
+        // A watch's band loops far behind its case: tipped, the back of the loop swings down or
+        // up past where the case's own depth would reach.
+        if matches!(self.dims.model, mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra) {
+            points.extend(watch::loop_reach(&self.dims).into_iter().map(|p| (p.x, p.y, p.z)));
+        }
         // (A laptop is shot on a longer lens, from further back: what comes toward the camera
         // counts for that much less, as in `size_framing_for`.)
         let near_k = if self.dims.base.is_some() { 1.0 / LAPTOP_LENS } else { 1.0 };
