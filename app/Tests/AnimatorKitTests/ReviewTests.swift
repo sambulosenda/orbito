@@ -273,21 +273,23 @@ final class ReviewTests: XCTestCase {
         XCTAssertTrue(Review.check(i).isEmpty, "one sample: a moment")
     }
 
-    /// A headline behind the device that only a close-up hides comes in front of it on a backing,
-    /// where it stands, rather than off to a corner the close-up crops anyway.
-    func testAHeadlineHiddenOnlyByACloseUpComesInFront() {
+    /// A headline behind the device that only a close-up hides is never brought in front of it
+    /// (over the screen the close-up is there to show) nor sent to a corner the close-up crops: it
+    /// stays where it stands, behind, and is listed, since the close-up is what's wrong.
+    func testAHeadlineHiddenOnlyByACloseUpStaysBehindAndIsListed() {
         var t = title("Plan the week", at: 0.5, for: 10, y: 0.17)
         t.depth = .back
         let clear = CGRect(x: 0.15, y: 0.3, width: 0.7, height: 0.6), close = CGRect(x: 0.05, y: 0.04, width: 0.9, height: 0.9)
         let device = device(clear, from: 0, to: 4.75) + device(close, from: 5, to: 6) + device(clear, from: 6.25, to: 12)
         var placed = t
         let r = Review.place(&placed, aspect: .portrait, content: 12, device: device)
-        XCTAssertTrue(r.cleared)
-        XCTAssertEqual(placed.depth, .front)
-        XCTAssertEqual(placed.background, .pill)
-        XCTAssertEqual(placed.x, t.x)
-        XCTAssertEqual(placed.y, t.y)
-        XCTAssertFalse(Review.onDevice(placed, aspect: .portrait, content: 12, device: device))
+        XCTAssertFalse(r.cleared)
+        XCTAssertEqual(placed, t)
+        XCTAssertTrue(Review.onDevice(placed, aspect: .portrait, content: 12, device: device))
+        var i = input(.portrait)
+        i.titles = [placed]
+        i.device = [.portrait: device]
+        XCTAssertEqual(Review.check(i).map(\.kind), [.titleOnDevice])
     }
 
     /// The device passing over a title for a moment (a move, its entrance) isn't listed.

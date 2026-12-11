@@ -528,8 +528,9 @@ extension AgentBridge {
         // The cut, the words, the camera, then the words placed clear of the device as it now moves.
         let made = shots
         let finalPlan = plan
-        // The shots framed close: a title over one goes on a backing, in front of the device, so
-        // it reads over the screen and the close-up needn't pull back to keep it in view.
+        // A shot's words stay beside the device, never over its screen, even where the shot is
+        // framed close: the director pulls the camera back while they're up rather than cover the
+        // part of the app the close-up is there to show.
         let close = shots.indices.map { i in plan.contains { $0.from == shots[i].from && $0.to == shots[i].to && !$0.wide } }
         _ = try await model.agentStep("Storyboard", agent: agent, group: group(args)) {
             var e = model.workingEdits
@@ -547,7 +548,6 @@ extension AgentBridge {
                     // The same words over shots in a row: one title across them.
                     if i > 0, made[i - 1].words == words, var last = added.popLast() {
                         last.duration = max(Review.readingTime(words), b - 0.15 - last.start)
-                        if close[i] { last = Review.backed(last); last.depth = .front }
                         added.append(last)
                         continue
                     }
@@ -556,7 +556,6 @@ extension AgentBridge {
                     t.text = words
                     t.start = a + 0.15
                     t.duration = max(Review.readingTime(words), b - a - 0.3)
-                    if close[i] { t = Review.backed(t); t.depth = .front }
                     added.append(t)
                 }
                 // With the device to one side of a wide frame, the words go on the other side (as a
@@ -564,7 +563,7 @@ extension AgentBridge {
                 let side = model.style.deviceX
                 if model.aspect == .landscape, abs(side) > 0.05 {
                     added = added.map { t in
-                        guard t.background == .none else { return t } // on a backing, over a close-up
+                        guard t.background == .none else { return t } // the template's own backing: where it put it
                         return Template.beside(t, deviceOnRight: side > 0, wide: model.deviceIsWide)
                     }
                 }

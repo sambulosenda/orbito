@@ -729,13 +729,13 @@ extension Review {
             t.y = Float(y)
         }
         guard onDevice(t, aspect: aspect, content: content, device: device) else { return (!fits, false) }
-        // Behind the device and hidden only while the camera's in close: in front of it on a
-        // backing, where it stands (as a storyboard's titles over close-ups are). Moved away it
-        // would only go to a corner the close-up crops anyway.
+        // Behind the device and hidden only while the camera's in close: the close-up is what's
+        // wrong, not where the title stands. It stays, for the review to list: brought in front it
+        // would cover the very part of the app the close-up is there to show, and moved away it
+        // would only go to a corner the close-up crops anyway. (The director pulls back where it
+        // would hide a title, so its own close-ups never leave one hidden.)
         if hiddenByCloseUp(t, aspect: aspect, content: content, device: device) {
-            t = backed(t)
-            t.depth = .front
-            return (true, true)
+            return (!fits, false)
         }
         if let spot = clearSpot(t, near: before, aspect: aspect, content: content, device: device, others: others) {
             t = spot
