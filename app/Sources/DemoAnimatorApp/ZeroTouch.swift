@@ -259,7 +259,10 @@ extension AgentBridge {
                 // isn't what the tap is allowed by. No picture, no tap.
                 spotRefused = nil
                 let seen = try? await hands.look(at: screen, longest: 1100)
-                let no = await Task.detached(priority: .userInitiated) { seen.map { TakeBrain.spotRefusal(x: x, y: y, picture: $0) } ?? "the screen couldn't be pictured to check that spot." }.value
+                // A wordless spot is tapped only on a screen drawn without names (read now too:
+                // unread, it isn't taken for one).
+                let drawn = (try? await read()).map(TakeBrain.needsPicture) ?? false
+                let no = await Task.detached(priority: .userInitiated) { seen.map { TakeBrain.spotRefusal(x: x, y: y, picture: $0, drawn: drawn) } ?? "the screen couldn't be pictured to check that spot." }.value
                 if let no {
                     spotRefused = no
                     say("refused to \(TakeBrain.words(for: step)): \(no)")

@@ -146,14 +146,20 @@ final class TakeBrainTests: XCTestCase {
             return data as Data
         }
         let menu = try screen([("Play", 500), ("Buy coins", 900)])
-        XCTAssertNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: menu))
-        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.45, y: 0.71, picture: menu))
-        // Nothing drawn with words there (an orb): allowed.
-        XCTAssertNil(TakeBrain.spotRefusal(x: 0.5, y: 0.1, picture: menu))
+        XCTAssertNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: menu, drawn: true))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.45, y: 0.71, picture: menu, drawn: true))
+        // Nothing drawn with words there (an orb): allowed on a screen drawn without names.
+        XCTAssertNil(TakeBrain.spotRefusal(x: 0.5, y: 0.1, picture: menu, drawn: true))
+        // In an app whose controls have names, a wordless spot (an icon: a bin, a share button)
+        // isn't tapped: nothing says what it does. Words that may be tapped still are, and
+        // those that may not still aren't.
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.5, y: 0.1, picture: menu, drawn: false))
+        XCTAssertNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: menu, drawn: false))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.45, y: 0.71, picture: menu, drawn: false))
         // A paywall anywhere on the picture, or no picture: no tap by place.
         let paywall = try screen([("Play", 500), ("Start your free trial", 900)])
-        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: paywall))
-        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.5, y: 0.5, picture: Data()))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.42, y: 0.40, picture: paywall, drawn: true))
+        XCTAssertNotNil(TakeBrain.spotRefusal(x: 0.5, y: 0.5, picture: Data(), drawn: true))
     }
 
     func testATapByPlaceIsJudgedByThePicture() throws {

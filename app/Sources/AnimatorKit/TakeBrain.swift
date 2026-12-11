@@ -113,8 +113,11 @@ public enum TakeBrain {
     /// just before it; nil when it may be made. What Claude says is at the spot isn't taken on
     /// trust: the words there are read off the picture, and they must be ones Orbito may tap.
     /// A screen whose words sell something takes no tap by place at all, and neither does one
-    /// that can't be read (no picture).
-    public static func spotRefusal(x: Double, y: Double, picture: Data) -> String? {
+    /// that can't be read (no picture). A spot with no words at it (an icon, a shape) is tapped
+    /// only where the screen is `drawn` without names (a game, a canvas: see `needsPicture`):
+    /// in an app whose controls have names, a wordless spot could be anything, a bin or a share
+    /// button as soon as a board's square, and nothing says which.
+    public static func spotRefusal(x: Double, y: Double, picture: Data, drawn: Bool) -> String? {
         guard let source = CGImageSourceCreateWithData(picture as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return "the screen couldn't be pictured to check that spot."
         }
@@ -129,10 +132,10 @@ public enum TakeBrain {
         if let selling = lines.first(where: { line in TakePlanner.paywallWords.contains(where: line.lowercased().contains) }) {
             return "this screen sells something (“\(selling)”): nothing on it is tapped by place."
         }
-        if let there = TapTargets.locate(in: image, at: CGPoint(x: x, y: y))?.text, !TakePlanner.isSafe(there) {
-            return "Orbito never taps “\(there)” by itself."
+        guard let there = TapTargets.locate(in: image, at: CGPoint(x: x, y: y))?.text, !there.trimmingCharacters(in: .whitespaces).isEmpty else {
+            return drawn ? nil : "nothing is written at that spot to say what it does, and this screen's controls have names: tap one by its number."
         }
-        return nil
+        return TakePlanner.isSafe(there) ? nil : "Orbito never taps “\(there)” by itself."
     }
 
     /// Whether two pictures of the screen (PNGs) show different things below the status bar:
