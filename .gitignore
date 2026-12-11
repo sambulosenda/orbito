@@ -27,3 +27,12 @@ app/.build-appstore/
 
 # Wrangler state
 .wrangler/
+
+# Promo footage and renders: made by the promo scripts and Orbito, kept out of git
+promo/public/*.mp4
+promo/public/*.wav
+promo/footage/*.mp4
+promo/footage/*.orbito/
+# The hands prototype's build output and Python caches
+tools/hands/out/
+__pycache__/

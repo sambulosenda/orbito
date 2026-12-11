@@ -3,6 +3,7 @@ import { Composition } from "remotion";
 import { Promo, PROMO_FRAMES } from "./Promo";
 import { Feature, FEATURE_FRAMES } from "./feature/Feature";
 import { AppRecording, REC_FPS, REC_FRAMES } from "./recording/AppRecording";
+import { SampleApp, SAMPLE_FPS, SAMPLE_FRAMES } from "./recording/SampleApp";
 
 export const RemotionRoot: React.FC = () => (
   <>
@@ -11,6 +12,14 @@ export const RemotionRoot: React.FC = () => (
     component={AppRecording}
     durationInFrames={REC_FRAMES}
     fps={REC_FPS}
+    width={1206}
+    height={2622}
+  />
+  <Composition
+    id="SampleApp"
+    component={SampleApp}
+    durationInFrames={SAMPLE_FRAMES}
+    fps={SAMPLE_FPS}
     width={1206}
     height={2622}
   />
