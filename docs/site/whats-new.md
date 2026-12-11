@@ -1,5 +1,16 @@
 # What's new in Orbito
 
+## 1.4, 11 December 2026
+
+- **Android phones**: Pixel 10 Pro, Pixel 10 Pro XL and Galaxy S26 Ultra, each in its own finishes, in place of one generic Android phone.
+- **Realistic devices that hold up beside the real ones**: the iPhone shows its app clean behind a thin rail and a deep black border; the MacBook has its true-size notch, a keyboard with keys sunk in a well and printed legends, and Touch ID; the iPhone Duo has its real edge and hinge, and hands over between its screens as it folds; the watch's band is a loop you can see through. Backs hold up facing the light.
+- **Stage**: a look and a template: a plain dark studio with a faint light on the floor under the device.
+- **Titles beside close-ups**: a title stays beside the device and the camera pulls back while it's up, instead of covering the part of the app the close-up is there to show.
+- **Laptop orbits**: High Orbit and Low Orbit show a MacBook from above and from low down, not its underside.
+- **Foldable takes**: a take on the iPhone Duo no longer shows a blank screen as it opens or shuts.
+- **Make Videos of My App (Beta)**: a spot with nothing written at it is tapped only on a screen the app draws without names, such as a game.
+- **Agents**: an agent can choose which device a second or third device is, and its finish.
+
 ## 1.3, 9 December 2026
 
 - **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Orbito still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
