@@ -562,7 +562,13 @@ extension AgentBridge {
         }
         // The last screen held, to end on it.
         try await Task.sleep(for: .seconds(3))
-        let stopped = try await record(["op": "stop"])
+        let stopped: [String: Any]
+        do { stopped = try await record(["op": "stop"]) } catch var refusal as Refusal {
+            // (What it played, and what the recorder said if it ended by itself.)
+            let said = models.map(\.recordingStatus).filter { !$0.isEmpty }
+            refusal.message += " [take: \(steps.count) steps; \(run.log.suffix(8).joined(separator: "; "))]" + (said.isEmpty ? "" : " [recorder: \(said.joined(separator: "; "))]")
+            throw refusal
+        }
         if kept != nil {
             await leaveAsFound()
             say("put \(app.name)'s data back as it was")
