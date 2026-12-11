@@ -17,6 +17,51 @@
         "value": "instrument sans",
         "createdAt": "2026-12-05T12:47:02.465Z",
         "reason": "user confirmed 2026-12-05: compared against three alternatives on the real hero, chose to keep Instrument Sans"
+      },
+      {
+        "rule": "low-contrast",
+        "value": "*",
+        "files": [
+          "taste/matte/index.html"
+        ],
+        "createdAt": "2026-12-06T19:44:11.047Z",
+        "reason": "Claude: taste/matte is a reference canvas reproducing matte.app's own faint list items and orange button glow as measured; not Orbito UI"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "taste/matte/index.html"
+        ],
+        "createdAt": "2026-12-06T19:44:11.075Z",
+        "reason": "Claude: taste/matte is a reference canvas reproducing matte.app's own faint list items and orange button glow as measured; not Orbito UI"
+      },
+      {
+        "rule": "extreme-negative-tracking",
+        "value": "*",
+        "files": [
+          "taste/matte/index.html"
+        ],
+        "createdAt": "2026-12-06T19:44:21.436Z",
+        "reason": "Claude: taste/matte reproduces matte.app's measured fonts (Inter, Space Grotesk) and -0.045em tracking as a reference; not Orbito UI"
+      },
+      {
+        "rule": "overused-font",
+        "value": "*",
+        "files": [
+          "taste/matte/index.html"
+        ],
+        "createdAt": "2026-12-06T19:44:21.465Z",
+        "reason": "Claude: taste/matte reproduces matte.app's measured fonts (Inter, Space Grotesk) and -0.045em tracking as a reference; not Orbito UI"
+      },
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "taste/orbito/index.html"
+        ],
+        "createdAt": "2026-12-06T19:49:42.718Z",
+        "reason": "Claude: taste/orbito records the live site's measured hero button shadow (0 14px 32px -10px indigo, offset, on white)"
       }
     ]
   }
