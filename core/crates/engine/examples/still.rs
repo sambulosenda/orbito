@@ -16,10 +16,20 @@ fn main() {
 
     // Fake app screen: header bar, cards, checker in a corner so cropping/orientation is visible.
     // SCREEN=WxH: the recording's size, e.g. 2622x1206 for a landscape phone, 2048x2732 for a tablet.
-    let (sw, sh) = std::env::var("SCREEN")
+    let (mut sw, mut sh) = std::env::var("SCREEN")
         .ok()
         .and_then(|v| v.split_once('x').and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))))
         .unwrap_or((1206u32, 2622u32));
+    // SCREEN_IMAGE=<file.png>: that picture on the screen (8-bit RGB or RGBA), at its own size.
+    let picture = std::env::var("SCREEN_IMAGE").ok().map(|path| {
+        let mut reader = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).expect("SCREEN_IMAGE"))).read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let n = match info.color_type { png::ColorType::Rgba => 4, png::ColorType::Rgb => 3, other => panic!("SCREEN_IMAGE is {other:?}: RGB or RGBA") };
+        let rgba: Vec<u8> = buf[..info.buffer_size()].chunks(n).flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        (info.width, info.height, rgba)
+    });
+    if let Some((w, h, _)) = &picture { (sw, sh) = (*w, *h); }
     let gradient = std::env::var("SCREEN_PATTERN").as_deref() == Ok("gradient");
     let mut img = vec![0u8; (sw * sh * 4) as usize];
     for y in 0..sh {
@@ -49,6 +59,8 @@ fn main() {
             img[i..i + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
     }
+
+    if let Some((_, _, rgba)) = picture { img = rgba; }
 
     let mut cfg = EngineConfig::new(w, h, sw as f32 / sh as f32);
     // DEVICE_MODEL=<file.glb>: a loaded device in place of the procedural phone.

@@ -17,10 +17,15 @@ use crate::mesh::{outline, squircle_outline, DeviceColor, DeviceSize, Mesh, Phon
 use glam::{Mat4, Vec2, Vec3};
 
 /// The case's half height, the band's loop being 1.
-const CASE: f32 = 0.78;
+/// (Two thirds of it, about: the loop stands well over the case top and bottom, so there's
+/// daylight through it either side of the case when the watch turns. At 0.78 the band was a
+/// tube close behind the case.)
+const CASE: f32 = 0.70;
 /// The band: its thickness, and how far back its loop reaches behind the case.
 const BAND_T: f32 = 2.6 * 2.0 * CASE / 46.0;
-const LOOP_DEPTH: f32 = 0.66;
+const LOOP_DEPTH: f32 = 0.86;
+/// How round the loop is: 1 an ellipse, less squarer.
+const LOOP_ROUND: f32 = 0.9;
 
 /// One watch's measures, in world units.
 #[derive(Clone, Copy)]
@@ -128,8 +133,11 @@ fn finish(color: DeviceColor, ultra: bool) -> (Part, Part) {
     let color = color.nearest_apple();
     let (mut metal, mut rough, band): ([f32; 3], f32, [f32; 3]) = match color {
         DeviceColor::Silver => ([0.56, 0.565, 0.58], 0.38, [0.115, 0.15, 0.21]),
-        // Polished, as a jet black case is.
-        DeviceColor::Black => ([0.02, 0.02, 0.023], 0.14, [0.012, 0.012, 0.014]),
+        // Jet black: glossy, but not a mirror. (At a mirror's finish its edge caught the studio
+        // as a white hairline all the way round, an outline drawn on the watch.)
+        // (Its band is slate, a tone up from the case: black on black, watch and band were one
+        // dark shape.)
+        DeviceColor::Black => ([0.026, 0.027, 0.03], 0.3, [0.031, 0.038, 0.042]),
         DeviceColor::Blue => ([0.05, 0.075, 0.15], 0.36, [0.035, 0.06, 0.13]),
         // Natural titanium with an orange band.
         DeviceColor::Orange => ([0.50, 0.47, 0.43], 0.34, [0.80, 0.22, 0.04]),
@@ -143,7 +151,7 @@ fn finish(color: DeviceColor, ultra: bool) -> (Part, Part) {
         // Titanium: natural, or black.
         (metal, rough) = if color == DeviceColor::Black { ([0.045, 0.045, 0.05], 0.3) } else { ([0.50, 0.47, 0.43], 0.34) };
     }
-    ((MAT_PBR, metal, [0.9, rough]), (MAT_PBR, band, [0.0, 0.62]))
+    ((MAT_PBR, metal, [0.9, rough]), (MAT_PBR, band, [0.0, 0.56]))
 }
 
 /// Turns each triangle added since `from` to face the way its vertices' normals say.
@@ -200,11 +208,12 @@ fn disc(mesh: &mut Mesh, xf: Mat4, r0: f32, r1: f32, part: Part) {
 }
 
 /// The band's loop in the device's y and z at `angle` (0 at the case's front, a quarter turn at
-/// the loop's top, half a turn at its back): squarer than an ellipse, so the band leaves the case
-/// nearly upright before it turns away.
+/// the loop's top, half a turn at its back): nearly a circle, as a fastened band with no wrist in
+/// it is, so it leaves the case leaning back. (Squarer and shallower, it was a cuff the case's
+/// own depth behind it.)
 fn loop_point(angle: f32, centre_z: f32) -> Vec2 {
     let (s, c) = angle.sin_cos();
-    let bend = |v: f32| v.abs().powf(2.0 / 3.0).copysign(v);
+    let bend = |v: f32| v.abs().powf(LOOP_ROUND).copysign(v);
     Vec2::new((1.0 - BAND_T / 2.0) * bend(s), centre_z + LOOP_DEPTH * bend(c))
 }
 
@@ -357,7 +366,7 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     }
     // The crown: a short knurled cylinder with a bevelled face, its foot inside the case; on
     // its face a fine ring (orange on the larger one).
-    let (rc, len, bevel) = if ultra { (3.7 * mm, 2.9 * mm, 0.5 * mm) } else { (3.4 * mm, 2.4 * mm, 0.5 * mm) };
+    let (rc, len, bevel) = if ultra { (3.7 * mm, 2.9 * mm, 0.5 * mm) } else { (3.85 * mm, 2.4 * mm, 0.5 * mm) };
     let crown_y = if ultra { 6.2 * mm } else { 7.0 * mm };
     let crown = [
         (rc, -1.5 * mm, 1.0, 0.0, false),
@@ -375,8 +384,8 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     // The side button: a long pill, nearly flush, in a hairline seam.
     let seam: Part = (MAT_PBR, [0.01, 0.01, 0.012], [0.0, 0.7]);
     let button_y = if ultra { -6.4 * mm } else { -7.5 * mm };
-    slab(&mut mesh, Vec2::new(5.45 * mm, 1.95 * mm), 1.95 * mm, 0.0003, 0.0001, right(button_y, stand), seam, seam, seam);
-    slab(&mut mesh, Vec2::new(5.2 * mm, 1.7 * mm), 1.7 * mm, 0.45 * mm, 0.2 * mm, right(button_y, stand), knob, knob, knob);
+    slab(&mut mesh, Vec2::new(5.75 * mm, 2.25 * mm), 2.25 * mm, 0.0003, 0.0001, right(button_y, stand), seam, seam, seam);
+    slab(&mut mesh, Vec2::new(5.5 * mm, 2.0 * mm), 2.0 * mm, 0.45 * mm, 0.2 * mm, right(button_y, stand), knob, knob, knob);
     // The microphone, between them.
     let hole: Part = (MAT_PBR, [0.006, 0.006, 0.007], [0.0, 0.8]);
     disc(&mut mesh, right(0.4 * mm, stand + 0.0003), 0.0, 0.45 * mm, hole);
@@ -396,7 +405,7 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     // it stands (the shader's baked shadow): darker inside the loop, toward its back, and
     // where it goes into the case.
     let lug_y = half.y - 3.0 * mm;
-    let lug = (lug_y / (1.0 - BAND_T / 2.0)).clamp(0.0, 1.0).powf(1.5).asin();
+    let lug = (lug_y / (1.0 - BAND_T / 2.0)).clamp(0.0, 1.0).powf(1.0 / LOOP_ROUND).asin();
     let centre_z = -0.25 * hd - (loop_point(lug, 0.0).y);
     let centre = Vec2::new(0.0, centre_z);
     let section = outline(1.0, BAND_T / 2.0, BAND_T * 0.46, 6);
@@ -428,7 +437,9 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
         // From the nearer lug, along the band.
         let from_lug = lengths[k as usize].min(along - lengths[k as usize]);
         let flare = (-from_lug / (7.0 * mm)).exp();
-        let half_w = half.x * (0.70 + 0.14 * flare);
+        // (A 24 mm band on a 39.5 mm case: at seven tenths of the case all the way round, the
+        // loop was a cuff.)
+        let half_w = half.x * (0.60 + 0.22 * flare);
         let behind = ((front_z - p.y) / (2.0 * LOOP_DEPTH)).clamp(0.0, 1.0);
         // The ribs: the outer face rises and falls along the band, their valleys in shadow;
         // none in the first few millimetres, where the band goes into the case.
@@ -439,9 +450,20 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
             let outer = n.y > 0.3;
             let lift = if outer { 0.75 * mm * ribbed * wave } else { 0.0 };
             let mut v = vertex(Vec3::new(x, p.x, p.y) + out * (q.y + lift), Vec3::X * n.x + out * n.y, band);
-            let inside = if n.y < -0.3 { 0.38 } else { 0.0 };
+            // Inside the loop: the back of it faces the light past the case and is the band's
+            // palest part; under the arch at the top and over the one at the bottom it's in
+            // the band's own shade. (Darkest at the back, the loop read as a solid tube.)
+            let inner_face = n.y < -0.3;
+            let inside = if inner_face { 0.1 + 0.5 * (1.0 - (-out.z).clamp(0.0, 1.0)).powf(1.5) } else { 0.0 };
+            let behind = if inner_face { 0.0 } else { behind };
             let valley = if outer { 0.4 * ribbed * (1.0 - wave) } else { 0.0 };
-            v.uv[0] = (0.42 * behind + inside + valley + 0.3 * (-from_lug / (2.5 * mm)).exp()).min(0.85);
+            v.uv[0] = (0.3 * behind + inside + valley + 0.3 * (-from_lug / (2.5 * mm)).exp()).min(0.85);
+            // Over the top of the loop the band's outside faces the studio's top light, which
+            // the key light's shading alone leaves as dark as its underside.
+            if outer {
+                let top = 1.0 + 0.55 * out.y.max(0.0);
+                v.color = [v.color[0] * top, v.color[1] * top, v.color[2] * top];
+            }
             mesh.vertices.push(v);
         }
     }
@@ -456,16 +478,27 @@ pub fn body(d: &PhoneDims, color: DeviceColor) -> Mesh {
     let stud: Vec<(f32, f32, f32, f32, bool)> = (0..=5)
         .map(|k| {
             let u = k as f32 / 5.0;
-            (1.7 * mm * u, 0.5 * mm * (1.0 - u * u), 0.6 * u, 1.0, false)
+            (2.6 * mm * u, 0.8 * mm * (1.0 - u * u), 0.6 * u, 1.0, false)
         })
         .collect();
     if ultra {
         return mesh;
     }
-    lathe(&mut mesh, on_band(pi + 0.12, 0.0), &stud, polished, 0.0);
+    // The pin: a small domed head outside, the brightest thing on the band.
+    // (Satin, not mirror: a mirror shows the dark studio and the pin went black.)
+    let steel: Part = (MAT_PBR, [0.74, 0.75, 0.77], [0.55, 0.45]);
+    lathe(&mut mesh, on_band(pi + 0.16, 0.0), &stud, steel, 0.0);
+    // And its foot, a flat steel disc on the band's inside: what shows through the loop from
+    // the front when the watch turns.
+    let (p, out) = frame(pi + 0.16);
+    let inner = Mat4::from_cols(Vec3::X.extend(0.0), Vec3::X.cross(out).extend(0.0), (-out).extend(0.0), (Vec3::new(0.0, p.x, p.y) - out * (BAND_T / 2.0 + 0.0006)).extend(1.0));
+    // (Standing 0.5 mm off it: the band curves, and a disc flat against it was buried top and
+    // bottom, a bar.)
+    let (fr, fh) = (4.6 * mm, 0.5 * mm);
+    lathe(&mut mesh, inner, &[(0.0, fh, 0.0, 1.0, false), (fr, fh, 0.0, 1.0, false), (fr, fh, 1.0, 0.0, false), (fr, -fh, 1.0, 0.0, false)], steel, 0.0);
     let punched: Part = (MAT_PBR, [band.1[0] * 0.12, band.1[1] * 0.12, band.1[2] * 0.12], [0.0, 0.8]);
     for k in 1..=5 {
-        disc(&mut mesh, on_band(pi + 0.12 + 0.11 * k as f32, 0.0003), 0.0, 1.0 * mm, punched);
+        disc(&mut mesh, on_band(pi + 0.16 + 0.13 + 0.085 * k as f32, 0.0003), 0.0, 1.0 * mm, punched);
     }
     mesh
 }
