@@ -100,6 +100,12 @@ fn main() {
     let knob = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
     if let Some(v) = knob("LENS_BLUR") { cfg.style.lens_blur = v; }
     if let Some(v) = knob("FOCUS") { cfg.style.focus_offset = v; }
+    if std::env::var("ENV_BG").as_deref() == Ok("1") { cfg.style.env_background = true; }
+    if let Some(v) = knob("ENV_CONTRAST") { cfg.style.env_contrast = v; }
+    if let Some(v) = knob("ENV_PITCH") { cfg.style.env_pitch_deg = v; }
+    if let Some(v) = knob("ENV_INT") { cfg.style.env_intensity = v; }
+    if let Some(v) = knob("ENV_YAW") { cfg.style.env_yaw_deg = v; }
+    if let Some(v) = knob("REFLECTION") { cfg.style.reflection = v; }
     if let Some(v) = knob("BLOOM") { cfg.style.bloom = v; }
     if let Some(v) = knob("SCREEN_LIGHT") { cfg.style.screen_light = v; }
     // YAW / PITCH (degrees): turn the device, e.g. YAW=180 for the back. CLAY=1 for the clay look.
@@ -107,6 +113,7 @@ fn main() {
     if let Some(v) = knob("PITCH") { cfg.style.device_pitch_deg = v; }
     if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
+    if std::env::var("LID").as_deref() == Ok("0") { cfg.style.lid_intro = false; }
     if std::env::var("SHADOW_BELOW").is_ok() { cfg.style.shadow_below = true; }
     if let Some(v) = knob("SHADOW_DISTANCE") { cfg.style.shadow_distance = v; }
     if let Ok(c) = std::env::var("SHADOW_TINT") {
@@ -137,6 +144,29 @@ fn main() {
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
+        Ok("monitor") => cfg.style.device_size = engine::mesh::DeviceSize::Monitor,
+        _ => {}
+    }
+    match std::env::var("STAGE").as_deref() {
+        Ok("concrete") => cfg.style.stage = engine::Stage::Concrete,
+        Ok("walnut") => cfg.style.stage = engine::Stage::Walnut,
+        Ok("oak") => cfg.style.stage = engine::Stage::Oak,
+        Ok("obsidian") => cfg.style.stage = engine::Stage::Obsidian,
+        Ok("loft") => cfg.style.stage = engine::Stage::Loft,
+        Ok("midnight") => cfg.style.stage = engine::Stage::Midnight,
+        _ => {}
+    }
+    if let Some(v) = knob("GRAIN") { cfg.style.bg_grain = v; }
+    if let Some(v) = knob("BLOOM") { cfg.style.bloom = v; }
+    if let Some(v) = knob("BLUR") { cfg.style.lens_blur = v; }
+    if std::env::var("PROPS").as_deref() == Ok("0") { cfg.style.stage_props = false; }
+    if let Ok(m) = std::env::var("PROP_MASK") {
+        if let Ok(v) = m.parse::<u32>() { cfg.style.stage_prop_mask = v; }
+    }
+    match std::env::var("MOOD").as_deref() {
+        Ok("daylight") => cfg.style.stage_mood = engine::StageMood::Daylight,
+        Ok("golden") => cfg.style.stage_mood = engine::StageMood::GoldenHour,
+        Ok("night") => cfg.style.stage_mood = engine::StageMood::Night,
         _ => {}
     }
     if let Ok(p) = std::env::var("POSE") {
@@ -171,10 +201,57 @@ fn main() {
         use engine::envmap::Studio;
         cfg.style.studio = match studio.as_str() {
             "soft" => Studio::Soft, "strips" => Studio::Strips, "ring" => Studio::Ring,
-            "rim" => Studio::Rim, "bright" => Studio::Bright, _ => panic!("unknown STUDIO"),
+            "rim" => Studio::Rim, "bright" => Studio::Bright, "halo" => Studio::Halo, _ => panic!("unknown STUDIO"),
         };
     }
     let mut engine = Engine::new(cfg).expect("engine");
+    let ecosystem = std::env::var("ECOSYSTEM").as_deref() == Ok("1");
+    if ecosystem {
+        engine.set_primary_placement(engine::PrimaryPlacement { pos_x: -0.15, pos_y: 0.0, pos_z: 0.0, scale: 1.0 });
+        let phone = engine::ExtraDeviceConfig {
+            screen_aspect: 1206.0 / 2622.0,
+            input_quarter_turns: 0,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            start: 0.0,
+            end: 10.0,
+            pos_x: 0.80,
+            pos_y: 0.264,
+            pos_z: 0.14,
+            scale: 0.56,
+            yaw_deg: -18.0,
+            pitch_deg: 0.0,
+            roll_deg: 0.0,
+            device_model: None,
+            device_color: engine::mesh::DeviceColor::Burgundy,
+            device_size: engine::mesh::DeviceSize::ProMax,
+            device_logo: true,
+            flat: false,
+            screen_only: false,
+            screen_corner: 0.0,
+            clay: false,
+            clay_color: [0.9; 3],
+            corner_radius: 0.5,
+            linked: true,
+            preset: engine::Preset::Static,
+            motion_speed: 1.0,
+            motion_bounce: 1.0,
+            enter: None,
+            leave: None,
+            rotation_markers: vec![],
+            censors: vec![],
+            touches: vec![],
+            touch_offset: 0.0,
+            indicator_radius: 0.0,
+            ripple_size: 0.0,
+            ripple_color: [1.0; 3],
+            ripple_auto_color: false,
+            hide_indicators: false,
+            device_moves: vec![],
+            face_cam: None,
+            motion_start: None,
+        };
+        engine.set_extra_devices(vec![phone]);
+    }
     // TRANSITION=slide|flip|tumble|drop|push: a 1 s transition at a cut at t = 2.
     let mut times = vec![0.0, 0.3, 0.5, 0.8, 1.5, 4.0];
     if let Ok(list) = std::env::var("TIMES") {
@@ -210,7 +287,9 @@ fn main() {
     let view = input.create_view(&Default::default());
     for t in times {
         // MOTION_BLUR=1: 30 fps frames with the default 180 degree shutter.
-        let px = if std::env::var("MOTION_BLUR").is_ok() {
+        let px = if ecosystem {
+            engine.render_to_rgba_multi(t, &view, &[Some(&view)])
+        } else if std::env::var("MOTION_BLUR").is_ok() {
             engine.render_to_rgba_blurred(t, 1.0 / 30.0, std::env::var("MB_SAMPLES").ok().and_then(|v| v.parse().ok()).unwrap_or(32), &view)
         } else {
             engine.render_to_rgba(t, &view)

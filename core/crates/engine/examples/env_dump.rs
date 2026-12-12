@@ -12,7 +12,7 @@ fn half(b: u16) -> f32 {
 fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
     std::fs::create_dir_all(&out).unwrap();
-    for s in [Studio::Soft, Studio::Strips, Studio::Ring, Studio::Rim, Studio::Bright] {
+    for s in [Studio::Soft, Studio::Strips, Studio::Ring, Studio::Rim, Studio::Bright, Studio::Halo] {
         let m = envmap::studio(s);
         for k in [0usize, 3, 6] {
             let (w, h) = (envmap::BASE_W >> k, envmap::BASE_H >> k);

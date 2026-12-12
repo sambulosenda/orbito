@@ -129,7 +129,10 @@ final class StyleCodingTests: XCTestCase {
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "duo", "watch", "watch-ultra"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "duo", "watch", "watch-ultra", "monitor"])
+        XCTAssertEqual(Set(Stage.names.map(\.0)), ["none", "concrete", "walnut", "oak", "obsidian"])
+        XCTAssertEqual(Set(Stage.allCases), Set(Stage.names.map(\.1)))
+        for (name, value) in Stage.names { XCTAssertEqual(Stage.named(name), value) }
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange",
                                                          "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"])
         // Every finish a phone comes in can be saved.

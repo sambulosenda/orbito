@@ -25,6 +25,9 @@ pub enum Studio {
     Rim,
     /// A bright overhead panel and a light floor: airy, daylight.
     Bright,
+    /// Big round softboxes glowing in a dark room: seen as the background, a halo of light
+    /// beside the device on black.
+    Halo,
 }
 
 /// Prefiltered environment: RGBA16F texels per mip level, base `BASE_W x BASE_H`.
@@ -42,12 +45,14 @@ struct Panel {
     intensity: f32,
     /// Edge softness as a share of the half extent.
     soft: f32,
+    /// An ellipse in place of a rectangle.
+    round: bool,
 }
 
 fn panel(az_deg: f32, el_deg: f32, half: [f32; 2], intensity: f32) -> Panel {
     // Azimuth 0 = toward the camera (+z), positive to the right (+x); elevation up.
     let (az, el) = (az_deg.to_radians(), el_deg.to_radians());
-    Panel { dir: Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos()), half, roll: 0.0, intensity, soft: 0.35 }
+    Panel { dir: Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos()), half, roll: 0.0, intensity, soft: 0.35, round: false }
 }
 
 fn studio_panels(s: Studio) -> (Vec<Panel>, [f32; 3], [f32; 3]) {
@@ -110,6 +115,20 @@ fn studio_panels(s: Studio) -> (Vec<Panel>, [f32; 3], [f32; 3]) {
             [0.35, 0.36, 0.38],
             [0.5, 0.49, 0.47],
         ),
+        // A large round softbox behind the device to the right (the halo the camera sees past it
+        // from the front), a second up front to the left that keys the screen side, a faint
+        // overhead fill and thin strips for the metal's edges, in a near-black room.
+        Studio::Halo => (
+            vec![
+                Panel { soft: 0.55, round: true, ..panel(150.0, 12.0, [0.85, 0.85], 5.0) },
+                Panel { soft: 0.5, round: true, ..panel(-55.0, 22.0, [0.6, 0.6], 3.2) },
+                Panel { soft: 0.7, ..panel(0.0, 75.0, [0.6, 0.6], 0.6) },
+                Panel { soft: 0.15, ..panel(-115.0, 8.0, [0.05, 0.9], 4.0) },
+                Panel { soft: 0.15, ..panel(105.0, 8.0, [0.05, 0.9], 3.0) },
+            ],
+            [0.004, 0.004, 0.005],
+            [0.008, 0.008, 0.008],
+        ),
     }
 }
 
@@ -133,9 +152,14 @@ fn radiance(panels: &[Panel], sky: [f32; 3], floor: [f32; 3], d: Vec3) -> [f32; 
             let (s, co) = p.roll.sin_cos();
             (x, y) = (x * co - y * s, x * s + y * co);
         }
-        let fx = 1.0 - smooth(1.0 - p.soft, 1.0, x.abs() / p.half[0]);
-        let fy = 1.0 - smooth(1.0 - p.soft, 1.0, y.abs() / p.half[1]);
-        let v = p.intensity * fx * fy;
+        let v = if p.round {
+            let r = ((x / p.half[0]).powi(2) + (y / p.half[1]).powi(2)).sqrt();
+            p.intensity * (1.0 - smooth(1.0 - p.soft, 1.0, r))
+        } else {
+            let fx = 1.0 - smooth(1.0 - p.soft, 1.0, x.abs() / p.half[0]);
+            let fy = 1.0 - smooth(1.0 - p.soft, 1.0, y.abs() / p.half[1]);
+            p.intensity * fx * fy
+        };
         for ch in &mut c {
             *ch += v;
         }

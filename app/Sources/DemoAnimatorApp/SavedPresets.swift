@@ -65,9 +65,13 @@ extension Style {
         deviceColor = o.deviceColor
         deviceSize = o.deviceSize
         deviceLogo = o.deviceLogo
+        lidIntro = o.lidIntro
         studio = o.studio
         envIntensity = o.envIntensity
         envYawDeg = o.envYawDeg
+        envBackground = o.envBackground
+        envPitchDeg = o.envPitchDeg
+        envContrast = o.envContrast
         lensBlur = o.lensBlur
         focusOffset = o.focusOffset
         bloom = o.bloom

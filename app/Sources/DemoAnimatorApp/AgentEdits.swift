@@ -311,6 +311,73 @@ extension AgentBridge {
                 }
             }
         }
+        // The scene camera, all the way round the devices.
+        let orbit = Self.number(args["camera_orbit"]).map { Style.wrappedYaw(Float($0)) }
+        let tilt = Self.number(args["camera_tilt"]).map { Float(min(max($0, -85), 85)) }
+        let panX = Self.number(args["camera_pan_x"]).map { Float(min(max($0, -1), 1)) }
+        let panY = Self.number(args["camera_pan_y"]).map { Float(min(max($0, -1), 1)) }
+        let distance = Self.number(args["camera_distance"]).map { Float(min(max($0, 0.3), 3)) }
+        let focal = Self.number(args["camera_focal"]).map { Float(min(max($0, 20), 150)) }
+        if orbit != nil || tilt != nil || panX != nil || panY != nil || distance != nil || focal != nil {
+            parts.append("Camera")
+            changes.append {
+                if let orbit { model.style.cameraYawDeg = orbit }
+                if let tilt { model.style.cameraPitchDeg = tilt }
+                if let panX { model.style.cameraPanX = panX }
+                if let panY { model.style.cameraPanY = panY }
+                if let distance { model.style.cameraDistance = distance }
+                if let focal { model.style.cameraLens = focal / 50 }
+            }
+        }
+        // The studio light, and the studio as the background.
+        let studio = try (args["studio"] as? String).map { name -> Studio in
+            guard let s = Studio.names.first(where: { $0.0 == name })?.1 else {
+                throw Refusal("BAD_REQUEST", "studio is soft, strips, ring, rim, bright or halo")
+            }
+            return s
+        }
+        let brightness = Self.number(args["light_brightness"]).map { Float(min(max($0, 0.2), 6)) }
+        let contrast = Self.number(args["light_contrast"]).map { Float(min(max($0, 0.5), 2)) }
+        let turn = Self.number(args["light_turn"]).map { Style.wrappedYaw(Float($0)) }
+        let lightTilt = Self.number(args["light_tilt"]).map { Float(min(max($0, -90), 90)) }
+        let asBackground = args["light_as_background"] as? Bool
+        if studio != nil || brightness != nil || contrast != nil || turn != nil || lightTilt != nil || asBackground != nil {
+            parts.append("Studio Light")
+            changes.append {
+                if let studio {
+                    model.environmentImage = nil
+                    model.style.studio = studio
+                }
+                if let brightness { model.style.envIntensity = brightness }
+                if let contrast { model.style.envContrast = contrast }
+                if let turn { model.style.envYawDeg = turn }
+                if let lightTilt { model.style.envPitchDeg = lightTilt }
+                if let asBackground { model.style.envBackground = asBackground }
+            }
+        }
+        // Lens blur, and its focus: a distance, or what's at a point of the frame.
+        let blur = Self.number(args["lens_blur"]).map { Float(min(max($0, 0), 1)) }
+        let focus = Self.number(args["focus"]).map { Float(min(max($0, -2), 2)) }
+        var focusOn: CGPoint?
+        if let p = args["focus_on"] {
+            guard let xy = p as? [Any], xy.count == 2, let x = Self.number(xy[0]), let y = Self.number(xy[1]),
+                  (0...1).contains(x), (0...1).contains(y) else {
+                throw Refusal("BAD_REQUEST", "focus_on is [x, y], each 0-1 of the frame (y down)")
+            }
+            focusOn = CGPoint(x: x, y: y)
+        }
+        if blur != nil || focus != nil || focusOn != nil {
+            parts.append("Lens Blur")
+            changes.append {
+                if let blur { model.style.lensBlur = blur }
+                if let focus { model.style.focusOffset = focus }
+                // After the camera above: what's at the point once it has moved.
+                if let p = focusOn, let f = model.preview.focusAt(x: Float(p.x), y: Float(p.y)), f.isFinite {
+                    model.style.focusOffset = min(max(f, -2), 2)
+                    if model.style.lensBlur == 0 && blur == nil { model.style.lensBlur = 0.3 }
+                }
+            }
+        }
         // The user's brand kit, with any brand_* given for this video (and kept, with save_brand).
         if args["apply_brand"] as? Bool == true || args["save_brand"] as? Bool == true {
             var kit = model.brandKit
@@ -537,9 +604,44 @@ extension AgentBridge {
                 model.style.duoFoldDeg = Float(min(max(deg, 0), 180))
             }
         }
+        if let open = args["lid_opens"] as? Bool {
+            parts.append("Lid Opening")
+            changes.append { model.style.lidIntro = open }
+        }
         if let scale = Self.number(args["device_scale"]) {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
+        }
+        if let stageName = args["stage"] as? String {
+            guard let stage = Stage.named(stageName.lowercased()) else {
+                throw Refusal("BAD_REQUEST", "stage is one of \(Stage.names.map(\.0).joined(separator: ", ")).")
+            }
+            parts.append("Stage")
+            changes.append { model.style.stage = stage }
+        }
+        if let props = args["stage_props"] as? Bool {
+            parts.append("Desk Props")
+            changes.append { model.style.stageProps = props }
+        }
+        if let moodName = args["stage_mood"] as? String {
+            guard let mood = StageMood.named(moodName.lowercased()) else {
+                throw Refusal("BAD_REQUEST", "stage_mood is one of \(StageMood.names.map(\.0).joined(separator: ", ")).")
+            }
+            parts.append("Desk Lighting")
+            changes.append { model.style.stageMood = mood }
+        }
+        let propMap: [(String, StageProp)] = [
+            ("stage_peripherals", .peripherals), ("stage_lamp", .lamp),
+            ("stage_plant", .plant), ("stage_wall_art", .wallArt),
+        ]
+        for (key, prop) in propMap {
+            if let on = args[key] as? Bool {
+                parts.append(prop.title)
+                changes.append {
+                    if on { model.style.stagePropMask |= prop.rawValue }
+                    else { model.style.stagePropMask &= ~prop.rawValue }
+                }
+            }
         }
         if let scale = Self.number(args["pointer_scale"]) {
             guard model.touches.pointer != nil else {
@@ -549,7 +651,7 @@ extension AgentBridge {
             changes.append { model.setPointerScale(Float(scale)) }
         }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
@@ -562,7 +664,13 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+        if model.style.stage != .none {
+            r["stage"] = model.style.stage.id
+            r["stage_props"] = model.style.stageProps
+            r["stage_mood"] = model.style.stageMood.id
+            r["stage_prop_mask"] = Int(model.style.stagePropMask)
+        }
         if !model.style.screenOnly, ![.laptop, .duo].contains(model.style.deviceSize) {
             r["device_color"] = DeviceColor.names.first { $0.1 == model.style.deviceColor }?.0
         }
@@ -570,7 +678,19 @@ extension AgentBridge {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
         }
+        if model.style.deviceSize == .laptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
+        let st = model.style
+        r["camera"] = ["orbit": Double(st.cameraYawDeg), "tilt": Double(st.cameraPitchDeg), "pan_x": Double(st.cameraPanX),
+                       "pan_y": Double(st.cameraPanY), "distance": Double(st.cameraDistance), "focal": Double(st.cameraLens * 50)]
+        r["lens_blur"] = Double(st.lensBlur)
+        r["focus"] = Double(st.focusOffset)
+        var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
+                                    "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]
+        if let picture = model.environmentImage { light["picture"] = picture.path } else {
+            light["studio"] = Studio.names.first { $0.1 == st.studio }?.0
+        }
+        r["lighting"] = light
         return r
     }
 
@@ -667,8 +787,8 @@ extension AgentBridge {
 extension AgentBridge {
     /// The devices an agent can name, for Device 1 (set_style) and the others (edit_devices).
     static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
-            "screen": (nil, true), "laptop": (.laptop, false), "iphone-pro": (.pro, false),
-            "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
+            "screen": (nil, true), "laptop": (.laptop, false), "monitor": (.monitor, false), "studio-display": (.monitor, false),
+            "iphone-pro": (.pro, false), "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
             "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
             "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
     ]

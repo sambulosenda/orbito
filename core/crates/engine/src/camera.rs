@@ -341,10 +341,14 @@ fn smooth_between(keys: &[CameraKey], i: usize, u: f64) -> CameraKey {
 pub const CUT_SPAN: f64 = 1.5 / 60.0;
 
 /// Whether a keyframe cut in `moves` happens in `(t0, t1]`: motion blur over that stretch would
-/// average the two shots into a stack of ghost copies.
+/// average the two shots into a stack of ghost copies. Covers both tight keyframe pairs inside one
+/// move and zero-blend adjacent editorial shots.
 pub fn cut_between(moves: &[CameraMove], t0: f64, t1: f64) -> bool {
     moves.iter().filter(|m| m.kind == MoveKind::Keyframes).any(|m| {
-        m.keys.windows(2).any(|w| w[1].t - w[0].t <= CUT_SPAN && w[1].t > t0 && w[1].t <= t1)
+        let inner = m.keys.windows(2).any(|w| w[1].t - w[0].t <= CUT_SPAN && w[1].t > t0 && w[1].t <= t1);
+        let first_t = m.keys.first().map_or(m.start, |k| k.t);
+        let edge_in = m.blend <= CUT_SPAN && first_t > t0 && first_t <= t1 && first_t > 1e-4;
+        inner || edge_in
     })
 }
 

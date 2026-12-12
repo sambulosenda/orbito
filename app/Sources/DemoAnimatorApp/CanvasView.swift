@@ -50,6 +50,19 @@ struct CanvasView: View {
                             }
                         }
                         .overlay {
+                            if model.pickingFocus {
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture(coordinateSpace: .local) { p in
+                                            model.focus(at: preview, x: p.x / geo.size.width, y: p.y / geo.size.height)
+                                        }
+                                        .hoverCursor(.crosshair)
+                                        .help("Click what should be sharp")
+                                }
+                            }
+                        }
+                        .overlay {
                             if model.addingTaps {
                                 GeometryReader { geo in
                                     Color.clear

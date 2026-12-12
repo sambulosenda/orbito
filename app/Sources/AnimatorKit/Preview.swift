@@ -639,6 +639,12 @@ public final class PreviewController {
         }
     }
 
+    /// The lens blur Focus that makes what is at frame position (x, y) (0...1) sharp at the
+    /// playhead: the nearest device there. Nil where no device is.
+    public func focusAt(x: Float, y: Float) -> Float? {
+        renderer?.focusAt(t: outputTime(at: time), x: x, y: y)
+    }
+
     public func framePoint(x: Float, y: Float) -> CGPoint? {
         guard let p = renderer?.framePoint(t: outputTime(at: time), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))

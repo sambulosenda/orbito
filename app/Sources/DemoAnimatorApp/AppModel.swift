@@ -87,6 +87,9 @@ final class AppModel {
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     private(set) var studioImages: [Studio: CGImage] = [:]
     @ObservationIgnored private var studioImagesKey: String?
+    /// The device on each 3D desk stage, for the Scene tab's Stage tiles (see `refreshStageImages`).
+    private(set) var stageImages: [Stage: CGImage] = [:]
+    @ObservationIgnored private var stageImagesKey: String?
     /// A long task in progress (shown in the toolbar with Cancel).
     var activity: (title: String, progress: Double?)?
     /// The tap scan and the privacy scan can run at once; Cancel stops both. The privacy scan,
@@ -308,6 +311,8 @@ final class AppModel {
     private(set) var tapStatus = ""
     /// While on, clicking the preview adds a tap at the playhead.
     var addingTaps = false
+    /// Lens Blur's Click to Focus: the next click on the canvas sets the focus there.
+    var pickingFocus = false
     /// Edit mode's sidebar inspector: open by default so all controls live beside the canvas.
     var showInspector = true
     /// The one thing selected on the canvas or timeline (see Selection.swift).
@@ -411,7 +416,7 @@ final class AppModel {
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
                                               wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots))
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, trimStart: preview.trimStart))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil
@@ -1254,6 +1259,7 @@ final class AppModel {
         let groups: [(Bool, String)] = [
             (a.deviceModel != b.deviceModel || a.deviceSize != b.deviceSize, "Device Model"),
             (a.flat != b.flat || a.screenOnly != b.screenOnly, "Device Style"),
+            (a.lidIntro != b.lidIntro, "Lid Opening"),
             (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
             (a.cornerRadius != b.cornerRadius || a.screenCorner != b.screenCorner, "Corner Radius"),
             (size || place || turn, [size, place, turn].filter { $0 }.count > 1 ? "Placement"
@@ -1264,7 +1270,8 @@ final class AppModel {
             (a.glow != b.glow || a.glowColor != b.glowColor, "Glow"),
             (a.cameraYawDeg != b.cameraYawDeg || a.cameraPitchDeg != b.cameraPitchDeg || a.cameraPanX != b.cameraPanX
                 || a.cameraPanY != b.cameraPanY || a.cameraDistance != b.cameraDistance || a.cameraLens != b.cameraLens, "Camera"),
-            (a.studio != b.studio || a.envIntensity != b.envIntensity || a.envYawDeg != b.envYawDeg || a.screenLight != b.screenLight, "Studio Light"),
+            (a.studio != b.studio || a.envIntensity != b.envIntensity || a.envYawDeg != b.envYawDeg || a.envPitchDeg != b.envPitchDeg
+                || a.envContrast != b.envContrast || a.envBackground != b.envBackground || a.screenLight != b.screenLight, "Studio Light"),
             (a.pattern != b.pattern || a.patternColor != b.patternColor || a.patternOpacity != b.patternOpacity
                 || a.patternSize != b.patternSize || a.patternWeight != b.patternWeight || a.patternRotationDeg != b.patternRotationDeg, "Pattern"),
             (a.bgVideoBlur != b.bgVideoBlur || a.bgVideoDim != b.bgVideoDim
@@ -2731,6 +2738,16 @@ final class AppModel {
     }
 
     /// Adds a tap where the preview was clicked (x, y in 0..1 of the preview), at the playhead.
+    /// Click to Focus: the lens blur's focus on what is at canvas point (x, y) (0...1), turning
+    /// lens blur on if it was off. A click on nothing leaves the focus as it was.
+    func focus(at preview: PreviewController, x: Double, y: Double) {
+        pickingFocus = false
+        guard let f = preview.focusAt(x: Float(x), y: Float(y)), f.isFinite else { NSSound.beep(); return }
+        checkpoint()
+        style.focusOffset = min(max(f, -2), 2)
+        if style.lensBlur == 0 { style.lensBlur = 0.3 }
+    }
+
     func addTap(previewX: Double, previewY: Double) {
         checkpoint()
         guard let p = preview.screenPoint(x: previewX, y: previewY) else {
@@ -2952,8 +2969,17 @@ final class AppModel {
             let shape = template.aspect ?? .landscape
             let r = shape == .landscape ? wide : tall
             let colors = template.builtInLook?.colors
-            r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette,
-                        style: template.style(from: defaultStyle, aspect: shape))
+            var base = defaultStyle
+            base.deviceSize = style.deviceSize
+            base.deviceColor = style.deviceColor
+            base.deviceModel = style.deviceModel
+            var s = template.style(from: base, aspect: shape, wideDevice: deviceIsWide)
+            if let cam = template.choreography?.thumbnailCamera {
+                s.cameraYawDeg = cam.yaw
+                s.cameraPitchDeg = cam.pitch
+                s.cameraDistance = cam.distance
+            }
+            r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
             stills[template.id] = r.image(.static, at: 1, cached: false)
         }
         templateImages = stills
@@ -2985,6 +3011,7 @@ final class AppModel {
         s.lensBlur = 0
         s.reflection = 0
         s.motionBlur = 0
+        s.stage = .none
         let ground = [Rgb(r: 0.16, g: 0.16, b: 0.18), Rgb(r: 0.05, g: 0.05, b: 0.06)]
         var images: [Studio: CGImage] = [:]
         for studio in Studio.allCases {
@@ -2993,6 +3020,42 @@ final class AppModel {
             images[studio] = renderer.image(.static, at: 1, cached: false)
         }
         studioImages = images
+    }
+
+    /// Renders the current device on each 3D desk stage for the Scene inspector's Stage tiles.
+    func refreshStageImages() {
+        let key = "\(studioImageKey)|\(style.stageProps)"
+        guard key != stageImagesKey else { return }
+        stageImagesKey = key
+        let renderer = ThumbnailRenderer(width: 168, height: 112)
+        var s = defaultStyle
+        s.deviceSize = style.deviceSize
+        s.deviceColor = style.deviceColor
+        s.deviceModel = style.deviceModel
+        s.duoPose = style.duoPose
+        s.duoFoldDeg = style.duoFoldDeg
+        s.flat = style.flat
+        s.screenOnly = style.screenOnly
+        s.screenCorner = style.screenCorner
+        s.clay = style.clay
+        s.clayColor = style.clayColor
+        s.stageProps = style.stageProps
+        s.deviceScale = 0.78
+        s.cameraYawDeg = -20
+        s.cameraPitchDeg = 10
+        s.cameraDistance = 1.08
+        s.lensBlur = 0.22
+        let ground = [Rgb(r: 0.16, g: 0.16, b: 0.18), Rgb(r: 0.05, g: 0.05, b: 0.06)]
+        var images: [Stage: CGImage] = [:]
+        for stage in Stage.allCases where stage != .none {
+            s.stage = stage
+            s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
+            s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
+            s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
+            renderer.configure(poster: preview.poster, palette: ground, style: s)
+            images[stage] = renderer.image(.static, at: 1, cached: false)
+        }
+        stageImages = images
     }
 
     private func pushTitles() { preview.setTitles(liveTitles, cards: cards) }
@@ -3114,7 +3177,7 @@ final class AppModel {
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
-        let device = style.screenOnly ? "Screen" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
+        let device = style.screenOnly ? "Screen" : style.deviceSize == .monitor ? "Studio Display" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
         let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.filter { $0.lane == nil }.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)

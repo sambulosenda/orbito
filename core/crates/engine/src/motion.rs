@@ -121,10 +121,13 @@ pub enum Preset {
     DoubleFlip,
     /// Zooms in, looks to one side then the other, and pulls back out.
     ZoomLookAround,
+    /// Rises in and settles dead straight, facing you square on, floating a little.
+    FrontOn,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 39] = [
+    pub const ALL: [Preset; 40] = [
+        Preset::FrontOn,
         Preset::RollUp,
         Preset::RiseFromAfar,
         Preset::TipUp,
@@ -207,6 +210,7 @@ impl Preset {
             Preset::RiseAndGrow => "rise-and-grow",
             Preset::DoubleFlip => "double-flip",
             Preset::ZoomLookAround => "zoom-look-around",
+            Preset::FrontOn => "front-on",
         }
     }
 }
@@ -464,6 +468,20 @@ impl Preset {
                     pitch: deg(4.0) as f32,
                     yaw: lerp(deg(-40.0), deg(-12.0), s) as f32,
                     roll: lerp(deg(-95.0), 0.0, s) as f32,
+                }
+            }
+            Preset::FrontOn => {
+                // No turn or tilt at any point: it only rises and comes forward, then floats up
+                // and down a touch so the held shot still breathes.
+                let s = spring(t - 0.1, 2.0 * PI * 0.7, 0.85);
+                let idle = smoothstep(1.2, 2.5, t);
+                Pose {
+                    x: 0.0,
+                    y: (lerp(-0.5, 0.0, s) + 0.02 * (2.0 * PI * t / 5.0).sin() * idle) as f32,
+                    z: lerp(-1.2, 0.0, s) as f32,
+                    pitch: 0.0,
+                    yaw: 0.0,
+                    roll: 0.0,
                 }
             }
             Preset::TiltPop => {

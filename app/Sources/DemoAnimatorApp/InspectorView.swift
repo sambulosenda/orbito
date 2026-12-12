@@ -1481,60 +1481,70 @@ struct DeviceModelPicker: View {
         let families = DeviceModels.installed
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
-        // A computer's screen uses Laptop; a tablet-shaped recording can be iPad Pro, the unfolded
-        // iPhone Duo or (a watch's screen is nearly as square) Apple Watch; a phone-shaped recording can be any phone (including Duo).
-        if genericName == "Computer" && families.isEmpty {
-            LabeledContent("Model", value: "Laptop")
-        } else {
-            InspectorPicker("Model", selection: Binding(
-                get: {
-                    if let current { return "file:" + current.family.id }
-                    if model.style.deviceSize == .duo { return "duo" }
-                    if model.style.deviceSize == .watch { return "watch" }
-                    if model.style.deviceSize == .watchUltra { return "watch-ultra" }
-                    return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
-                },
-                set: { tag in
-                    if let phone = Self.phones.first(where: { $0.tag == tag }) {
-                        model.style.deviceModel = ""
-                        model.style.deviceSize = phone.size
-                        model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
-                    } else if tag == "tablet" {
-                        model.style.deviceModel = ""
-                        model.style.deviceSize = .pro
-                    } else if let family = families.first(where: { "file:" + $0.id == tag }) {
-                        model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
-                    } else {
-                        model.style.deviceModel = ""
-                    }
-                })) {
-                if tablet {
-                    Text("iPad Pro").tag("tablet")
-                    Text("iPhone Duo").tag("duo")
-                    Text("Apple Watch").tag("watch")
-                    Text("Apple Watch Ultra").tag("watch-ultra")
+        let computer = genericName == "Computer"
+        // A computer's screen can use MacBook Pro or Studio Display; a tablet-shaped recording can
+        // be iPad Pro, the unfolded iPhone Duo or Apple Watch; a phone-shaped recording can be any phone.
+        InspectorPicker("Model", selection: Binding(
+            get: {
+                if let current { return "file:" + current.family.id }
+                if computer { return model.style.deviceSize == .monitor ? "monitor" : "laptop" }
+                if model.style.deviceSize == .duo { return "duo" }
+                if model.style.deviceSize == .watch { return "watch" }
+                if model.style.deviceSize == .watchUltra { return "watch-ultra" }
+                if model.style.deviceSize == .monitor { return "monitor" }
+                return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
+            },
+            set: { tag in
+                if tag == "laptop" {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = .laptop
+                    model.style.deviceColor = DeviceSize.laptop.fitting(model.style.deviceColor)
+                } else if tag == "monitor" {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = .monitor
+                    model.style.deviceColor = DeviceSize.monitor.fitting(model.style.deviceColor)
+                } else if let phone = Self.phones.first(where: { $0.tag == tag }) {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = phone.size
+                    model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
+                } else if tag == "tablet" {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = .pro
+                } else if let family = families.first(where: { "file:" + $0.id == tag }) {
+                    model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
                 } else {
-                    ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
+                    model.style.deviceModel = ""
                 }
-                if !families.isEmpty {
-                    Divider()
-                    ForEach(families) { Text($0.name).tag("file:" + $0.id) }
-                }
+            })) {
+            if computer {
+                Text("MacBook Pro").tag("laptop")
+                Text("Studio Display").tag("monitor")
+            } else if tablet {
+                Text("iPad Pro").tag("tablet")
+                Text("iPhone Duo").tag("duo")
+                Text("Apple Watch").tag("watch")
+                Text("Apple Watch Ultra").tag("watch-ultra")
+            } else {
+                ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
             }
-            .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
-            if let current, current.family.colors.count > 1 {
-                InspectorPicker("Colour", selection: Binding(
-                    get: { current.color },
-                    set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
-                    ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
-                }
+            if !families.isEmpty {
+                Divider()
+                ForEach(families) { Text($0.name).tag("file:" + $0.id) }
+            }
+        }
+        .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
+        if let current, current.family.colors.count > 1 {
+            InspectorPicker("Colour", selection: Binding(
+                get: { current.color },
+                set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
+                ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
             }
         }
     }
 }
 
 extension Studio: CaseIterable {
-    public static var allCases: [Studio] { [.soft, .strips, .ring, .rim, .bright] }
+    public static var allCases: [Studio] { [.soft, .strips, .ring, .rim, .bright, .halo] }
     var title: String {
         switch self {
         case .soft: "Soft"
@@ -1542,6 +1552,7 @@ extension Studio: CaseIterable {
         case .ring: "Ring"
         case .rim: "Rim (dark)"
         case .bright: "Bright"
+        case .halo: "Halo (dark)"
         }
     }
 }

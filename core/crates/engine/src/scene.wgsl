@@ -47,6 +47,12 @@ struct Globals {
     face_ring: vec4<f32>,   // the ring's linear colour
     bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), unused
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
+    lid: vec4<f32>,         // a laptop's lid turning shut: cos, sin of the turn, pivot y, z (`LaptopBase::lid_uniform`)
+    lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, unused x2
+    env_bg: vec4<f32>,      // the studio as the background (1 = on), its tilt (rad), its contrast, unused
+    stage_model: mat4x4<f32>, // 3D desk stage world transform (stage-local y = 0 is the resting surface)
+    stage: vec4<f32>,         // kind (0 none, 1 concrete, 2 walnut, 3 oak, 4 obsidian), wall_z, has_mat, unused
+    light_vp: mat4x4<f32>,    // orthographic light-space view-projection for the 2048x2048 3D shadow map
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -133,17 +139,38 @@ fn env_lod_at(dir: vec3<f32>, lod: f32) -> vec3<f32> {
 // The environment with `k` of the background's tint (a laptop's aluminium keeps less of it: it
 // stays silver on a coloured backdrop).
 fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
+    let light = env_sample(dir, lod) * g.env.x;
+    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
+    return light + tint;
+}
+
+// The studio map from world direction `dir`, blurred to `lod`, with its contrast: turned with
+// the light angle (around the view axis), its own yaw and its tilt.
+fn env_sample(dir: vec3<f32>, lod: f32) -> vec3<f32> {
     let cr = cos(g.env.z);
     let sr = sin(g.env.z);
     var d = vec3<f32>(dir.x * cr - dir.y * sr, dir.x * sr + dir.y * cr, dir.z);
     let cy = cos(g.env.y);
     let sy = sin(g.env.y);
     d = vec3<f32>(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy);
+    let cp = cos(g.env_bg.y);
+    let sp = sin(g.env_bg.y);
+    d = vec3<f32>(d.x, d.y * cp - d.z * sp, d.y * sp + d.z * cp);
     let u = atan2(d.x, d.z) / 6.2831853 + 0.5;
     let v = acos(clamp(d.y, -1.0, 1.0)) / 3.1415927;
-    let light = textureSampleLevel(env_tex, env_samp, vec2<f32>(u, v), lod).rgb * g.env.x;
-    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
-    return light + tint;
+    let c = textureSampleLevel(env_tex, env_samp, vec2<f32>(u, v), lod).rgb;
+    // Contrast about a mid grey, on brightness so colours keep their hue.
+    let k = g.env_bg.z;
+    if (abs(k - 1.0) < 1e-3) { return c; }
+    let lum = max(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722)), 1e-4);
+    return c * pow(lum / 0.18, k - 1.0);
+}
+
+// The studio itself as the camera sees it past the device (no background tint), softened so
+// its lights read as glowing panels rather than the map's pixels, and rolled off rather than
+// clipped where they're brighter than white.
+fn env_backdrop(dir: vec3<f32>) -> vec3<f32> {
+    return shoulder(env_sample(dir, 1.2) * g.env.x);
 }
 
 fn env(dir: vec3<f32>) -> vec3<f32> {
@@ -444,6 +471,10 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
             c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
         }
     }
+    // The studio as the backdrop: what lights the device, seen behind it.
+    if (g.env_bg.x > 0.5 && mode != 4u) {
+        c = env_backdrop(pixel_ray(in.pos.xy)[1]);
+    }
     // The glow round the device, over the background and under it.
     if (g.device_glow.w > 0.0) {
         c += g.device_glow.rgb * device_halo(uv) * g.device_glow.w;
@@ -634,7 +665,23 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     if (floor_light()) { return light_pool(in.local); }
-    return shadow_at(sd_round_rect(in.local - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z));
+    let p = in.local - vec2<f32>(0.0, g.refl.w);
+    if (g.stage.x > 0.5 && g.refl.w < -0.1) {
+        // A stand-mounted display (Studio Display): crisp soft shadow right under the foot
+        // plus a broad, faint diffused shadow from the raised panel above.
+        let foot_d = sd_round_rect(p, vec2<f32>(g.phone.x * 0.36, g.phone.y * 0.36), 0.08);
+        let canopy_d = sd_round_rect(p, g.phone.xy * vec2<f32>(0.85, 0.45), 0.18);
+        let foot = 1.0 - smoothstep(-0.08, 0.28, foot_d);
+        let canopy = 1.0 - smoothstep(-0.25, 0.95, canopy_d);
+        let a = g.shadow.x * (0.48 * foot + 0.24 * canopy * canopy);
+        return vec4<f32>(vec3<f32>(0.0), a);
+    }
+    var out = shadow_at(sd_round_rect(p, g.phone.xy, g.phone.z));
+    if (g.stage.x > 0.5) {
+        // On a 3D desk, SSAO already supplies the tight contact occlusion; keep cast shadow pure dark & soft.
+        out = vec4<f32>(vec3<f32>(0.0), out.a * 0.62);
+    }
+    return out;
 }
 
 // A pale colour of its own, on the floor: not a shadow but a light under the device.
@@ -818,15 +865,36 @@ struct VOut {
     @location(5) pbr: vec2<f32>,
 };
 
+// A laptop's lid and screen (their materials raised by `laptop::LID`) turned about the hinge,
+// and the material put back: the position, normal and material, in the device's own space.
+struct Lid {
+    pos: vec3<f32>,
+    normal: vec3<f32>,
+    material: f32,
+};
+
+fn turn_lid(in: VIn) -> Lid {
+    if (in.material < 50.0) {
+        return Lid(in.pos, in.normal, in.material);
+    }
+    let c = g.lid.x;
+    let s = g.lid.y;
+    let q = in.pos.yz - g.lid.zw;
+    let pos = vec3<f32>(in.pos.x, q.x * c - q.y * s + g.lid.z, q.x * s + q.y * c + g.lid.w) + vec3<f32>(0.0, g.lid_slide.xy);
+    let normal = vec3<f32>(in.normal.x, in.normal.y * c - in.normal.z * s, in.normal.y * s + in.normal.z * c);
+    return Lid(pos, normal, in.material - 100.0);
+}
+
 @vertex
 fn vs_phone(in: VIn) -> VOut {
-    let world = g.model * vec4<f32>(in.pos, 1.0);
+    let lid = turn_lid(in);
+    let world = g.model * vec4<f32>(lid.pos, 1.0);
     var o: VOut;
     o.pos = g.view_proj * world;
     o.world = world.xyz;
-    o.normal = (g.model * vec4<f32>(in.normal, 0.0)).xyz;
+    o.normal = (g.model * vec4<f32>(lid.normal, 0.0)).xyz;
     o.uv = in.uv;
-    o.material = in.material;
+    o.material = lid.material;
     o.color = in.color;
     o.pbr = in.pbr;
     return o;
@@ -838,13 +906,14 @@ fn fresnel(cos_t: f32, f0: f32) -> f32 {
 
 @vertex
 fn vs_reflect(in: VIn) -> VOut {
-    let world = g.mirror * vec4<f32>(in.pos, 1.0);
+    let lid = turn_lid(in);
+    let world = g.mirror * vec4<f32>(lid.pos, 1.0);
     var o: VOut;
     o.pos = g.view_proj * world;
     o.world = world.xyz;
-    o.normal = (g.mirror * vec4<f32>(in.normal, 0.0)).xyz;
+    o.normal = (g.mirror * vec4<f32>(lid.normal, 0.0)).xyz;
     o.uv = in.uv;
-    o.material = in.material;
+    o.material = lid.material;
     o.color = in.color;
     o.pbr = in.pbr;
     return o;
@@ -881,25 +950,40 @@ fn fs_load(in: BgOut) -> @location(0) vec4<f32> {
 
 // ---------- post: lens blur ----------
 
-// Per pixel: lens blur radius (px) and distance from the camera. The device is taken as its
-// screen plane (its outline from `phone`); everything else is far away.
+// The scene's depth buffer (lens blur only): multisampled, or not when the engine draws
+// without MSAA.
+@group(2) @binding(0) var scene_depth_ms: texture_depth_multisampled_2d;
+@group(2) @binding(1) var scene_depth: texture_depth_2d;
+
+// Per pixel: lens blur radius (px) and distance from the camera, from the depth the scene drew
+// there: every device, front or back, and the floor's reflections, at its own distance; what
+// the scene didn't draw over (the background) is far away.
+fn coc_at(frag: vec2<f32>, d: f32) -> vec4<f32> {
+    let far_coc = g.dof.x;
+    if (d >= 1.0) {
+        return vec4<f32>(far_coc, 1.0e4, 0.0, 1.0);
+    }
+    let ndc = vec2<f32>(frag.x * g.resolution.z * 2.0 - 1.0, 1.0 - frag.y * g.resolution.w * 2.0);
+    let p = g.inv_view_proj * vec4<f32>(ndc, d, 1.0);
+    let depth = distance(p.xyz / p.w, g.cam_pos.xyz);
+    let k = clamp(abs(depth - g.dof.y) / g.dof.y * 5.0, 0.0, 1.0);
+    return vec4<f32>(far_coc * k, depth, 0.0, 1.0);
+}
+
 @fragment
 fn fs_coc(in: BgOut) -> @location(0) vec4<f32> {
-    let far_coc = g.dof.x;
-    let ray = pixel_ray(in.pos.xy);
-    let lo = (g.inv_model * vec4<f32>(ray[0], 1.0)).xyz;
-    let ld = (g.inv_model * vec4<f32>(ray[1], 0.0)).xyz;
-    if (abs(ld.z) > 1e-5) {
-        let s = (g.dof.z - lo.z) / ld.z;
-        let lp = lo + ld * s;
-        if (s > 0.0 && sd_round_rect(lp.xy - vec2<f32>(0.0, g.refl.w), g.phone.xy, g.phone.z) <= 0.0) {
-            let world = (g.model * vec4<f32>(lp, 1.0)).xyz;
-            let depth = distance(world, g.cam_pos.xyz);
-            let k = clamp(abs(depth - g.dof.y) / g.dof.y * 5.0, 0.0, 1.0);
-            return vec4<f32>(far_coc * k, depth, 0.0, 1.0);
-        }
+    return coc_at(in.pos.xy, textureLoad(scene_depth, vec2<i32>(in.pos.xy), 0));
+}
+
+// Multisampled: the nearest of the pixel's samples, so a device's edge keeps the device's blur.
+@fragment
+fn fs_coc_ms(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    var d = 1.0;
+    for (var i = 0; i < i32(textureNumSamples(scene_depth_ms)); i++) {
+        d = min(d, textureLoad(scene_depth_ms, px, i));
     }
-    return vec4<f32>(far_coc, 1.0e4, 0.0, 1.0);
+    return coc_at(in.pos.xy, d);
 }
 
 // Gathers a disc of samples. A sample counts where its own blur reaches this pixel; samples
@@ -1112,7 +1196,7 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f0 = mix(vec3<f32>(0.04), in.color, metal);
         // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
-        let tint_k = select(1.0, 0.25, g.laptop_hinge.z > 0.5);
+        let tint_k = select(select(1.0, 0.25, g.laptop_hinge.z > 0.5), 0.02, g.stage.x > 0.5);
         let diffuse = in.color * (1.0 - metal) * env_lod_tinted(n, ENV_LEVELS, tint_k);
         // The studio's lights are close, not at infinity: what a point reflects depends on
         // where on the device it is, so a flat face carries a soft sweep of light across it
@@ -1596,6 +1680,823 @@ fn fs_picture(in: PicOut) -> @location(0) vec4<f32> {
         return c * a;
     }
     return c;
+}
+
+// ---------- 3D desk stage & 2048x2048 directional shadow map ----------
+
+@group(2) @binding(0) var shadow_map: texture_depth_2d;
+@group(2) @binding(1) var shadow_samp: sampler_comparison;
+
+@vertex
+fn vs_shadow_device(in: VIn) -> @builtin(position) vec4<f32> {
+    let lid = turn_lid(in);
+    let world = g.model * vec4<f32>(lid.pos, 1.0);
+    return g.light_vp * world;
+}
+
+@vertex
+fn vs_shadow_stage(in: VIn) -> @builtin(position) vec4<f32> {
+    // Never let the enclosing 360° room walls or emissive lamp diffuser cast shadows into the room.
+    if ((in.material > 0.5 && in.material < 1.5) || (in.material > 13.5 && in.material < 14.5)) {
+        return vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    }
+    let world = g.stage_model * vec4<f32>(in.pos, 1.0);
+    return g.light_vp * world;
+}
+
+// 24-tap rotated Vogel-disk hardware PCF shadow lookup (returns 0 in shadow .. 1 fully lit).
+fn stage_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>, frag: vec2<f32>) -> f32 {
+    let ndl = max(dot(n, l), 0.0);
+    let biased = world_pos + n * (0.008 + 0.016 * (1.0 - ndl)) + l * 0.006;
+    let lp = g.light_vp * vec4<f32>(biased, 1.0);
+    let ndc = lp.xyz / max(lp.w, 1e-5);
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    let depth = ndc.z;
+    // Softly fade outside the orthographic shadow frustum so distant walls stay cleanly lit.
+    let in_bounds = step(0.01, uv.x) * step(uv.x, 0.99) * step(0.01, uv.y) * step(uv.y, 0.99) * step(0.0, depth) * step(depth, 0.999);
+    let rot = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+    // Penumbra radius in shadow-map UV (~10.5 texels on 2048 -> silky architectural softbox/window penumbra).
+    let radius = 0.0050;
+    var acc = 0.0;
+    for (var i = 0; i < 24; i++) {
+        let r = sqrt((f32(i) + 0.5) / 24.0) * radius;
+        let a = f32(i) * 2.3999632 + rot;
+        let off = vec2<f32>(cos(a), sin(a)) * r;
+        let suv = clamp(uv + off, vec2<f32>(0.001), vec2<f32>(0.999));
+        acc += textureSampleCompareLevel(shadow_map, shadow_samp, suv, depth);
+    }
+    return mix(1.0, acc / 24.0, in_bounds);
+}
+
+// Filmic ACES-inspired tone curve + subtle bespoke split-tone cinema grade per 3D desk stage & mood.
+fn filmic_grade(c_in: vec3<f32>, kind: u32, mood: u32) -> vec3<f32> {
+    var c = max(c_in, vec3<f32>(0.0));
+    let luma = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let sh = 1.0 - smoothstep(0.02, 0.32, luma);
+    let hi = smoothstep(0.22, 0.85, luma);
+    if (mood == 1u) {
+        // Daylight override: clean, airy Scandinavian daylight highlights.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.02, 1.01, 0.99), hi * 0.35);
+    } else if (mood == 2u) {
+        // Golden Hour override: warm Kodak Portra sunset highlights & amber midtones.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.12, 0.97, 0.83), hi * 0.60);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.98, 0.93, 0.96), sh * 0.40);
+    } else if (mood == 3u) {
+        // Night override: deep indigo-navy shadows + warm tungsten highlight rolloff.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.90, 0.94, 1.12), sh * 0.60);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.08, 0.98, 0.88), hi * 0.45);
+    } else if (kind == 1u) {
+        // Concrete: warm golden sunlit highlights, crisp cool architectural slate shadows.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.95, 0.98, 1.04), sh * 0.55);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.05, 1.01, 0.94), hi * 0.45);
+    } else if (kind == 2u) {
+        // Walnut: cozy cinema tungsten warmth with deep rich espresso shadow floor.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.98, 0.90), hi * 0.45);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.96, 0.94, 0.98), sh * 0.35);
+    } else if (kind == 3u) {
+        // Oak: airy Scandinavian film look (creamy lifted highlights, gentle warmth).
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.03, 1.01, 0.98), hi * 0.35);
+    } else if (kind == 4u) {
+        // Obsidian: Apple Keynote dark stage (cool crisp speculars, velvety obsidian lows).
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.94, 0.97, 1.06), sh * 0.50);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.98, 1.00, 1.03), hi * 0.30);
+    } else if (kind == 5u) {
+        // Golden Loft: Kodak Portra-inspired warm sunset highlights & soft amber midtones.
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.09, 0.98, 0.86), hi * 0.55);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.98, 0.94, 0.96), sh * 0.35);
+    } else {
+        // Midnight Studio: dual-tone editorial dark (deep indigo shadows, warm tungsten highlights).
+        c *= mix(vec3<f32>(1.0), vec3<f32>(0.92, 0.94, 1.08), sh * 0.55);
+        c *= mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.99, 0.92), hi * 0.42);
+    }
+    // Gentle filmic shoulder curve preserving rich midtone contrast without harsh clipping.
+    let a = 2.51;
+    let b = 0.03;
+    let d = 2.43;
+    let e = 0.59;
+    let f = 0.14;
+    let aces = clamp((c * (a * c + b)) / (c * (d * c + e) + f), vec3<f32>(0.0), vec3<f32>(1.0));
+    return mix(shoulder(c), aces, 0.52);
+}
+
+struct StageOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) local: vec3<f32>,
+    @location(3) uv: vec2<f32>,
+    @location(4) material: f32,
+};
+
+@vertex
+fn vs_stage(in: VIn) -> StageOut {
+    let world = g.stage_model * vec4<f32>(in.pos, 1.0);
+    var o: StageOut;
+    o.pos = g.view_proj * world;
+    o.world = world.xyz;
+    o.normal = (g.stage_model * vec4<f32>(in.normal, 0.0)).xyz;
+    o.local = in.pos;
+    o.uv = in.uv;
+    o.material = in.material;
+    return o;
+}
+
+// Smooth 2D value noise (0..1) for procedural concrete, wood and plaster.
+fn noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash(i);
+    let b = hash(i + vec2<f32>(1.0, 0.0));
+    let c = hash(i + vec2<f32>(0.0, 1.0));
+    let d = hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 4-octave fractal Brownian motion (0..1).
+fn fbm2(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var acc = 0.0;
+    var amp = 0.5;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    for (var i = 0; i < 4; i++) {
+        acc += noise2(p) * amp;
+        p = rot * p * 2.03 + vec2<f32>(17.3, 31.7);
+        amp *= 0.5;
+    }
+    return acc;
+}
+
+// Ridged multi-fractal noise for crisp fractured calcite veins in honed dark stone.
+fn ridged_fbm(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var acc = 0.0;
+    var amp = 0.5;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    for (var i = 0; i < 4; i++) {
+        let r = 1.0 - abs(noise2(p) * 2.0 - 1.0);
+        acc += r * r * amp;
+        p = rot * p * 2.12 + vec2<f32>(9.7, 23.1);
+        amp *= 0.5;
+    }
+    return acc;
+}
+
+// Architectural solid-timber plank wood grain: cathedral rings + crisp longitudinal fibers +
+// open pores + medullary rays + micro-bevelled plank seams.
+fn wood_grain(p: vec2<f32>, grain_scale: f32) -> vec3<f32> {
+    let plank_w = 0.68;
+    let plank_id = floor(p.y / plank_w);
+    let plank_v = fract(p.y / plank_w);
+    let seam_d = min(plank_v, 1.0 - plank_v) * plank_w;
+    let seam = smoothstep(0.0012, 0.0055, seam_d);
+    let off = vec2<f32>(hash(vec2<f32>(plank_id, 3.1)) * 17.0, hash(vec2<f32>(plank_id, 7.9)) * 9.0);
+    let q = (p + off) * vec2<f32>(0.42, 6.2) * grain_scale;
+    // Domain-warped cathedral rings + tight latewood bands + fine longitudinal wood fibers.
+    let warp = fbm2(q * vec2<f32>(0.68, 0.42)) * 3.4 + noise2(q * vec2<f32>(2.4, 1.8)) * 0.48;
+    let phase = (q.y * 2.8 + warp * 3.6) * 3.1415927;
+    let rings = 0.5 + 0.5 * sin(phase);
+    let sharp = pow(rings, 2.2);
+    let fine_rings = 0.5 + 0.5 * sin(phase * 3.2 + noise2(q * 7.5) * 1.4);
+    let fibers = noise2(vec2<f32>(q.x * 7.5, q.y * 54.0));
+    let vessels = smoothstep(0.68, 0.94, noise2(vec2<f32>(q.x * 16.0, q.y * 120.0)));
+    let rays = noise2(vec2<f32>(q.x * 32.0, q.y * 6.0)) * 0.08;
+    let grain = clamp(sharp * 0.48 + fine_rings * 0.16 + fibers * 0.24 + rays - vessels * 0.26, 0.0, 1.0);
+    let plank_tone = hash(vec2<f32>(plank_id, 13.7));
+    return vec3<f32>(grain, seam, plank_tone);
+}
+
+// Coherent 3D architectural window sunbeam / gobo light projected along a raking sun ray onto both
+// the desk and the studio back wall (returns 0 in shadow .. 1 in direct sunlit shaft).
+// Gently breathes with time (`g.shadow.z`) like outdoor foliage shifting outside a studio window.
+fn window_sunbeam(lp: vec3<f32>, kind: u32) -> f32 {
+    let t = g.shadow.z;
+    let sway = vec2<f32>(sin(t * 0.42) * 0.045, cos(t * 0.31) * 0.035);
+    let u = lp.x * 0.78 + lp.y * 0.62 - lp.z * 0.36;
+    let v = -lp.x * 0.38 + lp.y * 0.72 + lp.z * 0.52;
+    if (kind == 1u) {
+        // Concrete: architectural window frame with two warm sunlit panes & living dappled foliage edge.
+        let dapple = (fbm2(vec2<f32>(u, v) * 1.15 + sway) - 0.5) * 0.44;
+        let pane_x = smoothstep(-2.4, -1.65, u + dapple) * (1.0 - smoothstep(1.95, 2.95, u + dapple));
+        let pane_y = smoothstep(-1.15, -0.35, v + dapple * 0.7) * (1.0 - smoothstep(2.6, 3.6, v + dapple * 0.7));
+        let mullion = 1.0 - 0.68 * (1.0 - smoothstep(0.08, 0.34, abs(u - 0.15 + dapple * 0.4)));
+        return clamp(pane_x * pane_y * mullion, 0.0, 1.0);
+    }
+    if (kind == 3u) {
+        // Oak: crisp Scandinavian morning skylight louvers casting soft diagonal light ribbons.
+        let louvers = smoothstep(0.18, 0.82, 0.5 + 0.5 * sin((v * 2.1 + u * 0.55 + sway.x * 0.5) * 3.1415927));
+        let window_mask = smoothstep(-3.2, -1.5, u) * (1.0 - smoothstep(2.4, 4.2, u));
+        return clamp(mix(0.35, 1.0, louvers) * window_mask, 0.0, 1.0);
+    }
+    if (kind == 5u) {
+        // Golden Loft: dramatic low sunset Venetian blinds raking golden bands across plaster & oak.
+        let lu = lp.x * 0.64 + lp.y * 0.72 - lp.z * 0.42;
+        let lv = -lp.x * 0.46 + lp.y * 0.66 + lp.z * 0.58;
+        let slats = smoothstep(0.28, 0.74, 0.5 + 0.5 * sin((lv * 3.4 + lu * 0.25 + sway.y * 0.35) * 3.1415927));
+        let frame_x = smoothstep(-3.4, -2.0, lu) * (1.0 - smoothstep(2.2, 3.6, lu));
+        let frame_y = smoothstep(-1.2, -0.2, lv) * (1.0 - smoothstep(2.8, 3.8, lv));
+        let mullion = 1.0 - 0.75 * (1.0 - smoothstep(0.06, 0.22, abs(lu + 0.25)));
+        return clamp(slats * frame_x * frame_y * mullion, 0.0, 1.0);
+    }
+    return 0.0;
+}
+
+@fragment
+fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
+    let kind = u32(g.stage.x + 0.5);
+    let mood = u32(g.stage.z + 0.5); // 0 = Auto, 1 = Daylight, 2 = GoldenHour, 3 = Night
+    var n = normalize(in.normal);
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let l = normalize(g.light_dir.xyz);
+    let h = normalize(l + v);
+    let lp = in.local;
+    let wall_z = g.stage.y;
+    let dark_theme = (kind == 2u || kind == 4u || kind == 6u);
+    let has_lamp = g.stage.w > 0.5;
+
+    // Anti-aliasing fade for fine procedural micro-detail so distant pixels never shimmer.
+    let fw = length(fwidth(lp.xz));
+    let fw_xy = length(fwidth(lp.xy));
+    let fine_aa = 1.0 - smoothstep(0.012, 0.055, fw);
+    let wall_aa = 1.0 - smoothstep(0.015, 0.065, fw_xy);
+
+    // STAGE_LAMP_GLOW (14.0): warm HDR tungsten bulb diffuser inside the architectural desk lamp.
+    // Returns HDR radiance directly so the multi-mip Bloom pipeline gives it an organic optical halo.
+    if (in.material > 13.5 && in.material < 14.5) {
+        var glow_gain = select(1.85, 3.40, dark_theme || kind == 5u);
+        if (mood == 1u) { glow_gain = 1.25; }
+        else if (mood == 2u) { glow_gain = 3.00; }
+        else if (mood == 3u) { glow_gain = 4.00; }
+        let warm = vec3<f32>(1.00, 0.74, 0.40) * glow_gain;
+        return vec4<f32>(warm, 1.0);
+    }
+
+    var albedo = vec3<f32>(0.25);
+    var metal = 0.0;
+    var rough = 0.55;
+    var f0 = 0.04;
+    var bump = vec2<f32>(0.0);
+    var wall_bump_x = 0.0;
+    var wall_ao_mul = 1.0;
+    var sss_col = vec3<f32>(0.0);
+
+    if (in.material > 18.5) {
+        // STAGE_SHELF (19.0): floating architectural timber or honed slate wall shelf.
+        let w = wood_grain(lp.xz * 1.4, 1.1);
+        if (kind == 3u) {
+            albedo = mix(vec3<f32>(0.32, 0.23, 0.145), vec3<f32>(0.50, 0.39, 0.27), w.x);
+            rough = 0.52;
+        } else if (kind == 4u || kind == 6u) {
+            albedo = vec3<f32>(0.018, 0.019, 0.023);
+            rough = 0.44;
+        } else {
+            albedo = mix(vec3<f32>(0.032, 0.016, 0.008), vec3<f32>(0.095, 0.048, 0.022), w.x);
+            rough = 0.46;
+        }
+        f0 = 0.038;
+    } else if (in.material > 17.5) {
+        // STAGE_ART (18.0): curated gallery Bauhaus / Kinfolk architectural print on textured cotton paper.
+        let u = in.uv;
+        let paper = (noise2(u * 90.0) - 0.5) * 0.03 * wall_aa;
+        var bg_col = vec3<f32>(0.76, 0.73, 0.67);
+        var arch_col = vec3<f32>(0.42, 0.22, 0.14);
+        var orb_col = vec3<f32>(0.11, 0.115, 0.125);
+        var accent_col = vec3<f32>(0.64, 0.56, 0.44);
+        if (kind == 2u) {
+            bg_col = vec3<f32>(0.64, 0.58, 0.50);
+            arch_col = vec3<f32>(0.24, 0.12, 0.07);
+            orb_col = vec3<f32>(0.06, 0.055, 0.05);
+            accent_col = vec3<f32>(0.48, 0.35, 0.22);
+        } else if (kind == 4u || kind == 6u) {
+            bg_col = vec3<f32>(0.09, 0.095, 0.11);
+            arch_col = vec3<f32>(0.22, 0.20, 0.18);
+            orb_col = vec3<f32>(0.62, 0.48, 0.30);
+            accent_col = vec3<f32>(0.15, 0.17, 0.22);
+        } else if (kind == 5u) {
+            bg_col = vec3<f32>(0.80, 0.74, 0.65);
+            arch_col = vec3<f32>(0.54, 0.24, 0.13);
+            orb_col = vec3<f32>(0.18, 0.13, 0.10);
+            accent_col = vec3<f32>(0.72, 0.54, 0.34);
+        }
+        // Minimalist geometric architectural arch + offset horizon circle + line composition
+        let arch_d = max(abs(u.x - 0.48) - 0.24, max(u.y - 0.52, 0.14 - u.y));
+        let arch_top = length((u - vec2<f32>(0.48, 0.52)) * vec2<f32>(1.0, 0.78)) - 0.24;
+        let in_arch = 1.0 - smoothstep(-0.008, 0.008, min(arch_d, select(1.0, arch_top, u.y >= 0.52)));
+        let in_block = step(0.14, u.x) * step(u.x, 0.86) * step(0.12, u.y) * step(u.y, 0.24);
+        let in_orb = 1.0 - smoothstep(0.105, 0.115, length((u - vec2<f32>(0.66, 0.73)) * vec2<f32>(1.0, 1.28)));
+        var col = bg_col;
+        col = mix(col, accent_col, in_block * 0.75);
+        col = mix(col, arch_col, in_arch);
+        col = mix(col, orb_col, in_orb);
+        albedo = col + paper;
+        rough = 0.88;
+        f0 = 0.025;
+    } else if (in.material > 16.5) {
+        // STAGE_FOLIAGE (17.0): sculpted botanical leaves with midrib vein, lateral veins & backlit SSS.
+        let across = abs(in.uv.x - 0.5) * 2.0; // 0 at midrib .. 1 at blade margin
+        let along = in.uv.y;
+        let midrib = exp(-across * across * 95.0);
+        let veins = pow(0.5 + 0.5 * sin((along * 11.0 - across * 4.2) * 3.1415927), 5.0) * (1.0 - across) * 0.35;
+        let var_tone = hash(floor(lp.xz * 3.5)) * 0.14;
+        let dark_leaf = vec3<f32>(0.028, 0.068, 0.026);
+        let mid_leaf = vec3<f32>(0.052, 0.118, 0.042);
+        let vein_col = vec3<f32>(0.095, 0.165, 0.062);
+        var col = mix(dark_leaf, mid_leaf, clamp(along * 0.55 + (1.0 - across) * 0.35 + var_tone, 0.0, 1.0));
+        col = mix(col, vein_col, clamp(midrib * 0.45 + veins, 0.0, 0.7));
+        albedo = col;
+        rough = 0.34 + across * 0.10;
+        f0 = 0.042;
+        sss_col = vec3<f32>(0.16, 0.28, 0.07);
+    } else if (in.material > 15.5) {
+        // STAGE_PLANTER (16.0): matte architectural ribbed stoneware planter (terracotta or volcanic charcoal).
+        let speckle = smoothstep(0.82, 0.96, noise2(lp.xy * 55.0 + lp.z * 38.0)) * fine_aa;
+        if (dark_theme) {
+            albedo = vec3<f32>(0.036, 0.037, 0.041) * (1.0 - speckle * 0.22);
+            rough = 0.62;
+        } else if (kind == 5u) {
+            albedo = vec3<f32>(0.36, 0.175, 0.105) * (1.0 - speckle * 0.18); // warm kiln terracotta
+            rough = 0.72;
+        } else {
+            albedo = vec3<f32>(0.46, 0.43, 0.38) * (1.0 - speckle * 0.20); // warm travertine stoneware
+            rough = 0.68;
+        }
+        f0 = 0.035;
+    } else if (in.material > 14.5) {
+        // STAGE_BRASS (15.0): brushed architectural satin brass knuckles, collar & accents.
+        let brush = (noise2(lp.xy * 180.0 + lp.z * 120.0) - 0.5) * 0.06 * fine_aa;
+        albedo = vec3<f32>(0.76, 0.58, 0.29) * (1.0 + brush);
+        metal = 0.86;
+        rough = 0.24;
+        f0 = 0.06;
+    } else if (in.material > 12.5) {
+        // STAGE_LAMP_SHADE (13.0): spun-metal architectural lamp shade & base.
+        if (kind == 3u) {
+            albedo = vec3<f32>(0.68, 0.66, 0.62); // matte Scandinavian chalk-cream metal
+            metal = 0.15;
+            rough = 0.36;
+        } else if (kind == 5u) {
+            albedo = vec3<f32>(0.18, 0.11, 0.065); // deep espresso-bronze architectural metal
+            metal = 0.55;
+            rough = 0.30;
+        } else {
+            albedo = vec3<f32>(0.022, 0.023, 0.026); // satin architectural obsidian black metal
+            metal = 0.38;
+            rough = 0.30;
+        }
+        f0 = 0.05;
+    } else if (in.material > 11.5) {
+        // STAGE_PAGES (12.0): stacked cream architectural paper sheets / museum mat board.
+        let sheet = sin(lp.y * 520.0) * 0.5 + 0.5;
+        albedo = mix(vec3<f32>(0.66, 0.63, 0.57), vec3<f32>(0.78, 0.75, 0.69), sheet * fine_aa + 0.5 * (1.0 - fine_aa));
+        rough = 0.84;
+        f0 = 0.025;
+    } else if (in.material > 10.5) {
+        // STAGE_NOTEBOOK (11.0): woven linen bookcloth (light stages) or fine matte saddle leather (dark stages).
+        let weave = (sin(lp.x * 180.0) * sin(lp.z * 180.0)) * 0.06 * fine_aa + (noise2(lp.xz * 65.0) - 0.5) * 0.08 * fine_aa;
+        if (kind == 1u) {
+            albedo = vec3<f32>(0.16, 0.175, 0.195) * (1.0 + weave); // architectural slate-navy linen
+            rough = 0.82;
+        } else if (kind == 2u || kind == 5u) {
+            albedo = vec3<f32>(0.13, 0.062, 0.030) * (1.0 + weave); // warm saddle-brown leather
+            rough = 0.62;
+        } else if (kind == 3u) {
+            albedo = vec3<f32>(0.42, 0.40, 0.36) * (1.0 + weave); // natural oat linen bookcloth
+            rough = 0.86;
+        } else {
+            albedo = vec3<f32>(0.024, 0.025, 0.030) * (1.0 + weave); // obsidian charcoal leather
+            rough = 0.60;
+        }
+        f0 = 0.035;
+    } else if (in.material > 9.5) {
+        // STAGE_CABLE (10.0): woven braided power cord threading through the Studio Display or MagSafe stand.
+        let braid = sin((lp.y + lp.z) * 260.0 + lp.x * 160.0) * 0.14 * fine_aa;
+        albedo = select(vec3<f32>(0.24, 0.245, 0.255), vec3<f32>(0.028, 0.029, 0.032), dark_theme) * (1.0 + braid);
+        rough = 0.78;
+        f0 = 0.03;
+    } else if (in.material > 8.5) {
+        // STAGE_COASTER (9.0): tactile natural cork (light/walnut/loft) or dark honed stone (obsidian/midnight).
+        let cork = fbm2(lp.xz * 26.0);
+        let speck = noise2(lp.xz * 72.0);
+        if (kind == 4u || kind == 6u) {
+            albedo = mix(vec3<f32>(0.018, 0.019, 0.022), vec3<f32>(0.034, 0.036, 0.042), cork);
+            rough = 0.56;
+        } else {
+            albedo = mix(vec3<f32>(0.22, 0.14, 0.075), vec3<f32>(0.36, 0.24, 0.135), cork * 0.7 + speck * 0.3);
+            rough = 0.86;
+        }
+        f0 = 0.03;
+    } else if (in.material > 7.5) {
+        // STAGE_COFFEE (8.0): rich glossy espresso with subtle golden crema meniscus ring.
+        let crema = smoothstep(0.42, 0.94, fbm2(lp.xz * 18.0));
+        albedo = mix(vec3<f32>(0.014, 0.007, 0.004), vec3<f32>(0.082, 0.040, 0.016), crema * 0.50);
+        rough = 0.07;
+        f0 = 0.048;
+    } else if (in.material > 6.5) {
+        // STAGE_CERAMIC (7.0): artisanal matte stoneware ceramic with subtle mineral speckle.
+        let speckle = smoothstep(0.84, 0.96, noise2(lp.xy * 65.0 + lp.z * 41.0)) * fine_aa;
+        if (dark_theme) {
+            albedo = vec3<f32>(0.045, 0.044, 0.046) * (1.0 - speckle * 0.25);
+            rough = 0.42;
+        } else {
+            albedo = vec3<f32>(0.68, 0.65, 0.60) * (1.0 - speckle * 0.18);
+            rough = 0.46;
+        }
+        f0 = 0.045;
+    } else if (in.material > 5.5) {
+        // STAGE_TRACKPAD (6.0): satin-frosted Apple Magic Trackpad glass surface.
+        albedo = select(vec3<f32>(0.76, 0.765, 0.78), vec3<f32>(0.052, 0.054, 0.060), dark_theme);
+        rough = 0.24;
+        f0 = 0.05;
+    } else if (in.material > 4.5) {
+        // STAGE_KEYCAP (5.0): precision low-profile scissor-switch keycap with subtle laser-etched legend.
+        let cap_base = select(vec3<f32>(0.78, 0.785, 0.795), vec3<f32>(0.032, 0.033, 0.038), dark_theme);
+        let legend_col = select(vec3<f32>(0.24, 0.25, 0.27), vec3<f32>(0.36, 0.38, 0.42), dark_theme);
+        if (in.uv.x < 0.0) {
+            // Tapered side skirt
+            albedo = cap_base * 0.56;
+        } else {
+            // Top face with soft perimeter dish shading + subtle centered micro-legend glyph
+            var col = cap_base;
+            if (in.uv.x <= 1.2) {
+                let d_edge = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
+                let rim = smoothstep(0.0, 0.14, d_edge);
+                col *= mix(0.88, 1.0, rim);
+                let gpos = abs(in.uv - vec2<f32>(0.42, 0.56));
+                let glyph = (1.0 - smoothstep(0.06, 0.13, max(gpos.x * 1.1, gpos.y * 1.4))) * fine_aa;
+                col = mix(col, legend_col, glyph * 0.52);
+            }
+            albedo = col;
+        }
+        rough = 0.46;
+        f0 = 0.035;
+    } else if (in.material > 3.5) {
+        // STAGE_METAL (4.0): crisp neutral bead-blasted anodized aluminium (keyboard, trackpad, MagSafe stand).
+        let grain = (noise2(lp.xz * 180.0 + lp.y * 90.0) - 0.5) * 0.05 * fine_aa;
+        if (dark_theme) {
+            albedo = vec3<f32>(0.115, 0.118, 0.125) * (1.0 + grain);
+            metal = 0.62;
+            rough = 0.34;
+        } else {
+            albedo = vec3<f32>(0.62, 0.625, 0.635) * (1.0 + grain);
+            metal = 0.68;
+            rough = 0.28;
+        }
+        f0 = 0.05;
+    } else if (in.material > 2.5) {
+        // STAGE_TRIM (3.0): under-desk apron, gallery frame rails, keywell deck & rubber pads.
+        albedo = select(vec3<f32>(0.014, 0.015, 0.017), vec3<f32>(0.032, 0.030, 0.028), kind == 1u || kind == 3u || kind == 5u);
+        rough = 0.86;
+        f0 = 0.022;
+    } else if (in.material > 1.5) {
+        // STAGE_MAT (2.0): tactile bevelled desk mat (charcoal wool-felt on Walnut, black stitched leather on Obsidian/Midnight).
+        let weave_a = noise2(lp.xz * 78.0);
+        let weave_b = noise2(lp.xz * 195.0 + vec2<f32>(4.2, 9.1));
+        let grain = (weave_a * 0.6 + weave_b * 0.4 - 0.5) * fine_aa;
+        if (kind == 4u || kind == 6u) {
+            albedo = vec3<f32>(0.012, 0.0125, 0.014) * (1.0 + grain * 0.24);
+            rough = 0.60 + grain * 0.08;
+            f0 = 0.045;
+        } else {
+            albedo = vec3<f32>(0.030, 0.031, 0.034) * (1.0 + grain * 0.30);
+            rough = 0.88;
+            f0 = 0.025;
+        }
+        if (n.y > 0.7) {
+            let mp = abs(in.uv) * vec2<f32>(2.65, 1.15);
+            let edge_d = max(mp.x - 2.65, mp.y - 1.15);
+            let stitch_band = 1.0 - smoothstep(0.002, 0.006, abs(edge_d + 0.035));
+            let dash = smoothstep(0.35, 0.65, sin((lp.x + lp.z) * 140.0) * 0.5 + 0.5);
+            albedo = mix(albedo, albedo * 1.45 + vec3<f32>(0.009), stitch_band * dash * 0.58 * fine_aa);
+        }
+    } else if (in.material > 0.5) {
+        // STAGE_WALL (1.0): bespoke architectural studio wall per desk stage, wrapping seamlessly
+        // across all 4 walls and ceiling of the 360-degree room.
+        let wp = select(select(lp.xy, lp.zy, abs(n.x) > 0.5), lp.xz, abs(n.y) > 0.5);
+        let plaster = (fbm2(wp * 0.85) - 0.5) * 0.11 + (noise2(wp * 6.5) - 0.5) * 0.035 * wall_aa;
+        let grad_u = clamp((wp.x * 0.14 - wp.y * 0.16) * 0.5 + 0.5, 0.0, 1.0);
+        let spot = exp(-dot((wp - vec2<f32>(-0.2, 1.45)) * vec2<f32>(0.18, 0.22), (wp - vec2<f32>(-0.2, 1.45)) * vec2<f32>(0.18, 0.22)));
+        if (kind == 1u) {
+            // Concrete stage: Tadao Ando board-formed concrete wall with subtle panel seams & tie-rod dimples.
+            let c_wall = mix(vec3<f32>(0.215, 0.213, 0.208), vec3<f32>(0.135, 0.134, 0.132), grad_u);
+            let panel_x = abs(fract(wp.x / 2.2 + 0.5) - 0.5) * 2.2;
+            let panel_y = abs(fract((wp.y + 0.2) / 1.45) - 0.5) * 1.45;
+            let seam = smoothstep(0.003, 0.012, min(panel_x, panel_y));
+            let tie_p = vec2<f32>(fract(wp.x / 1.1 + 0.5) - 0.5, fract((wp.y + 0.2) / 1.45 + 0.5) - 0.5) * vec2<f32>(1.1, 1.45);
+            let tie = smoothstep(0.018, 0.032, length(tie_p));
+            albedo = c_wall * (0.90 + 0.22 * spot + plaster) * mix(0.76, 1.0, seam) * mix(0.68, 1.0, tie);
+            rough = 0.86;
+        } else if (kind == 2u) {
+            // Walnut stage: vertical architectural acoustic walnut wood slats over matte black felt backing!
+            let pitch = 0.145;
+            let cell = fract(wp.x / pitch);
+            let slat_id = floor(wp.x / pitch);
+            let is_slat = smoothstep(0.24, 0.30, cell) * (1.0 - smoothstep(0.92, 0.98, cell));
+            let slat_edge = (smoothstep(0.24, 0.33, cell) - smoothstep(0.89, 0.98, cell));
+            let slat_grain = wood_grain(vec2<f32>(wp.y * 0.7, wp.x * 0.4 + slat_id * 1.3), 1.15);
+            let slat_col = mix(vec3<f32>(0.034, 0.017, 0.009), vec3<f32>(0.098, 0.050, 0.023), slat_grain.x) * (0.86 + 0.24 * slat_grain.z);
+            let felt_col = vec3<f32>(0.007, 0.007, 0.008);
+            albedo = mix(felt_col, slat_col, is_slat);
+            let lamp = exp(-dot((wp - vec2<f32>(0.0, 1.25)) * vec2<f32>(0.24, 0.26), (wp - vec2<f32>(0.0, 1.25)) * vec2<f32>(0.24, 0.26)));
+            albedo *= 0.62 + 1.05 * lamp;
+            albedo += vec3<f32>(0.022, 0.011, 0.004) * lamp * is_slat;
+            wall_bump_x = (smoothstep(0.24, 0.34, cell) - smoothstep(0.88, 0.98, cell) - 0.5) * 0.55 * wall_aa;
+            wall_ao_mul = mix(0.45, 1.0, slat_edge);
+            rough = mix(0.95, 0.50, is_slat);
+        } else if (kind == 3u) {
+            // Oak stage: airy Scandinavian Venetian plaster wall with crisp minimalist daylight.
+            albedo = mix(vec3<f32>(0.68, 0.665, 0.64), vec3<f32>(0.50, 0.49, 0.475), grad_u);
+            albedo *= 0.92 + 0.14 * spot + plaster * 0.55;
+            rough = 0.88;
+        } else if (kind == 4u) {
+            // Obsidian stage: dark architectural fluted slate wall panels with keynote spotlight cone.
+            let pitch = 0.16;
+            let cell = fract(wp.x / pitch);
+            let flute = sin(cell * 3.1415927);
+            let cone = exp(-dot((wp - vec2<f32>(0.0, 1.55)) * vec2<f32>(0.20, 0.20), (wp - vec2<f32>(0.0, 1.55)) * vec2<f32>(0.20, 0.20)));
+            albedo = mix(vec3<f32>(0.011, 0.012, 0.015), vec3<f32>(0.028, 0.030, 0.037), flute * 0.65 + cone * 0.55);
+            albedo += vec3<f32>(0.012, 0.015, 0.022) * cone;
+            wall_bump_x = cos(cell * 3.1415927) * 0.32 * wall_aa;
+            wall_ao_mul = mix(0.65, 1.0, flute);
+            rough = 0.72;
+        } else if (kind == 5u) {
+            // Golden Loft: warm sun-baked Venetian terracotta-cream limewash plaster wall.
+            let trowel = fbm2(wp * 1.35) * 0.16 + (noise2(wp * 8.5) - 0.5) * 0.04 * wall_aa;
+            let base_p = mix(vec3<f32>(0.44, 0.34, 0.255), vec3<f32>(0.28, 0.205, 0.155), grad_u);
+            // Subtle architectural shadow-line reveal wainscoting band at y ≈ 0.85
+            let dado = smoothstep(0.008, 0.024, abs(wp.y - 0.85));
+            albedo = base_p * (0.86 + trowel + 0.18 * spot) * mix(0.74, 1.0, dado);
+            rough = 0.84;
+        } else {
+            // Midnight Studio (6u): dark charcoal-slate acoustic ribs ready for dual amber/indigo bias lighting.
+            let pitch = 0.135;
+            let cell = fract(wp.x / pitch);
+            let is_rib = smoothstep(0.22, 0.28, cell) * (1.0 - smoothstep(0.90, 0.96, cell));
+            let rib_col = vec3<f32>(0.024, 0.025, 0.032) * (0.88 + 0.20 * fbm2(wp * 2.2));
+            let backing = vec3<f32>(0.006, 0.0065, 0.009);
+            albedo = mix(backing, rib_col, is_rib);
+            wall_bump_x = (smoothstep(0.22, 0.32, cell) - smoothstep(0.86, 0.96, cell) - 0.5) * 0.50 * wall_aa;
+            wall_ao_mul = mix(0.45, 1.0, is_rib);
+            rough = mix(0.95, 0.54, is_rib);
+        }
+        let near_back_wall = 1.0 - smoothstep(0.1, 0.6, abs(lp.z - wall_z));
+        let cove = mix(1.0, smoothstep(0.0, 0.42, max(lp.y, 0.0)), near_back_wall);
+        albedo *= mix(0.55, 1.0, cove) * wall_ao_mul;
+        f0 = 0.028;
+    } else {
+        // STAGE_DESK (0.0): architectural tabletop slab.
+        let p2 = lp.xz + vec2<f32>(0.0, lp.y * 0.35);
+        if (kind == 1u) {
+            // Raw architectural troweled concrete: multi-scale mineral mottling + quartz grain + air pits.
+            let macro_n = fbm2(p2 * 0.62);
+            let mid_n = fbm2(p2 * 2.7 + vec2<f32>(5.4, 2.1));
+            let micro_n = noise2(p2 * 22.0);
+            let sand_n = noise2(p2 * 74.0 + vec2<f32>(3.1, 8.7));
+            let pits_raw = noise2(p2 * 56.0 + vec2<f32>(11.2, 7.8));
+            let pits = smoothstep(0.86, 0.95, pits_raw) * fine_aa;
+            let tone = macro_n * 0.46 + mid_n * 0.34 + micro_n * 0.13 + sand_n * 0.07;
+            let c_dark = vec3<f32>(0.185, 0.182, 0.177);
+            let c_light = vec3<f32>(0.305, 0.299, 0.290);
+            albedo = mix(c_dark, c_light, clamp(tone, 0.0, 1.0));
+            albedo *= 1.0 - pits * 0.26;
+            rough = clamp(0.68 + (1.0 - macro_n) * 0.18 + pits * 0.14, 0.62, 0.92);
+            f0 = 0.034;
+            let eps = 0.014;
+            let bx = fbm2((p2 + vec2<f32>(eps, 0.0)) * 2.9) - mid_n;
+            let bz = fbm2((p2 + vec2<f32>(0.0, eps)) * 2.9) - mid_n;
+            bump = vec2<f32>(bx, bz) * 0.22 * fine_aa;
+        } else if (kind == 2u) {
+            // Dark oiled American walnut planks with crisp plank seams & silky open-pore sheen.
+            let w = wood_grain(p2, 1.12);
+            let dark_wood = vec3<f32>(0.022, 0.010, 0.0045);
+            let mid_wood = vec3<f32>(0.086, 0.042, 0.018);
+            let warm_wood = vec3<f32>(0.125, 0.062, 0.026);
+            var col = mix(dark_wood, mid_wood, w.x);
+            col = mix(col, warm_wood, w.z * 0.26);
+            albedo = col * mix(0.46, 1.0, w.y);
+            rough = clamp(0.36 + (1.0 - w.x) * 0.22 + (1.0 - w.y) * 0.28, 0.32, 0.78);
+            f0 = 0.044;
+            let eps = 0.007;
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.12);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.12);
+            bump = vec2<f32>((w_dx.x - w.x) * 0.28, (w_dz.x - w.x) * 0.28 + (w_dz.y - w.y) * 0.65) * fine_aa;
+        } else if (kind == 3u) {
+            // Pale Scandinavian natural white oak planks with crisp grain, pores & subtle plank seams.
+            let w = wood_grain(p2, 1.18);
+            let grain_dark = vec3<f32>(0.27, 0.192, 0.118);
+            let grain_light = vec3<f32>(0.50, 0.398, 0.278);
+            var col = mix(grain_dark, grain_light, w.x);
+            col *= 0.91 + 0.14 * w.z;
+            albedo = col * mix(0.64, 1.0, w.y);
+            rough = clamp(0.48 + (1.0 - w.x) * 0.20 + (1.0 - w.y) * 0.22, 0.42, 0.80);
+            f0 = 0.036;
+            let eps = 0.007;
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.18);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.18);
+            bump = vec2<f32>((w_dx.x - w.x) * 0.24, (w_dz.x - w.x) * 0.24 + (w_dz.y - w.y) * 0.55) * fine_aa;
+        } else if (kind == 4u) {
+            // Honed Nero Marquina / dark obsidian basalt stone with crisp fractured calcite veins!
+            let warp = vec2<f32>(fbm2(p2 * 0.9 + vec2<f32>(2.1, 5.3)), fbm2(p2 * 0.9 + vec2<f32>(8.4, 1.7)));
+            let r1 = ridged_fbm(p2 * 0.72 + warp * 1.15);
+            let r2 = ridged_fbm(p2 * 1.95 - warp * 0.85 + vec2<f32>(4.2, 6.9));
+            let vein_major = smoothstep(0.76, 0.92, r1);
+            let vein_fine = smoothstep(0.82, 0.96, r2) * 0.55;
+            let veins = clamp(vein_major + vein_fine, 0.0, 1.0);
+            let stone_cloud = fbm2(p2 * 1.25);
+            let micro = noise2(p2 * 38.0);
+            let base = mix(vec3<f32>(0.010, 0.011, 0.013), vec3<f32>(0.022, 0.023, 0.028), stone_cloud);
+            albedo = base + vec3<f32>(0.095, 0.092, 0.098) * veins * 0.78 + (micro - 0.5) * 0.004 * fine_aa;
+            rough = clamp(0.42 + (1.0 - stone_cloud) * 0.14 - veins * 0.14, 0.26, 0.64);
+            f0 = 0.042;
+            let eps = 0.010;
+            let bx = ridged_fbm((p2 + vec2<f32>(eps, 0.0)) * 0.72 + warp * 1.15) - r1;
+            let bz = ridged_fbm((p2 + vec2<f32>(0.0, eps)) * 0.72 + warp * 1.15) - r1;
+            bump = vec2<f32>(bx, bz) * 0.22 * fine_aa;
+        } else if (kind == 5u) {
+            // Golden Loft: warm honey-cognac smoked European oak planks with rich oil-rubbed sheen.
+            let w = wood_grain(p2, 1.10);
+            let grain_dark = vec3<f32>(0.075, 0.036, 0.014);
+            let grain_mid = vec3<f32>(0.22, 0.122, 0.052);
+            let grain_hi = vec3<f32>(0.30, 0.178, 0.078);
+            var col = mix(grain_dark, grain_mid, w.x);
+            col = mix(col, grain_hi, w.z * 0.32);
+            albedo = col * mix(0.52, 1.0, w.y);
+            rough = clamp(0.38 + (1.0 - w.x) * 0.18 + (1.0 - w.y) * 0.24, 0.34, 0.74);
+            f0 = 0.044;
+            let eps = 0.007;
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.10);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.10);
+            bump = vec2<f32>((w_dx.x - w.x) * 0.26, (w_dz.x - w.x) * 0.26 + (w_dz.y - w.y) * 0.60) * fine_aa;
+        } else {
+            // Midnight Studio (6u): dark architectural matte charcoal-linoleum / micro-textured slate desk.
+            let m_broad = fbm2(p2 * 1.4);
+            let m_fine = noise2(p2 * 48.0);
+            let brush = sin(p2.x * 160.0 + m_broad * 3.0) * 0.0025 * fine_aa;
+            albedo = mix(vec3<f32>(0.012, 0.013, 0.017), vec3<f32>(0.022, 0.024, 0.031), m_broad) + (m_fine - 0.5) * 0.004 * fine_aa + brush;
+            rough = clamp(0.46 + (1.0 - m_broad) * 0.16, 0.40, 0.68);
+            f0 = 0.040;
+            let eps = 0.012;
+            let bx = fbm2((p2 + vec2<f32>(eps, 0.0)) * 1.4) - m_broad;
+            let bz = fbm2((p2 + vec2<f32>(0.0, eps)) * 1.4) - m_broad;
+            bump = vec2<f32>(bx, bz) * 0.12 * fine_aa;
+        }
+        let wall_ao = smoothstep(0.0, 0.68, lp.z - wall_z);
+        albedo *= mix(0.64, 1.0, wall_ao);
+    }
+
+    // Apply micro-surface normal perturbation on horizontal desk top & fluted/slatted walls.
+    if (in.material < 0.5 && n.y > 0.7) {
+        n = normalize(n + vec3<f32>(-bump.x, 0.0, -bump.y));
+    } else if (in.material > 0.5 && in.material < 1.5 && abs(wall_bump_x) > 1e-4) {
+        n = normalize(n + vec3<f32>(wall_bump_x, 0.0, 0.0));
+    }
+
+    let ndv = max(dot(n, v), 0.0);
+    let ndl = max(dot(n, l), 0.0);
+    let ndh = max(dot(n, h), 0.0);
+    let r = reflect(-v, n);
+
+    // Full PBR metallic/dielectric response + studio IBL (decoupled from hidden 2D backdrop tint!).
+    var irr = env_lod_tinted(n, ENV_LEVELS, 0.02);
+    if (in.material > 0.5 && in.material < 1.5) {
+        // Lift studio wall ambient smoothly across all 4 walls so orbiting 180° behind the device
+        // has even, natural room bounce with no dark lower-hemisphere IBL band.
+        let room_fill = env_lod_tinted(normalize(vec3<f32>(n.x * 0.35, 0.85, n.z * 0.35)), ENV_LEVELS, 0.02);
+        irr = mix(irr, room_fill, 0.48);
+    }
+    let f0_col = mix(vec3<f32>(f0), albedo, metal);
+    let fres = f0_col + (max(vec3<f32>(1.0 - rough), f0_col) - f0_col) * pow(1.0 - ndv, 5.0);
+    let spec_scale = mix(0.40, 0.94, metal);
+    let spec_raw = env_lod_tinted(r, env_lod(rough), 0.02) * fres * spec_scale;
+    let spec_cap = mix(0.22, 0.90, metal);
+    let spec_env = spec_raw / (vec3<f32>(1.0) + spec_raw / spec_cap);
+    let spec_pow = mix(88.0, 6.0, rough * rough);
+    let spec_key = pow(ndh, spec_pow) * (spec_pow + 2.0) * 0.014 * f0_col * ndl;
+
+    // Coherent architectural window sunbeam + real 2048x2048 PCF cast shadows, modulated by `mood`!
+    let sun_kind = select(select(select(kind, 3u, mood == 1u), 5u, mood == 2u), 0u, mood == 3u);
+    let sun = window_sunbeam(lp, sun_kind);
+    let is_golden_sun = (mood == 2u) || (mood == 0u && kind == 5u);
+    let is_day_sun = (mood == 1u) || (mood == 0u && (kind == 1u || kind == 3u));
+    let sun_dir = select(normalize(vec3<f32>(-0.55, 0.62, 0.56)), normalize(vec3<f32>(-0.66, 0.48, 0.58)), is_golden_sun);
+    let shadow_l = select(l, sun_dir, is_golden_sun || is_day_sun);
+    let pcf = stage_shadow(in.world, n, shadow_l, in.pos.xy);
+    let sun_ndl = max(dot(n, sun_dir), 0.0);
+    var key_col = select(vec3<f32>(1.04, 1.00, 0.95), vec3<f32>(0.94, 0.97, 1.05), kind == 4u || kind == 6u);
+    if (kind == 2u) { key_col = vec3<f32>(1.14, 0.94, 0.74); }
+    if (kind == 5u) { key_col = vec3<f32>(1.18, 0.92, 0.66); }
+    var irr_gain = 0.76;
+    var key_gain = 0.46;
+    if (mood == 1u) {
+        key_col = vec3<f32>(1.06, 1.04, 1.00);
+        irr_gain = 1.06;
+        key_gain = 0.52;
+    } else if (mood == 2u) {
+        key_col = vec3<f32>(1.24, 0.90, 0.58);
+        irr_gain = 0.68;
+        key_gain = 0.44;
+    } else if (mood == 3u) {
+        key_col = vec3<f32>(0.82, 0.88, 1.08);
+        irr_gain = 0.34;
+        key_gain = 0.32;
+    }
+    // Real cast shadows modulate the directional key & window sunbeam cleanly, leaving ambient IBL soft.
+    let key_vis = mix(0.24, 1.0, pcf);
+    var direct = key_col * ndl * key_gain * key_vis;
+    if (sun_kind == 1u) {
+        // Golden-hour architectural window sunbeam across concrete wall & tabletop, shadowed by real 3D geometry!
+        direct += vec3<f32>(1.32, 1.10, 0.84) * sun * (0.30 + 0.48 * sun_ndl) * mix(0.14, 1.0, pcf);
+    } else if (sun_kind == 3u) {
+        // Crisp sunlit Scandinavian skylight louvers, shadowed by real 3D geometry!
+        direct += vec3<f32>(1.18, 1.12, 1.02) * sun * (0.22 + 0.32 * sun_ndl) * mix(0.22, 1.0, pcf);
+    } else if (sun_kind == 5u) {
+        // Dramatic warm sunset Venetian blinds raking golden slats across plaster & wood!
+        direct += vec3<f32>(1.72, 1.04, 0.52) * sun * (0.36 + 0.58 * sun_ndl) * mix(0.12, 1.0, pcf);
+    }
+    var c = albedo * (1.0 - metal) * (irr * irr_gain + direct) + spec_env + key_col * spec_key * g.env.x * key_vis;
+
+    // Backlit subsurface translucency on sculpted botanical leaves so foliage glows warmly in sunlight.
+    if (in.material > 16.5 && in.material < 17.5) {
+        let back_s = pow(clamp(dot(v, -shadow_l), 0.0, 1.0), 2.2) * 0.65 + (0.28 + 0.55 * sun);
+        c += sss_col * key_col * back_s * mix(0.35, 1.0, pcf) * select(0.55, 0.22, mood == 3u);
+    }
+
+    // Real practical architectural desk lamp warm spotlight casting a golden tungsten pool across
+    // the left workspace, espresso cup, desk grain, and subtle specular catchlights (active when lamp on).
+    if (has_lamp) {
+        let lamp_local = vec3<f32>(-1.86, 1.34, -0.78);
+        let lamp_world = (g.stage_model * vec4<f32>(lamp_local, 1.0)).xyz;
+        let to_lamp = lamp_world - in.world;
+        let d_lamp = length(to_lamp);
+        let l_dir = to_lamp / max(d_lamp, 1e-4);
+        let aim_world = normalize((g.stage_model * vec4<f32>(0.48, -0.80, 0.42, 0.0)).xyz);
+        let spot_cos = dot(-l_dir, aim_world);
+        let spot_cone = smoothstep(0.05, 0.68, spot_cos);
+        let atten = spot_cone / (0.48 + d_lamp * d_lamp * 0.34);
+        let l_ndl = max(dot(n, l_dir), 0.0);
+        let l_h = normalize(l_dir + v);
+        let l_spec = pow(max(dot(n, l_h), 0.0), spec_pow) * (spec_pow + 2.0) * 0.015 * f0_col * l_ndl;
+        var lamp_gain = select(0.95, 2.55, dark_theme || kind == 5u);
+        if (mood == 1u) { lamp_gain = 0.42; }
+        else if (mood == 2u) { lamp_gain = 2.40; }
+        else if (mood == 3u) { lamp_gain = 3.25; }
+        let lamp_col = vec3<f32>(1.00, 0.64, 0.28) * lamp_gain;
+        c += (albedo * (1.0 - metal) * l_ndl * 1.05 + l_spec * 1.6) * lamp_col * atten;
+    }
+
+    // Midnight Studio or Night mood: crisp overhead monitor lightbar casting a subtle clean work-light pool on the keyboard & desk mat.
+    if ((kind == 6u || mood == 3u) && mood != 1u && (in.material < 0.5 || (in.material > 1.5 && in.material < 2.5) || (in.material > 3.5 && in.material < 6.5))) {
+        let bar_d = length((lp.xz - vec2<f32>(0.15, 0.58)) * vec2<f32>(0.55, 0.95));
+        let bar_pool = exp(-bar_d * bar_d * 1.15);
+        c += albedo * (1.0 - metal) * vec3<f32>(0.78, 0.84, 1.00) * bar_pool * select(0.26, 0.20, kind != 6u);
+    }
+
+    // Subtle warm/cool architectural LED bias glow behind the display onto the back wall.
+    if (in.material > 0.5 && in.material < 1.5 && ((dark_theme && mood != 1u) || mood == 3u)) {
+        let dev_c = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+        let d_wall = (in.world.xy - dev_c.xy) * vec2<f32>(0.40, 0.56);
+        let bias_pool = exp(-dot(d_wall, d_wall) * 1.10);
+        if (kind == 6u || mood == 3u) {
+            // Midnight Studio / Night mood: dual-zone pro creator wall wash (warm amber left + electric indigo center-right)
+            let indigo_pool = exp(-dot((in.world.xy - dev_c.xy - vec2<f32>(0.55, 0.20)) * vec2<f32>(0.32, 0.44), (in.world.xy - dev_c.xy - vec2<f32>(0.55, 0.20)) * vec2<f32>(0.32, 0.44)));
+            let amber_pool = exp(-dot((in.world.xy - dev_c.xy - vec2<f32>(-1.65, 0.30)) * vec2<f32>(0.38, 0.48), (in.world.xy - dev_c.xy - vec2<f32>(-1.65, 0.30)) * vec2<f32>(0.38, 0.48)));
+            let boost = select(0.75, 1.0, dark_theme);
+            c += vec3<f32>(0.24, 0.40, 1.00) * (albedo * 3.0 + vec3<f32>(0.085)) * indigo_pool * 0.30 * boost;
+            c += vec3<f32>(1.00, 0.52, 0.16) * (albedo * 2.8 + vec3<f32>(0.080)) * amber_pool * 0.34 * boost;
+        } else {
+            let bias_col = select(vec3<f32>(0.95, 0.48, 0.18), vec3<f32>(0.24, 0.42, 0.88), kind == 4u);
+            let bias_strength = select(0.20, 0.11, kind == 4u);
+            c += bias_col * (albedo * 2.2 + vec3<f32>(0.06)) * bias_pool * bias_strength;
+        }
+    }
+
+    // Physical bounce of the live device screen onto the desk, mat, keyboard, and props in front of it.
+    if (in.material < 0.5 || (in.material > 1.5 && in.material < 2.5) || (in.material > 3.5 && in.material < 6.5)) {
+        let dev_c = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+        let dev_f = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
+        let rel = in.world - dev_c;
+        let forward = dot(rel, dev_f);
+        let dist2 = dot(rel, rel);
+        let cone = smoothstep(-0.25, 0.95, forward) / (1.0 + dist2 * 0.42);
+        let bounce_gain = select(0.18, 0.30, dark_theme || mood == 3u) + g.bloom.w * 0.28;
+        c += screen_average() * (albedo * 0.80 + vec3<f32>(0.05)) * cone * bounce_gain;
+    }
+
+    // Screen-space ambient occlusion + crisp crevice contact shadows across desk, props, and device base.
+    let occl = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
+    c *= mix(1.0, occl, select(0.92, 0.62, in.material > 0.5 && in.material < 1.5));
+
+    // Gentle studio lens vignette across the desk/wall.
+    let uv = in.pos.xy * g.resolution.zw;
+    let vig = uv - 0.5;
+    c *= 1.0 - 0.26 * dot(vig, vig);
+
+    // Subtle organic film grain matching background grain.
+    if (g.bg_motion.w > 0.0) {
+        let gn = hash(in.pos.xy * 0.37 + vec2<f32>(g.bg_motion.y * 977.0, g.bg_motion.y * 613.0)) - 0.5;
+        c *= 1.0 + gn * 0.20 * g.bg_motion.w;
+    }
+
+    return vec4<f32>(filmic_grade(c, kind, mood), 1.0);
 }
 
 // ---------- face cam ----------

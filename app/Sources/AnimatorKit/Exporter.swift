@@ -125,6 +125,8 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .twistIn, heroTime: 0.45, symbol: "arrow.trianglehead.counterclockwise.rotate.90"),
     .init(name: "tilt-pop", title: "Tilt Pop", summary: "Pops forward with a lively tilt that settles.",
           preset: .tiltPop, heroTime: 0.3, symbol: "sparkles"),
+    .init(name: "front-on", title: "Front On", summary: "Rises in and settles dead straight, facing you square on.",
+          preset: .frontOn, heroTime: 0.8, symbol: "rectangle.portrait"),
     .init(name: "showcase", title: "Showcase", summary: "Presents the screen, turns to show its side and back, and returns.",
           preset: .showcase, heroTime: 3.0, settledTime: 1.2, symbol: "rotate.3d"),
     .init(name: "flat-glide", title: "Flat Glide", summary: "Lies nearly flat and glides across, rising as it goes.",
