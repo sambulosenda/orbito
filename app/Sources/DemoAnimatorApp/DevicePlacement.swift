@@ -189,7 +189,12 @@ struct CanvasDevice: View {
 
     var body: some View {
         GeometryReader { geo in
+            // Where the device is drawn follows the style (the camera, its turn), which the
+            // renderer has by now: redraw the outline with it.
+            let _ = model.style
             ZStack(alignment: .topLeading) {
+                // The empty canvas round the device: drag it to fly the camera round.
+                CanvasOrbit(size: geo.size)
                 if let pts = outline(in: geo.size) {
                     let shape = Path { p in p.addLines(pts); p.closeSubpath() }
                     let primarySelected = model.hasMultipleDevices && model.selectedDeviceTrack == nil && model.selection == nil
@@ -410,6 +415,8 @@ private struct CanvasExtraDevice: View {
     private var selected: Bool { model.selectedDeviceTrack == track.id }
 
     var body: some View {
+        // As CanvasDevice: the outline follows the camera and the style.
+        let _ = model.style
         if let pts = outline() {
             let shape = Path { p in p.addLines(pts); p.closeSubpath() }
             let topMid = CGPoint(x: (pts[0].x + pts[1].x) / 2, y: min(pts[0].y, pts[1].y) - 14)
@@ -437,6 +444,9 @@ private struct CanvasExtraDevice: View {
                             model.canvasDragging = false
                         })
                     .help("Drag to move \(track.name) · Option-drag to turn")
+                    .accessibilityElement()
+                    .accessibilityLabel("Device \(index + 2)")
+                    .accessibilityAddTraits(.isButton)
                     .allowsHitTesting(!model.isLocked(deviceTrack: track.id)) // locked: stays where it is
 
                 if hovering || selected || drag != nil {
@@ -512,5 +522,62 @@ struct ShapeHover: ViewModifier {
 extension View {
     func onHover(inside shape: Path, perform action: @escaping (Bool) -> Void) -> some View {
         modifier(ShapeHover(shape: shape, action: action))
+    }
+}
+
+/// The canvas round the device: drag to orbit the camera all the way round (Camera's orbit and
+/// tilt), Option-drag to pan it, pinch to go closer or further.
+struct CanvasOrbit: View {
+    @Environment(AppModel.self) private var model
+    let size: CGSize
+    @State private var from: (yaw: Float, pitch: Float, panX: Float, panY: Float, distance: Float, panning: Bool)?
+
+    private static let turnPerWidth: Float = 180
+    private static let tiltPerHeight: Float = 90
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 3)
+                .onChanged { v in
+                    let f = begin()
+                    let dx = Float(v.translation.width / max(size.width, 1))
+                    let dy = Float(v.translation.height / max(size.height, 1))
+                    if f.panning {
+                        // The device follows the pointer.
+                        let aspect = Float(size.width / max(size.height, 1))
+                        model.style.cameraPanX = min(max(f.panX - dx * aspect, -1), 1)
+                        model.style.cameraPanY = min(max(f.panY - dy, -1), 1)
+                    } else {
+                        // Like turning the scene in your hand: drag right and it turns right.
+                        model.style.cameraYawDeg = Style.wrappedYaw(f.yaw - dx * Self.turnPerWidth)
+                        model.style.cameraPitchDeg = min(max(f.pitch + dy * Self.tiltPerHeight, -85), 85)
+                    }
+                }
+                .onEnded { _ in end() })
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { v in
+                    let f = begin()
+                    model.style.cameraDistance = min(max(f.distance / Float(max(v.magnification, 0.05)), 0.3), 3)
+                }
+                .onEnded { _ in end() })
+            .help("Drag to fly the camera round · Option-drag to pan · pinch to go closer")
+            .allowsHitTesting(!model.isLocked(.video))
+    }
+
+    private func begin() -> (yaw: Float, pitch: Float, panX: Float, panY: Float, distance: Float, panning: Bool) {
+        if let from { return from }
+        model.preview.pause()
+        model.checkpoint()
+        model.canvasDragging = true
+        let s = model.style
+        let f = (s.cameraYawDeg, s.cameraPitchDeg, s.cameraPanX, s.cameraPanY, s.cameraDistance, NSEvent.modifierFlags.contains(.option))
+        from = f
+        return f
+    }
+
+    private func end() {
+        from = nil
+        model.canvasDragging = false
     }
 }

@@ -28,6 +28,9 @@ struct CanvasAreas: View {
 
     var body: some View {
         GeometryReader { geo in
+            // The box is pinned to the screen, which moves with the camera and the style: redraw
+            // it with them (the renderer has the new style by now).
+            let _ = model.style
             if let area = current, let pts = corners(area.rect, in: geo.size) {
                 ZStack(alignment: .topLeading) {
                     let outline = Path { p in p.addLines(pts); p.closeSubpath() }

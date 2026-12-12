@@ -15,6 +15,18 @@ use glam::{Mat4, Vec2, Vec3};
 /// Millimetres to world units: the lid is 2 units tall, a 14-inch laptop's about 212 mm.
 const MM: f32 = 2.0 / 212.0;
 
+/// Added to the material of every vertex of the lid and its screen: the vertex shader turns
+/// those about the hinge (`LaptopBase::lid_uniform`) and takes it off again.
+pub const LID: f32 = 100.0;
+
+/// How far open the lid is (0 shut, 1 open) `t` seconds into the device's motion, when it opens
+/// as the laptop enters: shut for a beat, then swung up in about 0.9 s, fast at first and
+/// settling, as a lid pushed open by a thumb.
+pub fn lid_open_at(t: f64) -> f32 {
+    let u = ((t - 0.1) / 0.9).clamp(0.0, 1.0);
+    (1.0 - (1.0 - u).powi(3)) as f32
+}
+
 /// The base under a laptop's lid, in the lid's own space: from the hinge (the lid's foot, at its
 /// back) out along `dir()` toward the camera and down, `depth` deep and `thickness` thick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +53,35 @@ impl LaptopBase {
     /// A point on the base's top (`below` 0) or underside (`below` 1), `along` from its back edge.
     pub fn point(&self, x: f32, along: f32, below: f32) -> Vec3 {
         Vec3::new(x, self.hinge.x, self.hinge.y) + self.dir() * along - self.up() * self.thickness * below
+    }
+
+    /// The line the lid turns about to shut (y, z in the lid's space): on the base's top, in the
+    /// plane just in front of the lid's face, so shut it lies flat on the deck, its face down.
+    /// (The hinge itself is behind the lid's back: turned about that, the lid sank into the base.)
+    pub fn lid_pivot(&self, lid_half_depth: f32) -> Vec2 {
+        let z = lid_half_depth + 0.6 * MM;
+        Vec2::new(self.hinge.x - (z - self.hinge.y) * self.lean.tan(), z)
+    }
+
+    /// How far the lid turns from open to shut (radians): upright, plus its lean.
+    pub fn shut_angle(&self) -> f32 {
+        std::f32::consts::FRAC_PI_2 + self.lean
+    }
+
+    /// The shader's `lid` and `lid_slide` for a lid `open` (0 shut, 1 open), `lid_half_h` the
+    /// lid's half height over its middle: the cosine and sine of its turn toward the deck and the
+    /// pivot (y, z); then how far it slides back toward the hinge as it shuts (y, z), so shut its
+    /// top edge is flush with the base's front. (It sits in front of the hinge, so turned alone
+    /// it overhung the front by 4 mm.)
+    pub fn lid_uniform(&self, lid_half_h: f32, lid_half_depth: f32, open: f32) -> ([f32; 4], [f32; 4]) {
+        let shut = 1.0 - open.clamp(0.0, 1.0);
+        let a = shut * self.shut_angle();
+        let p = self.lid_pivot(lid_half_depth);
+        // Shut, the top edge is this far along the deck from its back.
+        let reach = (p - self.hinge).dot(Vec2::new(-self.lean.sin(), self.lean.cos())) + lid_half_h - p.x;
+        let back = (reach - (self.depth - 0.5 * MM)).max(0.0) * shut;
+        let slide = Vec2::new(self.lean.sin(), -self.lean.cos()) * back;
+        ([a.cos(), a.sin(), p.x, p.y], [slide.x, slide.y, 0.0, 0.0])
     }
 
     /// Where its underside's front edge is (y, z): the lowest point, and the nearest the camera.
@@ -440,6 +481,10 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     }
 
     let Some(base) = d.base else { return mesh };
+    // Everything so far is the lid's, and turns with it.
+    for v in &mut mesh.vertices {
+        v.material += LID;
+    }
     // The base: a slab lying in its own plane, its top along `dir` from the hinge. Its local x is
     // across, y from front (-) to back (+), z its up.
     let up = base.up();
@@ -742,5 +787,31 @@ mod tests {
         // The mirror leaves the base's underside where it is.
         let p = base.point(0.3, 1.0, 1.0);
         assert!((base.floor_mirror().transform_point3(p) - p).length() < 1e-4);
+    }
+
+    #[test]
+    fn the_lid_opens_from_flat_on_the_deck() {
+        let d = dims(16.0 / 10.0);
+        let base = d.base.unwrap();
+        // As the shader turns a point of the lid.
+        let turn = |p: Vec3, open: f32| {
+            let ([c, s, py, pz], [sy, sz, _, _]) = base.lid_uniform(d.half_h, d.half_depth, open);
+            let q = Vec2::new(p.y - py, p.z - pz);
+            Vec3::new(p.x, q.x * c - q.y * s + py + sy, q.x * s + q.y * c + pz + sz)
+        };
+        let corner = Vec3::new(d.half_w, d.half_h, d.screen_z);
+        assert!((turn(corner, 1.0) - corner).length() < 1e-5);
+        // Shut, the face lies just over the deck all along, the lid's back above it.
+        let over = |p: Vec3| (p - base.point(0.0, 0.0, 0.0)).dot(base.up());
+        for y in [-d.half_h, 0.0, d.half_h] {
+            let face = over(turn(Vec3::new(0.0, y, d.screen_z), 0.0));
+            assert!(face > 0.0 && face < 1.5 * MM, "{face}");
+            assert!(over(turn(Vec3::new(0.0, y, -d.half_depth), 0.0)) > face);
+        }
+        // The top edge lands over the deck, not past its front.
+        let top = (turn(Vec3::new(0.0, d.half_h, 0.0), 0.0) - base.point(0.0, 0.0, 0.0)).dot(base.dir());
+        assert!(top < base.depth && top > base.depth - 1.0 * MM, "{top} {}", base.depth);
+        assert_eq!(lid_open_at(0.0), 0.0);
+        assert_eq!(lid_open_at(2.0), 1.0);
     }
 }

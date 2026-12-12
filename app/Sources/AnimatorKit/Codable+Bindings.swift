@@ -107,7 +107,8 @@ extension BackgroundPattern: NamedEnumCodable {
 
 extension BackgroundMotion: NamedEnumCodable {
     public static var names: [(String, BackgroundMotion)] {
-        [("none", .none), ("aurora", .aurora), ("sweep", .sweep), ("orbs", .orbs)]
+        [("none", .none), ("aurora", .aurora), ("sweep", .sweep), ("orbs", .orbs), ("silk", .silk), ("flow", .flow), ("rays", .rays),
+         ("horizon", .horizon)]
     }
 }
 
@@ -126,7 +127,7 @@ extension BackgroundBlend: NamedEnumCodable {
 
 extension Studio: NamedEnumCodable {
     public static var names: [(String, Studio)] {
-        [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright)]
+        [("soft", .soft), ("strips", .strips), ("ring", .ring), ("rim", .rim), ("bright", .bright), ("halo", .halo)]
     }
 }
 
@@ -139,7 +140,87 @@ extension DeviceColor: NamedEnumCodable {
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor)] }
+}
+
+extension Stage: NamedEnumCodable {
+    public static var names: [(String, Stage)] { [("none", .none), ("concrete", .concrete), ("walnut", .walnut), ("oak", .oak), ("obsidian", .obsidian), ("loft", .loft), ("midnight", .midnight)] }
+}
+
+/// Bitmask flags matching `stage::PROP_*` in the Rust engine.
+public enum StageProp: UInt32, CaseIterable, Identifiable, Sendable {
+    case peripherals = 1
+    case lamp = 2
+    case plant = 4
+    case wallArt = 8
+
+    public static let allMask: UInt32 = 15
+    public var id: UInt32 { rawValue }
+
+    public var title: String {
+        switch self {
+        case .peripherals: "Peripherals"
+        case .lamp: "Lamp"
+        case .plant: "Plant"
+        case .wallArt: "Wall Art"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .peripherals: "keyboard"
+        case .lamp: "lamp.desk"
+        case .plant: "leaf"
+        case .wallArt: "photo.artframe"
+        }
+    }
+}
+
+extension StageMood: NamedEnumCodable {
+    public static var names: [(String, StageMood)] { [("auto", .auto), ("daylight", .daylight), ("golden-hour", .goldenHour), ("night", .night)] }
+}
+
+extension StageMood: CaseIterable, Identifiable {
+    public static var allCases: [StageMood] { [.auto, .daylight, .goldenHour, .night] }
+    public var id: String { Self.names.first { $0.1 == self }?.0 ?? "auto" }
+
+    public var title: String {
+        switch self {
+        case .auto: "Auto"
+        case .daylight: "Day"
+        case .goldenHour: "Golden"
+        case .night: "Night"
+        }
+    }
+}
+
+extension Stage: CaseIterable, Identifiable {
+    public static var allCases: [Stage] { [.none, .concrete, .walnut, .oak, .obsidian, .loft, .midnight] }
+    public var id: String { Self.names.first { $0.1 == self }?.0 ?? "none" }
+
+    public var title: String {
+        switch self {
+        case .none: "None"
+        case .concrete: "Concrete"
+        case .walnut: "Walnut"
+        case .oak: "Oak"
+        case .obsidian: "Obsidian"
+        case .loft: "Golden Loft"
+        case .midnight: "Midnight"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .none: "No desk — device floats on the studio backdrop."
+        case .concrete: "Raw architectural concrete desk with warm window light and studio props."
+        case .walnut: "Oiled dark walnut desk with charcoal felt mat, acoustic slats, and warm lamp."
+        case .oak: "Natural pale oak desk with bright Scandinavian daylight plaster wall."
+        case .obsidian: "Dark honed Nero Marquina slate desk with black leather mat and keynote lighting."
+        case .loft: "Sun-drenched golden-hour loft with smoked oak, Venetian blind sunlight, and brass lamp."
+        case .midnight: "Pro creator dark studio with dual amber/indigo bias wash and warm desk lamp."
+        }
+    }
 }
 
 extension DuoPose: NamedEnumCodable {
@@ -150,13 +231,13 @@ extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, deviceLogo, islandWidth, islandHeight, islandY,
-             studio, envIntensity, envYawDeg, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
+             studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
-             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens
+             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -190,6 +271,7 @@ extension Style: Codable {
         s.deviceSize = try c.decodeIfPresent(DeviceSize.self, forKey: .deviceSize) ?? s.deviceSize
         s.duoPose = try c.decodeIfPresent(DuoPose.self, forKey: .duoPose) ?? s.duoPose
         if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
+        s.lidIntro = try b(.lidIntro) ?? s.lidIntro
         s.deviceLogo = try c.decodeIfPresent(Bool.self, forKey: .deviceLogo) ?? s.deviceLogo
         if let w = try f(.islandWidth), let h = try f(.islandHeight), let y = try f(.islandY), [w, h, y].allSatisfy({ $0.isFinite && $0 > 0 && $0 < 0.6 }) {
             (s.islandWidth, s.islandHeight, s.islandY) = (w, h, y)
@@ -197,6 +279,7 @@ extension Style: Codable {
         s.studio = try c.decodeIfPresent(Studio.self, forKey: .studio) ?? s.studio
         s.envIntensity = try f(.envIntensity) ?? s.envIntensity
         s.envYawDeg = try f(.envYawDeg) ?? s.envYawDeg
+        s.envBackground = try b(.envBackground) ?? s.envBackground
         s.motionBlur = try f(.motionBlur) ?? s.motionBlur
         s.lensBlur = try f(.lensBlur) ?? s.lensBlur
         s.focusOffset = try f(.focusOffset) ?? s.focusOffset
@@ -234,18 +317,31 @@ extension Style: Codable {
             guard let v = try f(k), v.isFinite else { return fallback }
             return min(range.upperBound, max(range.lowerBound, v))
         }
+        // Missing in projects from before they could be set: as designed, background-only grain,
+        // no vignette.
+        s.bgMotionAmount = try bounded(.bgMotionAmount, 0...2, 1)
+        s.grainWholeFrame = try b(.grainWholeFrame) ?? false
+        s.vignette = try bounded(.vignette, 0...1, 0)
+        s.vignetteSoftness = try bounded(.vignetteSoftness, 0...1, 0.5)
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
         s.shadowTint = try c.decodeIfPresent(Rgb.self, forKey: .shadowTint) ?? s.shadowTint
         s.glow = min(max(try c.decodeIfPresent(Float.self, forKey: .glow) ?? 0, 0), 1)
         s.glowColor = try c.decodeIfPresent(Rgb.self, forKey: .glowColor) ?? s.glowColor
-        s.cameraYawDeg = try bounded(.cameraYawDeg, -80...80, s.cameraYawDeg)
-        s.cameraPitchDeg = try bounded(.cameraPitchDeg, -60...60, s.cameraPitchDeg)
+        s.cameraYawDeg = try bounded(.cameraYawDeg, -180...180, s.cameraYawDeg)
+        s.cameraPitchDeg = try bounded(.cameraPitchDeg, -85...85, s.cameraPitchDeg)
+        s.envPitchDeg = try bounded(.envPitchDeg, -90...90, s.envPitchDeg)
+        s.envContrast = try bounded(.envContrast, 0.25...4, s.envContrast)
+        s.envIntensity = min(8, max(0, s.envIntensity))
         s.cameraPanX = try bounded(.cameraPanX, -1...1, s.cameraPanX)
         s.cameraPanY = try bounded(.cameraPanY, -1...1, s.cameraPanY)
         s.cameraDistance = try bounded(.cameraDistance, 0.3...3, s.cameraDistance)
         s.cameraLens = try bounded(.cameraLens, 0.4...3, s.cameraLens)
+        s.stage = try c.decodeIfPresent(Stage.self, forKey: .stage) ?? .none
+        s.stageProps = try b(.stageProps) ?? true
+        s.stagePropMask = try c.decodeIfPresent(UInt32.self, forKey: .stagePropMask) ?? StageProp.allMask
+        s.stageMood = try c.decodeIfPresent(StageMood.self, forKey: .stageMood) ?? .auto
         s.screenCorner = try bounded(.screenCorner, 0...0.5, s.screenCorner)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
@@ -281,6 +377,7 @@ extension Style: Codable {
         if duoPose != .open { try c.encode(duoPose, forKey: .duoPose) }
         if abs(duoFoldDeg - defaultStyle.duoFoldDeg) > 0.01 { try c.encode(duoFoldDeg, forKey: .duoFoldDeg) }
         if !deviceLogo { try c.encode(deviceLogo, forKey: .deviceLogo) }
+        if !lidIntro { try c.encode(lidIntro, forKey: .lidIntro) }
         if islandWidth > 0 {
             try c.encode(islandWidth, forKey: .islandWidth)
             try c.encode(islandHeight, forKey: .islandHeight)
@@ -289,6 +386,9 @@ extension Style: Codable {
         try c.encode(studio, forKey: .studio)
         try c.encode(envIntensity, forKey: .envIntensity)
         try c.encode(envYawDeg, forKey: .envYawDeg)
+        if envBackground { try c.encode(envBackground, forKey: .envBackground) }
+        if envPitchDeg != 0 { try c.encode(envPitchDeg, forKey: .envPitchDeg) }
+        if envContrast != 1 { try c.encode(envContrast, forKey: .envContrast) }
         try c.encode(motionBlur, forKey: .motionBlur)
         try c.encode(lensBlur, forKey: .lensBlur)
         try c.encode(focusOffset, forKey: .focusOffset)
@@ -320,8 +420,16 @@ extension Style: Codable {
         if bgMotion != .none {
             try c.encode(bgMotion, forKey: .bgMotion)
             try c.encode(bgMotionSpeed, forKey: .bgMotionSpeed)
+            if bgMotionAmount != 1 { try c.encode(bgMotionAmount, forKey: .bgMotionAmount) }
         }
-        if bgGrain > 0 { try c.encode(bgGrain, forKey: .bgGrain) }
+        if bgGrain > 0 {
+            try c.encode(bgGrain, forKey: .bgGrain)
+            if grainWholeFrame { try c.encode(grainWholeFrame, forKey: .grainWholeFrame) }
+        }
+        if vignette > 0 {
+            try c.encode(vignette, forKey: .vignette)
+            try c.encode(vignetteSoftness, forKey: .vignetteSoftness)
+        }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)
         if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }
@@ -346,5 +454,18 @@ extension Style: Codable {
         if cameraPanY != 0 { try c.encode(cameraPanY, forKey: .cameraPanY) }
         if cameraDistance != 1 { try c.encode(cameraDistance, forKey: .cameraDistance) }
         if cameraLens != 1 { try c.encode(cameraLens, forKey: .cameraLens) }
+        if stage != .none { try c.encode(stage, forKey: .stage) }
+        if !stageProps { try c.encode(stageProps, forKey: .stageProps) }
+        if stagePropMask != StageProp.allMask { try c.encode(stagePropMask, forKey: .stagePropMask) }
+        if stageMood != .auto { try c.encode(stageMood, forKey: .stageMood) }
+    }
+}
+
+public extension Style {
+    /// `degrees` turned into -180...180: the same direction.
+    static func wrappedYaw(_ degrees: Float) -> Float {
+        guard degrees.isFinite else { return 0 }
+        let r = (degrees + 180).truncatingRemainder(dividingBy: 360)
+        return (r < 0 ? r + 360 : r) - 180
     }
 }

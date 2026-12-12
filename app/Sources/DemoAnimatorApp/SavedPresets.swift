@@ -65,9 +65,13 @@ extension Style {
         deviceColor = o.deviceColor
         deviceSize = o.deviceSize
         deviceLogo = o.deviceLogo
+        lidIntro = o.lidIntro
         studio = o.studio
         envIntensity = o.envIntensity
         envYawDeg = o.envYawDeg
+        envBackground = o.envBackground
+        envPitchDeg = o.envPitchDeg
+        envContrast = o.envContrast
         lensBlur = o.lensBlur
         focusOffset = o.focusOffset
         bloom = o.bloom
@@ -91,7 +95,11 @@ extension Style {
         bgBlendOpacity = o.bgBlendOpacity
         bgMotion = o.bgMotion
         bgMotionSpeed = o.bgMotionSpeed
+        bgMotionAmount = o.bgMotionAmount
         bgGrain = o.bgGrain
+        grainWholeFrame = o.grainWholeFrame
+        vignette = o.vignette
+        vignetteSoftness = o.vignetteSoftness
         bgParallax = o.bgParallax
         clay = o.clay
         clayColor = o.clayColor

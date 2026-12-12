@@ -141,8 +141,8 @@ struct CanvasCamera: View {
     static func clamped(_ key: CameraKeyframe, device: Bool) -> CameraKeyframe {
         var k = key
         func keep(_ v: Float, _ r: ClosedRange<Float>) -> Float { min(max(v, r.lowerBound), r.upperBound) }
-        k.yaw = keep(k.yaw, device ? -180...180 : -60...60)
-        k.pitch = keep(k.pitch, device ? -90...90 : -45...45)
+        k.yaw = keep(k.yaw, device ? -180...180 : -360...360)
+        k.pitch = keep(k.pitch, device ? -90...90 : -85...85)
         k.roll = keep(k.roll, device ? -180...180 : -30...30)
         k.zoom = keep(k.zoom, device ? 0.3...2.5 : 0.5...4)
         k.panX = keep(k.panX, device ? -1.5...1.5 : -0.5...0.5)

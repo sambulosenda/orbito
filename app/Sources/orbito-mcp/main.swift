@@ -196,7 +196,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "set_style",
-        "description": "The look of a project open in Orbito, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "description": "The look of a project open in Orbito, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -217,16 +217,42 @@ let toolDefinitions: [[String: Any]] = [
                 "background_blend": ["type": "string", "enum": ["none", "multiply", "screen", "overlay", "soft-light", "color"], "description": "Blends a colour tint over a media background (image, wallpaper, video or blurred video)."],
                 "background_blend_color": ["type": "string", "description": "#RRGGBB tint colour for background_blend."],
                 "background_blend_opacity": ["type": "number", "description": "0-1: strength of the background_blend tint."],
-                "background_motion": ["type": "string", "enum": ["none", "aurora", "sweep", "orbs"], "description": "The background alive, looping over the whole video: aurora (soft fields of its colours drifting; on colour and gradient backgrounds), sweep (a band of light crossing now and then), orbs (out-of-focus orbs floating up). Calm: keep it behind the device, not competing with it."],
+                "background_motion": ["type": "string", "enum": ["none", "aurora", "silk", "flow", "sweep", "rays", "orbs", "horizon"], "description": "The background alive, looping over the whole video. On colour and gradient backgrounds only: aurora (soft fields of its colours drifting), silk (satin folds rolling, a sheen on the crests), flow (its colours marbling like slow ink). Over anything: sweep (a band of light crossing now and then), rays (soft beams fanning down from above), orbs (out-of-focus orbs floating up), horizon (a glowing grid floor running to a horizon). Calm: keep it behind the device, not competing with it."],
                 "background_speed": ["type": "number", "description": "Its pace, 0.25-3 (1: a cycle about every 10 s)."],
+                "background_intensity": ["type": "number", "description": "0.1-2: how strongly the motion shows (1 as designed; lower stays closer to the plain background)."],
                 "parallax": ["type": "number", "description": "0-1: how far the background shifts as the camera turns, pans and pushes in, as a distant backdrop does (0 flat to the frame; new projects 0.6). Makes camera moves read as depth."],
                 "grain": ["type": "number", "description": "0-1: fine moving film grain over the background."],
+                "grain_whole_frame": ["type": "boolean", "description": "The grain over the whole picture (device and titles too), as film has; false: the background only."],
+                "vignette": ["type": "number", "description": "0-1: darkens the picture towards its corners, under titles in front (0 off; 0.3-0.5 is a gentle frame). Not on transparent exports."],
+                "vignette_softness": ["type": "number", "description": "0-1: how gradually the vignette sets in (0 a tight edge, 1 from near the middle; 0.5 by default)."],
                 "face_cam": ["type": "string", "description": "Absolute path to a video of the presenter: shown as a face cam, a bubble in a corner over everything (the cards too), unmoved by the camera, from the video's start; its sound goes on the Voice row. Replaces a face cam there was; \"\" removes it."],
                 "face_cam_corner": ["type": "string", "enum": ["bottom_right", "bottom_left", "top_right", "top_left"], "description": "Its corner: the one farthest from the device and the titles."],
                 "face_cam_size": ["type": "number", "description": "Its diameter, 0.12-0.5 of the frame's height (0.28 by default)."],
                 "face_cam_shape": ["type": "string", "enum": ["circle", "rounded"]],
                 "glow": ["type": "number", "description": "0-1: a soft glow of light round the device, behind it, hugging its outline wherever it goes (0 off). On a dark background, 0.5-0.8 in the app's own accent colour lifts the device off the stage."],
                 "glow_color": ["type": "string", "description": "The glow's colour, #RRGGBB: the app's accent (from analyze_recording's palette, or its brand)."],
+                "camera_orbit": ["type": "number", "description": "The scene camera's place round the devices, degrees, the whole video (-180 to 180: 0 in front, 180 behind; camera moves add to it)."],
+                "camera_tilt": ["type": "number", "description": "The scene camera's height, degrees (-85 from below to 85 from above)."],
+                "camera_pan_x": ["type": "number", "description": "-1 to 1: the camera looks across, in device heights."],
+                "camera_pan_y": ["type": "number", "description": "-1 to 1: the camera looks down (+) or up, in device heights."],
+                "camera_distance": ["type": "number", "description": "0.3-3: nearer (below 1) or further."],
+                "camera_focal": ["type": "number", "description": "The lens, 20-150 mm (50 neutral): longer flattens, shorter widens."],
+                "lens_blur": ["type": "number", "description": "0-1: what's away from the focus goes soft, like a real lens (0 off)."],
+                "focus": ["type": "number", "description": "-2 to 2: the lens blur's focus nearer (-) or further (+), in device heights from where the camera looks."],
+                "focus_on": ["type": "array", "items": ["type": "number"], "description": "[x, y] in the frame (0-1, y down) at the playhead: the device there comes into focus (Click to Focus). Applied after the camera arguments; lens blur turns on if it was off."],
+                "studio": ["type": "string", "enum": ["soft", "strips", "ring", "rim", "bright", "halo"], "description": "The studio lighting the device and in its reflections (drops a custom lighting picture). halo: big round softboxes in a dark room, a glowing backdrop with light_as_background."],
+                "stage": ["type": "string", "enum": ["none", "concrete", "walnut", "oak", "obsidian", "loft", "midnight"], "description": "Procedural 3D architectural desk stage surrounding the device (concrete, walnut, oak, obsidian, loft, midnight, or none). Pairs with studio-display, laptop, or phones."],
+                "stage_props": ["type": "boolean", "description": "Master toggle for workspace studio props on the 3D desk (true by default)."],
+                "stage_mood": ["type": "string", "enum": ["auto", "daylight", "golden-hour", "night"], "description": "Time-of-day lighting mood override on any 3D desk stage (auto, daylight, golden-hour, or night)."],
+                "stage_peripherals": ["type": "boolean", "description": "Show desk peripherals (keyboard, trackpad, coffee cup, notebook, or MagSafe stand)."],
+                "stage_lamp": ["type": "boolean", "description": "Show the cantilevered architectural desk lamp and its warm tungsten spotlight."],
+                "stage_plant": ["type": "boolean", "description": "Show the ribbed stoneware planter and botanical foliage."],
+                "stage_wall_art": ["type": "boolean", "description": "Show the gallery-framed wall art and floating architectural shelf."],
+                "light_brightness": ["type": "number", "description": "0.2-6: the studio's brightness (1 as designed)."],
+                "light_contrast": ["type": "number", "description": "0.5-2: darker darks and brighter lights (1 as designed)."],
+                "light_turn": ["type": "number", "description": "-180 to 180: turns the studio round the device, degrees."],
+                "light_tilt": ["type": "number", "description": "-90 to 90: tilts the studio, degrees."],
+                "light_as_background": ["type": "boolean", "description": "The studio itself behind the devices, in place of the background: it swings round as the camera orbits."],
                 "apply_brand": ["type": "boolean", "description": "Put the video in the user's brand kit (orbito_status shows it): words in its font, cards and background in its colours with its logo, callouts, taps and highlighted caption words in its accent. brand_* given here override the kit for this video."],
                 "save_brand": ["type": "boolean", "description": "Keep the brand_* given as the user's brand kit, for every project. Only when the user asks to set up or change their brand."],
                 "brand_name": ["type": "string"],
@@ -235,10 +261,11 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "studio-display", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), studio-display (3D Apple Studio Display on its aluminium stand), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
                 "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "The phone's finish. iPhone: silver, black, glacier, burgundy, blue, orange. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, cobalt-violet, silver-shadow, white."],
                 "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Orbito of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
+                "lid_opens": ["type": "boolean", "description": "A Realistic laptop starts shut and swings its lid open as it enters (true by default)."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
@@ -305,13 +332,13 @@ let toolDefinitions: [[String: Any]] = [
                 "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
                 "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
                 "after": ["type": "string", "description": "add: a clip id: the files play on that device after its last clip."],
-                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence"], "description": "add, layout: how the devices are arranged."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence", "ecosystemDesk"], "description": "add, layout: how the devices are arranged (ecosystemDesk pairs a desktop/laptop with a companion phone on a MagSafe stand on a 3D desk)."],
                 "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
                 "scale": ["type": "number", "description": "Size against Device 1 (0.9 is a little smaller)."],
                 "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
                 "pitch": ["type": "number"], "roll": ["type": "number"],
                 "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
-                "device": ["type": "string", "enum": ["laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
+                "device": ["type": "string", "enum": ["laptop", "studio-display", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
                 "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "set: its finish. A Pixel comes in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; the others in the first six."],
                 "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
                 "hidden": ["type": "boolean"],
@@ -600,7 +627,7 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "string"],
                     "description": "Optional list of additional recording/screenshot paths to composite as extra 3D devices."
                 ],
-                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, or sequence."],
+                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence, or ecosystemDesk."],
                 "preset": ["type": "string", "description": "Motion preset name (e.g. tilt-slide, float, spin-reveal, orbit-glide)."],
                 "look": ["type": "string", "description": "Named studio look: studio, daylight, dramatic, floating, mirror, or mockup."],
                 "aspect": ["type": "string", "description": "Output aspect: 16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
@@ -706,7 +733,7 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "string"],
                     "description": "Additional recordings/screenshots composited as extra 3D devices."
                 ],
-                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence."],
+                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence, or ecosystemDesk."],
                 "rotation_markers": [
                     "type": "array",
                     "description": "Mid-clip rotations: [{at: seconds, angle_deg: 90, duration: 0.65, rotate_content: false}].",
@@ -1004,7 +1031,9 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["aspect"] = f.aspect.rawValue
     d["motion"] = motionPresets.first { $0.preset == f.motion }?.name ?? "\(f.motion)"
     d["background"] = f.backgroundMode.rawValue
+    if f.style.stage != .none { d["stage"] = f.style.stage.id }
     var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
+    if f.style.deviceSize == .laptop && !f.style.flat && !f.style.screenOnly { devDict["lid_opens"] = f.style.lidIntro }
     if f.style.deviceSize == .duo {
         devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))

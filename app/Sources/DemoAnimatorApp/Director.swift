@@ -661,7 +661,8 @@ extension AppModel {
             var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
             shot.keys = spaced
             shot.blend = 0.6
-            return shot
+            // Front On keeps the device square to the camera: close-ups come straight in.
+            return motion == .frontOn ? shot.straightened : shot
         }
 
         // Each close framing looked at as it plays. Where the device would graze the frame's edge

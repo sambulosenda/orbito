@@ -407,6 +407,8 @@ let guideSections: [(title: String, body: String)] = [
 
     - **Showcase:** the device centred, the recording's own colours, an ending held on the result.
       Nothing but the app: for a recording that speaks for itself.
+    - **Straight:** the device centred and dead straight, facing the camera square on, no turn
+      or tilt: when the user wants the device straight.
     - **Headline:** the device on the right, turned toward a headline on the left (16:9).
     - **Feature:** the device on the left, with a headline and a second line on the right, to say
       what a feature does.
@@ -418,6 +420,24 @@ let guideSections: [(title: String, body: String)] = [
       drifting aurora.
     - **Launch:** opens and closes on a card with the app's name, the app on a bright, drifting
       background between.
+    - **Stage:** the device centred in a plain dark studio with a soft light pool under it.
+    - **Epic Concrete:** raw architectural concrete 3D desk with a Studio Display (for wide/Mac
+      recordings; adaptive for phones/tablets), optical lens blur, subtle film grain, and a
+      multi-shot cinematic camera sequence.
+    - **Warm Desk:** oiled dark walnut 3D desk with a charcoal felt desk mat, warm studio light,
+      subtle screen glow, and a sweeping multi-shot camera glide.
+    - **Daylight Desk:** pale Scandinavian oak 3D desk against a bright daylight plaster wall with
+      a clean multi-shot push-in.
+    - **Obsidian Desk:** honed dark Nero Marquina slate 3D desk with a stitched black leather mat,
+      glowing architectural lamp, rim lighting, reflection and bloom, and keynote camera sweeps.
+    - **Golden Loft:** sun-drenched golden-hour creative loft with smoked oak desk, Venetian blind
+      sunset light, brushed brass lamp, terracotta botanical planter, and editorial camera cuts.
+    - **Midnight Studio:** pro creator dark studio desk with acoustic slats, dual amber/indigo wall
+      bias wash, glowing tungsten lamp, monitor lightbar, and dramatic launch cuts.
+    - **Ecosystem Desk:** paired multi-device hero desk placing a Studio Display or MacBook alongside
+      a companion iPhone docked on its own MagSafe stand, with editorial cuts between both screens.
+      Any desk stage also accepts `stage_mood` (`auto`, `daylight`, `golden-hour`, `night`) and
+      individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 
     A template's headline starts as stand-in words ("Your headline"): replace them
     (edit_title op set), or delete the title. Orbito asks the user before exporting stand-ins.
@@ -438,20 +458,36 @@ let guideSections: [(title: String, body: String)] = [
     card is up: with an aurora or orbs, the whole video reads as one piece.
 
     **The background** can move and have depth (set_style):
-    - `background_motion`: aurora (soft fields of its colours drifting; on colour and gradient
-      backgrounds), sweep (a band of light now and then), orbs (out-of-focus orbs floating up).
-      It loops over the whole video, so a looping hero has no seam. Keep it calm
-      (`background_speed` 0.6-1): it sits behind the device, it isn't the subject.
+    - `background_motion`: on colour and gradient backgrounds, aurora (soft fields of its
+      colours drifting), silk (satin folds rolling, a sheen on the crests) or flow (its colours
+      marbling like slow ink); over anything, sweep (a band of light now and then), rays (soft
+      beams fanning down from above), orbs (out-of-focus orbs floating up) or horizon (a glowing
+      grid floor running to a horizon: techy, best on dark). It loops over the whole video, so a
+      looping hero has no seam. Keep it calm (`background_speed` 0.6-1, `background_intensity`
+      below 1 if it pulls the eye): it sits behind the device, it isn't the subject.
     - `parallax` (0-1, new projects 0.6): the background shifts as the camera turns, pans and
       pushes in, as a distant backdrop would, so camera moves read as depth. Leave it on with
       camera moves; at 0 a turning camera makes the backdrop look pasted on.
     - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
+      `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
+    - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
+      middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,
     which describe_project reports as `accent`, read off the recording): a soft
     halo of light behind the device that hugs it through every move. On a dark background it's the
     difference between a device placed on a backdrop and one lit on a stage; on a light one, leave
     it off.
+
+    **The camera and the light** (set_style): `camera_orbit` (-180 to 180, 180 behind) and
+    `camera_tilt` (-85 to 85) place the camera round the devices for the whole video, under any
+    camera move; `camera_distance`, `camera_focal` and `camera_pan_x/y` frame it. `lens_blur` with
+    `focus_on` [x, y] (what's there comes into focus) gives depth; a second device further back
+    goes soft. `studio` picks the light (halo: big round softboxes in a dark room);
+    `light_as_background` shows that studio behind the devices, swinging round as the camera
+    orbits; `light_brightness`, `light_contrast`, `light_turn` and `light_tilt` shape it. A
+    product-shot look: studio halo, light_as_background, contrast 1.3, a second phone turned to
+    its back, the camera at orbit 30-40 with lens_blur 0.4 focused on the front phone.
 
     **A face cam** (set_style `face_cam`: a video of the presenter): a bubble in a corner over
     everything, the cards too, unmoved by the camera; its sound goes on the Voice row, so the

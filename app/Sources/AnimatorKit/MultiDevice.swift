@@ -319,6 +319,7 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
     case heroAndSupport
     case fan
     case sequence
+    case ecosystemDesk
 
     public var id: String { rawValue }
 
@@ -329,6 +330,7 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
         case .heroAndSupport: return "Hero + Support"
         case .fan: return "Fan"
         case .sequence: return "Sequence"
+        case .ecosystemDesk: return "Ecosystem Desk"
         }
     }
 
@@ -339,6 +341,7 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
         case .heroAndSupport: return "rectangle.on.rectangle"
         case .fan: return "square.stack.3d.forward.dottedline"
         case .sequence: return "film.stack"
+        case .ecosystemDesk: return "laptopcomputer.and.iphone"
         }
     }
 
@@ -357,6 +360,7 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
         case .heroAndSupport: return "Primary device large in front; extra devices tucked behind to the right"
         case .fan: return "Devices fanned in a 3D arc with depth stagger"
         case .sequence: return "Play each device one after another in the centre with smooth transitions"
+        case .ecosystemDesk: return "Studio Display or MacBook on a 3D desk paired with an iPhone on a MagSafe stand"
         }
     }
 
@@ -485,6 +489,32 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
                 cursor += tracks[i].duration
             }
             return primaryDuration
+
+        case .ecosystemDesk:
+            // Seat the primary Studio Display / MacBook cleanly on the 3D desk (scale 1.0, posY 0 so
+            // its base stays flush at floor_y) and dock the companion phone on its auto-generated
+            // machined aluminium MagSafe stand to the right!
+            if primaryStyle.stage == .none { primaryStyle.stage = .walnut }
+            primaryStyle.stageProps = true
+            primaryStyle.stagePropMask |= StageProp.peripherals.rawValue
+            primaryPlacement = PrimaryPlacement(posX: -0.15, posY: 0, posZ: 0, scale: 1.0)
+            primaryStyle.deviceYawDeg = 0
+            let companionY: Float = primaryStyle.deviceSize == .laptop ? 0.17 : 0.264
+            for i in tracks.indices {
+                let step = Float(i)
+                tracks[i].posX = 0.80 + step * 0.28
+                tracks[i].posY = companionY
+                tracks[i].posZ = 0.14 - step * 0.18
+                tracks[i].scale = max(0.46, 0.56 - step * 0.04)
+                tracks[i].yawDeg = -18 - step * 4
+                tracks[i].pitchDeg = 0
+                tracks[i].rollDeg = 0
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+            return nil
         }
     }
 }

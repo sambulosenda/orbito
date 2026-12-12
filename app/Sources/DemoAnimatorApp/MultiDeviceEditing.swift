@@ -193,6 +193,19 @@ extension AppModel {
         }
     }
 
+    /// Prompts for a companion phone recording or screenshot and docks it immediately onto the 3D desk
+    /// alongside the primary device in the Ecosystem Desk layout.
+    func chooseCompanionDeviceForDesk() {
+        guard input != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = Self.clipTypes
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a companion phone recording or screenshot to dock on the 3D desk"
+        if panel.runModal() == .OK, let url = panel.url {
+            addDeviceTracks([url], layout: .ecosystemDesk)
+        }
+    }
+
     func addDeviceTracks(_ urls: [URL], layout preferredLayout: MultiDeviceLayout? = nil) {
         guard input != nil, !urls.isEmpty else { return }
         Task {
@@ -628,6 +641,7 @@ struct DeviceTrackInspector: View {
                     Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
                     Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
                     Text("Laptop").tag(DeviceSize.laptop)
+                    Text("Studio Display").tag(DeviceSize.monitor)
                     Text("Apple Watch").tag(DeviceSize.watch)
                     Text("Apple Watch Ultra").tag(DeviceSize.watchUltra)
                 }

@@ -75,6 +75,7 @@ extension DeviceSize {
         switch self {
         case .android, .pixelXl: [.obsidian, .porcelain, .moonstone, .jade]
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
+        case .laptop, .monitor: [.silver, .black]
         default: [.silver, .black, .glacier, .burgundy]
         }
     }
@@ -101,6 +102,8 @@ extension DeviceSize {
         case .galaxy:
             if colors.contains(color) { return color }
             return [.blue, .burgundy, .moonstone].contains(color) ? .cobaltViolet : light ? .silverShadow : .black
+        case .laptop, .monitor:
+            return light ? .silver : .black
         default:
             // The iPhone's six.
             switch color {

@@ -108,6 +108,8 @@ pub enum DeviceSize {
     Watch,
     /// The larger watch: titanium, flat-sided, its crown in a guard (see `watch.rs`).
     WatchUltra,
+    /// A 3D Apple Studio Display on its L-shaped machined aluminium stand (see `monitor.rs`).
+    Monitor,
 }
 
 impl DeviceSize {
@@ -127,6 +129,7 @@ impl DeviceSize {
             DeviceSize::Laptop => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
+            DeviceSize::Monitor => 1.0,
         }
     }
 }
@@ -208,6 +211,14 @@ impl PhoneDims {
         if matches!(size, DeviceSize::Watch | DeviceSize::WatchUltra) {
             return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
+        if size == DeviceSize::Monitor {
+            let mut d = crate::monitor::dims(screen_aspect);
+            if flat {
+                d.flat = true;
+                d.centre_y = 0.0;
+            }
+            return d;
+        }
         let tablet = is_tablet(screen_aspect);
         // The bezel, thickness and edge are the same in millimetres on every phone, so they are
         // smaller against a larger body.
@@ -288,7 +299,7 @@ impl PhoneDims {
     }
 
     pub fn screen_corner_r(&self) -> f32 {
-        self.corner_r - self.screen_inset
+        (self.corner_r - self.screen_inset).max(0.002)
     }
 }
 
@@ -438,6 +449,9 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
         return crate::watch::body(d, color);
     }
+    if d.model == DeviceSize::Monitor {
+        return crate::monitor::body(d, color, logo);
+    }
     crate::hardware::detailed_body_island(d, color, logo, island)
 }
 
@@ -495,7 +509,9 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     }
     let sh = d.screen_half();
     let r = d.screen_corner_r();
-    let mut ring: Vec<Vec2> = if d.model == DeviceSize::Laptop {
+    let mut ring: Vec<Vec2> = if d.model == DeviceSize::Monitor {
+        vec![Vec2::new(sh.x, sh.y), Vec2::new(-sh.x, sh.y), Vec2::new(-sh.x, -sh.y), Vec2::new(sh.x, -sh.y)]
+    } else if d.model == DeviceSize::Laptop {
         outline(sh.x, sh.y, r, 32).into_iter().map(|(p, _)| p).collect()
     } else {
         squircle_outline(sh.x, sh.y, r, 64).into_iter().map(|(p, _)| p).collect()
@@ -519,6 +535,12 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
         |p| [(p.x + sh.x) / (2.0 * sh.x), 1.0 - (p.y + sh.y) / (2.0 * sh.y)],
         false,
     );
+    if d.base.is_some() {
+        // A laptop's screen turns with its lid.
+        for v in &mut mesh.vertices {
+            v.material += crate::laptop::LID;
+        }
+    }
     mesh
 }
 
