@@ -95,7 +95,11 @@ extension Style {
         bgBlendOpacity = o.bgBlendOpacity
         bgMotion = o.bgMotion
         bgMotionSpeed = o.bgMotionSpeed
+        bgMotionAmount = o.bgMotionAmount
         bgGrain = o.bgGrain
+        grainWholeFrame = o.grainWholeFrame
+        vignette = o.vignette
+        vignetteSoftness = o.vignetteSoftness
         bgParallax = o.bgParallax
         clay = o.clay
         clayColor = o.clayColor

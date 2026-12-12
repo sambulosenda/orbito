@@ -33,6 +33,51 @@ final class BackgroundMotionTests: XCTestCase {
         XCTAssertNil(json["bgMotion"], "no motion, nothing written")
     }
 
+    /// Every motion, its intensity, whole-frame grain and the vignette are kept in the project.
+    func testNewMotionsAndFinishesAreSavedWithTheProject() throws {
+        for (name, motion) in BackgroundMotion.names where motion != .none {
+            var style = defaultStyle
+            style.bgMotion = motion
+            style.bgMotionAmount = 1.4
+            style.bgGrain = 0.2
+            style.grainWholeFrame = true
+            style.vignette = 0.45
+            style.vignetteSoftness = 0.8
+            let data = try JSONEncoder().encode(style)
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(json["bgMotion"] as? String, name)
+            let back = try JSONDecoder().decode(Style.self, from: data)
+            XCTAssertEqual(back.bgMotion, motion)
+            XCTAssertEqual(back.bgMotionAmount, 1.4)
+            XCTAssertEqual(back.grainWholeFrame, true)
+            XCTAssertEqual(back.vignette, 0.45)
+            XCTAssertEqual(back.vignetteSoftness, 0.8)
+        }
+    }
+
+    /// A project from before these settings opens as it looked: motion as designed, grain on the
+    /// background only, no vignette; and nothing is written for them while they're unchanged.
+    func testAnOlderProjectOpensWithoutTheNewFinishes() throws {
+        let style = try JSONDecoder().decode(Style.self, from: Data(#"{"bgMotion": "aurora", "bgGrain": 0.3}"#.utf8))
+        XCTAssertEqual(style.bgMotionAmount, 1)
+        XCTAssertFalse(style.grainWholeFrame)
+        XCTAssertEqual(style.vignette, 0)
+        XCTAssertEqual(style.vignetteSoftness, 0.5)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as? [String: Any])
+        XCTAssertNil(json["bgMotionAmount"])
+        XCTAssertNil(json["grainWholeFrame"])
+        XCTAssertNil(json["vignette"])
+    }
+
+    /// Out-of-range intensity and vignette from a file are brought into range.
+    func testNewFinishesAreClamped() throws {
+        let style = try JSONDecoder().decode(Style.self, from: Data(#"{"bgMotion": "silk", "bgMotionAmount": 9, "vignette": -1, "vignetteSoftness": 4}"#.utf8))
+        XCTAssertEqual(style.bgMotion, .silk)
+        XCTAssertEqual(style.bgMotionAmount, 2)
+        XCTAssertEqual(style.vignette, 0)
+        XCTAssertEqual(style.vignetteSoftness, 1)
+    }
+
     /// Nonsense from a file is brought into range.
     func testOutOfRangeValuesAreClamped() throws {
         let style = try JSONDecoder().decode(Style.self, from: Data(#"{"bgMotion": "aurora", "bgMotionSpeed": 40, "bgParallax": -2, "bgGrain": 9}"#.utf8))

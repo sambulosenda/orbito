@@ -1278,8 +1278,10 @@ final class AppModel {
                 || a.bgImageBlur != b.bgImageBlur || a.bgImageDim != b.bgImageDim
                 || a.bgGradient != b.bgGradient || a.bgGradientAngleDeg != b.bgGradientAngleDeg
                 || a.bgBlend != b.bgBlend || a.bgBlendColor != b.bgBlendColor || a.bgBlendOpacity != b.bgBlendOpacity, "Background"),
-            (a.bgMotion != b.bgMotion || a.bgMotionSpeed != b.bgMotionSpeed, "Background Motion"),
-            (a.bgParallax != b.bgParallax || a.bgGrain != b.bgGrain, "Background Depth"),
+            (a.bgMotion != b.bgMotion || a.bgMotionSpeed != b.bgMotionSpeed || a.bgMotionAmount != b.bgMotionAmount, "Background Motion"),
+            (a.bgParallax != b.bgParallax, "Background Depth"),
+            (a.bgGrain != b.bgGrain || a.grainWholeFrame != b.grainWholeFrame, "Grain"),
+            (a.vignette != b.vignette || a.vignetteSoftness != b.vignetteSoftness, "Vignette"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),

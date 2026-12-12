@@ -128,9 +128,21 @@ pub struct Style {
     pub bg_motion_speed: f32,
     #[uniffi(default = 0.0)]
     pub bg_loop: f32,
-    /// Fine moving grain over the background, 0..1.
+    /// How strongly the background's motion shows, 0..2 (1: as designed).
+    #[uniffi(default = 1.0)]
+    pub bg_motion_amount: f32,
+    /// Fine moving grain, 0..1: over the background, or with `grain_whole_frame` over the
+    /// whole picture (device and titles too).
     #[uniffi(default = 0.0)]
     pub bg_grain: f32,
+    #[uniffi(default = false)]
+    pub grain_whole_frame: bool,
+    /// Darkening towards the frame's corners (under Front titles), 0 (off) ..1, and how
+    /// gradually it sets in, 0 (a tight edge) ..1.
+    #[uniffi(default = 0.0)]
+    pub vignette: f32,
+    #[uniffi(default = 0.5)]
+    pub vignette_softness: f32,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -219,6 +231,10 @@ pub enum BackgroundMotion {
     Aurora,
     Sweep,
     Orbs,
+    Silk,
+    Flow,
+    Rays,
+    Horizon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -942,10 +958,18 @@ impl From<Style> for engine::Style {
                 BackgroundMotion::Aurora => engine::BgMotion::Aurora,
                 BackgroundMotion::Sweep => engine::BgMotion::Sweep,
                 BackgroundMotion::Orbs => engine::BgMotion::Orbs,
+                BackgroundMotion::Silk => engine::BgMotion::Silk,
+                BackgroundMotion::Flow => engine::BgMotion::Flow,
+                BackgroundMotion::Rays => engine::BgMotion::Rays,
+                BackgroundMotion::Horizon => engine::BgMotion::Horizon,
             },
             bg_motion_speed: if s.bg_motion_speed.is_finite() { s.bg_motion_speed } else { 1.0 },
             bg_loop: if s.bg_loop.is_finite() { s.bg_loop } else { 0.0 },
+            bg_motion_amount: if s.bg_motion_amount.is_finite() { s.bg_motion_amount } else { 1.0 },
             bg_grain: if s.bg_grain.is_finite() { s.bg_grain } else { 0.0 },
+            grain_whole_frame: s.grain_whole_frame,
+            vignette: if s.vignette.is_finite() { s.vignette } else { 0.0 },
+            vignette_softness: if s.vignette_softness.is_finite() { s.vignette_softness } else { 0.5 },
             bg_parallax: if s.bg_parallax.is_finite() { s.bg_parallax } else { 0.0 },
             clay: s.clay,
             clay_color: [s.clay_color.r, s.clay_color.g, s.clay_color.b],
@@ -1277,7 +1301,11 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 bg_motion: BackgroundMotion::None,
                 bg_motion_speed: d.bg_motion_speed,
                 bg_loop: d.bg_loop,
+                bg_motion_amount: d.bg_motion_amount,
                 bg_grain: d.bg_grain,
+                grain_whole_frame: d.grain_whole_frame,
+                vignette: d.vignette,
+                vignette_softness: d.vignette_softness,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },

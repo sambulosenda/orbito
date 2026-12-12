@@ -107,7 +107,8 @@ extension BackgroundPattern: NamedEnumCodable {
 
 extension BackgroundMotion: NamedEnumCodable {
     public static var names: [(String, BackgroundMotion)] {
-        [("none", .none), ("aurora", .aurora), ("sweep", .sweep), ("orbs", .orbs)]
+        [("none", .none), ("aurora", .aurora), ("sweep", .sweep), ("orbs", .orbs), ("silk", .silk), ("flow", .flow), ("rays", .rays),
+         ("horizon", .horizon)]
     }
 }
 
@@ -234,7 +235,7 @@ extension Style: Codable {
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgGrain, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood
     }
@@ -316,6 +317,12 @@ extension Style: Codable {
             guard let v = try f(k), v.isFinite else { return fallback }
             return min(range.upperBound, max(range.lowerBound, v))
         }
+        // Missing in projects from before they could be set: as designed, background-only grain,
+        // no vignette.
+        s.bgMotionAmount = try bounded(.bgMotionAmount, 0...2, 1)
+        s.grainWholeFrame = try b(.grainWholeFrame) ?? false
+        s.vignette = try bounded(.vignette, 0...1, 0)
+        s.vignetteSoftness = try bounded(.vignetteSoftness, 0...1, 0.5)
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
@@ -413,8 +420,16 @@ extension Style: Codable {
         if bgMotion != .none {
             try c.encode(bgMotion, forKey: .bgMotion)
             try c.encode(bgMotionSpeed, forKey: .bgMotionSpeed)
+            if bgMotionAmount != 1 { try c.encode(bgMotionAmount, forKey: .bgMotionAmount) }
         }
-        if bgGrain > 0 { try c.encode(bgGrain, forKey: .bgGrain) }
+        if bgGrain > 0 {
+            try c.encode(bgGrain, forKey: .bgGrain)
+            if grainWholeFrame { try c.encode(grainWholeFrame, forKey: .grainWholeFrame) }
+        }
+        if vignette > 0 {
+            try c.encode(vignette, forKey: .vignette)
+            try c.encode(vignetteSoftness, forKey: .vignetteSoftness)
+        }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)
         if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }

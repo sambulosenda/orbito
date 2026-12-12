@@ -365,8 +365,9 @@ struct PatternSection: View {
     }
 }
 
-/// The background alive: colour fields drifting, a light sweeping, orbs floating; and how far it
-/// answers the camera, as a distant backdrop does (Matte's stays flat as the camera moves).
+/// The background alive: colour fields drifting, satin folding, a light sweeping, orbs floating;
+/// and how far it answers the camera, as a distant backdrop does (Matte's stays flat as the
+/// camera moves).
 struct BackgroundMotionSection: View {
     @Environment(AppModel.self) private var model
 
@@ -377,30 +378,48 @@ struct BackgroundMotionSection: View {
         InspectorSection("Background Motion", isOn: Binding(
             get: { model.style.bgMotion != .none },
             set: { model.style.bgMotion = $0 ? (colours ? .aurora : .sweep) : .none })) {
-            let kinds: [BackgroundMotion] = colours ? [.aurora, .sweep, .orbs] : [.sweep, .orbs]
-            InspectorSegmented(nil, selection: $model.style.bgMotion, items: kinds.map { SegmentItem($0, $0.title) })
+            // Pictures and video have their own colours: only what goes over them.
+            let kinds = BackgroundMotion.choices.filter { colours || $0.goesOverPictures }
+            InspectorTiles(title: "Background Motion", selection: $model.style.bgMotion,
+                           items: kinds.map { m in
+                               TileItem(m, m.title, help: m.detail) { Image(systemName: m.symbol).font(.system(size: 15)) }
+                           }, columns: 4, height: 50, onHover: { m in
+                               guard let m else { model.previewStyle(nil); return }
+                               var look = model.style
+                               look.bgMotion = m
+                               model.previewStyle(look, name: m.title)
+                           })
             Text(model.style.bgMotion.detail)
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ValueSlider("Speed", value: $model.style.bgMotionSpeed, in: 0.25...3, format: .multiplier, default: 1)
+            InspectorPair {
+                ValueSlider("Speed", value: $model.style.bgMotionSpeed, in: 0.25...3, format: .multiplier, default: 1)
+                ValueSlider("Intensity", value: $model.style.bgMotionAmount, in: 0.1...2, format: .percent, default: 1)
+                    .help("How strongly the motion shows: below 100% it stays closer to the plain background")
+            }
         }
         .help("Moves the background slowly, looping over the whole video so a looping video has no seam")
         InspectorSection("Depth") {
             ValueSlider("Parallax", value: $model.style.bgParallax, in: 0...1, format: .percent, default: AppModel.restingParallax)
                 .help("The background shifts as the camera turns and pans, and grows a touch as it pushes in, like a distant backdrop. At 0 it stays flat to the frame.")
-            ValueSlider("Grain", value: $model.style.bgGrain, in: 0...1, format: .percent, default: 0)
-                .help("Fine moving grain over the background, as film has; it also smooths banding in soft gradients")
         }
     }
 }
 
 extension BackgroundMotion {
+    /// Every motion, in the order the inspector shows them.
+    static var choices: [BackgroundMotion] { [.aurora, .silk, .flow, .sweep, .rays, .orbs, .horizon] }
+
     var title: String {
         switch self {
         case .none: return "None"
         case .aurora: return "Aurora"
         case .sweep: return "Light Sweep"
         case .orbs: return "Orbs"
+        case .silk: return "Silk"
+        case .flow: return "Flow"
+        case .rays: return "Rays"
+        case .horizon: return "Horizon"
         }
     }
 
@@ -410,8 +429,29 @@ extension BackgroundMotion {
         case .aurora: return "Soft fields of the background's colours drifting and blending."
         case .sweep: return "A soft band of light crossing the frame now and then."
         case .orbs: return "Out-of-focus orbs floating up; nearer ones move more with the camera."
+        case .silk: return "Folds of satin in the background's colours, rolling slowly, a sheen on the crests."
+        case .flow: return "The background's colours marbling into each other like slow ink."
+        case .rays: return "Soft beams of light fanning down from above, slowly turning."
+        case .horizon: return "A glowing grid floor running to a horizon, gliding towards you."
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .none: return "minus"
+        case .aurora: return "aqi.medium"
+        case .sweep: return "line.diagonal"
+        case .orbs: return "bubbles.and.sparkles"
+        case .silk: return "water.waves"
+        case .flow: return "swirl.circle.righthalf.filled"
+        case .rays: return "rays"
+        case .horizon: return "perspective"
+        }
+    }
+
+    /// Whether it adds to the background (and so shows over a picture or video) rather than
+    /// remaking it from the background's colours.
+    var goesOverPictures: Bool { [.sweep, .rays, .orbs, .horizon].contains(self) }
 }
 
 /// A small drawing of a background pattern, for its tile.
@@ -610,6 +650,21 @@ struct ScenePage: View {
                 ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent, default: resting.bloomSpread)
             }
         }
+        InspectorSection("Grain", isOn: Binding(get: { model.style.bgGrain > 0 },
+                                                set: { model.style.bgGrain = $0 ? 0.25 : 0 })) {
+            ValueSlider("Amount", value: $model.style.bgGrain, in: 0.02...1, format: .percent, default: 0.25)
+            Toggle("Over the Device and Titles", isOn: $model.style.grainWholeFrame)
+                .help("Grain over the whole picture, as film has. Off, it's only on the background, where it also smooths banding in soft gradients.")
+        }
+        .help("Fine moving grain, new each frame")
+        InspectorSection("Vignette", isOn: Binding(get: { model.style.vignette > 0 },
+                                                   set: { model.style.vignette = $0 ? 0.4 : 0 })) {
+            InspectorPair {
+                ValueSlider("Amount", value: $model.style.vignette, in: 0.05...1, format: .percent, default: 0.4)
+                ValueSlider("Softness", value: $model.style.vignetteSoftness, in: 0...1, format: .percent, default: 0.5)
+            }
+        }
+        .help("Darkens the picture towards its corners, under titles in front. Not on transparent exports.")
         InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
                                                      set: { model.style.reflection = $0 ? 0.6 : 0 })) {
             ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent, default: 0.6)

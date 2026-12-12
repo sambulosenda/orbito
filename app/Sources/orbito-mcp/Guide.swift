@@ -458,14 +458,20 @@ let guideSections: [(title: String, body: String)] = [
     card is up: with an aurora or orbs, the whole video reads as one piece.
 
     **The background** can move and have depth (set_style):
-    - `background_motion`: aurora (soft fields of its colours drifting; on colour and gradient
-      backgrounds), sweep (a band of light now and then), orbs (out-of-focus orbs floating up).
-      It loops over the whole video, so a looping hero has no seam. Keep it calm
-      (`background_speed` 0.6-1): it sits behind the device, it isn't the subject.
+    - `background_motion`: on colour and gradient backgrounds, aurora (soft fields of its
+      colours drifting), silk (satin folds rolling, a sheen on the crests) or flow (its colours
+      marbling like slow ink); over anything, sweep (a band of light now and then), rays (soft
+      beams fanning down from above), orbs (out-of-focus orbs floating up) or horizon (a glowing
+      grid floor running to a horizon: techy, best on dark). It loops over the whole video, so a
+      looping hero has no seam. Keep it calm (`background_speed` 0.6-1, `background_intensity`
+      below 1 if it pulls the eye): it sits behind the device, it isn't the subject.
     - `parallax` (0-1, new projects 0.6): the background shifts as the camera turns, pans and
       pushes in, as a distant backdrop would, so camera moves read as depth. Leave it on with
       camera moves; at 0 a turning camera makes the backdrop look pasted on.
     - `grain` (0-1): fine film grain; 0.2-0.3 on a dark or soft gradient hides banding.
+      `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
+    - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
+      middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,
     which describe_project reports as `accent`, read off the recording): a soft

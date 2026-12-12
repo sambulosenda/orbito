@@ -199,8 +199,16 @@ pub struct Style {
     pub bg_motion: BgMotion,
     pub bg_motion_speed: f32,
     pub bg_loop: f32,
-    /// Fine moving grain over the background, 0 (off) ..1.
+    /// How strongly the motion shows, 0..2 (1: as designed).
+    pub bg_motion_amount: f32,
+    /// Fine moving grain, 0 (off) ..1: over the background, or with `grain_whole_frame` over
+    /// the whole picture (device and titles too), as film has.
     pub bg_grain: f32,
+    pub grain_whole_frame: bool,
+    /// Darkening towards the frame's corners over the whole picture (under Front titles),
+    /// 0 (off) ..1, and how gradually it sets in, 0 (a tight edge) ..1 (from near the middle).
+    pub vignette: f32,
+    pub vignette_softness: f32,
     /// How far the background answers the camera, 0 (a flat card) ..1: shifting as a distant
     /// backdrop does when the camera turns or pans, and a little larger as it pushes in.
     pub bg_parallax: f32,
@@ -309,6 +317,14 @@ pub enum BgMotion {
     Sweep,
     /// Out-of-focus orbs floating up, nearer ones larger and faster.
     Orbs,
+    /// Soft folds of satin rolling across, lit along their crests.
+    Silk,
+    /// Slow liquid marbling of the background's colours, folding into itself.
+    Flow,
+    /// Soft beams of light fanning down from above, slowly shifting.
+    Rays,
+    /// A glowing grid floor running to a horizon, gliding towards the camera.
+    Horizon,
 }
 
 impl BgMotion {
@@ -318,6 +334,10 @@ impl BgMotion {
             BgMotion::Aurora => 1.0,
             BgMotion::Sweep => 2.0,
             BgMotion::Orbs => 3.0,
+            BgMotion::Silk => 4.0,
+            BgMotion::Flow => 5.0,
+            BgMotion::Rays => 6.0,
+            BgMotion::Horizon => 7.0,
         }
     }
 }
@@ -400,7 +420,11 @@ impl Default for Style {
             bg_motion: BgMotion::None,
             bg_motion_speed: 1.0,
             bg_loop: 0.0,
+            bg_motion_amount: 1.0,
             bg_grain: 0.0,
+            grain_whole_frame: false,
+            vignette: 0.0,
+            vignette_softness: 0.5,
             bg_parallax: 0.0,
             clay: false,
             clay_color: [0.93, 0.93, 0.92],
@@ -531,7 +555,7 @@ struct Globals {
     dof: [f32; 4],
     /// amount, threshold, unused, screen light
     bloom: [f32; 4],
-    /// unused x3, 1 when the output takes sRGB-encoded floats
+    /// vignette amount, its softness, whole-frame grain, 1 when the output takes sRGB-encoded floats
     post: [f32; 4],
     /// kind, spacing (frame heights), weight (share of spacing), rotation (radians)
     pattern: [f32; 4],
@@ -571,7 +595,7 @@ struct Globals {
     face_style: [f32; 4],
     /// the ring's linear colour
     face_ring: [f32; 4],
-    /// gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), media blend kind (0..5), unused
+    /// gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), media blend kind (0..5), background motion amount
     bg_grad: [f32; 4],
     /// media blend colour (sRGB) and opacity (0..1)
     bg_blend_color: [f32; 4],
@@ -3029,7 +3053,12 @@ impl Engine {
                 0.0,
             ],
             bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
-            post: [0.0, 0.0, 0.0, if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
+            post: [
+                st.vignette.clamp(0.0, 1.0),
+                st.vignette_softness.clamp(0.0, 1.0),
+                if st.grain_whole_frame { st.bg_grain.clamp(0.0, 1.0) } else { 0.0 },
+                if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 },
+            ],
             pattern: [
                 st.pattern.code(),
                 st.pattern_size.clamp(0.005, 0.5),
@@ -3079,7 +3108,9 @@ impl Engine {
                 // Whole cycles in the loop, so it ends where it began; about one per 10 s at speed 1.
                 let looped = if st.bg_loop > 0.5 { st.bg_loop } else { 20.0 };
                 let cycles = (looped * st.bg_motion_speed.clamp(0.1, 4.0) / 10.0).round().max(1.0);
-                [st.bg_motion.code(), (t as f32 / looped).rem_euclid(1.0), cycles, st.bg_grain.clamp(0.0, 1.0)]
+                // Grain over the whole frame is drawn in the final pass instead.
+                let grain = if st.grain_whole_frame { 0.0 } else { st.bg_grain.clamp(0.0, 1.0) };
+                [st.bg_motion.code(), (t as f32 / looped).rem_euclid(1.0), cycles, grain]
             },
             bg_view: {
                 // A distant backdrop: turning the camera slides it across by the angle turned,
@@ -3103,7 +3134,7 @@ impl Engine {
                 st.bg_gradient.code(),
                 st.bg_gradient_angle_deg.to_radians(),
                 st.bg_blend.code(),
-                0.0,
+                st.bg_motion_amount.clamp(0.0, 2.0),
             ],
             bg_blend_color: [
                 st.bg_blend_color[0].clamp(0.0, 1.0),
@@ -5070,6 +5101,101 @@ mod multi_device_tests {
         let end = strip(&engine.render_to_rgba(10.0, &input));
         assert!(diff(&start, &later) > 6, "it moves: {}", diff(&start, &later));
         assert!(diff(&start, &end) <= 2, "it loops: {}", diff(&start, &end));
+    }
+
+    /// A small still scene for the background and finishing tests: a grey screen on the
+    /// device, `edit` applied to the config, rendered at `t`.
+    fn render_scene(t: f64, edit: impl Fn(&mut EngineConfig)) -> Vec<u8> {
+        let mut cfg = EngineConfig::new(160, 90, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.bg_top = [0.30, 0.42, 0.85];
+        cfg.bg_bottom = [0.10, 0.08, 0.30];
+        cfg.background = Background::Gradient;
+        cfg.style.bg_loop = 10.0;
+        edit(&mut cfg);
+        let engine = Engine::new(cfg).expect("the engine starts (its shaders compile)");
+        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
+        engine.render_to_rgba(t, &grey.create_view(&Default::default()))
+    }
+
+    fn largest_difference(a: &[u8], b: &[u8]) -> i32 {
+        a.iter().zip(b).map(|(x, y)| (*x as i32 - *y as i32).abs()).max().unwrap_or(0)
+    }
+
+    /// Every background motion moves, and is back where it began at the end of its loop.
+    #[test]
+    fn every_background_motion_moves_and_loops() {
+        if Engine::new(EngineConfig::new(16, 16, 0.46)).is_err() {
+            return; // no GPU
+        }
+        for motion in [BgMotion::Aurora, BgMotion::Sweep, BgMotion::Orbs, BgMotion::Silk, BgMotion::Flow, BgMotion::Rays, BgMotion::Horizon] {
+            let at = |t: f64| render_scene(t, |c| c.style.bg_motion = motion);
+            let (start, later, end) = (at(0.0), at(2.5), at(10.0));
+            assert!(largest_difference(&start, &later) > 6, "{motion:?} moves: {}", largest_difference(&start, &later));
+            assert!(largest_difference(&start, &end) <= 2, "{motion:?} loops: {}", largest_difference(&start, &end));
+        }
+    }
+
+    /// At no amount, a motion leaves the background as it is; more amount, more change.
+    #[test]
+    fn the_motion_amount_scales_it() {
+        if Engine::new(EngineConfig::new(16, 16, 0.46)).is_err() {
+            return;
+        }
+        let plain = render_scene(2.5, |_| {});
+        for motion in [BgMotion::Aurora, BgMotion::Silk, BgMotion::Flow, BgMotion::Rays, BgMotion::Horizon] {
+            let with = |amount: f32| {
+                render_scene(2.5, |c| {
+                    c.style.bg_motion = motion;
+                    c.style.bg_motion_amount = amount;
+                })
+            };
+            assert!(largest_difference(&plain, &with(0.0)) <= 1, "{motion:?} at 0");
+            let (half, full) = (largest_difference(&plain, &with(0.5)), largest_difference(&plain, &with(1.0)));
+            assert!(full > half && half > 2, "{motion:?}: {half} then {full}");
+        }
+    }
+
+    /// The vignette darkens the corners and leaves the middle; on a transparent output it does
+    /// nothing.
+    #[test]
+    fn the_vignette_darkens_the_corners() {
+        if Engine::new(EngineConfig::new(16, 16, 0.46)).is_err() {
+            return;
+        }
+        let at = |rgba: &[u8], x: usize, y: usize| -> i32 { (0..3).map(|k| rgba[(y * 160 + x) * 4 + k] as i32).sum() };
+        let off = render_scene(1.0, |_| {});
+        let on = render_scene(1.0, |c| c.style.vignette = 0.8);
+        assert!(at(&on, 1, 1) < at(&off, 1, 1) * 2 / 3, "corner: {} vs {}", at(&on, 1, 1), at(&off, 1, 1));
+        assert!((at(&on, 80, 45) - at(&off, 80, 45)).abs() <= 3, "middle: {} vs {}", at(&on, 80, 45), at(&off, 80, 45));
+        let clear = |v: f32| {
+            render_scene(1.0, |c| {
+                c.background = Background::Transparent;
+                c.style.vignette = v;
+            })
+        };
+        assert_eq!(largest_difference(&clear(0.0), &clear(0.8)), 0, "transparent: untouched");
+    }
+
+    /// Grain over the background leaves the device's screen alone; over the whole frame it
+    /// reaches the screen too.
+    #[test]
+    fn whole_frame_grain_reaches_the_device() {
+        if Engine::new(EngineConfig::new(16, 16, 0.46)).is_err() {
+            return;
+        }
+        let block = |rgba: &[u8]| -> Vec<u8> {
+            (40..50).flat_map(|y| (75..85).map(move |x| (y * 160 + x) * 4)).flat_map(|i| rgba[i..i + 3].to_vec()).collect()
+        };
+        let none = block(&render_scene(1.0, |_| {}));
+        let background = block(&render_scene(1.0, |c| c.style.bg_grain = 1.0));
+        let whole = block(&render_scene(1.0, |c| {
+            c.style.bg_grain = 1.0;
+            c.style.grain_whole_frame = true;
+        }));
+        assert_eq!(largest_difference(&none, &background), 0, "background grain stays off the screen");
+        assert!(largest_difference(&none, &whole) > 3, "whole-frame grain is on it: {}", largest_difference(&none, &whole));
     }
 
     /// The glow lights the background just outside the device's edge in its colour, and fades

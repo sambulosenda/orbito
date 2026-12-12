@@ -355,6 +355,16 @@ extension AgentBridge {
                 if let asBackground { model.style.envBackground = asBackground }
             }
         }
+        // The vignette.
+        let vignette = Self.number(args["vignette"]).map { Float(min(max($0, 0), 1)) }
+        let vignetteSoftness = Self.number(args["vignette_softness"]).map { Float(min(max($0, 0), 1)) }
+        if vignette != nil || vignetteSoftness != nil {
+            parts.append("Vignette")
+            changes.append {
+                if let vignette { model.style.vignette = vignette }
+                if let vignetteSoftness { model.style.vignetteSoftness = vignetteSoftness }
+            }
+        }
         // Lens blur, and its focus: a distance, or what's at a point of the frame.
         let blur = Self.number(args["lens_blur"]).map { Float(min(max($0, 0), 1)) }
         let focus = Self.number(args["focus"]).map { Float(min(max($0, -2), 2)) }
@@ -457,14 +467,15 @@ extension AgentBridge {
             }
         }
         // The background alive, and how far it answers the camera.
-        if args["background_motion"] != nil || args["background_speed"] != nil || args["parallax"] != nil || args["grain"] != nil
+        if args["background_motion"] != nil || args["background_speed"] != nil || args["background_intensity"] != nil
+            || args["parallax"] != nil || args["grain"] != nil || args["grain_whole_frame"] != nil
             || args["gradient_style"] != nil || args["gradient_angle"] != nil
             || args["background_blur"] != nil || args["background_dim"] != nil
             || args["background_blend"] != nil || args["background_blend_color"] != nil || args["background_blend_opacity"] != nil {
             var motion: BackgroundMotion?
             if let name = args["background_motion"] as? String {
                 guard let m = BackgroundMotion.names.first(where: { $0.0 == name })?.1 else {
-                    throw Refusal("BAD_REQUEST", "background_motion is none, aurora, sweep or orbs")
+                    throw Refusal("BAD_REQUEST", "background_motion is none, aurora, silk, flow, sweep, rays, orbs or horizon")
                 }
                 motion = m
             }
@@ -488,6 +499,7 @@ extension AgentBridge {
                 blendColor = c
             }
             let speed = Self.number(args["background_speed"]), parallax = Self.number(args["parallax"]), grain = Self.number(args["grain"])
+            let intensity = Self.number(args["background_intensity"]), grainEverywhere = args["grain_whole_frame"] as? Bool
             let gradAngle = Self.number(args["gradient_angle"])
             let bgBlur = Self.number(args["background_blur"]), bgDim = Self.number(args["background_dim"])
             let blendOpacity = Self.number(args["background_blend_opacity"])
@@ -496,7 +508,9 @@ extension AgentBridge {
                 if let motion { model.style.bgMotion = motion }
                 if let speed { model.style.bgMotionSpeed = Float(min(3, max(0.25, speed))) }
                 if let parallax { model.style.bgParallax = Float(min(1, max(0, parallax))) }
+                if let intensity { model.style.bgMotionAmount = Float(min(2, max(0.1, intensity))) }
                 if let grain { model.style.bgGrain = Float(min(1, max(0, grain))) }
+                if let grainEverywhere { model.style.grainWholeFrame = grainEverywhere }
                 if let gradient { model.style.bgGradient = gradient }
                 if let gradAngle { model.style.bgGradientAngleDeg = Float(min(180, max(-180, gradAngle))) }
                 if let bgBlur {
@@ -685,6 +699,10 @@ extension AgentBridge {
                        "pan_y": Double(st.cameraPanY), "distance": Double(st.cameraDistance), "focal": Double(st.cameraLens * 50)]
         r["lens_blur"] = Double(st.lensBlur)
         r["focus"] = Double(st.focusOffset)
+        r["grain"] = Double(st.bgGrain)
+        if st.bgGrain > 0 { r["grain_whole_frame"] = st.grainWholeFrame }
+        r["vignette"] = Double(st.vignette)
+        if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
                                     "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]
         if let picture = model.environmentImage { light["picture"] = picture.path } else {

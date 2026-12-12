@@ -11,7 +11,7 @@ struct Globals {
     phone: vec4<f32>,       // half_w, half_h, corner_r, shadow plane z
     shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
-    bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video), image aspect, video display aspect, unused
+    bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video, 4 transparent, 5 video), image aspect, video display aspect, Duo state
     style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), nano-texture matte (0..1), fold crease shading (0..1)
     mirror: mat4x4<f32>,    // model mirrored about the floor
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), outline's middle above the screen's (`PhoneDims::centre_y`)
@@ -26,7 +26,7 @@ struct Globals {
     inv_model: mat4x4<f32>,
     dof: vec4<f32>,          // largest blur radius (px), focus distance, screen plane z (device space), unused
     bloom: vec4<f32>,        // amount, threshold, unused, screen light
-    post: vec4<f32>,         // unused x3, 1 = output takes sRGB-encoded floats
+    post: vec4<f32>,         // vignette amount, its softness, whole-frame grain, 1 = output takes sRGB-encoded floats
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
     bg_video: vec4<f32>,     // video blur, video dim, image blur, image dim
@@ -40,12 +40,12 @@ struct Globals {
     highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
     highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
-    bg_motion: vec4<f32>,   // kind (0 none, 1 aurora, 2 sweep, 3 orbs), place in loop 0..1, cycles in it, grain
+    bg_motion: vec4<f32>,   // kind (0 none, 1 aurora, 2 sweep, 3 orbs, 4 silk, 5 flow, 6 rays, 7 horizon), place in loop 0..1, cycles in it, grain
     bg_view: vec4<f32>,     // shift across, down (frame widths, heights), magnification, parallax
     face: vec4<f32>,        // a face cam: centre x, y (frame), diameter (frame heights), opacity
     face_style: vec4<f32>,  // 1 rounded square, ring width (share of diameter)
     face_ring: vec4<f32>,   // the ring's linear colour
-    bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), unused
+    bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), motion amount (0..2)
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
     lid: vec4<f32>,         // a laptop's lid turning shut: cos, sin of the turn, pivot y, z (`LaptopBase::lid_uniform`)
     lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, unused x2
@@ -318,6 +318,88 @@ fn bg_orbs(uv: vec2<f32>) -> vec3<f32> {
     return add;
 }
 
+// Silk: the cloth's height at `p` (frame heights from the middle) when the loop is at angle `w`:
+// long folds running diagonally, bent by slower ones. Whole-number rates, so it loops.
+fn silk_height(p: vec2<f32>, w: f32) -> f32 {
+    let along = dot(p, vec2<f32>(0.80, 0.60));
+    let across = dot(p, vec2<f32>(-0.60, 0.80));
+    let bend = sin(along * 2.3 + w) * 0.6 + sin(along * 1.1 - 2.0 * w + 1.3) * 0.4;
+    return sin(across * 6.5 + bend * 3.0 + w) * 0.55
+        + sin(across * 10.5 - bend * 2.0 - 2.0 * w + 0.7) * 0.2
+        + sin(along * 3.1 + across * 2.3 + 3.0 * w) * 0.12;
+}
+
+// Silk: soft folds of satin in the background's colours, lit from above, a sheen on the crests.
+fn bg_silk(uv: vec2<f32>) -> vec3<f32> {
+    let w = 6.2831853 * bg_phase();
+    let p = (uv - 0.5) * vec2<f32>(g.shadow.w, 1.0);
+    let e = 0.004;
+    let h = silk_height(p, w);
+    let hx = silk_height(p + vec2<f32>(e, 0.0), w);
+    let hy = silk_height(p + vec2<f32>(0.0, e), w);
+    // The surface's normal (y runs down the frame), and a light above and a little left.
+    let n = normalize(vec3<f32>((h - hx) / e, (h - hy) / e, 2.6));
+    let l = normalize(vec3<f32>(-0.35, -0.75, 0.55));
+    let diffuse = clamp(dot(n, l), 0.0, 1.0);
+    let sheen = pow(clamp(dot(n, normalize(l + vec3<f32>(0.0, 0.0, 1.0))), 0.0, 1.0), 24.0);
+    let top = g.bg_top.rgb;
+    let bottom = g.bg_bottom.rgb;
+    let tone = mix(bottom, top, clamp(0.55 + 0.3 * h - 0.4 * (uv.y - 0.5), 0.0, 1.0));
+    return tone * (0.3 + 0.9 * diffuse) + mix(top, vec3<f32>(1.0), 0.45) * sheen * 0.45;
+}
+
+// Flow: liquid marbling, noise folded into itself twice. Its sources travel round circles at
+// whole-number rates, so the loop's end meets its start.
+fn bg_flow(uv: vec2<f32>) -> vec3<f32> {
+    let w = 6.2831853 * bg_phase();
+    let p = (uv - 0.5) * vec2<f32>(g.shadow.w, 1.0) * 1.1;
+    let o1 = vec2<f32>(cos(w), sin(w)) * 0.5;
+    let o2 = vec2<f32>(cos(2.0 * w + 1.7), sin(2.0 * w + 1.7)) * 0.3;
+    let q = vec2<f32>(fbm2(p + o1), fbm2(p + vec2<f32>(5.2, 1.3) - o1));
+    let r = vec2<f32>(fbm2(p + 1.8 * q + vec2<f32>(1.7, 9.2) + o2), fbm2(p + 1.8 * q + vec2<f32>(8.3, 2.8) - o2));
+    let v = fbm2(p + 1.8 * r);
+    let top = g.bg_top.rgb;
+    var c = mix(g.bg_bottom.rgb, top, smoothstep(0.3, 0.7, v));
+    c = mix(c, hue_turn(top, 0.5), smoothstep(0.35, 0.7, r.y) * 0.35);
+    c = mix(c, mix(top, vec3<f32>(1.0), 0.25), smoothstep(0.6, 0.85, r.x) * 0.25);
+    return c;
+}
+
+// Rays: soft beams fanning down from a light above the frame, which sways; the beams turn by
+// whole beam-widths each cycle. How bright they add.
+fn bg_rays(uv: vec2<f32>) -> f32 {
+    let w = 6.2831853 * bg_phase();
+    let src = vec2<f32>(0.5 + 0.12 * sin(w), -0.3);
+    let d = (uv - src) * vec2<f32>(g.shadow.w, 1.0);
+    let a = atan2(d.x, d.y);
+    var b = pow(0.5 + 0.5 * sin(a * 9.0 + w + 0.3), 6.0) * 0.6;
+    b += pow(0.5 + 0.5 * sin(a * 14.0 - 2.0 * w + 1.9), 8.0) * 0.45;
+    b += pow(0.5 + 0.5 * sin(a * 5.0 + 3.0 * w + 4.1), 4.0) * 0.35;
+    // Strongest near the light, gone by the bottom; only within the fan below it.
+    let fall = exp(-length(d) * 1.2);
+    let fan = 1.0 - smoothstep(0.35, 1.1, abs(a));
+    return b * fall * fan + exp(-length(d) * 3.0) * 0.25;
+}
+
+// Horizon: a grid floor running to a horizon a little below the middle, gliding towards the
+// camera by whole cells each cycle, and a glow along the horizon. What it adds.
+fn bg_horizon(uv: vec2<f32>) -> vec3<f32> {
+    let horizon = 0.6;
+    let below = uv.y - horizon;
+    // Floor coordinates, worked out everywhere (derivatives need every pixel), used below it.
+    let depth = 0.3 / max(below, 0.001);
+    let gx = (uv.x - 0.5) * g.shadow.w * depth;
+    let gz = depth + bg_phase();
+    let fx = abs(fract(gx + 0.5) - 0.5) / max(fwidth(gx), 1e-4);
+    let fz = abs(fract(gz + 0.5) - 0.5) / max(fwidth(gz), 1e-4);
+    let line = 1.0 - min(min(fx, fz) / 1.25, 1.0);
+    // Far lines crowd together at the horizon: they fade into its glow before they do.
+    let near = smoothstep(0.015, 0.12, below);
+    let ink = mix(g.bg_top.rgb, vec3<f32>(1.0), 0.5);
+    let glow = exp(-abs(below) * 16.0) * 0.3 + exp(-abs(below) * 4.0) * 0.08;
+    return ink * (line * near * 0.24 + glow);
+}
+
 // Smooth 16-tap Vogel-disk blur over `bg_tex` with radius `r` (frame heights) and dimming `dim`.
 fn sample_bg_media(b_uv: vec2<f32>, r: f32, dim: f32) -> vec3<f32> {
     var c: vec3<f32>;
@@ -479,15 +561,26 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     if (g.device_glow.w > 0.0) {
         c += g.device_glow.rgb * device_halo(uv) * g.device_glow.w;
     }
-    // Motion: the aurora over colours (pictures and video have their own); the sweep and the
-    // orbs over anything.
+    // Motion: the aurora, silk and flow over colours (pictures and video have their own); the
+    // sweep, orbs, rays and horizon over anything. Its amount scales what it adds, or how far
+    // it moves the colours from the plain background (past 1, further).
     let motion = u32(g.bg_motion.x + 0.5);
-    if (motion == 1u && (mode == 0u || mode == 1u)) {
-        c = bg_aurora(uvp, c);
+    let amount = g.bg_grad.w;
+    let colours = mode == 0u || mode == 1u;
+    if (motion == 1u && colours) {
+        c = max(mix(c, bg_aurora(uvp, c), amount), vec3<f32>(0.0));
     } else if (motion == 2u) {
-        c += mix(g.bg_top.rgb, vec3<f32>(1.0), 0.6) * bg_sweep(uvp) * 0.16;
+        c += mix(g.bg_top.rgb, vec3<f32>(1.0), 0.6) * bg_sweep(uvp) * 0.16 * amount;
     } else if (motion == 3u) {
-        c += bg_orbs(uv);
+        c += bg_orbs(uv) * amount;
+    } else if (motion == 4u && colours) {
+        c = max(mix(c, bg_silk(uvp), amount), vec3<f32>(0.0));
+    } else if (motion == 5u && colours) {
+        c = max(mix(c, bg_flow(uvp), amount), vec3<f32>(0.0));
+    } else if (motion == 6u) {
+        c += mix(g.bg_top.rgb, vec3<f32>(1.0), 0.6) * bg_rays(uvp) * 0.3 * amount;
+    } else if (motion == 7u) {
+        c += bg_horizon(uvp) * amount;
     }
     // Vignette.
     let v = uv - 0.5;
@@ -1070,12 +1163,26 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
     let glow = textureSampleLevel(bg_tex, video_samp, in.uv, 0.0).rgb * g.bloom.x * 0.45;
     c += glow;
     a = max(a, min(max(glow.r, max(glow.g, glow.b)), 1.0));
+    // The vignette darkens the picture towards its corners, under Front titles; not on a
+    // transparent output, whose picture is only the device.
+    let opaque = u32(g.bg_params.x + 0.5) != 4u;
+    if (g.post.x > 0.0 && opaque) {
+        let r = length(in.uv - 0.5) * 1.41421356;
+        let fall = smoothstep(mix(0.8, 0.05, g.post.y), 1.05, r);
+        c *= 1.0 - g.post.x * 0.9 * fall;
+    }
     let front = textureLoad(small_tex, px, 0);
     c = c * (1.0 - front.a) + front.rgb;
     a = clamp(a * (1.0 - front.a) + front.a, 0.0, 1.0);
     // Outputs are premultiplied in encoded (sRGB) space, as Core Image and video encoders read
     // them: un-premultiply, dither and encode, then premultiply. Opaque pixels are unchanged.
-    let straight = select(vec3<f32>(0.0), c / max(a, 1e-5), a > 1e-5);
+    var straight = select(vec3<f32>(0.0), c / max(a, 1e-5), a > 1e-5);
+    // Grain over the whole picture, titles too, new each frame (as the background's: in
+    // proportion to the colour under it).
+    if (g.post.z > 0.0 && opaque) {
+        let n = hash(in.pos.xy * 0.37 + vec2<f32>(g.bg_motion.y * 977.0, g.bg_motion.y * 613.0)) - 0.5;
+        straight *= 1.0 + n * 0.22 * g.post.z;
+    }
     let s = dither(clamp(straight, vec3<f32>(0.0), vec3<f32>(1.0)), in.pos.xy);
     let encoded = to_srgb(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0))) * a;
     if (g.post.w > 0.5) {
