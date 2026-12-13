@@ -224,6 +224,20 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(2752, 2064), "frame:ipad-pro-13/silver/landscape")
         XCTAssertEqual(model(3024, 1964), "frame:macbook-pro-14/silver")
         XCTAssertEqual(model(1920, 1080), "frame:imac-24/silver", "a computer, not the display of the same shape")
+        // A display picked as the device is shown in its own frame, in its finish.
+        XCTAssertEqual(model(1920, 1080, size: .monitor), "frame:studio-display/silver")
+        XCTAssertEqual(model(1920, 1080, size: .monitorXdr), "frame:studio-display-xdr/silver")
+        let xdr = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, size: .monitorXdr, color: "Black")
+        XCTAssertEqual(xdr.map(Bezels.modelID), "frame:studio-display-xdr/black")
+        // Picking the other display changes the frame; a laptop's recording keeps the frame shown.
+        let other = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .monitor)
+        XCTAssertEqual(other.map(Bezels.modelID), "frame:studio-display/silver")
+        let kept = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .laptop)
+        XCTAssertEqual(kept.map(Bezels.modelID), "frame:studio-display-xdr/black")
+        // A computer's frame chosen for a display's recording stays.
+        let imac = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices)
+        let stays = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: imac, size: .monitorXdr)
+        XCTAssertEqual(stays.map(Bezels.modelID), "frame:imac-24/silver")
         XCTAssertEqual(model(374, 446), "frame:apple-watch/jet-black")
         XCTAssertEqual(model(410, 502), "frame:apple-watch-ultra/natural")
 

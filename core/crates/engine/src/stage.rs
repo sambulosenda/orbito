@@ -118,6 +118,9 @@ pub enum PropLayout {
     None,
     /// Wireless aluminium keyboard + glass trackpad in front, studio lamp, botanical plant, cup, notebook, wall art/shelf.
     Desktop,
+    /// The same desk for the Studio Display XDR, whose power cord runs back through the opening
+    /// in its upright stand.
+    DesktopXdr,
     /// Side glass trackpad + studio lamp, botanical plant, cup, wall art/shelf (leaves room for laptop base).
     Laptop,
     /// Machined aluminium MagSafe desk stand with braided USB-C cord + studio lamp, plant, cup, notebook, wall art/shelf.
@@ -293,7 +296,7 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
 
     match props {
         PropLayout::None => {}
-        PropLayout::Desktop => {
+        PropLayout::Desktop | PropLayout::DesktopXdr => {
             if show_periph {
                 let kx = primary_x - 0.18;
                 let tx = primary_x + 0.84;
@@ -303,7 +306,7 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
                 if companion.is_none() {
                     add_notebook_and_pen(&mut mesh, Vec3::new(1.76, surface_y(1.76, 0.02, with_mat), 0.02), 1.0);
                 }
-                add_display_cable(&mut mesh, primary_x);
+                add_display_cable(&mut mesh, primary_x, props == PropLayout::DesktopXdr);
             }
             if show_lamp {
                 add_architectural_lamp(&mut mesh, Vec3::new(-2.22, surface_y(-2.22, -1.12, with_mat), -1.12), 1.0);
@@ -1104,8 +1107,23 @@ fn add_notebook_and_pen(mesh: &mut Mesh, origin: Vec3, scale: f32) {
 
 /// Woven braided power cord emerging behind the Studio Display, threading cleanly through the
 /// stand's circular cable pass-through hole and gliding straight back to the wall shadow reveal.
-fn add_display_cable(mesh: &mut Mesh, primary_x: f32) {
+/// (`xdr`: the Studio Display XDR's instead, from the socket low on its back through the tall
+/// opening in its upright, 116 mm behind, and down to the desk behind its foot.)
+fn add_display_cable(mesh: &mut Mesh, primary_x: f32, xdr: bool) {
     let cable: Part = (STAGE_CABLE, [0.0; 3], [0.0; 2]);
+    if xdr {
+        let pts = [
+            Vec3::new(primary_x, 0.746, -0.05),
+            Vec3::new(primary_x, 0.68, -0.26),
+            Vec3::new(primary_x, 0.62, -0.50), // through the opening in the upright
+            Vec3::new(primary_x, 0.34, -0.68),
+            Vec3::new(primary_x, 0.04, -0.86),
+            Vec3::new(primary_x, 0.013, -1.16),
+            Vec3::new(primary_x, 0.013, WALL_Z + 0.04),
+        ];
+        push_cable_curve(mesh, &pts, 0.0125, cable);
+        return;
+    }
     let pts = [
         Vec3::new(primary_x, 0.78, -0.05),
         Vec3::new(primary_x, 0.56, -0.14),
@@ -1304,7 +1322,7 @@ mod tests {
     #[test]
     fn stage_resting_surface_sits_at_zero() {
         for with_mat in [false, true] {
-            for props in [PropLayout::None, PropLayout::Desktop, PropLayout::Laptop, PropLayout::PhoneStand] {
+            for props in [PropLayout::None, PropLayout::Desktop, PropLayout::DesktopXdr, PropLayout::Laptop, PropLayout::PhoneStand] {
                 let m = build(with_mat, props, PROP_ALL, 0.0, None);
                 assert!(!m.vertices.is_empty());
                 let desk_top = m

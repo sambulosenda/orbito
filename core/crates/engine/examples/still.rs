@@ -116,6 +116,11 @@ fn main() {
     if std::env::var("LID").as_deref() == Ok("0") { cfg.style.lid_intro = false; }
     if std::env::var("SHADOW_BELOW").is_ok() { cfg.style.shadow_below = true; }
     if let Some(v) = knob("SHADOW_DISTANCE") { cfg.style.shadow_distance = v; }
+    // DEVICE_X / DEVICE_Y: where the device sits in the frame (for a close-up of one part, with
+    // a large SCALE); SHADOW_OPACITY=0 for a backdrop with no shadow on it.
+    if let Some(v) = knob("DEVICE_X") { cfg.style.device_x = v; }
+    if let Some(v) = knob("DEVICE_Y") { cfg.style.device_y = v; }
+    if let Some(v) = knob("SHADOW_OPACITY") { cfg.style.shadow_opacity = v; }
     if let Ok(c) = std::env::var("SHADOW_TINT") {
         let p: Vec<f32> = c.split(',').filter_map(|v| v.parse().ok()).collect();
         if p.len() == 3 { cfg.style.shadow_tinted = true; cfg.style.shadow_tint = [p[0], p[1], p[2]]; }
@@ -145,6 +150,7 @@ fn main() {
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
         Ok("monitor") => cfg.style.device_size = engine::mesh::DeviceSize::Monitor,
+        Ok("monitor-xdr") => cfg.style.device_size = engine::mesh::DeviceSize::MonitorXdr,
         _ => {}
     }
     match std::env::var("STAGE").as_deref() {
@@ -187,6 +193,12 @@ fn main() {
             "orange" => Orange,
             _ => Silver,
         };
+    }
+    // BG_RGB=r,g,b (0..255): a plain backdrop of that colour, e.g. 232,232,234 to match a
+    // reference render made on one.
+    if let Ok(c) = std::env::var("BG_RGB") {
+        let p: Vec<f32> = c.split(',').filter_map(|v| v.trim().parse::<f32>().ok()).map(|v| v / 255.0).collect();
+        if p.len() == 3 { cfg.bg_top = [p[0], p[1], p[2]]; cfg.bg_bottom = [p[0], p[1], p[2]]; }
     }
     if std::env::var("BG").as_deref() == Ok("dark") {
         cfg.bg_top = [0.06, 0.06, 0.08];

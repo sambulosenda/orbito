@@ -70,12 +70,15 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
+    /// Either display on a stand: Studio Display (`.monitor`) or Studio Display XDR.
+    public var isMonitor: Bool { [.monitor, .monitorXdr].contains(self) }
+
     /// The finishes it comes in, the first the one it starts in.
     public var colors: [DeviceColor] {
         switch self {
         case .android, .pixelXl: [.obsidian, .porcelain, .moonstone, .jade]
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
-        case .laptop, .monitor: [.silver, .black]
+        case .laptop, .monitor, .monitorXdr: [.silver, .black]
         default: [.silver, .black, .glacier, .burgundy]
         }
     }
@@ -86,6 +89,15 @@ extension DeviceSize {
         case .android: "Pixel 10 Pro"
         case .pixelXl: "Pixel 10 Pro XL"
         case .galaxy: "Galaxy S26 Ultra"
+        default: nil
+        }
+    }
+
+    /// The name of the drawn frame of it, for a display on a stand.
+    public var displayFrameName: String? {
+        switch self {
+        case .monitor: "Studio Display"
+        case .monitorXdr: "Studio Display XDR"
         default: nil
         }
     }
@@ -102,7 +114,7 @@ extension DeviceSize {
         case .galaxy:
             if colors.contains(color) { return color }
             return [.blue, .burgundy, .moonstone].contains(color) ? .cobaltViolet : light ? .silverShadow : .black
-        case .laptop, .monitor:
+        case .laptop, .monitor, .monitorXdr:
             return light ? .silver : .black
         default:
             // The iPhone's six.

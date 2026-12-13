@@ -3179,7 +3179,7 @@ final class AppModel {
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
-        let device = style.screenOnly ? "Screen" : style.deviceSize == .monitor ? "Studio Display" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
+        let device = style.screenOnly ? "Screen" : style.deviceSize == .monitor ? "Studio Display" : style.deviceSize == .monitorXdr ? "Studio Display XDR" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
         let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.filter { $0.lane == nil }.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)

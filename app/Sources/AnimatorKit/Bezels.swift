@@ -102,7 +102,8 @@ public enum Bezels {
     /// The picture to show a recording of `pixels` in: of its kind (an iPhone Duo's
     /// inner or outer screen in that Duo picture), held its way round. `current` is kept as far as
     /// it fits (its device, else its colour where the new device has it); a phone otherwise follows
-    /// the drawn phone's size (`size`: Pro Max or Pro, or an Android phone), anything else the
+    /// the drawn phone's size (`size`: Pro Max or Pro, or an Android phone), a display the drawn
+    /// display (Studio Display or Studio Display XDR), anything else the
     /// closest screen shape, the latest model on a tie; in `color` (the drawn device's finish) where it comes in it. Nil
     /// when no device is of its kind.
     public static func pick(forScreen pixels: CGSize, among devices: [Device], current: Bezel? = nil,
@@ -121,12 +122,16 @@ public enum Bezels {
             pool = pool.filter { !$0.name.contains("Duo") }
         }
         guard !pool.isEmpty else { return nil }
-        // An Android phone's frame is the phone picked, whichever was shown before.
-        let android = cat == .android ? size.androidFrameName.flatMap { name in pool.first { $0.name == name } } : nil
-        if let current, let same = pool.first(where: { $0.name == current.device }), android == nil || android?.name == same.name {
+        // An Android phone's frame is the phone picked, whichever was shown before. A display's is
+        // the display picked, unless a computer's frame (an iMac's) was chosen over it.
+        let displays = [DeviceSize.monitor, .monitorXdr].compactMap(\.displayFrameName)
+        let overDisplay = current.map { !displays.contains($0.device) } ?? false
+        let named = cat == .android ? size.androidFrameName : cat == .mac && !overDisplay ? size.displayFrameName : nil
+        let own = named.flatMap { name in pool.first { $0.name == name } }
+        if let current, let same = pool.first(where: { $0.name == current.device }), own == nil || own?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)
         }
-        var chosen = android
+        var chosen = own
         if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) {
             let wantsMax = size == .proMax
             chosen = pool.reversed().first { $0.name.contains("Pro") && $0.name.contains("Pro Max") == wantsMax }
@@ -134,7 +139,8 @@ public enum Bezels {
         // Latest first, so the first of equals is the newest; but of a computer and a display
         // with the same screen shape (an iMac, a Studio Display), the computer.
         let latest = pool.reversed().sorted { $0.name.hasPrefix("iMac") && !$1.name.hasPrefix("iMac") }
-        let best = chosen ?? latest.min { $0.misfit(aspect: aspect) < $1.misfit(aspect: aspect) }
+        // (Clearly closer, not closer by a rounding error: two 16:9 screens differ by one.)
+        let best = chosen ?? latest.min { $0.misfit(aspect: aspect) < $1.misfit(aspect: aspect) - 1e-4 }
         return best?.bezel(color: current.flatMap { best?.colors.contains($0.color) == true ? $0.color : nil } ?? color, aspect: aspect)
     }
 

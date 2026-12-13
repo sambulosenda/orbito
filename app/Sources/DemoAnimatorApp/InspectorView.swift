@@ -1482,16 +1482,17 @@ struct DeviceModelPicker: View {
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
         let computer = genericName == "Computer"
-        // A computer's screen can use MacBook Pro or Studio Display; a tablet-shaped recording can
+        // A computer's screen can use MacBook Pro, Studio Display or Studio Display XDR; a tablet-shaped recording can
         // be iPad Pro, the unfolded iPhone Duo or Apple Watch; a phone-shaped recording can be any phone.
         InspectorPicker("Model", selection: Binding(
             get: {
                 if let current { return "file:" + current.family.id }
-                if computer { return model.style.deviceSize == .monitor ? "monitor" : "laptop" }
+                if computer { return model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : "laptop" }
                 if model.style.deviceSize == .duo { return "duo" }
                 if model.style.deviceSize == .watch { return "watch" }
                 if model.style.deviceSize == .watchUltra { return "watch-ultra" }
                 if model.style.deviceSize == .monitor { return "monitor" }
+                if model.style.deviceSize == .monitorXdr { return "monitor-xdr" }
                 return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
             },
             set: { tag in
@@ -1499,10 +1500,11 @@ struct DeviceModelPicker: View {
                     model.style.deviceModel = ""
                     model.style.deviceSize = .laptop
                     model.style.deviceColor = DeviceSize.laptop.fitting(model.style.deviceColor)
-                } else if tag == "monitor" {
+                } else if tag == "monitor" || tag == "monitor-xdr" {
+                    let size: DeviceSize = tag == "monitor" ? .monitor : .monitorXdr
                     model.style.deviceModel = ""
-                    model.style.deviceSize = .monitor
-                    model.style.deviceColor = DeviceSize.monitor.fitting(model.style.deviceColor)
+                    model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
                 } else if let phone = Self.phones.first(where: { $0.tag == tag }) {
                     model.style.deviceModel = ""
                     model.style.deviceSize = phone.size
@@ -1519,6 +1521,7 @@ struct DeviceModelPicker: View {
             if computer {
                 Text("MacBook Pro").tag("laptop")
                 Text("Studio Display").tag("monitor")
+                Text("Studio Display XDR").tag("monitor-xdr")
             } else if tablet {
                 Text("iPad Pro").tag("tablet")
                 Text("iPhone Duo").tag("duo")
