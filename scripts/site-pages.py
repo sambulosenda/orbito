@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes site/privacy.html, support.html, whats-new.html and start.html from docs/site/*.md, in the landing page's style.
-Run by scripts/deploy-site.sh, so the pages on orbitostudio.app follow the Markdown."""
+Run by scripts/deploy-site.sh, so the pages on bezelcut.com follow the Markdown."""
 import html
 import pathlib
 import re
@@ -9,11 +9,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new", "start": "Getting started"}
 # For search results: what the page is, in a sentence.
 DESCRIPTIONS = {
-    "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
+    "privacy": "Bezelcut collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
                "What the licence and update checks send, and to whom.",
-    "support": "Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.",
-    "whats-new": "Release notes for Orbito on Mac: 3D studio desks, Studio Display, moving backgrounds, Make Videos of My App, realistic devices and 33 MCP tools.",
-    "start": "Install Orbito on Mac and make your first app demo video: open Orbito.dmg, record or drop in footage, style and export.",
+    "support": "Getting started with Bezelcut on Mac, answers to common questions on recording, projects and licences, and how to reach support.",
+    "whats-new": "Release notes for Bezelcut on Mac: 3D studio desks, Studio Display, moving backgrounds, Make Videos of My App, realistic devices and 33 MCP tools.",
+    "start": "Install Bezelcut on Mac and make your first app demo video: open Bezelcut.dmg, record or drop in footage, style and export.",
 }
 # The download buttons on the site lead to /start?dl: the page starts the download, then shows what to do next.
 SCRIPTS = {
@@ -22,10 +22,10 @@ SCRIPTS = {
 addEventListener('load', () => {
   const lead = document.querySelector('main p');
   const handheld = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
-  if (handheld) { lead.textContent = 'Orbito is a Mac app. Open this page on your Mac to download it, then follow the steps below.'; return; }
+  if (handheld) { lead.textContent = 'Bezelcut is a Mac app. Open this page on your Mac to download it, then follow the steps below.'; return; }
   if (!new URLSearchParams(location.search).has('dl')) return;
-  lead.innerHTML = 'Orbito is downloading. If nothing happened, <a href="/Orbito.dmg">download it again</a>.';
-  const a = document.createElement('a'); a.href = '/Orbito.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove();
+  lead.innerHTML = 'Bezelcut is downloading. If nothing happened, <a href="/Bezelcut.dmg">download it again</a>.';
+  const a = document.createElement('a'); a.href = '/Bezelcut.dmg'; a.download = ''; document.body.append(a); a.click(); a.remove();
 });
 </script>
 """,
@@ -67,8 +67,8 @@ def body(markdown):
 for name, title in PAGES.items():
     content = body((ROOT / "docs/site" / f"{name}.md").read_text())
     desc = html.escape(DESCRIPTIONS[name])
-    page_title = html.escape(f"Orbito — {title}")
-    page_url = f"https://orbitostudio.app/{name}"
+    page_title = html.escape(f"Bezelcut — {title}")
+    page_url = f"https://bezelcut.com/{name}"
     (ROOT / "site" / f"{name}.html").write_text(f"""<!doctype html>
 <html lang="en">
 <head>
@@ -77,18 +77,18 @@ for name, title in PAGES.items():
 <title>{page_title}</title>
 <meta name="description" content="{desc}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Orbito">
+<meta property="og:site_name" content="Bezelcut">
 <meta property="og:url" content="{page_url}">
 <meta property="og:title" content="{page_title}">
 <meta property="og:description" content="{desc}">
-<meta property="og:image" content="https://orbitostudio.app/media/og.jpg">
+<meta property="og:image" content="https://bezelcut.com/media/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="{page_title}">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="{page_title}">
 <meta name="twitter:description" content="{desc}">
-<meta name="twitter:image" content="https://orbitostudio.app/media/og.jpg">
+<meta name="twitter:image" content="https://bezelcut.com/media/og.jpg">
 <meta name="twitter:image:alt" content="{page_title}">
 <link rel="canonical" href="{page_url}">
 <link rel="icon" href="/favicon.png">
@@ -105,7 +105,7 @@ for name, title in PAGES.items():
     <div class="mobile-menu-head">
       <a class="brand brand-ink" href="/" data-menu-close>
         <img src="/media/icon-60.webp" width="28" height="28" alt="">
-        <span>Orbito</span>
+        <span>Bezelcut</span>
       </a>
       <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -127,7 +127,7 @@ for name, title in PAGES.items():
 </div>
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="/" aria-label="Orbito, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Orbito</a>
+    <a class="brand" href="/" aria-label="Bezelcut, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Bezelcut</a>
     <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
     <div class="end">
       <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
@@ -142,7 +142,7 @@ for name, title in PAGES.items():
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Orbito · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
+    <span>© 2026 Bezelcut · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
   </div>
 </footer>
 <script src="/main.js" defer></script>

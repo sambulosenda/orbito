@@ -2700,9 +2700,9 @@ button { font: inherit; color: inherit; }
   .stats-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* ── Before / after: the raw recording beside the demo Orbito made ── */
-.sec-ba { padding-block: clamp(24px, 3vw, 48px) 0; }
-.sec-ba .sec-center-head h2,
+/* ── Section heads shared by the pillars, the comparison and the film ── */
+.sec-pillars .sec-center-head h2,
+.sec-compare .sec-center-head h2,
 .sec-film .sec-center-head h2 {
   max-width: 900px;
   font-family: var(--display);
@@ -2712,50 +2712,14 @@ button { font: inherit; color: inherit; }
   line-height: 1.02;
   color: var(--ink);
 }
-.sec-ba .sec-center-head p,
+.sec-pillars .sec-center-head p,
+.sec-compare .sec-center-head p,
 .sec-film .sec-center-head p {
   max-width: 600px;
   font-size: 19px;
   line-height: 30px;
   color: var(--slate);
   text-wrap: balance;
-}
-.ba {
-  display: grid;
-  grid-template-columns: minmax(0, 0.818fr) auto minmax(0, 1fr);
-  align-items: end;
-  gap: clamp(16px, 3vw, 48px);
-  max-width: 820px;
-  margin: clamp(40px, 4.4vw, 64px) auto 0;
-}
-.ba-side { display: flex; flex-direction: column; align-items: center; gap: 16px; }
-.ba-frame {
-  width: 100%;
-  aspect-ratio: 9 / 16;
-  border-radius: 24px;
-  overflow: clip;
-  background: var(--surface);
-}
-.ba-frame { position: relative; }
-.ba-frame video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.ba-before .ba-frame { aspect-ratio: 1206 / 2622; box-shadow: 0 0 0 1px var(--rule); }
-.ba-after .ba-frame { background: #3A43B0; box-shadow: 0 34px 70px -28px rgba(12, 13, 36, 0.45); }
-.ba-side figcaption { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; }
-.ba-side figcaption b {
-  font-family: var(--display);
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-}
-.ba-side figcaption span { font-size: 15px; line-height: 22px; color: var(--slate); }
-.ba-arrow { align-self: center; color: var(--ink); margin-bottom: 60px; }
-@media (max-width: 640px) {
-  .ba { gap: 10px; }
-  .ba-frame { border-radius: 16px; }
-  .ba-arrow svg { width: 24px; height: 24px; }
-  .ba-side figcaption b { font-size: 17px; }
-  .ba-side figcaption span { font-size: 13px; line-height: 18px; }
 }
 
 /* ── The full film, with sound, played on request ── */
@@ -2840,22 +2804,62 @@ button { font: inherit; color: inherit; }
   .for-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Price contrast with the subscription alternative */
-.sec-price .sec-center-head p.price-vs {
-  display: inline-block;
-  max-width: none;
-  margin-top: 4px;
-  padding: 10px 18px;
+/* ── Hero: the eyebrow, the raw recording beside what came out, the device lineup ── */
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding-inline: 14px;
+  margin-bottom: 22px;
   border-radius: 999px;
-  background: #FFF4DE;
-  font-size: 15px;
-  line-height: 22px;
+  background: #ECECFB;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--blue);
+  align-self: center;
+}
+.hero2-copy .hero-req { margin-top: 6px; font-size: 14px; line-height: 20px; color: var(--slate); opacity: 0.8; }
+/* Widths in proportion so both clips stand the same height: the raw recording is 1206×2622,
+   the film 16:9 (4:5 on a phone, where it is cropped to the middle). */
+.hero-ba {
+  display: grid;
+  grid-template-columns: minmax(0, 0.2587fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(12px, 2vw, 28px);
+  margin-top: clamp(40px, 4.6vw, 68px);
+}
+.hero-ba-side { margin: 0; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.hero-ba .hero2-film { margin-top: 0; }
+.hero-ba-frame {
+  position: relative;
+  aspect-ratio: 1206 / 2622;
+  border-radius: clamp(14px, 1.6vw, 24px);
+  overflow: clip;
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--rule);
+}
+.hero-ba-frame video { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.hero-ba-arrow { align-self: center; color: var(--ink); margin-bottom: 40px; }
+.hero-ba-side figcaption { display: flex; flex-direction: column; gap: 2px; }
+.hero-ba-side figcaption b {
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--ink);
 }
-.price-vs b { font-weight: 700; }
-.price-vs a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
-@media (max-width: 640px) {
-  .sec-price .sec-center-head p.price-vs { border-radius: 16px; }
+.hero-ba-side figcaption span { font-size: 14px; line-height: 20px; color: var(--slate); }
+.hero-devices { margin-top: clamp(28px, 3vw, 44px); }
+.hero2 .hero-film-link { display: table; margin: 22px auto 0; }
+@media (max-width: 760px) {
+  .hero-ba { grid-template-columns: minmax(0, 0.575fr) auto minmax(0, 1fr); gap: 8px; }
+  .hero-ba-arrow { margin-bottom: 56px; }
+  .hero-ba-arrow svg { width: 20px; height: 20px; }
+  .eyebrow { align-self: flex-start; }
+  .hero-ba-side figcaption span { display: none; }
+  .hero-devices { justify-content: flex-start; gap: 8px; }
+  .hero-devices .also-chip { height: 32px; padding-inline: 12px; font-size: 14px; }
 }
 
 /* Product Hunt arrival banner (?ref=producthunt) */
@@ -2935,3 +2939,86 @@ button { font: inherit; color: inherit; }
   .ph-banner-inner { flex-wrap: wrap; gap: 8px 12px; }
   .ph-banner-actions { width: 100%; justify-content: space-between; }
 }
+
+/* ── Four pillars ── */
+.sec-pillars { padding-block: clamp(72px, 8vw, 120px) 0; }
+.pillars {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: clamp(40px, 4.4vw, 64px);
+}
+.pillar {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 28px 26px 30px;
+  border-radius: 24px;
+  background: var(--surface);
+}
+.pillar-num { font-family: var(--mono); font-size: 13px; color: var(--blue); }
+.pillar h3 {
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--ink);
+}
+.pillar p { font-size: 16px; line-height: 25px; color: var(--slate); }
+.pillar code { font-family: var(--mono); font-size: 14px; color: var(--ink); }
+@media (max-width: 1080px) { .pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .pillars { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Bezelcut beside Rotato and Matte ── */
+.sec-compare { padding-block: clamp(72px, 8vw, 120px) 0; }
+.compare-wrap { max-width: 1040px; margin: clamp(40px, 4.4vw, 64px) auto 0; }
+.compare-table th[scope="row"] {
+  font-family: var(--font);
+  font-size: 15.5px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+  background: none;
+}
+.compare-table thead th { font-size: 15px; color: var(--ink); text-transform: none; letter-spacing: 0; }
+.compare-table thead td { background: var(--surface); border-bottom: 1px solid var(--rule); }
+.compare-table .is-us { background: #F1F1FD; }
+.compare-table thead th.is-us { background: var(--blue); color: var(--white); }
+.compare-table td.is-us strong { color: var(--blue); }
+.compare-note {
+  max-width: 1040px;
+  margin: 16px auto 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--slate);
+  text-align: center;
+}
+.compare-note a { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 760px) {
+  .compare-table { min-width: 600px; font-size: 14.5px; }
+  .compare-table th[scope="row"], .compare-table thead td {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    width: 132px;
+    background: var(--white);
+    box-shadow: 1px 0 0 var(--rule);
+  }
+  .compare-table thead td { background: var(--surface); }
+  .compare-table th, .compare-table td { padding: 14px 14px; }
+}
+
+.plan-free code { font-family: var(--mono); font-size: 14px; }
+.plan-alt {
+  display: block;
+  margin-top: 14px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.plan-alt:hover { color: var(--white); }

@@ -1,8 +1,9 @@
-// orbitostudio.app: the landing page, the download and the update feed, served by Cloudflare
+// bezelcut.com: the landing page, the download and the update feed, served by Cloudflare
 // as static files. Deploy with scripts/deploy-site.sh, which gathers them into build/site-deploy.
 // worker.js runs first only for the videos and disk images, to answer Range requests (206).
+// www.bezelcut.com and the old orbitostudio.app are redirected by site/redirect/.
 {
-  "name": "orbito-site",
+  "name": "bezelcut-site",
   "compatibility_date": "2026-11-01",
   "main": "worker.js",
   "assets": {
@@ -10,11 +11,10 @@
     "binding": "ASSETS",
     "html_handling": "drop-trailing-slash",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/media/*", "/Orbito.dmg", "/releases/*"]
+    "run_worker_first": ["/media/*", "/Bezelcut.dmg", "/releases/*"]
   },
   "routes": [
-    { "pattern": "orbitostudio.app", "custom_domain": true },
-    { "pattern": "www.orbitostudio.app", "custom_domain": true }
+    { "pattern": "bezelcut.com", "custom_domain": true }
   ],
   "workers_dev": false
 }

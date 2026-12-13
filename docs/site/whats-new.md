@@ -1,4 +1,8 @@
-# What's new in Orbito
+# What's new in Bezelcut
+
+## Orbito is now Bezelcut, December 2026
+
+- **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
 ## 1.5, 12 December 2026
 
@@ -21,10 +25,10 @@
 
 ## 1.3, 9 December 2026
 
-- **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Orbito still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
-- **Your app is left as it was found**: what Orbito changes while it plays your app (a puzzle half solved, a setting switched) is put back before the take and when it's done.
-- **Callouts say what was tapped**: on a take Orbito played itself, a callout is named as your app names the control, not read off the picture.
-- **Device frames for the Flat look**: twelve devices drawn by Orbito, picked to fit the recording. Apple's own device pictures can be added in Settings › Device Frames from a folder you choose.
+- **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Bezelcut still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
+- **Your app is left as it was found**: what Bezelcut changes while it plays your app (a puzzle half solved, a setting switched) is put back before the take and when it's done.
+- **Callouts say what was tapped**: on a take Bezelcut played itself, a callout is named as your app names the control, not read off the picture.
+- **Device frames for the Flat look**: twelve devices drawn by Bezelcut, picked to fit the recording. Apple's own device pictures can be added in Settings › Device Frames from a folder you choose.
 - **Realistic devices**: edges and creases shade themselves, a device throws a soft contact shadow, and the Soft studio lights from softboxes at the sides. The watch band is smooth at 4K.
 - **Notes**: a chat in the inspector edits the open project. Say what should change, see it before and after, and pick a take.
 - **Keyframes**: each value of a custom move keeps its own keyframes, with a graph and its own lanes on the timeline.
@@ -33,8 +37,8 @@
 
 ## 1.2, 7 December 2026
 
-- **Make Videos of My App (Beta)**: open your app on a Simulator and Orbito plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
-- **A welcome window**: Orbito opens on a window that starts a video, opens a file or a recent project. A new project opens straight into the editor, so you can choose its look before there's a recording.
+- **Make Videos of My App (Beta)**: open your app on a Simulator and Bezelcut plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
+- **A welcome window**: Bezelcut opens on a window that starts a video, opens a file or a recent project. A new project opens straight into the editor, so you can choose its look before there's a recording.
 - **The camera shows what a tap did**: after a tap that opens a new screen, the camera pulls back to show it whole. Close-ups stay sharp, never magnifying a recording past its own pixels, and fast moves blur as one.
 - **Reels**: a reel is 15 seconds with its end card, and opens on its words.
 - **App Store previews**: one that comes out just short of 15 seconds holds its ending until it's long enough to export.
@@ -60,7 +64,7 @@
 - **A review before you export**: Share mode says how many things to check first, in every shape you export, with Show… and Polish Whole Video.
 - **Slip and roll**: ⌥-drag a clip to show an earlier or later part of its recording in the same place, or ⌥-drag a cut to move it without changing the video's length (also right-click › Slip).
 - **Cut to the music**: music shows its beats and bars on the timeline, and cuts, titles and camera moves snap to them. Insert › Snap to the Beat lines the video up with the music in one step, and Polish does too when there's music.
-- **App Store previews** of the wrong length ask before they're exported, and the "Made with Orbito" mark sits in the corner of one.
+- **App Store previews** of the wrong length ask before they're exported, and the "Made with Bezelcut" mark sits in the corner of one.
 - **Agent tools** see the video: they render any frame or a contact sheet of the whole video as the export draws it, and review a saved project with the same checks as the app.
 - The Midnight template keeps the device clear of the frame's top in 16:9, and a floating device clear of its top and bottom.
 - The start screen shows only what you can do there.
@@ -68,7 +72,7 @@
 
 ## 1.0, 28 November 2026
 
-The first release. Orbito turns a screen recording of your app into a demo video on a 3D phone, on your Mac.
+The first release. Bezelcut turns a screen recording of your app into a demo video on a 3D phone, on your Mac.
 
 - **A first pass on every recording**: long pauses shrink to a second, zooms go where you tapped, and the phone leaves at the end. One Undo brings back the plain recording.
 - **39 motions, 6 looks and 7 templates**, each one a starting point you can change.
@@ -76,7 +80,7 @@ The first release. Orbito turns a screen recording of your app into a demo video
 - **Camera moves**: orbit, push in, pull back, sweep, or zoom to a box you draw, with keyframes when you want them.
 - **Privacy**: emails, phone numbers, keys and card numbers found in the recording and blurred, all on your Mac.
 - **Every shape at once**: 16:9, 9:16, 4:5, 1:1 and App Store previews, up to 4K at 60 fps, plus GIF and PNG stills.
-- **Agent tools**: an MCP server, so Claude, Cursor, ChatGPT and VS Code can make videos with Orbito.
-- **Free to use**, with a small "Made with Orbito" mark on exports. A $49 licence removes it on up to three Macs.
+- **Agent tools**: an MCP server, so Claude, Cursor, ChatGPT and VS Code can make videos with Bezelcut.
+- **Free to use**, with a small "Made with Bezelcut" mark on exports. A $49 licence removes it on up to three Macs.
 
-Orbito 1.0 needs macOS 14 or later on a Mac with Apple silicon. New versions arrive through the app's update check.
+Bezelcut 1.0 needs macOS 14 or later on a Mac with Apple silicon. New versions arrive through the app's update check.

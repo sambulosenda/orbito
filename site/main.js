@@ -1,4 +1,4 @@
-// Orbito landing page interactions: the shape
+// Bezelcut landing page interactions: the shape
 // frame and template stage, lazy viewport video playback, step switcher, sticky nav + accessible
 // mobile drawer, MCP command copy, and mobile Mac link sharing.
 (() => {
@@ -333,9 +333,9 @@
 
   if (isHandheld) {
     const shareData = {
-      title: 'Orbito',
-      text: 'Orbito turns screen recordings into launch videos, on a Mac.',
-      url: 'https://orbitostudio.app/',
+      title: 'Bezelcut',
+      text: 'Bezelcut turns screen recordings into launch videos, on a Mac.',
+      url: 'https://bezelcut.com/',
     };
 
     const sendToMac = async (anchor) => {
@@ -350,7 +350,7 @@
         label.textContent = 'Link copied';
         setTimeout(() => { label.textContent = prev; }, 1800);
       } catch {
-        location.href = `mailto:?subject=${encodeURIComponent('Orbito, for my Mac')}&body=${encodeURIComponent(shareData.url)}`;
+        location.href = `mailto:?subject=${encodeURIComponent('Bezelcut, for my Mac')}&body=${encodeURIComponent(shareData.url)}`;
       }
     };
 
