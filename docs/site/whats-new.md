@@ -1,5 +1,13 @@
 # What's new in Orbito
 
+## 1.5, 12 December 2026
+
+- **3D studio desks**: seven architectural desk templates — Epic Concrete, Warm Desk, Daylight Desk, Obsidian Desk, Golden Loft, Midnight Studio and Ecosystem Desk — with lighting moods (Auto, Daylight, Golden Hour, Night) and toggleable desk props (peripherals, lamp, plant and wall art).
+- **Studio Display and Ecosystem Desk**: a procedural Studio Display joins MacBook, iPhone, iPad, Android and Apple Watch. Ecosystem Desk pairs a Studio Display or MacBook with a companion iPhone docked on a MagSafe stand and cuts between both screens.
+- **Four new moving backgrounds**: Silk (satin folds) and Flow (marbling ink) built from your background's own colours, plus Rays (soft light beams) and Horizon (a glowing grid floor), all looping cleanly over the whole video with an Intensity control.
+- **Whole-frame film grain and vignette**: Grain moves to Scene › Effects and can cover the device and titles as well as the backdrop. A new Vignette (amount and softness) frames the centre while leaving titles in front clear. Both stay off transparent exports.
+- **Straight template**: a dead-straight, front-on starting point with no turn or tilt.
+
 ## 1.4, 11 December 2026
 
 - **Android phones**: Pixel 10 Pro, Pixel 10 Pro XL and Galaxy S26 Ultra, each in its own finishes, in place of one generic Android phone.

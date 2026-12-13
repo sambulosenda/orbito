@@ -12,7 +12,7 @@ DESCRIPTIONS = {
     "privacy": "Orbito collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
                "What the licence and update checks send, and to whom.",
     "support": "Getting started with Orbito on Mac, answers to common questions on recording, projects and licences, and how to reach support.",
-    "whats-new": "Release notes for Orbito on Mac: Mac window and cabled iPhone/iPad recording, Polish Whole Video, beat-snapped music, and agent MCP tools.",
+    "whats-new": "Release notes for Orbito on Mac: 3D studio desks, Studio Display, moving backgrounds, Make Videos of My App, realistic devices and 33 MCP tools.",
     "start": "Install Orbito on Mac and make your first app demo video: open Orbito.dmg, record or drop in footage, style and export.",
 }
 # The download buttons on the site lead to /start?dl: the page starts the download, then shows what to do next.

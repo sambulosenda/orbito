@@ -2857,3 +2857,81 @@ button { font: inherit; color: inherit; }
 @media (max-width: 640px) {
   .sec-price .sec-center-head p.price-vs { border-radius: 16px; }
 }
+
+/* Product Hunt arrival banner (?ref=producthunt) */
+.ph-banner {
+  background: var(--ink);
+  color: var(--white);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 14px;
+  line-height: 20px;
+}
+.ph-banner-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.ph-banner-text {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.9);
+}
+.ph-banner-text strong { color: var(--white); font-weight: 600; }
+.ph-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--amber);
+}
+.ph-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin: 0 2px;
+  border: 1px solid rgba(255, 176, 46, 0.45);
+  border-radius: 6px;
+  background: rgba(255, 176, 46, 0.14);
+  color: var(--amber);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.ph-code:hover { background: rgba(255, 176, 46, 0.24); border-color: var(--amber); }
+.ph-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+}
+.ph-cta {
+  color: var(--amber);
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ph-cta:hover { color: var(--amber-hover); text-decoration: underline; text-underline-offset: 3px; }
+.ph-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+}
+.ph-close:hover { background: rgba(255, 255, 255, 0.1); color: var(--white); }
+@media (max-width: 720px) {
+  .ph-banner-inner { flex-wrap: wrap; gap: 8px 12px; }
+  .ph-banner-actions { width: 100%; justify-content: space-between; }
+}
