@@ -114,7 +114,7 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
     public var foldDeg: Float = 180
     /// Length of the smooth fold animation in seconds.
     public var duration: Double = 0.75
-    /// The recording was turned with the phone: Orbito turned the simulator as it posed it, so
+    /// The recording was turned with the phone: Bezelcut turned the simulator as it posed it, so
     /// where the pose lays the hinge across (Open Portrait, Handheld, Tabletop) the app's own
     /// upright layout was recorded and isn't turned again. (Nil, as false, in older projects.)
     public var turned: Bool?

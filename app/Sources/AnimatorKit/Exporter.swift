@@ -221,7 +221,7 @@ public struct ExportOptions: Sendable {
     public var gifMaxBytes: Int = 15_000_000
     /// Length of the animation when the input is a still screenshot.
     public var stillDuration: Double = MediaInput.defaultStillDuration
-    /// Draws the "Made with Orbito" mark over the output (see `Watermark`).
+    /// Draws the "Made with Bezelcut" mark over the output (see `Watermark`).
     public var watermark = false
     /// World-space offset and scale of the primary device in multi-device scenes.
     public var primaryPlacement = PrimaryPlacement()
@@ -852,7 +852,7 @@ public final class Exporter: @unchecked Sendable {
 // MARK: - Stills
 
 /// A video's frames as pictures, and where its device is, without writing a file: what an agent
-/// looks at to judge a video (orbito-mcp's render_frame and render_contact_sheet). Drawn as an
+/// looks at to judge a video (bezelcut-mcp's render_frame and render_contact_sheet). Drawn as an
 /// export draws them: the same renderer, set up the same way.
 public final class FrameStills: @unchecked Sendable {
     private let job: Exporter.Job

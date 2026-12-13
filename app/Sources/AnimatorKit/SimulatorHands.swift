@@ -129,7 +129,7 @@ public final class SimulatorHands: @unchecked Sendable {
     private var heard = ""
     private var screens: [SimulatorScreen] = []
 
-    /// Nil when there's no duo-pose (no iOS Simulator SDK when Orbito was built) or it won't start.
+    /// Nil when there's no duo-pose (no iOS Simulator SDK when Bezelcut was built) or it won't start.
     public init?(_ device: SimulatorDevice) async {
         self.device = device
         guard let tool = DuoHinge.tool else { return nil }

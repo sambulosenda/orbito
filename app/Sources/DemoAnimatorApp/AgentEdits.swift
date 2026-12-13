@@ -55,7 +55,7 @@ extension AgentBridge {
                 // As the app does for the first headline: room above the device for it.
                 if firstHeadline, model.style.deviceScale > 0.64, args["keep_device_size"] as? Bool != true {
                     model.style.deviceScale = 0.64
-                    note = "The device was made smaller (64%) to leave room above it, as Orbito does for a first headline; pass keep_device_size to keep its size."
+                    note = "The device was made smaller (64%) to leave room above it, as Bezelcut does for a first headline; pass keep_device_size to keep its size."
                 }
                 model.titles.append(made)
             }
@@ -191,7 +191,7 @@ extension AgentBridge {
                 model.shots.removeAll { ids.contains($0.id) }
             }
         case "direct":
-            // Orbito's director: one move that follows every tap, in place of the camera moves.
+            // Bezelcut's director: one move that follows every tap, in place of the camera moves.
             // What each tap is on, read first (as a video's first pass does): without it a tap on
             // a blank canvas is framed like any other, ahead of the pointer.
             if model.tapTargets.count < model.touches.tracks.count { await model.findTapTargets() }
@@ -406,7 +406,7 @@ extension AgentBridge {
                 throw Refusal("NOTHING_TO_DO", "There's no brand kit yet: give brand_name, brand_logo, brand_color, brand_accent or brand_font (save_brand keeps them).")
             }
             if args["save_brand"] as? Bool == true {
-                // The logo kept with Orbito's own files, as the app keeps one chosen there.
+                // The logo kept with Bezelcut's own files, as the app keeps one chosen there.
                 if let logo = kit.logo, logo != model.brandKit.logo { kit.logo = AppModel.keepBrandLogo(logo) ?? logo }
                 model.brandKit = kit
             }
@@ -425,7 +425,7 @@ extension AgentBridge {
                 let url = URL(fileURLWithPath: path)
                 let asset = AVURLAsset(url: url)
                 let length = (try? await asset.load(.duration).seconds) ?? 0
-                guard length > 0.2 else { throw Refusal("BAD_REQUEST", "\(url.lastPathComponent) isn't a video Orbito can read.") }
+                guard length > 0.2 else { throw Refusal("BAD_REQUEST", "\(url.lastPathComponent) isn't a video Bezelcut can read.") }
                 let content = max(0.5, model.preview.trimEnd - model.preview.trimStart)
                 var track = DeviceTrack(name: "Face Cam", url: url, duration: min(length, content), start: model.preview.trimStart)
                 track.face = FaceCam()
@@ -699,7 +699,7 @@ extension AgentBridge {
         }
         if let scale = Self.number(args["pointer_scale"]) {
             guard model.touches.pointer != nil else {
-                throw Refusal("NO_POINTER", "This recording has no pointer path: only a Mac window recorded in Orbito (1.2 on) has one.")
+                throw Refusal("NO_POINTER", "This recording has no pointer path: only a Mac window recorded in Bezelcut (1.2 on) has one.")
             }
             parts.append("Pointer")
             changes.append { model.setPointerScale(Float(scale)) }
@@ -807,7 +807,7 @@ extension AgentBridge {
         }
         let time = model.preview.trimStart + max(0, n[0])
         guard let frame = await model.preview.videoFrames(at: [time], maxSize: 2400).first ?? nil else {
-            throw Refusal("FAILED", "Orbito couldn't read the recording at \(n[0]) s.")
+            throw Refusal("FAILED", "Bezelcut couldn't read the recording at \(n[0]) s.")
         }
         let w = CGFloat(frame.width), h = CGFloat(frame.height)
         let area = CGRect(x: n[1] * w, y: n[2] * h, width: n[3] * w, height: n[4] * h).integral
@@ -819,7 +819,7 @@ extension AgentBridge {
         let size = CGSize(width: (CGFloat(cut.width) * k).rounded(), height: (CGFloat(cut.height) * k).rounded())
         guard let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw Refusal("FAILED", "Orbito couldn't make the logo.")
+            throw Refusal("FAILED", "Bezelcut couldn't make the logo.")
         }
         let rect = CGRect(origin: .zero, size: size)
         let r = min(size.width, size.height) * 0.22
@@ -827,15 +827,15 @@ extension AgentBridge {
         ctx.clip()
         ctx.interpolationQuality = .high
         ctx.draw(cut, in: rect)
-        guard let icon = ctx.makeImage() else { throw Refusal("FAILED", "Orbito couldn't make the logo.") }
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Orbito Logos", isDirectory: true)
+        guard let icon = ctx.makeImage() else { throw Refusal("FAILED", "Bezelcut couldn't make the logo.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Bezelcut Logos", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent("logo-\(UUID().uuidString.prefix(8)).png")
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
-            throw Refusal("FAILED", "Orbito couldn't save the logo.")
+            throw Refusal("FAILED", "Bezelcut couldn't save the logo.")
         }
         CGImageDestinationAddImage(dest, icon, nil)
-        guard CGImageDestinationFinalize(dest) else { throw Refusal("FAILED", "Orbito couldn't save the logo.") }
+        guard CGImageDestinationFinalize(dest) else { throw Refusal("FAILED", "Bezelcut couldn't save the logo.") }
         return url
     }
 

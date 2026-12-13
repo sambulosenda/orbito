@@ -8,7 +8,7 @@ extension Notification.Name {
     static let bezelsChanged = Notification.Name("OrbitoBezelsChanged")
 }
 
-/// Settings: device frames the user brings. Orbito ships none of Apple's; the user downloads
+/// Settings: device frames the user brings. Bezelcut ships none of Apple's; the user downloads
 /// Apple's Product Bezels, agrees to Apple's licence, and adds them here.
 struct BezelSettings: View {
     @State private var devices = Bezels.group(Bezels.installed())
@@ -31,7 +31,7 @@ struct BezelSettings: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill((count == 0 ? Color.secondary : Color.green).opacity(0.14)))
             }
-            Text("The Flat look shows your recording in a device frame. Orbito's own frames are built in. To use Apple's photos of its devices as well, download Apple's product bezels, agree to Apple's licence, then add the opened disk or its PNG folder here.")
+            Text("The Flat look shows your recording in a device frame. Bezelcut's own frames are built in. To use Apple's photos of its devices as well, download Apple's product bezels, agree to Apple's licence, then add the opened disk or its PNG folder here.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

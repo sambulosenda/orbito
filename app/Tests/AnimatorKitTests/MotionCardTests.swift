@@ -32,7 +32,7 @@ final class MotionCardTests: XCTestCase {
         c.url = "orbitostudio.app"
         let back = try JSONDecoder().decode(CardSettings.self, from: JSONEncoder().encode(c))
         XCTAssertEqual(back, c)
-        let old = try JSONDecoder().decode(CardSettings.self, from: Data(#"{"intro": true, "outro": false, "name": "Orbito", "tagline": "", "duration": 2.5}"#.utf8))
+        let old = try JSONDecoder().decode(CardSettings.self, from: Data(#"{"intro": true, "outro": false, "name": "Bezelcut", "tagline": "", "duration": 2.5}"#.utf8))
         XCTAssertEqual(old.introStyle, .title)
         XCTAssertEqual(old.background, .colours)
         XCTAssertTrue(old.features.isEmpty)
@@ -58,7 +58,7 @@ final class MotionCardTests: XCTestCase {
         var c = CardSettings()
         c.intro = true
         c.outro = true
-        c.name = "Orbito"
+        c.name = "Bezelcut"
         let timing = c.timing(content: 10)
         let colours = CardTiming.deviceShown(cards: c, timing: timing, end: nil)
         XCTAssertNil(colours.start)
@@ -75,7 +75,7 @@ final class MotionCardTests: XCTestCase {
     func testFeatureListsTickInTurnAndAStatCountsInSteps() {
         var c = CardSettings()
         c.intro = true
-        c.name = "Orbito"
+        c.name = "Bezelcut"
         c.introStyle = .features
         c.features = ["One", "Two", "Three"]
         c.background = .scene

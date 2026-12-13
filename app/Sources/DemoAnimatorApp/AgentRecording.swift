@@ -22,7 +22,7 @@ extension AgentBridge {
             if let busy = recorder { throw Refusal("ALREADY_RECORDING", "\(busy.recordingDevice ?? "A screen") is being recorded: stop or cancel it first.") }
             let device = try await simulator(args["source"] as? String)
             guard let model = ActiveProject.shared.model ?? models.first else {
-                throw Refusal("NO_WINDOW", "Orbito has no window open to record into: open one (File › New).")
+                throw Refusal("NO_WINDOW", "Bezelcut has no window open to record into: open one (File › New).")
             }
             // Its hands first, so the first touch of the take isn't late.
             _ = await hands(for: device)
@@ -109,7 +109,7 @@ extension AgentBridge {
         let device: SimulatorDevice
         if let recording { device = recording.device } else { device = try await simulator(args["source"] as? String) }
         guard let hands = await hands(for: device) else {
-            throw Refusal("FAILED", "\(device.name) can't be touched from here: this copy of Orbito was built without the iOS Simulator SDK.")
+            throw Refusal("FAILED", "\(device.name) can't be touched from here: this copy of Bezelcut was built without the iOS Simulator SDK.")
         }
         // The screen named, else the one a foldable's take is showing (a pose just asked for
         // may not have lit it yet), else the one that's lit.

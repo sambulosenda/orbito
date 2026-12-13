@@ -363,7 +363,7 @@ extension AgentBridge {
         let model = try window(args, change: true)
         var ran = false
         _ = try await model.agentStep("Polish Whole Video", agent: agent, group: group(args)) { ran = await model.polishNow() }
-        guard ran else { throw Refusal("BUSY", "Orbito is still looking at the recording (or polishing already): try again in a moment.") }
+        guard ran else { throw Refusal("BUSY", "Bezelcut is still looking at the recording (or polishing already): try again in a moment.") }
         let left = await model.fullReview()
         return describe(model).merging([
             "did": model.directedSummary ?? "Nothing needed changing.",
@@ -378,7 +378,7 @@ extension AgentBridge {
         guard let raw = args["destination"] as? String, let destination = Destination(rawValue: raw) else {
             throw Refusal("BAD_REQUEST", "destination is one of \(Destination.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
-        guard !model.detectingTaps, !model.polishing else { throw Refusal("BUSY", "Orbito is still looking at the recording (or polishing): try again in a moment.") }
+        guard !model.detectingTaps, !model.polishing else { throw Refusal("BUSY", "Bezelcut is still looking at the recording (or polishing): try again in a moment.") }
         var music: URL?
         if let path = args["music"] as? String, !path.isEmpty {
             guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No file at \(path) (an absolute path is needed).") }

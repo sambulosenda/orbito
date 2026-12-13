@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds Orbito for people to download: signed with a Developer ID, checked by Apple's notary
-# service, and packed in a disk image (build/Orbito-<version>.dmg).
+# Builds Bezelcut for people to download: signed with a Developer ID, checked by Apple's notary
+# service, and packed in a disk image (build/Bezelcut-<version>.dmg).
 #
 #   ./scripts/release.sh               the whole of it
 #   NOTARIZE=0 ./scripts/release.sh    stop once it is signed (to look at the signature locally)
@@ -18,7 +18,7 @@
 # not App Review: nobody looks at what the app does or how it looks.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$REPO_ROOT/build/Orbito.app"
+APP="$REPO_ROOT/build/Bezelcut.app"
 PROFILE="${NOTARY_PROFILE:-orbito-notary}"
 
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ { print $2; exit }')}"
@@ -54,10 +54,11 @@ if [ -d "$F" ]; then
         codesign --force --options runtime --timestamp --sign "$IDENTITY" "$part"
     done
 fi
-# The agent tools' server (orbito-mcp) is a second executable beside the app's: signing the app
-# doesn't sign it, and the notary service turns the whole app down if it isn't.
-if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
-    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/orbito-mcp"
+# The agent tools' server (bezelcut-mcp; orbito-mcp, its old name, is a link to it) is a second
+# executable beside the app's: signing the app doesn't sign it, and the notary service turns the
+# whole app down if it isn't.
+if [ -f "$APP/Contents/MacOS/bezelcut-mcp" ]; then
+    codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/bezelcut-mcp"
 fi
 # duo-pose (what folds an iPhone Duo simulator) is a program too, though one for the simulator.
 if [ -f "$APP/Contents/Resources/duo-pose" ]; then
@@ -91,16 +92,16 @@ notarise() {
 }
 
 # The app first: with its ticket stapled on, it opens on a Mac that can't reach Apple to ask.
-ditto -c -k --keepParent "$APP" "$WORK/Orbito.zip"
-notarise "$WORK/Orbito.zip"
+ditto -c -k --keepParent "$APP" "$WORK/Bezelcut.zip"
+notarise "$WORK/Bezelcut.zip"
 xcrun stapler staple "$APP"
 
 # Then the disk image it is downloaded in, with the usual shortcut to drag it onto.
-DMG="$REPO_ROOT/build/Orbito-$VERSION.dmg"
-mkdir "$WORK/Orbito"
-cp -R "$APP" "$WORK/Orbito/"
-ln -s /Applications "$WORK/Orbito/Applications"
-hdiutil create -volname "Orbito" -srcfolder "$WORK/Orbito" -ov -format UDZO "$DMG" >/dev/null
+DMG="$REPO_ROOT/build/Bezelcut-$VERSION.dmg"
+mkdir "$WORK/Bezelcut"
+cp -R "$APP" "$WORK/Bezelcut/"
+ln -s /Applications "$WORK/Bezelcut/Applications"
+hdiutil create -volname "Bezelcut" -srcfolder "$WORK/Bezelcut" -ov -format UDZO "$DMG" >/dev/null
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 notarise "$DMG"
 xcrun stapler staple "$DMG"

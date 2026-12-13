@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds the Rust core and the SwiftUI app, and wraps the app in build/Orbito.app
+# Builds the Rust core and the SwiftUI app, and wraps the app in build/Bezelcut.app
 # (ad-hoc signed, runs locally; not notarised: scripts/release.sh makes the one to hand out).
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$REPO_ROOT/build/Orbito.app"
+APP="$REPO_ROOT/build/Bezelcut.app"
 # A test copy can go elsewhere under its own bundle id, so it keeps its own settings, recents and
 # autosaved documents, and a copy you have open from build/ is left running:
-#   ORBITO_APP_PATH=/tmp/qa/Orbito.app ORBITO_BUNDLE_ID=com.sambulosenda.orbito.qa scripts/bundle-app.sh
+#   ORBITO_APP_PATH=/tmp/qa/Bezelcut.app ORBITO_BUNDLE_ID=com.sambulosenda.orbito.qa scripts/bundle-app.sh
 APP="${ORBITO_APP_PATH:-$APP}"
 BUNDLE_ID="${ORBITO_BUNDLE_ID:-com.sambulosenda.orbito}"
 
@@ -21,22 +21,24 @@ else
 fi
 (cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product DemoAnimatorApp)
 if [ "${ORBITO_APP_STORE:-0}" != 1 ]; then
-    (cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product orbito-mcp)
+    (cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --product bezelcut-mcp)
 fi
 BIN="$(cd "$REPO_ROOT/app" && "${SWIFT_BUILD[@]}" --show-bin-path)"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN/DemoAnimatorApp" "$APP/Contents/MacOS/Orbito"
-if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -f "$BIN/orbito-mcp" ]; then
-    cp "$BIN/orbito-mcp" "$APP/Contents/MacOS/orbito-mcp"
+cp "$BIN/DemoAnimatorApp" "$APP/Contents/MacOS/Bezelcut"
+if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -f "$BIN/bezelcut-mcp" ]; then
+    cp "$BIN/bezelcut-mcp" "$APP/Contents/MacOS/bezelcut-mcp"
+    # Its name from before the app was renamed (Orbito to Bezelcut), for agents set up with it.
+    ln -s bezelcut-mcp "$APP/Contents/MacOS/orbito-mcp"
 fi
 # Sparkle, the updater of the copy downloaded directly (ORBITO_APP_STORE=1 builds without it:
 # see app/Package.swift). The framework goes in Contents/Frameworks, copied with its symlinks.
 # Its XPC services are only for sandboxed apps, which this copy isn't: they are left out, which
 # Sparkle allows ("Removing XPC Services" in its sandboxing guide), and leaves less to sign.
 if [ "${ORBITO_APP_STORE:-0}" = 1 ]; then
-    if otool -L "$APP/Contents/MacOS/Orbito" | grep -q Sparkle; then
+    if otool -L "$APP/Contents/MacOS/Bezelcut" | grep -q Sparkle; then
         echo "The App Store build links Sparkle. Remove app/.build and build again." >&2
         exit 1
     fi
@@ -45,14 +47,14 @@ else
     mkdir -p "$APP/Contents/Frameworks"
     ditto "$SPARKLE" "$APP/Contents/Frameworks/Sparkle.framework"
     rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$APP/Contents/Frameworks/Sparkle.framework/XPCServices"
-    install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Orbito"
+    install_name_tool -add_rpath @executable_path/../Frameworks "$APP/Contents/MacOS/Bezelcut"
 fi
 # SwiftPM records the deployment target (14.0) as the SDK version. macOS uses that number to
 # decide whether an app gets the current design, so without this the app runs in the old look
 # (no Liquid Glass). Record the SDK it was really built with; the minimum stays 14.0.
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 xcrun vtool -set-build-version macos 14.0 "$SDK_VERSION" -replace \
-    -output "$APP/Contents/MacOS/Orbito" "$APP/Contents/MacOS/Orbito"
+    -output "$APP/Contents/MacOS/Bezelcut" "$APP/Contents/MacOS/Bezelcut"
 # Device models are never bundled: the downloaded ones in samples/models are licensed for testing
 # only, and the app's own phone is generated in code. To try a model locally, copy its .glb into
 # ~/Library/Application Support/Orbito/Devices, which the app also reads.
@@ -63,7 +65,7 @@ if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
 fi
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
-# duo-pose: what folds an iPhone Duo simulator while Orbito records it (an iOS Simulator
+# duo-pose: what folds an iPhone Duo simulator while Bezelcut records it (an iOS Simulator
 # program; skipped, with a note, on a Mac without the simulator SDK).
 "$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"
 # App icon. app/Resources/AppIcon.icon is the layered icon (Icon Composer document) and
@@ -95,7 +97,7 @@ BUILD="$(git -C "$REPO_ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 UPDATE_KEYS=""
 PUBLIC_KEY_FILE="$REPO_ROOT/app/Resources/sparkle-public-key.txt"
 if [ "${ORBITO_APP_STORE:-0}" != 1 ] && [ -s "$PUBLIC_KEY_FILE" ]; then
-    UPDATE_KEYS="    <key>SUFeedURL</key><string>https://orbitostudio.app/appcast.xml</string>
+    UPDATE_KEYS="    <key>SUFeedURL</key><string>https://bezelcut.com/appcast.xml</string>
     <key>SUPublicEDKey</key><string>$(tr -d '[:space:]' < "$PUBLIC_KEY_FILE")</string>
     <key>SUVerifyUpdateBeforeExtraction</key><true/>"
 fi
@@ -105,9 +107,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleName</key><string>Orbito</string>
-    <key>CFBundleDisplayName</key><string>Orbito</string>
-    <key>CFBundleExecutable</key><string>Orbito</string>
+    <key>CFBundleName</key><string>Bezelcut</string>
+    <key>CFBundleDisplayName</key><string>Bezelcut</string>
+    <key>CFBundleExecutable</key><string>Bezelcut</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIconName</key><string>AppIcon</string>
@@ -121,15 +123,15 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
     <key>ITSAppUsesNonExemptEncryption</key><false/>
-    <key>NSSpeechRecognitionUsageDescription</key><string>Orbito transcribes spoken audio on your Mac to generate captions. Nothing is uploaded.</string>
-    <key>NSCameraUsageDescription</key><string>Orbito records the screen of an iPhone or iPad connected by cable, when you click Record. Nothing is uploaded.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Orbito records the sound of an iPhone or iPad connected by cable, with its screen. Nothing is uploaded.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Bezelcut transcribes spoken audio on your Mac to generate captions. Nothing is uploaded.</string>
+    <key>NSCameraUsageDescription</key><string>Bezelcut records the screen of an iPhone or iPad connected by cable, when you click Record. Nothing is uploaded.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Bezelcut records the sound of an iPhone or iPad connected by cable, with its screen. Nothing is uploaded.</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
 $UPDATE_KEYS
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
-            <key>CFBundleTypeName</key><string>Orbito Project</string>
+            <key>CFBundleTypeName</key><string>Bezelcut Project</string>
             <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Owner</string>
             <key>NSDocumentClass</key><string>OrbitoProjectDocument</string>
@@ -148,7 +150,7 @@ $UPDATE_KEYS
     <array>
         <dict>
             <key>UTTypeIdentifier</key><string>com.sambulosenda.orbito.project</string>
-            <key>UTTypeDescription</key><string>Orbito Project</string>
+            <key>UTTypeDescription</key><string>Bezelcut Project</string>
             <!-- A folder shown as one file (Project.json and Media/); 1.0's were plain JSON files. -->
             <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.composite-content</string></array>
             <key>UTTypeTagSpecification</key>
@@ -165,8 +167,8 @@ if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     F="$APP/Contents/Frameworks/Sparkle.framework"
     codesign --force --sign - "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F" >/dev/null
 fi
-if [ -f "$APP/Contents/MacOS/orbito-mcp" ]; then
-    codesign --force --sign - "$APP/Contents/MacOS/orbito-mcp" >/dev/null
+if [ -f "$APP/Contents/MacOS/bezelcut-mcp" ]; then
+    codesign --force --sign - "$APP/Contents/MacOS/bezelcut-mcp" >/dev/null
 fi
 if [ "${SANDBOX:-0}" = 1 ]; then
     codesign --force --sign - --entitlements "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$APP" >/dev/null

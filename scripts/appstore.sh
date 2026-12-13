@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds the copy of Orbito that goes to the Mac App Store: sandboxed, signed for distribution,
-# in an installer package (build/Orbito-<version>.pkg) to upload with Transporter.
+# Builds the copy of Bezelcut that goes to the Mac App Store: sandboxed, signed for distribution,
+# in an installer package (build/Bezelcut-<version>.pkg) to upload with Transporter.
 #
 #   PROFILE=~/Downloads/Orbito_Mac_App_Store.provisionprofile ./scripts/appstore.sh
 #   VERSION=0.2.0 PROFILE=… ./scripts/appstore.sh
@@ -19,7 +19,7 @@
 # a Simulator, and starts a new recording with a plain device back.
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP="$REPO_ROOT/build/Orbito.app"
+APP="$REPO_ROOT/build/Bezelcut.app"
 
 identity() { security find-identity -v | awk -F'"' -v want="$1" '$2 ~ want { print $2; exit }'; }
 APP_IDENTITY="${APP_IDENTITY:-$(identity '^(Apple Distribution|3rd Party Mac Developer Application):')}"
@@ -33,10 +33,10 @@ missing=0
 # Without Sparkle: the store updates the app itself (see app/Package.swift).
 ORBITO_APP_STORE=1 "$REPO_ROOT/scripts/bundle-app.sh"
 
-# On the store the app is "Orbito Studio" ("Orbito" alone was taken), so the copy that goes
-# there carries that name: on its file, under its icon and in its menu bar. The copy built for
-# this Mac, and the one downloaded directly, stay "Orbito".
-STORE_NAME="Orbito Studio"
+# The name the copy that goes to the store carries: on its file, under its icon and in its menu
+# bar. (As Orbito it was "Orbito Studio", "Orbito" alone being taken there.) Check the name is
+# free in App Store Connect before uploading; if not, set it here.
+STORE_NAME="Bezelcut"
 BUILT="$APP"
 APP="$REPO_ROOT/build/store/$STORE_NAME.app"
 rm -rf "$REPO_ROOT/build/store"
@@ -63,7 +63,7 @@ cp "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$WORK/entitlements.p
 codesign --force --options runtime --timestamp --entitlements "$WORK/entitlements.plist" --sign "$APP_IDENTITY" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
-PKG="$REPO_ROOT/build/Orbito-$VERSION.pkg"
+PKG="$REPO_ROOT/build/Bezelcut-$VERSION.pkg"
 productbuild --component "$APP" /Applications --sign "$INSTALLER_IDENTITY" "$PKG"
 echo "==> $PKG"
 echo "Upload it with the Transporter app (free on the Mac App Store), or:"

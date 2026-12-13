@@ -39,7 +39,7 @@ public struct TouchSet: Equatable, @unchecked Sendable, Codable {
 }
 
 /// The pointer of a Mac window recording: its path, recorded as it went (the recording itself
-/// leaves the system's pointer out), for Orbito to draw its own along, smoothed, larger, and
+/// leaves the system's pointer out), for Bezelcut to draw its own along, smoothed, larger, and
 /// fading away when it's still.
 public struct PointerPath: Equatable, @unchecked Sendable, Codable {
     /// Its tip, about 60 times a second while it moves: seconds of the recording, and 0..1 of the

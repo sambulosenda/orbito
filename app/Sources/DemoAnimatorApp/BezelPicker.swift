@@ -1,7 +1,7 @@
 import AnimatorKit
 import SwiftUI
 
-/// The Flat look's device: a device frame (one of Orbito's own, or one the user added in
+/// The Flat look's device: a device frame (one of Bezelcut's own, or one the user added in
 /// Settings › Device Frames), by kind, and its colour; or the simple drawn device. Which way
 /// round follows the recording.
 struct BezelPicker: View {

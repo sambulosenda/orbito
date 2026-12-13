@@ -2,10 +2,10 @@ import AnimatorBindings
 import AppKit
 
 /// The mark an export carries when the app hasn't been paid for: the icon's split frame,
-/// then "Made with Orbito", in a small dark pill, in front of everything, for the whole of the
+/// then "Made with Bezelcut", in a small dark pill, in front of everything, for the whole of the
 /// video. It is drawn by the export only (`ExportOptions.watermark`); the preview never shows it.
 public enum Watermark {
-    public static let text = "Made with Orbito"
+    public static let text = "Made with Bezelcut"
 
     /// The title the mark is drawn as, sized for a frame of `frame` pixels. Small, but never
     /// so small that a GIF's few hundred pixels make it unreadable.
