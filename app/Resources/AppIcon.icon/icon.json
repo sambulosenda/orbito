@@ -1,67 +1,23 @@
 {
   "fill-specializations" : [
-    {
-      "value" : {
-        "linear-gradient" : [
-          "srgb:0.42000,0.44000,0.98000,1.00000",
-          "srgb:0.17000,0.16000,0.56000,1.00000"
-        ]
-      }
-    },
-    {
-      "appearance" : "dark",
-      "value" : {
-        "linear-gradient" : [
-          "srgb:0.20000,0.20000,0.50000,1.00000",
-          "srgb:0.04000,0.04000,0.12000,1.00000"
-        ]
-      }
-    }
+    { "value" : { "linear-gradient" : [ "srgb:0.15000,0.44000,0.84000,1.00000", "srgb:0.30000,0.10000,0.56000,1.00000" ] } }
   ],
   "groups" : [
     {
-      "layers" : [
-        {
-          "glass" : true,
-          "image-name" : "ring.png",
-          "name" : "ring"
-        }
-      ],
-      "shadow" : {
-        "kind" : "neutral",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
+      "layers" : [ { "glass" : true, "image-name" : "frame.png", "name" : "frame" } ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.25 }
     },
     {
-      "layers" : [
-        {
-          "glass" : true,
-          "image-name" : "phone.png",
-          "name" : "phone"
-        },
-        {
-          "glass" : false,
-          "image-name" : "shadow.png",
-          "name" : "shadow"
-        }
-      ],
-      "shadow" : {
-        "kind" : "none",
-        "opacity" : 0.5
-      },
-      "translucency" : {
-        "enabled" : false,
-        "value" : 0.5
-      }
+      "layers" : [ { "glass" : true, "image-name" : "pane.png", "name" : "pane" } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : true, "value" : 0.5 }
+    },
+    {
+      "layers" : [ { "glass" : false, "image-name" : "backdrop.png", "name" : "backdrop" } ],
+      "shadow" : { "kind" : "none", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
     }
   ],
-  "supported-platforms" : {
-    "squares" : [
-      "macOS"
-    ]
-  }
+  "supported-platforms" : { "squares" : [ "macOS" ] }
 }

@@ -42,7 +42,7 @@ In order of weight:
 
 - **Name:** Orbito (the parked App Store copy is "Orbito Studio").
 - **Voice:** plain, concrete and specific; real numbers over adjectives; no hype; British spelling (licence, colours, centre).
-- **Icon:** a plain phone (no camera island, buttons or metal frame, so it shows no one maker's phone) held by an amber orbit ring, on indigo; rendered by the app's own engine (`ShotScript.renderIcon`), files in `app/Resources/AppIcon.png` and `AppIcon.icon`. The ring with its dot alone is the small mark, used in the export watermark.
+- **Icon:** a frosted-glass frame, tilted and cut in two by a slanted gap, on a blue-to-purple ground; drawn by `scripts/app-icon.swift`, files in `app/Resources/AppIcon.png` and `AppIcon.icon`. The frame alone, in white, is the small mark, used in the export watermark.
 - **Trademarks:** no Apple marks or iPhone likeness in Orbito's own branding.
 
 ## Evidence on Hand
