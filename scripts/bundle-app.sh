@@ -67,7 +67,8 @@ ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
 # program; skipped, with a note, on a Mac without the simulator SDK).
 "$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"
 # App icon. app/Resources/AppIcon.icon is the layered icon (Icon Composer document) and
-# AppIcon.png the same picture flat at 1024 px; the engine renders both (see ShotScript.renderIcon).
+# AppIcon.png the same picture flat at 1024 px; scripts/app-icon.swift draws both
+# (swiftc -O scripts/app-icon.swift -o /tmp/app-icon && /tmp/app-icon app/Resources).
 # Xcode's asset tool turns the layered one into Assets.car (system glass, dark and tinted looks on
 # macOS 26 and later) plus an AppIcon.icns for older systems. Without a new enough Xcode, the flat
 # picture is scaled into the icns instead.

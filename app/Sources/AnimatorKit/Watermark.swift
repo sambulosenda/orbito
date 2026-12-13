@@ -1,7 +1,7 @@
 import AnimatorBindings
 import AppKit
 
-/// The mark an export carries when the app hasn't been paid for: the orbit ring from the icon,
+/// The mark an export carries when the app hasn't been paid for: the icon's split frame,
 /// then "Made with Orbito", in a small dark pill, in front of everything, for the whole of the
 /// video. It is drawn by the export only (`ExportOptions.watermark`); the preview never shows it.
 public enum Watermark {
@@ -37,10 +37,9 @@ public enum Watermark {
         return (Float(1 - margin / frame.width - box.width / 2), Float(1 - margin / frame.height - box.height / 2))
     }
 
-    /// The mark's parts in pixels: the pill, the ring's box at its left, and the words after it.
-    /// The words are measured and padded as a pill title's are (`TitleRenderer`), so the mark is
-    /// the old one with the ring added in front.
-    private static func layout(frame: CGSize) -> (pill: CGSize, ring: CGRect, text: CGRect, attrs: [NSAttributedString.Key: Any], px: CGFloat) {
+    /// The mark's parts in pixels: the pill, the frame's box at its left, and the words after it.
+    /// The words are measured and padded as a pill title's are (`TitleRenderer`).
+    private static func layout(frame: CGSize) -> (pill: CGSize, mark: CGRect, text: CGRect, attrs: [NSAttributedString.Key: Any], px: CGFloat) {
         let t = title(frame: frame)
         let px = CGFloat(t.size) * max(1, min(frame.width, frame.height))
         let attrs: [NSAttributedString.Key: Any] = [.font: TitleRenderer.font(t.font, size: px, weight: t.weight, italic: t.italic),
@@ -50,15 +49,15 @@ public enum Watermark {
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
         let textW = ceil(words.width), textH = ceil(words.height)
         let padX = px * 0.55, padY = px * 0.28
-        // The ring sits a little closer to the pill's round end than the words do to the other.
-        let ringW = px * 1.15, ringH = px * 0.95, lead = px * 0.42, gap = px * 0.32
-        let pill = CGSize(width: lead + ringW + gap + textW + padX, height: textH + 2 * padY)
-        let ring = CGRect(x: lead, y: (pill.height - ringH) / 2, width: ringW, height: ringH)
-        let text = CGRect(x: lead + ringW + gap, y: padY, width: textW, height: textH)
-        return (pill, ring, text, attrs, px)
+        // The frame sits a little closer to the pill's round end than the words do to the other.
+        let markW = px * 1.15, markH = px * 0.95, lead = px * 0.42, gap = px * 0.32
+        let pill = CGSize(width: lead + markW + gap + textW + padX, height: textH + 2 * padY)
+        let mark = CGRect(x: lead, y: (pill.height - markH) / 2, width: markW, height: markH)
+        let text = CGRect(x: lead + markW + gap, y: padY, width: textW, height: textH)
+        return (pill, mark, text, attrs, px)
     }
 
-    /// The mark drawn at its final pixel size: pill, ring, words, with a pixel of room round it.
+    /// The mark drawn at its final pixel size: pill, frame, words, with a pixel of room round it.
     static func picture(frame: CGSize) -> (data: Data, width: Int, height: Int)? {
         let l = layout(frame: frame)
         let room: CGFloat = 2
@@ -79,7 +78,7 @@ public enum Watermark {
             ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))
             ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
             ctx.fillPath()
-            drawRing(ctx, in: l.ring)
+            drawMark(ctx, in: l.mark)
             NSAttributedString(string: text, attributes: l.attrs).draw(with: l.text, options: [.usesLineFragmentOrigin, .usesFontLeading])
             NSGraphicsContext.restoreGraphicsState()
             return true
@@ -87,22 +86,33 @@ public enum Watermark {
         return ok ? (data, w, h) : nil
     }
 
-    /// The small mark: the icon's ring, tilted, with its dot riding on it in a gap of the pill's
-    /// black. Drawn in a 100-unit square (the ring spans about 85 by 70 of it) fitted to `box`.
-    private static func drawRing(_ ctx: CGContext, in box: CGRect) {
-        let u = min(box.width / 85, box.height / 70)
-        ctx.saveGState()
-        ctx.translateBy(x: box.midX, y: box.midY)
-        ctx.rotate(by: -20 * .pi / 180)
-        ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        ctx.setLineWidth(12 * u)
-        ctx.strokeEllipse(in: CGRect(x: -38 * u, y: -27 * u, width: 76 * u, height: 54 * u))
-        let dot = CGPoint(x: 29.1 * u, y: -17.4 * u)
-        ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: dot.x - 15 * u, y: dot.y - 15 * u, width: 30 * u, height: 30 * u))
-        ctx.setFillColor(CGColor(red: 1, green: 0.69, blue: 0.18, alpha: 1))
-        ctx.fillEllipse(in: CGRect(x: dot.x - 10 * u, y: dot.y - 10 * u, width: 20 * u, height: 20 * u))
-        ctx.restoreGState()
+    /// The small mark: the icon's frame, tilted and cut in two by a slanted gap, the halves slid
+    /// apart along it. Drawn in white in a 98 by 82 unit box fitted to `box`; the bars are heavier
+    /// than the icon's, so they hold at a dozen pixels.
+    private static func drawMark(_ ctx: CGContext, in box: CGRect) {
+        let u = min(box.width / 98, box.height / 82)
+        let w = 84 * u, h = 60 * u, bar = 11 * u, gap = 9 * u, slide = 5 * u
+        let slash = 60.5 * Double.pi / 180
+        let along = CGVector(dx: cos(slash), dy: -sin(slash)), across = CGVector(dx: sin(slash), dy: cos(slash))
+        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        for side in [-1.0, 1.0] {
+            ctx.saveGState()
+            ctx.translateBy(x: box.midX, y: box.midY)
+            // This half's side of the cut.
+            let o = CGPoint(x: across.dx * gap / 2 * side, y: across.dy * gap / 2 * side), far = 4 * w
+            ctx.move(to: CGPoint(x: o.x + along.dx * far, y: o.y + along.dy * far))
+            ctx.addLine(to: CGPoint(x: o.x - along.dx * far, y: o.y - along.dy * far))
+            ctx.addLine(to: CGPoint(x: o.x - along.dx * far + across.dx * far * side, y: o.y - along.dy * far + across.dy * far * side))
+            ctx.addLine(to: CGPoint(x: o.x + along.dx * far + across.dx * far * side, y: o.y + along.dy * far + across.dy * far * side))
+            ctx.closePath(); ctx.clip()
+            ctx.translateBy(x: along.dx * slide * -side, y: along.dy * slide * -side)
+            ctx.rotate(by: -9.5 * .pi / 180)
+            let outer = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
+            ctx.addPath(CGPath(roundedRect: outer, cornerWidth: 15 * u, cornerHeight: 15 * u, transform: nil))
+            ctx.addPath(CGPath(roundedRect: outer.insetBy(dx: bar, dy: bar), cornerWidth: 5 * u, cornerHeight: 5 * u, transform: nil))
+            ctx.fillPath(using: .evenOdd)
+            ctx.restoreGState()
+        }
     }
 
     /// The mark as layers for the renderer, to go after (in front of) every other layer.
