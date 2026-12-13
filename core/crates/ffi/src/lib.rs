@@ -409,6 +409,8 @@ pub enum DeviceSize {
     WatchUltra,
     /// A 3D Apple Studio Display on its machined aluminium stand.
     Monitor,
+    /// A 3D Studio Display XDR on its arm and upright stand.
+    MonitorXdr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -467,6 +469,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
         DeviceSize::Monitor => engine::mesh::DeviceSize::Monitor,
+        DeviceSize::MonitorXdr => engine::mesh::DeviceSize::MonitorXdr,
     }
 }
 

@@ -36,7 +36,7 @@ struct Globals {
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
     laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
-    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop
+    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop; 1 for a desktop display
     highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
     highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
@@ -1213,6 +1213,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
     let grain_step = length(fwidth(grain_cell));
     let grain_fine = 1.0 - smoothstep(0.3, 0.8, grain_step);
     let grain_wide = 1.0 - smoothstep(0.35, 0.9, grain_step / 3.5);
+    // A perforated strip (a display's vent): `uv.x` below -1.5 is minus (2 + the hole column),
+    // `uv.y` the place across the row, both in hole pitches. How finely the pixel resolves them:
+    let perf_step = length(fwidth(in.uv));
     // Negative grain selects satin-brushed metal (currently the Duo rails).
     // Evaluate derivatives before material branches to retain valid uniform control flow.
     let brush_coord = dot(grain_cell.xz, vec2<f32>(0.81, 0.59));
@@ -1303,7 +1306,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f0 = mix(vec3<f32>(0.04), in.color, metal);
         // Rough surfaces see less of the grazing-angle boost (split-sum approximation).
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
-        let tint_k = select(select(1.0, 0.25, g.laptop_hinge.z > 0.5), 0.02, g.stage.x > 0.5);
+        // (A laptop's or a display's aluminium keeps a quarter of the backdrop's wash: all of it
+        // turned the big flat back of a display near-white on a light backdrop.)
+        let tint_k = select(select(1.0, 0.25, g.laptop_hinge.z > 0.5 || g.laptop_hinge.w > 0.5), 0.02, g.stage.x > 0.5);
         let diffuse = in.color * (1.0 - metal) * env_lod_tinted(n, ENV_LEVELS, tint_k);
         // The studio's lights are close, not at infinity: what a point reflects depends on
         // where on the device it is, so a flat face carries a soft sweep of light across it
@@ -1339,18 +1344,29 @@ fn phone_color(in: VOut) -> vec3<f32> {
         c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
         // Blasted metal: a fine grain fixed to the surface. It fades out before its cells get
         // smaller than a pixel, so it shows in a close-up and never shimmers at a distance.
-        if (in.uv.y > 0.0 && grain_fine > 0.0) {
+        let perforated = in.uv.x < -1.5;
+        let grain = select(in.uv.y, 0.5, perforated);
+        if (grain > 0.0 && grain_fine > 0.0) {
             let id = floor(grain_cell);
             let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
-            c *= 1.0 + speck * 0.09 * grain_fine * in.uv.y;
+            c *= 1.0 + speck * 0.09 * grain_fine * grain;
         }
         // Grain above 1 is a coarser blast as well (the Duo's spine): soft mottling a few
         // cells wide, which still reads when the whole device is in frame.
-        if (in.uv.y > 1.0 && grain_wide > 0.0) {
+        if (in.uv.y > 1.0 && !perforated && grain_wide > 0.0) {
             c *= 1.0 + (grain_noise(grain_cell / 3.5) + grain_noise(grain_cell / 1.6) - 1.0) * 0.36 * grain_wide * (in.uv.y - 1.0);
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        // Round holes through the sheet, one per pitch, dark inside. Finer than a pixel they
+        // become the tone they average to, so a far-off vent is an even grey and never shimmers.
+        if (perforated) {
+            let q = vec2<f32>(fract(-in.uv.x) - 0.5, in.uv.y - 0.5);
+            let radius = 0.3;
+            let drawn = 1.0 - smoothstep(radius - perf_step * 0.6, radius + perf_step * 0.6, length(q));
+            let hole = mix(0.297, drawn, 1.0 - smoothstep(0.3, 0.75, perf_step));
+            c = mix(c, vec3<f32>(0.0015), hole);
+        }
         // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
         // unbroken sweep across the ring of cover glass and the opening inside it.
         if (in.material > 5.5) {
@@ -1399,7 +1415,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let near = normalize(at + glass_r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
         let f = fresnel(glass_ndv, 0.036);
         let glass_rough = sqrt(clamp(0.035 * 0.035 + spec_aa, 0.0012, 1.0));
-        let glass_refl = env_lod_at(near, env_lod(glass_rough)) * f * 0.48;
+        // (A display's wide border sees the studio, hardly the backdrop: with all of the
+        // backdrop's even wash a light backdrop pinned the whole border at one grey.)
+        let display = g.laptop_hinge.w > 0.5;
+        let glass_refl = env_lod_tinted(near, env_lod(glass_rough), select(1.0, 0.12, display)) * f * 0.48;
         // Rolled off softly, never clipped: a hard ceiling flattened every bright reflection
         // into one even grey band, which read as painted plastic rather than black glass.
         // Ceiling measured off Apple's own Duo model in Matte: its border sits at ~25/255 and
@@ -1407,7 +1426,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // A phone's border (its colour's red says so) is deeper: it sits against the app, and
         // has to stay darker than a dark app's background, as Matte's iPhone border does (5-14).
         let deep = step(0.5, in.color.r);
-        c = vec3<f32>(mix(0.0035, 0.0012, deep)) + glass_refl / (vec3<f32>(1.0) + glass_refl / mix(0.016, 0.0042, deep));
+        // A display's border measured the same way (the reference Studio Display XDR): 10 where
+        // the glass sees the dim room, 50 under a light, past 100 where it turns edge-on.
+        let ceiling = select(mix(0.016, 0.0042, deep), 0.2, display);
+        c = vec3<f32>(select(mix(0.0035, 0.0012, deep), 0.0022, display)) + glass_refl / (vec3<f32>(1.0) + glass_refl / ceiling);
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);

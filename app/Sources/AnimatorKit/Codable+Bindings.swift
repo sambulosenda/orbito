@@ -140,7 +140,7 @@ extension DeviceColor: NamedEnumCodable {
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor), ("monitor-xdr", .monitorXdr)] }
 }
 
 extension Stage: NamedEnumCodable {

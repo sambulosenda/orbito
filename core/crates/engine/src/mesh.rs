@@ -110,12 +110,20 @@ pub enum DeviceSize {
     WatchUltra,
     /// A 3D Apple Studio Display on its L-shaped machined aluminium stand (see `monitor.rs`).
     Monitor,
+    /// A 3D Studio Display XDR: a thinner panel on an arm and an upright plate (see
+    /// `monitor_xdr.rs`).
+    MonitorXdr,
 }
 
 impl DeviceSize {
     /// Any of the Android phones.
     pub fn android(self) -> bool {
         matches!(self, DeviceSize::Android | DeviceSize::PixelXl | DeviceSize::Galaxy)
+    }
+
+    /// Either of the displays on a stand.
+    pub fn monitor(self) -> bool {
+        matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr)
     }
 
     /// The size of the hardware against the body, the Pro being 1.
@@ -129,7 +137,7 @@ impl DeviceSize {
             DeviceSize::Laptop => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
-            DeviceSize::Monitor => 1.0,
+            DeviceSize::Monitor | DeviceSize::MonitorXdr => 1.0,
         }
     }
 }
@@ -211,8 +219,8 @@ impl PhoneDims {
         if matches!(size, DeviceSize::Watch | DeviceSize::WatchUltra) {
             return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
-        if size == DeviceSize::Monitor {
-            let mut d = crate::monitor::dims(screen_aspect);
+        if size.monitor() {
+            let mut d = if size == DeviceSize::MonitorXdr { crate::monitor_xdr::dims(screen_aspect) } else { crate::monitor::dims(screen_aspect) };
             if flat {
                 d.flat = true;
                 d.centre_y = 0.0;
@@ -452,6 +460,9 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     if d.model == DeviceSize::Monitor {
         return crate::monitor::body(d, color, logo);
     }
+    if d.model == DeviceSize::MonitorXdr {
+        return crate::monitor_xdr::body(d, color, logo);
+    }
     crate::hardware::detailed_body_island(d, color, logo, island)
 }
 
@@ -509,7 +520,7 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     }
     let sh = d.screen_half();
     let r = d.screen_corner_r();
-    let mut ring: Vec<Vec2> = if d.model == DeviceSize::Monitor {
+    let mut ring: Vec<Vec2> = if d.model.monitor() {
         vec![Vec2::new(sh.x, sh.y), Vec2::new(-sh.x, sh.y), Vec2::new(-sh.x, -sh.y), Vec2::new(sh.x, -sh.y)]
     } else if d.model == DeviceSize::Laptop {
         outline(sh.x, sh.y, r, 32).into_iter().map(|(p, _)| p).collect()

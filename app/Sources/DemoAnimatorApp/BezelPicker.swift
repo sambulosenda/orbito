@@ -53,10 +53,12 @@ struct BezelPicker: View {
         .onReceive(NotificationCenter.default.publisher(for: .bezelsChanged)) { _ in devices = Bezels.devices() }
     }
 
-    /// Shows `b`. An Android phone's frame picks that phone and finish for the Realistic look too.
+    /// Shows `b`. An Android phone's frame, or a display's, picks that device and finish for the
+    /// Realistic look too.
     private func use(_ b: Bezels.Bezel) {
         model.style.deviceModel = Bezels.modelID(b)
-        if let size = [DeviceSize.android, .pixelXl, .galaxy].first(where: { $0.androidFrameName == b.device }) {
+        let named: [DeviceSize] = [.android, .pixelXl, .galaxy, .monitor, .monitorXdr]
+        if let size = named.first(where: { ($0.androidFrameName ?? $0.displayFrameName) == b.device }) {
             model.style.deviceSize = size
             model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
         }

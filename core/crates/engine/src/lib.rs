@@ -11,6 +11,7 @@ mod hardware;
 mod keyfont;
 pub mod laptop;
 pub mod monitor;
+pub mod monitor_xdr;
 pub mod stage;
 pub mod watch;
 mod logo;
@@ -1924,8 +1925,8 @@ impl Engine {
         if !cfg.style.stage.is_active() || !cfg.style.stage_props {
             return stage::PropLayout::None;
         }
-        if dims.model == mesh::DeviceSize::Monitor && !cfg.style.screen_only && !cfg.style.flat {
-            return stage::PropLayout::Desktop;
+        if dims.model.monitor() && !cfg.style.screen_only && !cfg.style.flat {
+            return if dims.model == mesh::DeviceSize::MonitorXdr { stage::PropLayout::DesktopXdr } else { stage::PropLayout::Desktop };
         }
         if dims.base.is_some() {
             return stage::PropLayout::Laptop;
@@ -1968,7 +1969,7 @@ impl Engine {
             let is_portrait_phone = !dev.dims.flat
                 && !dev.cfg.screen_only
                 && dev.dims.base.is_none()
-                && !matches!(dev.dims.model, mesh::DeviceSize::Monitor | mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
+                && !matches!(dev.dims.model, mesh::DeviceSize::Monitor | mesh::DeviceSize::MonitorXdr | mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
                 && dev.screen_aspect < 0.85;
             if is_portrait_phone {
                 let x = dev.cfg.pos_x * dh;
@@ -3100,7 +3101,7 @@ impl Engine {
                 .as_ref()
                 .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
             laptop: self.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]),
-            laptop_hinge: self.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
+            laptop_hinge: self.dims.base.map_or([0.0, 0.0, 0.0, if self.dims.model.monitor() { 1.0 } else { 0.0 }], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
             highlight: highlights.0,
             highlight_fx: highlights.1,
             highlight_color: highlights.2,
@@ -3306,7 +3307,7 @@ impl Engine {
         g.pointer = [0.0; 4];
         g.highlight_fx = [[0.0; 4]; MAX_HIGHLIGHTS];
         g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
-        g.laptop_hinge = dev.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
+        g.laptop_hinge = dev.dims.base.map_or([0.0, 0.0, 0.0, if dev.dims.model.monitor() { 1.0 } else { 0.0 }], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
         (g.lid, g.lid_slide) = dev.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0; 4]), |b| {
             let st = &self.cfg.style;
             let motion_t = if cfg.linked {

@@ -573,7 +573,7 @@ extension AgentBridge {
         let choices = Self.deviceChoices
         if let name = args["device"] as? String {
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
@@ -678,7 +678,7 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
         if model.style.stage != .none {
             r["stage"] = model.style.stage.id
             r["stage_props"] = model.style.stageProps
@@ -806,6 +806,7 @@ extension AgentBridge {
     /// The devices an agent can name, for Device 1 (set_style) and the others (edit_devices).
     static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
             "screen": (nil, true), "laptop": (.laptop, false), "monitor": (.monitor, false), "studio-display": (.monitor, false),
+            "monitor-xdr": (.monitorXdr, false), "studio-display-xdr": (.monitorXdr, false),
             "iphone-pro": (.pro, false), "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
             "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
             "watch": (.watch, false), "watch-ultra": (.watchUltra, false),

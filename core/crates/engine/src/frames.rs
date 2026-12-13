@@ -33,12 +33,13 @@ pub enum FrameKind {
     Laptop,
     Desktop,
     Monitor,
+    MonitorXdr,
     Watch,
     WatchUltra,
 }
 
 impl FrameKind {
-    pub const ALL: [FrameKind; 14] = [
+    pub const ALL: [FrameKind; 15] = [
         FrameKind::Phone,
         FrameKind::PhoneMax,
         FrameKind::DuoInner,
@@ -51,6 +52,7 @@ impl FrameKind {
         FrameKind::Laptop,
         FrameKind::Desktop,
         FrameKind::Monitor,
+        FrameKind::MonitorXdr,
         FrameKind::Watch,
         FrameKind::WatchUltra,
     ];
@@ -70,6 +72,7 @@ impl FrameKind {
             FrameKind::Laptop => "macbook-pro-14",
             FrameKind::Desktop => "imac-24",
             FrameKind::Monitor => "studio-display",
+            FrameKind::MonitorXdr => "studio-display-xdr",
             FrameKind::Watch => "apple-watch",
             FrameKind::WatchUltra => "apple-watch-ultra",
         }
@@ -91,6 +94,7 @@ impl FrameKind {
             FrameKind::Laptop => "MacBook Pro 14\"",
             FrameKind::Desktop => "iMac 24\"",
             FrameKind::Monitor => "Studio Display",
+            FrameKind::MonitorXdr => "Studio Display XDR",
             FrameKind::Watch => "Apple Watch",
             FrameKind::WatchUltra => "Apple Watch Ultra",
         }
@@ -102,7 +106,7 @@ impl FrameKind {
             FrameKind::Phone | FrameKind::PhoneMax | FrameKind::DuoInner | FrameKind::DuoOuter => "iPhone",
             FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => "Android",
             FrameKind::Tablet11 | FrameKind::Tablet13 => "iPad",
-            FrameKind::Laptop | FrameKind::Desktop | FrameKind::Monitor => "Mac",
+            FrameKind::Laptop | FrameKind::Desktop | FrameKind::Monitor | FrameKind::MonitorXdr => "Mac",
             FrameKind::Watch | FrameKind::WatchUltra => "Watch",
         }
     }
@@ -117,6 +121,7 @@ impl FrameKind {
             FrameKind::Tablet11 | FrameKind::Tablet13 | FrameKind::Laptop => &["Silver", "Space Black"],
             FrameKind::Desktop => &["Silver", "Blue", "Green", "Yellow", "Orange", "Pink", "Purple"],
             FrameKind::Monitor => &["Silver"],
+            FrameKind::MonitorXdr => &["Silver", "Black"],
             FrameKind::Watch => &["Jet Black", "Silver"],
             FrameKind::WatchUltra => &["Natural", "Black"],
         }
@@ -150,6 +155,9 @@ impl FrameKind {
             // A chin and a stand under the screen.
             FrameKind::Desktop => Layout { w: 4760.0, h: 4040.0, hole: [140.0, 150.0, 4480.0, 2520.0], corner: 0.0 },
             FrameKind::Monitor => Layout { w: 5400.0, h: 4160.0, hole: [140.0, 140.0, 5120.0, 2880.0], corner: 0.0 },
+            // At 8.585 to the millimetre (its screen 596 mm across): a 13.3 mm border, and under
+            // the panel 169 mm of upright down to the foot's underside.
+            FrameKind::MonitorXdr => Layout { w: 5388.0, h: 4600.0, hole: [134.0, 134.0, 5120.0, 2880.0], corner: 0.0 },
             // A band above and below the case, a crown at its right.
             FrameKind::Watch => Layout { w: 520.0, h: 800.0, hole: [73.0, 177.0, 374.0, 446.0], corner: 92.0 },
             FrameKind::WatchUltra => Layout { w: 620.0, h: 940.0, hole: [99.0, 213.0, 422.0, 514.0], corner: 113.0 },
@@ -209,6 +217,7 @@ pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
         FrameKind::Laptop => laptop(&mut c, &l, color),
         FrameKind::Desktop => desktop(&mut c, &l, color),
         FrameKind::Monitor => monitor(&mut c, &l),
+        FrameKind::MonitorXdr => monitor_xdr(&mut c, &l, color),
         FrameKind::Watch => watch(&mut c, &l, color),
         FrameKind::WatchUltra => watch_ultra(&mut c, &l, color),
     }
@@ -909,6 +918,60 @@ fn monitor(c: &mut Canvas, l: &Layout) {
     c.fill(screen.inset(-6.0), grey(0.12));
     c.cut(screen);
     lens(c, mid, hy - 71.0, 7.0);
+}
+
+/// The Studio Display XDR from the front: black glass to the panel's edge, and under it the
+/// upright plate (the bottom of its cable opening showing) sweeping forward into the foot, whose
+/// front edge is all that shows of it. Sizes as the 3D one's (`monitor_xdr.rs`).
+fn monitor_xdr(c: &mut Canvas, l: &Layout, color: &str) {
+    let dark = color == "Black";
+    let metal = if dark { Metal::new([0.27, 0.27, 0.28], 0.2, 0.05) } else { Metal::new([0.90, 0.90, 0.905], 0.0, 0.014) };
+    let screen = hole_rect(l);
+    let [hx, hy, hw, hh] = l.hole;
+    let mid = hx + hw * 0.5;
+    let body = RRect::new(20.0, 20.0, l.w - 20.0, hy + hh + 114.0, 30.0);
+
+    // The upright, 150 mm wide, down to the foot's top; the opening 47 mm wide, round ended,
+    // its middle 168 mm under the panel's.
+    let foot_top = l.h - 21.0 - 8.0 - 64.0;
+    let plate = RRect::new(mid - 644.0, body.y1 - 30.0, mid + 644.0, foot_top + 2.0, 0.0);
+    let centre = (body.y0 + body.y1) * 0.5 + 168.0 * 8.585;
+    let opening = RRect::new(mid - 202.0, centre - 395.0, mid + 202.0, centre + 395.0, 202.0);
+    let sweep = 120.0;
+    c.paint(plate.bounds(), |c, x, y| {
+        // In the panel's shade at its top; at its bottom the sweep forward turns up to the light.
+        let u = (y - body.y1) / (foot_top - body.y1);
+        let v = ramp(&[(0.0, 0.8), (0.1, 0.9), (0.5, 0.95), (1.0, 0.93)], u);
+        let turn = smoothstep(foot_top - sweep, foot_top, y);
+        let v = v * mix(1.0, 0.86, turn * (1.0 - turn) * 4.0) + 0.1 * turn * turn;
+        let side = mix(0.94, 1.0, smoothstep(0.0, 14.0, (x - plate.x0).min(plate.x1 - x)));
+        // Round the opening, its polished cut: bright below, where it faces up to the light.
+        let (od, on) = opening.sd_normal(x, y);
+        let cut = 1.0 - smoothstep(0.0, 22.0, od);
+        let bevel = mix(0.86, 1.14, (on[1] * 0.5 + 0.5).clamp(0.0, 1.0));
+        (metal.at(mix(v * side, bevel, cut), x, y), c.cover(plate.sd(x, y)) * c.cover(-od))
+    });
+    // The foot's front edge, its corners rounding away at each end, on two dark pads.
+    let foot = RRect { x0: plate.x0, y0: foot_top, x1: plate.x1, y1: foot_top + 64.0, r: [0.0, 0.0, 14.0, 14.0] };
+    c.paint(foot.bounds(), |c, x, y| {
+        let u = (y - foot.y0) / 64.0;
+        let v = ramp(&[(0.0, 1.06), (0.1, 1.02), (0.5, 0.97), (0.85, 0.9), (1.0, 0.74)], u);
+        let end = mix(0.72, 1.0, smoothstep(0.0, 110.0, (x - foot.x0).min(foot.x1 - x)));
+        (metal.at(v * end, x, y), c.cover(foot.sd(x, y)))
+    });
+    for x0 in [foot.x0 + 60.0, foot.x1 - 200.0] {
+        c.fill(RRect::new(x0, foot.y1 - 2.0, x0 + 140.0, foot.y1 + 8.0, 3.0), grey(0.2));
+    }
+
+    // The front: black glass to its edge, a hair of the metal round it.
+    c.paint(body.bounds(), |c, x, y| {
+        let (d, n) = body.sd_normal(x, y);
+        let line = (1.0 - smoothstep(0.5, 2.5, -d)) * mix(0.1, 0.24, facing(n) * 0.5 + 0.5) * if dark { 0.5 } else { 1.0 };
+        (grey(0.05 + line), c.cover(d))
+    });
+    c.fill(screen.inset(-5.0), grey(0.1));
+    c.cut(screen);
+    lens(c, mid, hy - 57.0, 6.0);
 }
 
 // MARK: Watches
