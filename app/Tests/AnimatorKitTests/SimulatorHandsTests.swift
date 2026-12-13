@@ -56,7 +56,7 @@ final class SimulatorHandsTests: XCTestCase {
     }
 
     func testTextIsTypedOnlyIfAKeyboardHasAllOfIt() {
-        XCTAssertNil(SimulatorHands.untypeable(in: "Hello, Orbito 27!\n"))
+        XCTAssertNil(SimulatorHands.untypeable(in: "Hello, Bezelcut 27!\n"))
         XCTAssertEqual(SimulatorHands.untypeable(in: "café"), "é")
         XCTAssertEqual(SimulatorHands.line(typing: "Hi there", apart: 0.06), "type SGkgdGhlcmU= 0.060")
         XCTAssertNil(SimulatorHands.line(typing: "🙂", apart: 0.06))

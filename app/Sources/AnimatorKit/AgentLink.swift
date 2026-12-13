@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// The line between the agent server (orbito-mcp) and the running app, which lets an agent work
-/// on the projects open in Orbito's windows: a Unix socket in a folder only this user can open,
+/// The line between the agent server (bezelcut-mcp) and the running app, which lets an agent work
+/// on the projects open in Bezelcut's windows: a Unix socket in a folder only this user can open,
 /// carrying one JSON request and its reply per connection, each a line.
 ///
 /// A request is `{"op": …, "args": {…}, "agent": "Claude"}`; a reply `{"ok": true, "result": {…}}`
@@ -26,7 +26,7 @@ public enum AgentLink {
     }
 
     public enum LinkError: Error, CustomStringConvertible {
-        /// Nothing listening: Orbito isn't running (or agents may not edit, in Settings).
+        /// Nothing listening: Bezelcut isn't running (or agents may not edit, in Settings).
         case notRunning
         case failed(String)
         /// The app turned the request down: `code` says why (as Matte's codes do), `message` in words.
@@ -35,7 +35,7 @@ public enum AgentLink {
         public var description: String {
             switch self {
             case .notRunning:
-                return "Orbito isn't running, or agents may not work on open projects (Settings › AI & MCP Server). Open Orbito, or use project_path for a saved project."
+                return "Bezelcut isn't running, or agents may not work on open projects (Settings › AI & MCP Server). Open Bezelcut, or use project_path for a saved project."
             case .failed(let m): return m
             case .refused(let code, let m): return "\(code): \(m)"
             }
@@ -62,9 +62,9 @@ public enum AgentLink {
         let request: [String: Any] = ["op": op, "args": args, "agent": agent]
         guard JSONSerialization.isValidJSONObject(request) else { throw LinkError.failed("the request isn't JSON") }
         try writeLine(fd, JSONSerialization.data(withJSONObject: request))
-        guard let line = readLine(fd) else { throw LinkError.failed("Orbito didn't answer in \(Int(timeout)) s") }
+        guard let line = readLine(fd) else { throw LinkError.failed("Bezelcut didn't answer in \(Int(timeout)) s") }
         guard let reply = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-            throw LinkError.failed("Orbito's answer isn't JSON")
+            throw LinkError.failed("Bezelcut's answer isn't JSON")
         }
         guard reply["ok"] as? Bool == true else {
             throw LinkError.refused(code: reply["code"] as? String ?? "FAILED", message: reply["error"] as? String ?? "failed")

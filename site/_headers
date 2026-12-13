@@ -15,9 +15,9 @@
   Cache-Control: no-cache
   Content-Type: application/xml; charset=utf-8
 
-/Orbito.dmg
+/Bezelcut.dmg
   Cache-Control: public, max-age=300
-  Content-Disposition: attachment; filename="Orbito.dmg"
+  Content-Disposition: attachment; filename="Bezelcut.dmg"
 
 /releases/*
   Cache-Control: public, max-age=31536000, immutable

@@ -12,7 +12,7 @@ final class CaptionsAndMCPTests: XCTestCase {
 
         2
         00:00:02,400 --> 00:00:04,800
-        Orbito puts it on a 3D phone.
+        Bezelcut puts it on a 3D phone.
         """
         let cues = CaptionSRT.parse(srt)
         XCTAssertEqual(cues.count, 2)
@@ -130,10 +130,10 @@ final class CaptionsAndMCPTests: XCTestCase {
         let projectOut = folder.appendingPathComponent("scene.orbito")
         let pngOut = folder.appendingPathComponent("rendered.png")
 
-        // Locate built orbito-mcp executable next to the test bundle (same pattern as CLITests).
+        // Locate built bezelcut-mcp executable next to the test bundle (same pattern as CLITests).
         let binDir = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
-        let mcpURL = binDir.appendingPathComponent("orbito-mcp")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: mcpURL.path), "orbito-mcp missing at \(mcpURL.path)")
+        let mcpURL = binDir.appendingPathComponent("bezelcut-mcp")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mcpURL.path), "bezelcut-mcp missing at \(mcpURL.path)")
 
         let requests: [[String: Any]] = [
             ["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2024-11-05", "capabilities": [:], "clientInfo": ["name": "test", "version": "1"]]],
@@ -178,6 +178,9 @@ final class CaptionsAndMCPTests: XCTestCase {
                 "arguments": ["project_path": projectOut.path, "count": 6, "columns": 3, "cell_size": 200,
                               "output_path": folder.appendingPathComponent("sheet.png").path]
             ]],
+            // The guide by its name, and by its name from before the app was Bezelcut.
+            ["jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": ["name": "bezelcut_guide", "arguments": [:]]],
+            ["jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": ["name": "orbito_guide", "arguments": [:]]],
         ]
 
         let inputLines = try requests.map { obj -> String in
@@ -200,18 +203,27 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertEqual(proc.terminationStatus, 0)
 
         let lines = String(decoding: outData, as: UTF8.self).split(separator: "\n").map(String.init)
-        XCTAssertEqual(lines.count, 9, "expected 9 JSON-RPC responses (1 per request with id), got: \(lines)")
+        XCTAssertEqual(lines.count, 11, "expected 11 JSON-RPC responses (1 per request with id), got: \(lines)")
 
         // Verify initialize response.
         let initResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
-        XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "orbito")
+        XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "bezelcut")
 
         // Verify tools/list returns all 33 tools, record, gesture, edit_devices and the zero-touch ones among them.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
         XCTAssertEqual(tools.count, 33)
-        XCTAssertTrue(Set(["record", "gesture", "simulator_app", "make_videos_for_app", "edit_devices"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
+        XCTAssertTrue(Set(["record", "gesture", "simulator_app", "make_videos_for_app", "edit_devices", "bezelcut_status", "bezelcut_guide"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
+        XCTAssertFalse(tools.contains { ($0["name"] as? String ?? "").contains("orbito") }, "the old names are answered, not listed")
+
+        // The old guide name answers with the same guide as the new one.
+        let guides = try [lines[9], lines[10]].map { line -> String in
+            let resp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+            return try XCTUnwrap(((resp["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String, line)
+        }
+        XCTAssertTrue(guides[0].contains("Bezelcut"))
+        XCTAssertEqual(guides[0], guides[1])
 
         // Verify create_project wrote a package holding valid v3 project JSON.
         XCTAssertTrue(ProjectPackage.isPackage(projectOut), "create_project writes a package")

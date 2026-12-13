@@ -14,7 +14,7 @@ extension AppModel {
         }
     }
 
-    /// Asks for the kit's logo and keeps a copy with Orbito's own files, so it's there for every
+    /// Asks for the kit's logo and keeps a copy with Bezelcut's own files, so it's there for every
     /// project after the original moves.
     func chooseBrandLogo() {
         let panel = NSOpenPanel()

@@ -76,7 +76,7 @@ public struct ScenePack: Sendable, Equatable {
             throw ExportError.reader("the scene at \(folder.path) can't be read (\(json.lastPathComponent): \(error.localizedDescription))")
         }
         guard file.version == 1 else {
-            throw ExportError.reader("the scene at \(folder.path) was made for a newer Orbito (version \(file.version))")
+            throw ExportError.reader("the scene at \(folder.path) was made for a newer Bezelcut (version \(file.version))")
         }
         guard file.frames > 0, file.fps > 0, file.width > 0, file.height > 0, !file.screens.isEmpty else {
             throw ExportError.reader("the scene at \(folder.path) is empty")

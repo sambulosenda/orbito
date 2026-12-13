@@ -78,7 +78,7 @@ public enum SceneLibrary {
     /// The list of scenes to download. `ORBITO_SCENES_URL` overrides it (tests).
     public static var catalogueURL: URL {
         if let s = ProcessInfo.processInfo.environment["ORBITO_SCENES_URL"], let url = URL(string: s) { return url }
-        return URL(string: "https://orbitostudio.app/scenes/index.json")!
+        return URL(string: "https://bezelcut.com/scenes/index.json")!
     }
 
     /// Every folder scenes are read from, the first that has a shot winning.

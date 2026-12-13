@@ -1,21 +1,21 @@
-/// What orbito_guide gives an agent before it works on a video: how to work with Orbito, and what
+/// What bezelcut_guide gives an agent before it works on a video: how to work with Bezelcut, and what
 /// makes an app demo video good. Read whole once, or a section at a time (`section`). The numbers
-/// in it are the ones Orbito's review checks (AnimatorKit's Review), so what the guide asks for is
+/// in it are the ones Bezelcut's review checks (AnimatorKit's Review), so what the guide asks for is
 /// what review_project holds a video to.
 let guideSections: [(title: String, body: String)] = [
     ("Introduction", """
-    Orbito turns a screen recording of an app (from a Simulator, an iPhone on a cable, a Mac
+    Bezelcut turns a screen recording of an app (from a Simulator, an iPhone on a cable, a Mac
     window or a website) into a demo video: the recording plays on a 3D device in a lit studio,
     with titles, captions, music, camera moves and an ending. Everything renders on this Mac.
 
-    You work on the project the user has open in Orbito, live. They watch each change land in
+    You work on the project the user has open in Bezelcut, live. They watch each change land in
     their window, and each is one step in its Edit › Undo, named for you. So work as a good
     editor sitting beside them would: look before you change anything, change things for a
     reason you can say, and say what you did.
 
     Two parts follow. Sections 1-11 are how to make a video that's worth watching: the brief, the
     steps, a recipe for each destination, openings that hook, the craft, and how to fix what the
-    review finds, ending on a worked example. Sections 12-18 are how Orbito works and how its
+    review finds, ending on a worked example. Sections 12-18 are how Bezelcut works and how its
     tools count. Read 1-4 before anything else, and 11 to see it done.
     """),
     ("The brief", """
@@ -35,7 +35,7 @@ let guideSections: [(title: String, body: String)] = [
       title animations and the pace.
     - **Brand.** Take the colours from the app itself (look at its screens with render_frame),
       never invent a palette. The background is usually a deep shade or soft tint of the app's
-      own accent colour, or Orbito's automatic background, made from the recording's colours.
+      own accent colour, or Bezelcut's automatic background, made from the recording's colours.
 
     With no brief at all: a 16:9 video of about 15-20 s for the web, the app's most interesting
     stretch of the recording, one headline, and an ending that lands.
@@ -54,7 +54,7 @@ let guideSections: [(title: String, body: String)] = [
     board gets only what you ask for, so ask for all of it: the camera on what's tapped, an
     ending.
 
-    1. **Gather.** `orbito_status`; `open_project` for a recording (it opens with Orbito's first
+    1. **Gather.** `bezelcut_status`; `open_project` for a recording (it opens with Bezelcut's first
        pass done: long pauses shortened, the director's shots on each control tapped, an ending
        held on the result). `describe_project` lists what's there with ids, the taps' times
        and what each tap was on (`tapped`: its words and area). `analyze_recording` (project
@@ -79,7 +79,7 @@ let guideSections: [(title: String, body: String)] = [
        the opening (Openings that hook).
     3. **Build the board.** `apply_board` takes the board's shots and builds them in one step:
        each shot's stretch of the recording (in order, at its speed) as the cut, its framing by
-       Orbito's director (auto, close, wide, a control by its words, or an area), and its words
+       Bezelcut's director (auto, close, wide, a control by its words, or an area), and its words
        as a title (on a backing over a close-up). Leave a shot where something is tapped on
        auto: the camera closes in on each tap and pulls back where the close-up would leave out
        what it did. Keep wide for a moment that needs the whole screen: seconds of wide shots
@@ -89,16 +89,16 @@ let guideSections: [(title: String, body: String)] = [
        reading, slip a clip to show a better moment, roll a cut onto a beat.
     4. **Shape and look.** `set_style`: a template (Templates, looks and motion) sets the look, motion, placement
        and ending together; then a look, a motion preset, the shape.
-    5. **Camera, words, sound.** `edit_camera` (or op direct for Orbito's director), `edit_title`,
+    5. **Camera, words, sound.** `edit_camera` (or op direct for Bezelcut's director), `edit_title`,
        `edit_callout` (a control named where it is pressed), `edit_audio`, `edit_captions`. Build the two or three hero moments first and look at each
        full size with render_frame before building the rest.
-    6. **Polish and review.** `polish_project` fixes what Orbito knows how to fix: dead air, the
+    6. **Polish and review.** `polish_project` fixes what Bezelcut knows how to fix: dead air, the
        ending, cuts through a gesture, titles and the device in each other's way, zooms that
        crop the device by a sliver, too many typefaces. Then `review_project` for what's left.
     7. **Critique, fix, look again,** at least twice (Looking and critique; Fixing what review
        finds).
     8. **Deliver:** `export_project` when the user wants the file.
-    9. **Report** (How Orbito counts, and reporting), and offer another pass.
+    9. **Report** (How Bezelcut counts, and reporting), and offer another pass.
 
     Group each stage's calls with `undo_group` ("Rough cut", "Titles"), so the user can take a
     stage back in one Undo.
@@ -173,7 +173,7 @@ let guideSections: [(title: String, body: String)] = [
     - **The first second hooks.** Something lands, moves or is revealed in it: the device arriving
       with the app already doing something, or a headline that says what it is.
     - **No dead air.** Never more than about 2 s with nothing new on screen and nothing said
-      (Orbito cuts a still stretch to 1 s; at the start, to 0.5 s). A held shot still drifts.
+      (Bezelcut cuts a still stretch to 1 s; at the start, to 0.5 s). A held shot still drifts.
     - **Real footage, real pace.** Show the app at the speed it really runs; speed up only waits
       (loading, typing a long string), never the moment that sells it.
     - **Zoom to what's tapped, before it's tapped,** and hold through it: a zoom that starts on
@@ -209,7 +209,7 @@ let guideSections: [(title: String, body: String)] = [
     - **Captions when someone speaks,** since many people watch without sound.
     """),
     ("Camera craft", """
-    The camera is how an Orbito video moves. There are three kinds of move:
+    The camera is how a Bezelcut video moves. There are three kinds of move:
 
     - **The motion preset** (set_style motion): how the device arrives, sways while it plays, and
       leaves. Calm presets (float, tilt-slide) suit most product videos; energetic ones (spin
@@ -225,7 +225,7 @@ let guideSections: [(title: String, body: String)] = [
     - **Orbit, push-in, pull-back, sweep** (edit_camera op add, kind ...): whole-scene moves for
       a reveal or an ending. Use them sparingly: one per moment that deserves it.
 
-    Orbito's **director** (edit_camera op direct) makes one flowing move in shots: it holds a
+    Bezelcut's **director** (edit_camera op direct) makes one flowing move in shots: it holds a
     framing, moves fast and lands soft a moment before each tap, framing the control tapped (read
     off the screen) rather than the fingertip; it cuts into some close-ups on the action, turns
     to a new angle shot to shot, lands on the music's beat, and pulls back wherever going closer
@@ -258,7 +258,7 @@ let guideSections: [(title: String, body: String)] = [
     video's length, never cutting through a tap), and starts titles and camera moves on the beat.
     It refuses (NO_BEAT) for music without a steady beat: then cut by eye, on phrases.
 
-    `describe_project` gives the music's shape under `music` (a project open in Orbito, music
+    `describe_project` gives the music's shape under `music` (a project open in Bezelcut, music
     with a beat): `bars`, `bar_energy` (a digit a bar, 0 quiet to 9 the loudest), `drops` (bar
     lines where it hits after something quieter) and `quiet` stretches. A drop is where the video
     should land hardest: the payoff, the first close-up, the headline. To put one on a moment,
@@ -269,9 +269,9 @@ let guideSections: [(title: String, body: String)] = [
     ending (The craft floor).
     """),
     ("Music and sound", """
-    - **The user's music first.** Ask for a track when the brief calls for one; Orbito doesn't
+    - **The user's music first.** Ask for a track when the brief calls for one; Bezelcut doesn't
       generate music. `edit_audio` op add puts it on the music lane: it starts at 0, loops, fades
-      in and out, and ducks under a voice-over, as Orbito adds it. Its beat is found in the
+      in and out, and ducks under a voice-over, as Bezelcut adds it. Its beat is found in the
       background for snap_to_beat.
     - **Volume.** Music under a voice sits low (0.3-0.5); music alone around 0.8. A voice-over at
       1. The recording's own sound plays too: `edit_audio` op recording sets its volume (0 mutes
@@ -354,7 +354,7 @@ let guideSections: [(title: String, body: String)] = [
     ("A worked example", """
     A 16 s Settings recording with touch dots, for Reels. What an agent does, call by call:
 
-    1. `orbito_status`: one window with a recording, so project "live".
+    1. `bezelcut_status`: one window with a recording, so project "live".
     2. `analyze_recording` project "live": screens "Settings" (0-9.9 s) and "General" (9.9-15);
        taps on "General" at 2.0 s, "Privacy & Security" at 5.0 and the General page's
        description at 12.0; still stretches at 8.7-9.9; the moments ranked.
@@ -375,13 +375,13 @@ let guideSections: [(title: String, body: String)] = [
     9. `export_project` path ".../Settings Reel.mp4" when the user wants the file, then report:
        the concept, each pass, what's left, what you'd do next.
     """),
-    ("How an Orbito video is built", """
+    ("How a Bezelcut video is built", """
     - **The scene:** one recording (or several clips of it, back to back) plays on the screen of
       a 3D device in a studio: the device model and size, its finish and placement, the light,
-      the background, a reflection. `set_style` changes the look; Orbito picks the device from
+      the background, a reflection. `set_style` changes the look; Bezelcut picks the device from
       the recording's size: the iPhone, Pixel or Galaxy phone it was made on, a tablet, a watch, or for a Mac
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
-      recorded with Orbito's window recorder, or at a size no display has) floating as itself
+      recorded with Bezelcut's window recorder, or at a size no display has) floating as itself
       (`set_style` device: screen shows the recording alone, laptop, studio-display or
       studio-display-xdr (a display on its stand), a phone, watch or watch-ultra;
       iphone-duo is the foldable, posed with `duo_pose` and folded over time with `edit_timeline` op fold). Keep a window
@@ -395,7 +395,7 @@ let guideSections: [(title: String, body: String)] = [
     - **The first pass:** opening a recording shortens long pauses, frames each tapped control with
       the director's shots, and holds the ending on the result. It's one undo step, and a
       starting point.
-    - **A Mac window recorded in Orbito** has its pointer drawn by Orbito along the path it took
+    - **A Mac window recorded in Bezelcut** has its pointer drawn by Bezelcut along the path it took
       (smoothed, half as big again as the system's, fading when still; `set_style`
       pointer_scale sizes or hides it) and, when the user turned on Show Keyboard Shortcuts, the
       shortcuts pressed as keycap titles at the bottom (ordinary titles: edit or delete them).
@@ -441,7 +441,7 @@ let guideSections: [(title: String, body: String)] = [
       individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 
     A template's headline starts as stand-in words ("Your headline"): replace them
-    (edit_title op set), or delete the title. Orbito asks the user before exporting stand-ins.
+    (edit_title op set), or delete the title. Bezelcut asks the user before exporting stand-ins.
     The side-by-side templates (Headline, Feature, Spotlight) suit a phone; a wide recording (a
     website, a Mac app) fills a 16:9 frame, so put its headline on the intro card instead.
 
@@ -510,7 +510,7 @@ let guideSections: [(title: String, body: String)] = [
     video's start for as long as its video. Callouts' labels and Front titles don't avoid it, so
     keep them on the other side.
 
-    **The user's brand** (orbito_status `brand_kit`; set_style `apply_brand`): when they have a
+    **The user's brand** (bezelcut_status `brand_kit`; set_style `apply_brand`): when they have a
     kit, put every video they make in it before you polish: their font on every word, their
     colours on the background and cards, their accent on callouts, taps and caption highlights,
     their logo on the cards (and in the corner if they want it). Polish after: a light primary can
@@ -545,7 +545,7 @@ let guideSections: [(title: String, body: String)] = [
       The arrival lands on a beat.
     - **Timing:** half a second plus a second per 15 characters at least; a headline usually
       stays 2-4 s. Start it once the shot has settled, not mid-move.
-    - **Typefaces:** one family (SF Pro is Orbito's default), two at most.
+    - **Typefaces:** one family (SF Pro is Bezelcut's default), two at most.
     - **Captions:** `transcribe` from the recording's speech or the voice-overs, or `set_srt`.
       Styles: boldPop, cleanPill, editorial, outline, minimal. In 9:16 they sit above the bottom
       20%.
@@ -615,19 +615,19 @@ let guideSections: [(title: String, body: String)] = [
       new frame; look at it again afterwards.
     - **Several shapes from one video:** review_project with `export_shapes` checks titles and
       the device in each, and render_frame with `aspect` shows any frame in any of them.
-    - **App Store previews:** 15-30 s, H.264 at 30 fps (Orbito sets these), the app's own screens
+    - **App Store previews:** 15-30 s, H.264 at 30 fps (Bezelcut sets these), the app's own screens
       only.
-    - **Saving:** Orbito saves the project as it goes; `save_project` with a path saves it as a
+    - **Saving:** Bezelcut saves the project as it goes; `save_project` with a path saves it as a
       new .orbito package (a copy of its recordings and media goes with it).
     - **The finished file:** `export_project` writes it as Share does: .mp4, .mov (ProRes 4444,
       for a transparent background), .gif or .png (one frame), in the project's shape or another,
       at 1080p or 4K. It refuses while a template's stand-in words remain, and an App Store
       preview outside 15-30 s. Run review_project (for every shape it goes out in) and look at
-      it before exporting, not after. A copy of Orbito without a licence marks the video.
+      it before exporting, not after. A copy of Bezelcut without a licence marks the video.
     """),
     ("Working in the user's open project", """
     - **Name the project:** "live" while only one window has a recording, else its own
-      "live:<id>" from orbito_status. Never guess between windows.
+      "live:<id>" from bezelcut_status. Never guess between windows.
     - **Each call is one undo step,** named for you ("Claude: Add Title"). Calls with the same
       `undo_group` are one step together, until the user edits something in between.
     - **Undo takes back only yours.** The `undo` tool refuses (USER_EDITED_SINCE) when the newest
@@ -637,10 +637,10 @@ let guideSections: [(title: String, body: String)] = [
       the call fails with STALE_STATE and nothing changes. Look again, then decide.
     - **Every change reports `changed`:** false means it was already so.
     - **Locked rows** refuse changes (LOCKED).
-    - **Save only when asked.** Orbito saves as it goes; saving as a new file is the user's call.
+    - **Save only when asked.** Bezelcut saves as it goes; saving as a new file is the user's call.
     - **Say what you're doing** as you go, in a line, so they can stop you.
     """),
-    ("How Orbito counts, and reporting", """
+    ("How Bezelcut counts, and reporting", """
     - **Time:** seconds of the video from its in point, the intro card not counted, as
       review_project, render_frame, describe_project and the editing tools use them. Exceptions:
       `keep` ranges and `slip` are the recording's own seconds; `trim` is the edited timeline's.
@@ -657,10 +657,10 @@ let guideSections: [(title: String, body: String)] = [
 
 /// The whole guide, or one section: "contents", a number, or words from a title.
 func orbitoGuide(section: String?) -> String {
-    let contents = "The Orbito guide, by section (orbito_guide section <number>):\n"
+    let contents = "The Bezelcut guide, by section (bezelcut_guide section <number>):\n"
         + guideSections.enumerated().map { "\($0.offset). \($0.element.title)" }.joined(separator: "\n")
     guard let raw = section?.trimmingCharacters(in: .whitespaces).lowercased(), !raw.isEmpty else {
-        return "# Making an app demo video with Orbito\n\n" + contents + "\n\n"
+        return "# Making an app demo video with Bezelcut\n\n" + contents + "\n\n"
             + guideSections.enumerated().map { "## \($0.offset). \($0.element.title)\n\n\($0.element.body)" }.joined(separator: "\n\n")
     }
     if raw == "contents" { return contents }

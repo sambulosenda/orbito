@@ -188,7 +188,7 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(seen, ["black", "green", "red", "green", "black"])
     }
 
-    /// Orbito's own frames are always there: listed with the installed ones, picked for a
+    /// Bezelcut's own frames are always there: listed with the installed ones, picked for a
     /// recording when nothing's installed, and named by their whole device model id.
     func testOrbitosOwnFramesAreAlwaysThere() throws {
         let empty = try scratchFolder(self)
@@ -247,8 +247,8 @@ final class BezelTests: XCTestCase {
         XCTAssertNil(Bezels.bezel(id: "frame:iphone-18-pro/mauve", in: empty))
     }
 
-    /// A device that's both installed and Orbito's own is one device: the installed pictures
-    /// are used in the colours both come in, Orbito's in the colours only it has.
+    /// A device that's both installed and Bezelcut's own is one device: the installed pictures
+    /// are used in the colours both come in, Bezelcut's in the colours only it has.
     func testAnInstalledFrameComesBeforeOrbitosOwn() throws {
         let folder = try scratchFolder(self), frames = folder.appendingPathComponent("Frames")
         let png = folder.appendingPathComponent("iPhone 18 Pro - Silver - Portrait.png")
@@ -258,10 +258,10 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(phone.bezel(color: "Silver", aspect: 1206.0 / 2622)?.id, "iPhone 18 Pro - Silver - Portrait")
         XCTAssertEqual(phone.bezel(color: "Orange", aspect: 1206.0 / 2622)?.id, "frame:iphone-18-pro/orange")
         XCTAssertEqual(phone.bezel(color: "Silver", aspect: 2622.0 / 1206)?.id, "frame:iphone-18-pro/silver/landscape",
-                       "only Orbito's comes on its side here")
+                       "only Bezelcut's comes on its side here")
     }
 
-    /// A style naming one of Orbito's own frames draws the recording in it with nothing
+    /// A style naming one of Bezelcut's own frames draws the recording in it with nothing
     /// installed: silver rim, black border, then the recording, centred.
     func testARecordingIsDrawnInsideOrbitosOwnFrame() throws {
         let folder = try scratchFolder(self)

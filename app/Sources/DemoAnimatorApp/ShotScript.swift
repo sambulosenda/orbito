@@ -27,7 +27,7 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
-        // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for orbitostudio.app.
+        // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for bezelcut.com.
         if let video = env["DEMO_ANIMATOR_SITE_STEPS"] {
             await appearance(true)
             mainWindow()?.ignoresMouseEvents = true
@@ -645,9 +645,9 @@ enum ShotScript {
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
             // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied. DEMO_ANIMATOR_CARD_NAME,
             // DEMO_ANIMATOR_HEADLINE and DEMO_ANIMATOR_SUBTITLE give its words (the site's
-            // template clips use them); without them it is "Orbito" and "Ship faster".
+            // template clips use them); without them it is "Bezelcut" and "Ship faster".
             if let name = env["DEMO_ANIMATOR_TEMPLATE"], let template = Template.all.first(where: { $0.name == name }) {
-                model.apply(template, cardName: env["DEMO_ANIMATOR_CARD_NAME"] ?? "Orbito")
+                model.apply(template, cardName: env["DEMO_ANIMATOR_CARD_NAME"] ?? "Bezelcut")
                 await wait(1.0)
                 print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
                 print("stand-in titles: \(model.standInTitles.map(\.text))")
@@ -971,7 +971,7 @@ enum ShotScript {
             for template in Template.all {
                 let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
                 let was = model.snapshot
-                model.apply(template, cardName: "Orbito")
+                model.apply(template, cardName: "Bezelcut")
                 await wait(1.2)
                 let length = model.preview.trimEnd - model.preview.trimStart
                 for (label, t) in [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)] {
@@ -1331,7 +1331,7 @@ enum ShotScript {
             model.selectedTitle = nil
             model.titles = []
             model.cards.intro = true
-            model.cards.name = "Orbito"
+            model.cards.name = "Bezelcut"
             model.cards.tagline = "Screen recordings, made beautiful"
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
             model.preview.seek(to: model.preview.holdTime(.intro))

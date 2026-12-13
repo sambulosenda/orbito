@@ -16,7 +16,7 @@ enum ExportState: Equatable {
 @Observable
 final class AppModel {
     let preview = PreviewController()
-    /// This window's name for agents: orbito-mcp's project "live:<id>" (see AgentBridge).
+    /// This window's name for agents: bezelcut-mcp's project "live:<id>" (see AgentBridge).
     let agentID = String(UUID().uuidString.prefix(6)).lowercased()
     /// Notes given on this window's cut (⌘K, then a sentence), and what came of them.
     let notes = NoteSession()
@@ -294,7 +294,7 @@ final class AppModel {
     var showMakeVideo = false
     /// The controls tapped, read off the screen (see `findTapTargets`), by recording time.
     @ObservationIgnored var tapTargets: [TapTarget] = []
-    /// The controls Orbito tapped itself in this recording (a zero-touch take), which it read
+    /// The controls Bezelcut tapped itself in this recording (a zero-touch take), which it read
     /// off the app: where a tap is one of these, `tapTargets` takes its place and name from here.
     @ObservationIgnored var knownControls: [KnownControl] = []
     /// What's on a page once each scroll settles (by the scroll's start, recording seconds): where
@@ -801,7 +801,7 @@ final class AppModel {
                 // (Sandboxed, a recording this copy of the app was never handed can be seen to
                 // be there and still not be read.)
                 couldntOpen(url ?? clips[0].url, because: FileAccess.sandboxed
-                    ? "Orbito can't read the recording it uses (\(clips[0].url.path)). If it is still there, open the recording itself once with File > Open, then open the project again."
+                    ? "Bezelcut can't read the recording it uses (\(clips[0].url.path)). If it is still there, open the recording itself once with File > Open, then open the project again."
                     : "The recording it uses can't be read. It may be damaged, or no longer a video or picture.")
                 return
             }
@@ -1631,7 +1631,7 @@ final class AppModel {
                 guard input == url else { return }
                 footage = nil
                 resetHistory()
-                couldntOpen(url, because: "It isn't a video or picture Orbito can read, or the file is damaged. Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot.")
+                couldntOpen(url, because: "It isn't a video or picture Bezelcut can read, or the file is damaged. Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot.")
                 return
             }
             guard input == url else { return }
@@ -1663,7 +1663,7 @@ final class AppModel {
                 foldMarkers = recordedFolds
             }
             // A whole computer screen (a Mac app full screen, a website) plays on a laptop; a
-            // window (one recorded in Orbito, or one at a size no display has) floats as itself,
+            // window (one recorded in Bezelcut, or one at a size no display has) floats as itself,
             // which reads larger and truer than a window shown as a laptop's whole screen; a
             // phone or tablet plays on its device.
             let size = preview.videoSize
@@ -2632,15 +2632,15 @@ final class AppModel {
     }
 
     /// Mac › Record a Window… before recording the screen is allowed: asks, and if the answer
-    /// has to be given in System Settings (or Orbito reopened first), says how.
+    /// has to be given in System Settings (or Bezelcut reopened first), says how.
     func askToRecordWindows() {
         if MacWindowRecorder.requestAccess() {
             refreshRecordingSources()
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Allow Orbito to record a window"
-        alert.informativeText = "Turn on Orbito under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Orbito. Your windows will then be listed under Record."
+        alert.messageText = "Allow Bezelcut to record a window"
+        alert.informativeText = "Turn on Bezelcut under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Bezelcut. Your windows will then be listed under Record."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Cancel")
         if alert.runModal() == .alertFirstButtonReturn,
@@ -3402,7 +3402,7 @@ final class AppModel {
         options.kind = .png
         options.stillTime = preview.outputTime(at: preview.time)
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("Orbito Snapshot \(UUID().uuidString).png")
+            .appendingPathComponent("Bezelcut Snapshot \(UUID().uuidString).png")
         Task { @MainActor in
             defer { try? FileManager.default.removeItem(at: url) }
             do {

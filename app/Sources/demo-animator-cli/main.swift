@@ -77,7 +77,7 @@ if let v = take("--outer-video") {
     options.outerVideo = URL(fileURLWithPath: v)
 }
 // --duo-folds 9:open,15.3:closed: the foldable changes pose at those seconds of the video.
-// (12:open-portrait:turned where the recording was turned with the phone, as Orbito records it.)
+// (12:open-portrait:turned where the recording was turned with the phone, as Bezelcut records it.)
 if let v = take("--duo-folds") {
     options.style.deviceSize = .duo
     deviceSizeGiven = true

@@ -163,7 +163,7 @@ extension AppModel {
         let alert = NSAlert()
         alert.messageText = "Where is “\(name)”?"
         alert.informativeText = FileAccess.sandboxed
-            ? "“\(project)” uses this recording, and Orbito can't get to it at \(path). Show where it is to open the project."
+            ? "“\(project)” uses this recording, and Bezelcut can't get to it at \(path). Show where it is to open the project."
             : "“\(project)” uses this recording, and it isn't at \(path) any more. Show where it is now to open the project."
         alert.addButton(withTitle: "Locate…")
         alert.addButton(withTitle: "Cancel")
@@ -182,7 +182,7 @@ extension AppModel {
     /// they are relative to the project's own folder.
     func footage(of file: ProjectFile, savedIn dir: URL?) throws -> Footage {
         try file.footage(savedIn: dir) { ref in
-            // A project made with Try Sample names the sample inside the copy of Orbito that made
+            // A project made with Try Sample names the sample inside the copy of Bezelcut that made
             // it; once that copy is moved or renamed (or it's opened in another), use this one's.
             ref.path.hasSuffix(".app/Contents/Resources/Sample.mp4") ? Self.sampleURL : nil
         }

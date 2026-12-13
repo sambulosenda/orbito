@@ -817,7 +817,7 @@ struct Transport: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.input == nil)
-                .help("Tell Orbito what to change here (⇧⌘K)")
+                .help("Tell Bezelcut what to change here (⇧⌘K)")
                 .accessibilityLabel("Give a note")
             }
         }

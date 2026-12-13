@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Canvas: background
 
-/// Matte's four kinds of background. Orbito's own (colours from the video, the recording
+/// Matte's four kinds of background. Bezelcut's own (colours from the video, the recording
 /// blurred) sit inside them.
 enum BackgroundKind: Hashable {
     case media, colour, gradient, clear
@@ -1103,7 +1103,7 @@ struct DeviceLookSection: View {
             // A computer's screen (a Mac app, a website) goes on a laptop; a phone's or a tablet's
             // on the phone or tablet its shape says.
             let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || [.laptop, .monitor, .monitorXdr].contains(model.style.deviceSize)
-            // The Flat look shows the recording in a device frame: one of Orbito's own, or one the
+            // The Flat look shows the recording in a device frame: one of Bezelcut's own, or one the
             // user added (Settings › Device Frames).
             let bezel = Bezels.bezelID(deviceModel: model.style.deviceModel) != nil
             let modelFile = !model.style.deviceModel.isEmpty && !bezel

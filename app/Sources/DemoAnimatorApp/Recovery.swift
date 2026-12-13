@@ -2,7 +2,7 @@ import AnimatorKit
 import AppKit
 import Foundation
 
-/// Unsaved work that Orbito 1.0 kept on disk after each change, offered back at the next launch
+/// Unsaved work that Bezelcut 1.0 kept on disk after each change, offered back at the next launch
 /// if the app hadn't quit normally. Projects are documents now, autosaved and brought back by
 /// macOS itself, so nothing writes this file any more: what's here offers back, once, a copy a
 /// 1.0 run left behind. (Remove after the release that follows 1.0.)
@@ -48,7 +48,7 @@ extension AppModel {
         let when = file.saved.formatted(date: Calendar.current.isDateInToday(file.saved) ? .omitted : .abbreviated, time: .shortened)
         let alert = NSAlert()
         alert.messageText = "Bring back your unsaved changes to “\(file.name)”?"
-        alert.informativeText = "Orbito didn't quit normally last time. Your changes were kept as they were at \(when). Bringing them back doesn't save them: you can look first, then save or not."
+        alert.informativeText = "Bezelcut didn't quit normally last time. Your changes were kept as they were at \(when). Bringing them back doesn't save them: you can look first, then save or not."
         alert.addButton(withTitle: "Bring Back")
         alert.addButton(withTitle: "Discard")
         // Until there is an answer, nothing removes the copy on disk.

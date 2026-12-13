@@ -201,7 +201,7 @@ struct EmptyCanvas: View {
     @Environment(ZeroTouchRun.self) private var run
 
     /// As Matte's empty project: the editor round it, and in the middle one dashed card to drop a
-    /// recording on, with the two ways to get one; under it, an app Orbito can play by itself.
+    /// recording on, with the two ways to get one; under it, an app Bezelcut can play by itself.
     var body: some View {
         ZStack {
           EmptyStage()
@@ -270,7 +270,7 @@ struct EmptyCanvas: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in run.look() }
     }
 
-    /// "Unwalked is open on iPhone 18 Pro" with the button that has Orbito make its videos.
+    /// "Unwalked is open on iPhone 18 Pro" with the button that has Bezelcut make its videos.
     private func madeForYou(_ spotted: SpottedApp?) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "iphone")
@@ -288,7 +288,7 @@ struct EmptyCanvas: View {
                         BetaTag()
                     }
                 }
-                Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Orbito can play it and make the videos for you")
+                Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Bezelcut can play it and make the videos for you")
                     .font(.caption)
                     .foregroundStyle(run.failed ? Color.orange : .secondary)
                     .lineLimit(2)
@@ -302,7 +302,7 @@ struct EmptyCanvas: View {
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .disabled(run.busy || spotted == nil)
-            .help("Orbito plays \(spotted?.app.name ?? "the app") by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video.")
+            .help("Bezelcut plays \(spotted?.app.name ?? "the app") by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video.")
         }
         .padding(.vertical, 10)
         .padding(.leading, 12)
@@ -330,7 +330,7 @@ struct EmptyCanvas: View {
                     .symbolRenderingMode(.hierarchical)
                 Text("Drop to Open")
                     .font(.title3.weight(.semibold))
-                Text("Screen recording, screenshot, or Orbito project")
+                Text("Screen recording, screenshot, or Bezelcut project")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -355,7 +355,7 @@ struct EmptyCanvas: View {
                     Text("iOS Simulator").font(.callout.weight(.semibold))
                     Text(FileAccess.sandboxed
                          ? "Run your app in Simulator and choose File › Record Screen, then drag the saved clip here."
-                         : "Boot a Simulator from Xcode, then click Record right here — Orbito opens the clip automatically.")
+                         : "Boot a Simulator from Xcode, then click Record right here — Bezelcut opens the clip automatically.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

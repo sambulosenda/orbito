@@ -2,8 +2,8 @@ import AnimatorKit
 import AppKit
 import SwiftUI
 
-/// "Welcome to Orbito": the small window a launch opens with, as Xcode and Matte do. The ways to
-/// start on the left (Orbito making the videos of an app open on a Simulator first), the projects
+/// "Welcome to Bezelcut": the small window a launch opens with, as Xcode and Matte do. The ways to
+/// start on the left (Bezelcut making the videos of an app open on a Simulator first), the projects
 /// and recordings opened lately on the right. It goes away once a project is open.
 @MainActor
 final class WelcomeWindow: NSObject, NSWindowDelegate {
@@ -38,7 +38,7 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
         ZeroTouchRun.shared.look()
         window?.makeKeyAndOrderFront(nil)
         // A project window coming to the front (opened, recorded, dropped on the Dock) closes it,
-        // unless Orbito is busy making videos from here.
+        // unless Bezelcut is busy making videos from here.
         if observer == nil {
             observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { note in
                 MainActor.assumeIsolated {
@@ -66,13 +66,13 @@ final class WelcomeWindow: NSObject, NSWindowDelegate {
     }
 }
 
-/// An app open on a Simulator that Orbito could make videos of by itself.
+/// An app open on a Simulator that Bezelcut could make videos of by itself.
 struct SpottedApp: Equatable {
     let app: SimulatorApp
     let device: SimulatorDevice
 }
 
-/// Orbito playing an app on a Simulator and making its videos (zero touch), started from the
+/// Bezelcut playing an app on a Simulator and making its videos (zero touch), started from the
 /// welcome window or an empty project, and what came of it.
 @MainActor
 @Observable
@@ -82,11 +82,11 @@ final class ZeroTouchRun {
     /// The apps (not Apple's) open on the running Simulators, one per Simulator.
     private(set) var choices: [SpottedApp] = []
     /// The one Make Videos plays: the only one, else the one chosen. With several open and none
-    /// chosen, none: Orbito never guesses whose Simulator to drive.
+    /// chosen, none: Bezelcut never guesses whose Simulator to drive.
     var spotted: SpottedApp? {
         choices.count == 1 ? choices[0] : choices.first { $0.device.id == chosenDevice }
     }
-    /// The Simulator chosen from several, by its ID (the list is read again each time Orbito
+    /// The Simulator chosen from several, by its ID (the list is read again each time Bezelcut
     /// comes to the front).
     var chosenDevice: String?
     private(set) var busy = false
@@ -215,14 +215,14 @@ struct WelcomeView: View {
             if picking { return " " }
             if let status = run.status { return status }
             if let spotted = run.spotted { return "\(spotted.app.name) is open on \(spotted.device.name)" }
-            return "Open your app on a Simulator: Orbito plays it and makes the videos"
+            return "Open your app on a Simulator: Bezelcut plays it and makes the videos"
         }()
         VStack(alignment: .leading, spacing: 4) {
             WelcomeRow(symbol: "wand.and.stars", title: run.busy ? "Making Videos…" : "Make Videos of My App", detail: detail,
                        shortcut: nil, prominent: true, busy: run.busy, warning: run.failed && !run.busy, beta: true) { run.start() }
                 .disabled(run.spotted == nil || run.busy || FileAccess.sandboxed)
                 .overlay(alignment: .bottomLeading) { if picking { SpottedMenu().disabled(run.busy).padding(.leading, 54).padding(.bottom, 7) } }
-                .help(run.spotted.map { "Orbito plays \($0.app.name) by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video." }
+                .help(run.spotted.map { "Bezelcut plays \($0.app.name) by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video." }
                       ?? (picking ? "Several Simulators have an app open: choose one first." : "Run your app on a Simulator from Xcode first."))
             if picking, let status = run.status {
                 Text(status)

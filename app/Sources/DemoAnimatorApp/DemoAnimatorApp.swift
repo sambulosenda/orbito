@@ -2,7 +2,7 @@ import AnimatorKit
 import AppKit
 import SwiftUI
 
-/// The app's display name from Info.plist ("Orbito Studio" on the Mac App Store, "Orbito" elsewhere).
+/// The app's display name from Info.plist ("Bezelcut", on the Mac App Store too).
 enum AppInfo {
     static let name: String = {
         if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
@@ -11,11 +11,7 @@ enum AppInfo {
         if let bundle = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !bundle.isEmpty {
             return bundle
         }
-        #if APP_STORE
-        return "Orbito Studio"
-        #else
-        return "Orbito"
-        #endif
+        return "Bezelcut"
     }()
 }
 
@@ -223,10 +219,10 @@ struct ProjectCommands: Commands {
                 .disabled(model == nil)
             Divider()
             Button("\(AppInfo.name) Support…") {
-                if let url = URL(string: "https://orbitostudio.app/support") { NSWorkspace.shared.open(url) }
+                if let url = URL(string: "https://bezelcut.com/support") { NSWorkspace.shared.open(url) }
             }
             Button("Privacy Policy…") {
-                if let url = URL(string: "https://orbitostudio.app/privacy") { NSWorkspace.shared.open(url) }
+                if let url = URL(string: "https://bezelcut.com/privacy") { NSWorkspace.shared.open(url) }
             }
         }
         // What the timeline's Overlays and Animations menus add, plus the two generated passes.
@@ -372,7 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if canImport(Sparkle)
         Updater.start()
         #endif
-        // Agents (orbito-mcp) can work on the open projects, unless Settings says not.
+        // Agents (bezelcut-mcp) can work on the open projects, unless Settings says not.
         MainActor.assumeIsolated { AgentBridge.shared.update() }
         // AppKit asks for an empty window (below) once it knows none were brought back and no
         // file was opened. In case that question never reaches here, decide a moment later.

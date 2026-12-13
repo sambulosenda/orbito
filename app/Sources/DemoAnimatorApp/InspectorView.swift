@@ -1239,7 +1239,7 @@ struct TapEffectsSections: View {
                 ValueSlider("Size", value: Binding(get: { model.touches.pointer?.scale ?? 0 }, set: { model.setPointerScale($0) }),
                             in: 0.5...3, format: .multiplier, default: PointerPath.defaultScale)
             }
-            .help("The Mac's pointer, drawn by Orbito along the path it took while recording: smoothed, larger, and fading away when it's still")
+            .help("The Mac's pointer, drawn by Bezelcut along the path it took while recording: smoothed, larger, and fading away when it's still")
         }
         if !model.touches.isEmpty {
             ripplesAndZooms

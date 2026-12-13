@@ -350,7 +350,7 @@ struct MakeVideoSheet: View {
             Text(made.map { $0.files.isEmpty ? "No files exported" : "Export complete" } ?? "Auto-Create & Export")
                 .font(.title2.weight(.semibold))
             if made == nil {
-                Text("Create and save a finished video automatically. Orbito chooses a section of your recording, applies a template, adjusts the camera and exports for your destination. This changes your current edit; Undo restores the edit but keeps exported files.")
+                Text("Create and save a finished video automatically. Bezelcut chooses a section of your recording, applies a template, adjusts the camera and exports for your destination. This changes your current edit; Undo restores the edit but keeps exported files.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if let made {

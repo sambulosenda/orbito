@@ -13,6 +13,15 @@ struct RenderedSceneSection: View {
     @State private var problem: String?
 
     var body: some View {
+        // With no scene on this Mac and none to download there is nothing to choose, so the
+        // section stays out of the way. A project already in a scene keeps it, to get back to None.
+        VStack(spacing: 0) {
+            if !shots.isEmpty || model.scene != nil { section }
+        }
+        .task { await refresh() }
+    }
+
+    private var section: some View {
         InspectorSection("Rendered Scene", id: "Rendered Scene") {
             InspectorTiles(title: "Rendered Scene", selection: Binding(get: { model.scene?.id }, set: { choose($0) }),
                            items: [TileItem(String?.none, "None", help: "The 3D devices, as usual") { NoSceneArt() }] + shots.map(tile),
@@ -38,7 +47,6 @@ struct RenderedSceneSection: View {
             }
         }
         .help("A photographed-looking room with your recording on its screens")
-        .task { await refresh() }
     }
 
     private func refresh() async {

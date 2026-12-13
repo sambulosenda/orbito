@@ -16,17 +16,17 @@ public struct MacWindow: Identifiable, Equatable, Sendable {
 }
 
 public enum MacWindowRecorder {
-    /// Whether Orbito may record the screen. Asks nothing.
+    /// Whether Bezelcut may record the screen. Asks nothing.
     public static var allowed: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Asks to record the screen: the system's question the first time, nothing after that (the
     /// answer is then changed in System Settings). True if allowed now; a newly given permission
-    /// usually counts only after Orbito is reopened.
+    /// usually counts only after Bezelcut is reopened.
     @discardableResult
     public static func requestAccess() -> Bool { CGRequestScreenCaptureAccess() }
 
     /// The windows open on screen that are worth recording: other apps' ordinary windows, not
-    /// Orbito's own, nor menus, panels or the Dock. Empty when recording isn't allowed.
+    /// Bezelcut's own, nor menus, panels or the Dock. Empty when recording isn't allowed.
     public static func windows() async -> [MacWindow] {
         guard allowed,
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return [] }
@@ -55,7 +55,7 @@ public enum MacWindowRecorder {
 
 /// A recording of one window in progress, written to a movie as it goes, with every click and
 /// drag inside the window noted (they become the recording's taps, for ripples and zooms) and the
-/// pointer's path recorded beside it: the movie leaves the system's pointer out, and Orbito draws
+/// pointer's path recorded beside it: the movie leaves the system's pointer out, and Bezelcut draws
 /// its own along the path (smoothed, larger, fading when still). The window is recorded on its
 /// own: what covers it isn't, and it can move.
 public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -91,7 +91,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     private var ownerPID: pid_t?
 
     /// Whether shortcuts are recorded (Mac › Record › Show Keyboard Shortcuts); they also need
-    /// Orbito to be allowed to use Accessibility, which seeing keys pressed in another app takes.
+    /// Bezelcut to be allowed to use Accessibility, which seeing keys pressed in another app takes.
     public static var recordsShortcuts: Bool {
         get { UserDefaults.standard.bool(forKey: "recordKeyboardShortcuts") }
         set { UserDefaults.standard.set(newValue, forKey: "recordKeyboardShortcuts") }
@@ -109,7 +109,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// once the first frame is written.
     public static func start(_ window: MacWindow, to url: URL) async throws -> MacWindowRecording {
         guard MacWindowRecorder.allowed else {
-            throw SimulatorError.failed("Orbito isn't allowed to record the screen. Turn it on under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Orbito.")
+            throw SimulatorError.failed("Bezelcut isn't allowed to record the screen. Turn it on under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Bezelcut.")
         }
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         guard let scWindow = content.windows.first(where: { $0.windowID == window.id }) else {
@@ -126,7 +126,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        // Orbito draws the pointer itself, along the path recorded below.
+        // Bezelcut draws the pointer itself, along the path recorded below.
         config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB

@@ -202,7 +202,7 @@ final class DuoSimulatorTests: XCTestCase {
         XCTAssertNil(SimulatorRecording.onlyLit(listedIn: midFold))
     }
 
-    /// A take of a booted foldable Simulator that Orbito folds itself, when DUO_SIM names one
+    /// A take of a booted foldable Simulator that Bezelcut folds itself, when DUO_SIM names one
     /// and ORBITO_DUO_POSE the built duo-pose (a diagnostic): DUO_POSES ("open,closed,book")
     /// are asked for two seconds apart.
     func testAFoldableSimulatorIsFoldedWhileRecorded() async throws {

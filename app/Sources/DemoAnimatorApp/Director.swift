@@ -315,7 +315,7 @@ extension AppModel {
         let known = knownControls
         let found: [TapTarget] = await Task.detached(priority: .userInitiated) {
             zip(frames.indices, frames).compactMap { i, frame in
-                // A tap Orbito made itself: the control it read off the app, not one guessed from
+                // A tap Bezelcut made itself: the control it read off the app, not one guessed from
                 // the picture (whose words, read back off small type, come out wrong). A name
                 // that's no good for a callout leaves it without one: words read off the picture
                 // there may be something else's (a street name on the map under a button).

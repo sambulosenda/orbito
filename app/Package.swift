@@ -13,7 +13,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "demo-animator-cli", targets: ["demo-animator-cli"]),
-        .executable(name: "orbito-mcp", targets: ["orbito-mcp"]),
+        .executable(name: "bezelcut-mcp", targets: ["bezelcut-mcp"]),
         .executable(name: "DemoAnimatorApp", targets: ["DemoAnimatorApp"]),
     ],
     dependencies: appStore ? [] : [.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")],
@@ -36,11 +36,12 @@ let package = Package(
         ),
         .target(name: "AnimatorKit", dependencies: ["AnimatorBindings"]),
         .executableTarget(name: "demo-animator-cli", dependencies: ["AnimatorKit"]),
-        .executableTarget(name: "orbito-mcp", dependencies: ["AnimatorKit"]),
+        // The agent server. Its folder keeps the name from before the app was renamed (Orbito to Bezelcut).
+        .executableTarget(name: "bezelcut-mcp", dependencies: ["AnimatorKit"], path: "Sources/orbito-mcp"),
         .executableTarget(name: "DemoAnimatorApp",
                           dependencies: ["AnimatorKit"] + (appStore ? [] : [.product(name: "Sparkle", package: "Sparkle")]),
                           swiftSettings: appStore ? [.define("APP_STORE")] : []),
         // `swift test`. The CLI and MCP server are dependencies so end-to-end checks always run the build under test.
-        .testTarget(name: "AnimatorKitTests", dependencies: ["AnimatorKit", "demo-animator-cli", "orbito-mcp"]),
+        .testTarget(name: "AnimatorKitTests", dependencies: ["AnimatorKit", "demo-animator-cli", "bezelcut-mcp"]),
     ]
 )

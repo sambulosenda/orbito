@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds duo-pose (app/Tools/duo-pose): the tool Orbito runs inside an iPhone Duo simulator to
+# Builds duo-pose (app/Tools/duo-pose): the tool Bezelcut runs inside an iPhone Duo simulator to
 # fold and turn it. It's an iOS Simulator program, so it needs Xcode's simulator SDK; without
-# one this says so and leaves no file, and Orbito's pose buttons only mark the poses.
+# one this says so and leaves no file, and Bezelcut's pose buttons only mark the poses.
 #
 #   scripts/build-duo-pose.sh <output file>
 set -euo pipefail

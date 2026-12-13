@@ -1,23 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// Settings section (⌘,) for connecting Orbito's built-in MCP server (`orbito-mcp`) to Claude
+/// Settings section (⌘,) for connecting Bezelcut's built-in MCP server (`bezelcut-mcp`) to Claude
 /// Desktop, Claude Code, Cursor, ChatGPT and VS Code with one click.
 struct MCPSettings: View {
     @State private var status = ""
     @AppStorage(AgentBridge.enabledKey) private var agentsWork = true
 
-    /// Where the bundled `orbito-mcp` binary lives.
+    /// Where the bundled `bezelcut-mcp` binary lives.
     static var serverPath: String {
-        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("orbito-mcp"),
+        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("bezelcut-mcp"),
            FileManager.default.fileExists(atPath: sibling.path) {
             return sibling.path
         }
-        return "/Applications/Orbito.app/Contents/MacOS/orbito-mcp"
+        return "/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp"
     }
 
     static var isBundled: Bool {
-        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("orbito-mcp") {
+        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("bezelcut-mcp") {
             return FileManager.default.fileExists(atPath: sibling.path)
         }
         return false
@@ -27,7 +27,7 @@ struct MCPSettings: View {
         """
         {
           "mcpServers": {
-            "orbito": {
+            "bezelcut": {
               "command": "\(serverPath)"
             }
           }
@@ -36,7 +36,7 @@ struct MCPSettings: View {
     }
 
     static var claudeCodeCommand: String {
-        "claude mcp add orbito -- \"\(serverPath)\""
+        "claude mcp add bezelcut -- \"\(serverPath)\""
     }
 
     var body: some View {
@@ -101,7 +101,9 @@ struct MCPSettings: View {
         status = note
     }
 
-    /// Safely merges `"orbito": { "command": serverPath }` into a client's `mcpServers` JSON file.
+    /// Safely merges `"bezelcut": { "command": serverPath }` into a client's `mcpServers` JSON file,
+    /// in place of an `"orbito"` entry that ran this server under its old name (so the tools aren't
+    /// there twice).
     /// A file it can't read as a JSON object (comments, a trailing comma) is left as it is, since
     /// writing it back would lose the client's other servers and settings.
     private func installConfig(at url: URL, appName: String) {
@@ -113,18 +115,22 @@ struct MCPSettings: View {
                 if !String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                           obj["mcpServers"] == nil || obj["mcpServers"] is [String: Any] else {
-                        status = "\(url.lastPathComponent) isn't plain JSON Orbito can safely change (it may have comments or a trailing comma), so it was left alone. Use Copy JSON Config and add Orbito by hand."
+                        status = "\(url.lastPathComponent) isn't plain JSON Bezelcut can safely change (it may have comments or a trailing comma), so it was left alone. Use Copy JSON Config and add Bezelcut by hand."
                         return
                     }
                     root = obj
                 }
             }
             var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
-            servers["orbito"] = ["command": Self.serverPath]
+            if let old = servers["orbito"] as? [String: Any], let command = old["command"] as? String,
+               command.hasSuffix("/orbito-mcp") || command.hasSuffix("/bezelcut-mcp") {
+                servers["orbito"] = nil
+            }
+            servers["bezelcut"] = ["command": Self.serverPath]
             root["mcpServers"] = servers
             let encoded = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
             try encoded.write(to: url, options: .atomic)
-            status = "Installed Orbito MCP in \(appName). Restart \(appName) to connect."
+            status = "Installed Bezelcut MCP in \(appName). Restart \(appName) to connect."
         } catch {
             status = "Couldn't write \(url.lastPathComponent): \(error.localizedDescription)"
         }

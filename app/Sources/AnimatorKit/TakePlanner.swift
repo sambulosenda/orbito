@@ -1,6 +1,6 @@
 import Foundation
 
-/// How Orbito plays an app by itself, with no one to say what to show: rules over what a screen
+/// How Bezelcut plays an app by itself, with no one to say what to show: rules over what a screen
 /// shows (a `SimulatorTree`) that find its tab bar, its main button, the buttons that get past
 /// onboarding, and what mustn't be tapped (a purchase, a deletion, signing out) or can't be got
 /// past (a sign-in).

@@ -60,7 +60,7 @@ enum Polar {
 }
 
 /// Whether this copy of the app has been paid for. Until it has, everything works and exports
-/// carry a small "Made with Orbito" mark (`Watermark`); a licence key takes the mark off.
+/// carry a small "Made with Bezelcut" mark (`Watermark`); a licence key takes the mark off.
 ///
 /// The key is checked with Polar when it is entered and about once a day after that, when
 /// there's a connection. Without one the app carries on as it was: nobody loses what they paid
@@ -125,7 +125,7 @@ final class Licence {
                     // place on this Mac: hand that back, so the key isn't one Mac short where
                     // it belongs.
                     _ = try? await Polar.post("deactivate", who.merging(["activation_id": id]) { a, _ in a })
-                    problem = "That key is for a different app, not Orbito."
+                    problem = "That key is for a different app, not Bezelcut."
                     return
                 }
                 keep(key: key, activation: id)
@@ -182,11 +182,11 @@ final class Licence {
                     UserDefaults.standard.set(Date(), forKey: Self.checkedName)
                 } else {
                     keep(key: nil, activation: nil)
-                    problem = "The licence key that was on this Mac is no longer valid, so exports carry the Orbito mark again."
+                    problem = "The licence key that was on this Mac is no longer valid, so exports carry the Bezelcut mark again."
                 }
             case 404:
                 keep(key: nil, activation: nil)
-                problem = "The licence key that was on this Mac is no longer valid, so exports carry the Orbito mark again."
+                problem = "The licence key that was on this Mac is no longer valid, so exports carry the Bezelcut mark again."
             default:
                 break
             }
@@ -213,7 +213,7 @@ struct LicenceSettings: View {
                         .disabled(licence.working)
                 }
             } else {
-                Text("Orbito is free to use. Exports carry a small “\(Watermark.text)” mark; a licence takes it off.")
+                Text("Bezelcut is free to use. Exports carry a small “\(Watermark.text)” mark; a licence takes it off.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

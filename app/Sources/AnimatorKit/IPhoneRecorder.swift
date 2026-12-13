@@ -99,7 +99,7 @@ public final class IPhoneRecording: NSObject, ScreenRecording, AVCaptureFileOutp
         // The screen counts as a camera, and its sound as a microphone. Without the screen there's
         // nothing to record; without the sound, the picture still is.
         guard await AVCaptureDevice.requestAccess(for: .video) else {
-            throw SimulatorError.failed("Orbito isn't allowed to record \(device.kind) screens. Allow it under Camera in System Settings › Privacy & Security.")
+            throw SimulatorError.failed("Bezelcut isn't allowed to record \(device.kind) screens. Allow it under Camera in System Settings › Privacy & Security.")
         }
         _ = await AVCaptureDevice.requestAccess(for: .audio)
         guard let capture = AVCaptureDevice(uniqueID: device.id) else {
