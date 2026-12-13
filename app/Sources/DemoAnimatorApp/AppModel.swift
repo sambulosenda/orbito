@@ -121,6 +121,15 @@ final class AppModel {
     var backgroundVideo: URL? { didSet { pushBackground() } }
     /// A picture lighting the device in place of the studio (Scene › Studio Light).
     var environmentImage: URL? { didSet { preview.setEnvironment(environmentImage) } }
+    /// The pre-rendered scene the recordings play in, in place of the 3D devices (Scene ›
+    /// Rendered Scene). Nil: the devices.
+    var scene: SceneChoice? {
+        didSet {
+            guard scene != oldValue else { return }
+            let options = scene?.options
+            Task { await preview.setScene(options) }
+        }
+    }
     /// The device's resting size for an output shape. A wide frame takes a larger phone: at the
     /// usual 78% of the height, most of a 16:9 picture is backdrop.
     nonisolated static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
@@ -814,7 +823,7 @@ final class AppModel {
                              captions: file.captions ?? CaptionTrack(),
                              offLanes: Set(file.offLanes ?? []),
                              environmentImage: file.environmentImage,
-                             callouts: file.callouts ?? []))
+                             callouts: file.callouts ?? [], scene: file.scene))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
             notes.load(file.notes ?? [])
@@ -1117,6 +1126,7 @@ final class AppModel {
         var offLanes: Set<TrackLane> = []
         var environmentImage: URL? = nil
         var callouts: [Callout] = []
+        var scene: SceneChoice? = nil
     }
 
     /// The in and out points, in seconds of the edited video. They are kept by the preview,
@@ -1150,7 +1160,7 @@ final class AppModel {
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
                  rotationMarkers: rotationMarkers, foldMarkers: foldMarkers, outerVideo: outerVideo, outerVideoOffset: outerVideoOffset,
                  captions: captions, offLanes: offLanes,
-                 environmentImage: environmentImage, callouts: callouts)
+                 environmentImage: environmentImage, callouts: callouts, scene: scene)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -1371,6 +1381,7 @@ final class AppModel {
         if a.motion != b.motion { return "Motion Preset" }
         if a.aspect != b.aspect { return "Format" }
         if a.environmentImage != b.environmentImage { return "Studio Light" }
+        if a.scene != b.scene { return "Rendered Scene" }
         if a.style != b.style { return Self.styleStepName(a.style, b.style) }
         return "Background Change"
     }
@@ -1495,6 +1506,7 @@ final class AppModel {
         backgroundImage = s.backgroundImage
         backgroundVideo = s.backgroundVideo
         environmentImage = s.environmentImage
+        scene = s.scene
         style = s.style
         audio = s.audio
         titles = s.titles
@@ -1728,6 +1740,7 @@ final class AppModel {
         backgroundVideo = other.backgroundVideo
         style = other.style
         environmentImage = other.environmentImage
+        scene = other.scene
     }
 
     // MARK: Taps
@@ -3256,6 +3269,7 @@ final class AppModel {
         options.motion = motion
         options.background = background
         options.environment = environmentImage
+        options.scene = scene?.options
         options.style = style
         options.primaryPlacement = primaryPlacement
         options.primaryVisibleEnd = primaryVisibleEnd

@@ -45,6 +45,7 @@ extension AppModel {
             lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString },
             environmentImage: environmentImage)
         file.callouts = callouts.isEmpty ? nil : callouts
+        file.scene = scene
         file.notes = notes.saved
         file.bookmarks = FileAccess.bookmarks(for: file.files)
         return file

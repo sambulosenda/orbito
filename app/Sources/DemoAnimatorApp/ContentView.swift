@@ -220,8 +220,9 @@ struct StyleChip: View {
             model.switchMode(to: .style)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "paintpalette")
-                Text("\(model.currentPreset.title) · \(look)")
+                // A rendered scene has its own camera move and light: name it, not the 3D ones.
+                Image(systemName: model.scene == nil ? "paintpalette" : "photo")
+                Text(model.scene?.title ?? "\(model.currentPreset.title) · \(look)")
             }
             .font(.callout)
             .padding(.horizontal, 10)

@@ -1340,6 +1340,25 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
     }
 }
 
+/// One screen of a pre-rendered scene, for [`FrameRenderer::render_frame_scene`].
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SceneScreen {
+    /// The recording's IOSurface; 0 leaves the screen dark, as rendered.
+    pub surface: u64,
+    /// Where the picture's top-left, top-right, bottom-right and bottom-left corners sit in the
+    /// frame: eight numbers, x then y each, as fractions of the frame from its top left.
+    pub corners: Vec<f32>,
+    /// The screen's shape, width / height. The recording covers it, cropped about its middle.
+    pub aspect: f32,
+    /// The scene pack's gain for this screen's glow on the room.
+    pub spill_gain: f32,
+    /// Clockwise quarter turns that bring the stored recording upright.
+    pub quarter_turns: u32,
+    /// The part of the upright recording shown: x, y, width, height as fractions of it
+    /// (0, 0, 1, 1 for all of it).
+    pub crop: Vec<f32>,
+}
+
 #[derive(uniffi::Object)]
 pub struct FrameRenderer {
     // Serialises frames: the engine has one uniform buffer and one MSAA target.
@@ -1718,6 +1737,72 @@ impl FrameRenderer {
             bg_view.as_ref(),
             &output.create_view(&Default::default()),
         );
+        engine.wait(idx);
+        Ok(())
+    }
+
+    /// Renders one frame of a pre-rendered scene: `plate_surface` is the room with dark screens,
+    /// `matte_surface` each screen's coverage (grey, stacked top to bottom in `screens` order) and
+    /// `spill_surface` each screen's glow on the room (side by side, square-root encoded; 0 for
+    /// none). Each screen's recording is put on it through its corners. `brightness` 1 shows a
+    /// recording's white as the frame's white. `view` is the part of the plate the output shows:
+    /// x, y, width, height as fractions of it (0, 0, 1, 1 for all of it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_scene(
+        &self,
+        t: f64,
+        plate_surface: u64,
+        matte_surface: u64,
+        spill_surface: u64,
+        screens: Vec<SceneScreen>,
+        brightness: f32,
+        view: Vec<f32>,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let view: [f32; 4] = view.as_slice().try_into().map_err(|_| RenderError::InvalidInput {
+            message: format!("the view has {} numbers, expected 4 (x, y, width, height)", view.len()),
+        })?;
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let wrap = |ptr: u64| -> Result<wgpu::TextureView, RenderError> {
+            Ok(unsafe { apple::wrap_surface(&engine, ptr, false)? }.create_view(&Default::default()))
+        };
+        let plate = wrap(plate_surface)?;
+        let matte = wrap(matte_surface)?;
+        let spill = if spill_surface == 0 { None } else { Some(wrap(spill_surface)?) };
+        let mut recordings: Vec<Option<wgpu::TextureView>> = Vec::with_capacity(screens.len());
+        for s in &screens {
+            if s.corners.len() != 8 {
+                return Err(RenderError::InvalidInput { message: format!("a screen has {} corner numbers, expected 8", s.corners.len()) });
+            }
+            if s.crop.len() != 4 || s.crop[2] <= 0.0 || s.crop[3] <= 0.0 {
+                return Err(RenderError::InvalidInput { message: format!("a screen's crop is {:?}, expected x, y, width, height", s.crop) });
+            }
+            recordings.push(if s.surface == 0 { None } else { Some(wrap(s.surface)?) });
+        }
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let plate_screens: Vec<engine::PlateScreen> = screens
+            .iter()
+            .zip(&recordings)
+            .map(|(s, recording)| {
+                let c = &s.corners;
+                engine::PlateScreen {
+                    recording: recording.as_ref(),
+                    corners: [[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]],
+                    aspect: s.aspect,
+                    spill_gain: s.spill_gain,
+                    quarter_turns: s.quarter_turns,
+                    crop: [s.crop[0], s.crop[1], s.crop[2], s.crop[3]],
+                }
+            })
+            .collect();
+        let frame = engine::PlateFrame { plate: &plate, matte: &matte, spill: spill.as_ref(), screens: &plate_screens, brightness, view };
+        let idx = engine.render_plate(t, &frame, &output.create_view(&Default::default()));
         engine.wait(idx);
         Ok(())
     }

@@ -1,0 +1,4 @@
+# Downloaded textures and models (fetch_assets.py), rendered scene packs and preview videos: local only
+assets/
+packs/
+out/

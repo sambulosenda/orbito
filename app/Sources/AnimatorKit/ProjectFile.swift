@@ -130,6 +130,8 @@ public struct ProjectFile: Codable, Sendable {
     public var lockedDeviceTracks: [UUID]? = nil
     /// A picture lighting the device in place of the studio.
     public var environmentImage: URL? = nil
+    /// The pre-rendered scene the recordings play in, in place of the 3D devices.
+    public var scene: SceneChoice? = nil
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
     /// app. Nil when saved by the copy that isn't sandboxed.
     public var bookmarks: [String: Data]? = nil
@@ -417,6 +419,7 @@ extension ProjectFile {
         o.motion = motion
         o.background = background
         o.environment = environmentImage
+        o.scene = scene?.options
         o.style = style
         o.primaryPlacement = primaryPlacement ?? PrimaryPlacement()
         o.primaryVisibleEnd = primaryVisibleEnd

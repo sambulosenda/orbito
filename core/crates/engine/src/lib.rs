@@ -20,6 +20,7 @@ pub mod model;
 pub mod motion;
 pub mod overlay;
 pub mod palette;
+pub mod plate;
 pub mod touch;
 pub mod transition;
 pub mod touch_detect;
@@ -30,6 +31,7 @@ use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
+pub use plate::{PlateFrame, PlateScreen};
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
 pub use duo::{DuoPose, FoldMarker};
 pub use overlay::{Anim, Depth, OverlayLayer, Piece};
@@ -863,6 +865,8 @@ pub struct Engine {
     face_pipe: wgpu::RenderPipeline,
     dof: std::sync::OnceLock<Dof>,
     bloom: std::sync::OnceLock<Bloom>,
+    /// Pipelines for pre-rendered scenes, made on the first such frame.
+    plate: std::sync::OnceLock<plate::Plate>,
     touches: Vec<TouchTrack>,
     /// A Mac recording's pointer path (input-video seconds), drawn as a pointer, and its height in
     /// screen heights.
@@ -1805,6 +1809,7 @@ impl Engine {
             face_pipe,
             dof: std::sync::OnceLock::new(),
             bloom: std::sync::OnceLock::new(),
+            plate: std::sync::OnceLock::new(),
             touches: Vec::new(),
             pointer: None,
             pointer_height: 0.0,
@@ -3461,10 +3466,24 @@ impl Engine {
     /// Lens blur, bloom, Front titles and the encode to `output`, from the linear scene `src`
     /// and the premultiplied Front layer `front`, at output time `t`.
     fn encode_post(&self, enc: &mut wgpu::CommandEncoder, t: f64, src: &wgpu::TextureView, front: &wgpu::TextureView, output: &wgpu::TextureView) {
+        self.encode_post_lens(enc, t, src, front, output, true)
+    }
+
+    /// [`encode_post`](Self::encode_post), with the lens blur left out when `lens` is false: for
+    /// a picture that has no depth of its own (a pre-rendered scene).
+    pub(crate) fn encode_post_lens(
+        &self,
+        enc: &mut wgpu::CommandEncoder,
+        t: f64,
+        src: &wgpu::TextureView,
+        front: &wgpu::TextureView,
+        output: &wgpu::TextureView,
+        lens: bool,
+    ) {
         let st = &self.cfg.style;
         let black = &self.black_view;
         let mut color = src;
-        if self.lens_blur_at(t) {
+        if lens && self.lens_blur_at(t) {
             let d = self.dof.get_or_init(|| self.make_dof());
             self.fullscreen_with(enc, &d.coc_pipe, [black, black, black], &d.coc, None, Some(&d.depth_group));
             self.fullscreen(enc, &d.dof_pipe, [src, &d.coc, black], &d.out, None);

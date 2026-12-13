@@ -619,6 +619,7 @@ struct ScenePage: View {
         InspectorGroupHeader("Stage")
             .task(id: "\(model.studioImageKey)|\(model.style.stageProps)") { model.refreshStageImages() }
         StageSection()
+        RenderedSceneSection()
         InspectorGroupHeader("Camera")
         SceneCameraSection()
         InspectorGroupHeader("Effects")
@@ -853,6 +854,8 @@ struct StageSection: View {
                 set: { next in
                     model.style.stage = next
                     if next != .none {
+                        // A desk stage is drawn round the 3D devices: it takes the place of a rendered scene.
+                        model.scene = nil
                         if next == .oak { model.style.studio = .bright }
                         else if next == .obsidian || next == .midnight { model.style.studio = .rim }
                         else if model.style.studio == .bright || model.style.studio == .rim { model.style.studio = .soft }

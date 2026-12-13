@@ -2672,3 +2672,102 @@ fn fs_face(in: FaceOut) -> @location(0) vec4<f32> {
     let a = (inside + shadow * (1.0 - inside)) * g.face.w;
     return vec4<f32>(col * inside * g.face.w, a);
 }
+
+// ---------- pre-rendered scenes: recordings on a plate's screens (plate.rs) ----------
+
+// One screen of a pre-rendered scene.
+struct PlateParams {
+    // Rows of the matrix taking a frame position (uv, y down) to the picture's uv.
+    h0: vec4<f32>,
+    h1: vec4<f32>,
+    h2: vec4<f32>,
+    // The screen's index among the scene's screens, their count, its shape (width / height) and
+    // the recording's clockwise quarter turns.
+    slot: vec4<f32>,
+    // Screen brightness, the glow's gain, 1 when the scene has a glow picture.
+    light: vec4<f32>,
+    // The part of the plate the output shows: x, y, width, height as fractions of the plate.
+    view: vec4<f32>,
+    // The part of the upright recording shown: x, y, width, height as fractions of it.
+    crop: vec4<f32>,
+};
+@group(2) @binding(0) var<uniform> plate: PlateParams;
+// The recording's average colour, one texel.
+@group(2) @binding(1) var plate_mean: texture_2d<f32>;
+
+// The room, in its finished colours.
+@fragment
+fn fs_plate_base(in: BgOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(textureSampleLevel(video_tex, video_samp, plate.view.xy + in.uv * plate.view.zw, 0.0).rgb, 1.0);
+}
+
+// A recording's average colour: a grid of samples over all of it, into one texel.
+@fragment
+fn fs_plate_mean(in: BgOut) -> @location(0) vec4<f32> {
+    var acc = vec3<f32>(0.0);
+    for (var j = 0; j < 32; j++) {
+        for (var i = 0; i < 32; i++) {
+            acc += textureSampleLevel(video_tex, video_samp, (vec2<f32>(f32(i), f32(j)) + 0.5) / 32.0, 0.0).rgb;
+        }
+    }
+    return vec4<f32>(acc / 1024.0, 1.0);
+}
+
+// A frame position to the stored recording's uv: through the screen's corners to the upright
+// picture, which the kept part of the recording covers (cut about its middle where the shapes
+// differ), then undoing its turns.
+fn plate_stored_uv(p: vec2<f32>, stored: vec2<f32>) -> vec2<f32> {
+    let q = vec3<f32>(p, 1.0);
+    let uv = vec2<f32>(dot(plate.h0.xyz, q), dot(plate.h1.xyz, q)) / dot(plate.h2.xyz, q);
+    let turns = u32(plate.slot.w + 0.5);
+    var shape = stored.x / stored.y;
+    if (turns == 1u || turns == 3u) { shape = 1.0 / shape; }
+    let d = plate.crop.xy + cover(uv, plate.slot.z, shape * plate.crop.z / plate.crop.w) * plate.crop.zw;
+    if (turns == 1u) { return vec2<f32>(d.y, 1.0 - d.x); }
+    if (turns == 2u) { return vec2<f32>(1.0 - d.x, 1.0 - d.y); }
+    if (turns == 3u) { return vec2<f32>(1.0 - d.y, d.x); }
+    return d;
+}
+
+// One screen's light, added to the room: the recording where the matte says the screen shows,
+// and its glow on everything else. Sources: the recording (video_tex), the stacked mattes
+// (bg_tex) and the glow pictures side by side (small_tex). Mattes and glows arrive through an
+// sRGB decode; `to_srgb` gives their stored values back.
+@fragment
+fn fs_plate_screen(in: BgOut) -> @location(0) vec4<f32> {
+    let step = abs(vec2<f32>(dpdx(in.uv.x), dpdy(in.uv.y))) * plate.view.zw;
+    // Where this pixel is on the plate.
+    let at = plate.view.xy + in.uv * plate.view.zw;
+    let count = max(plate.slot.y, 1.0);
+    // The matte's band for this screen, kept half a texel inside it.
+    let msize = vec2<f32>(textureDimensions(bg_tex));
+    let mv = clamp((at.y + plate.slot.x) / count, plate.slot.x / count + 0.5 / msize.y, (plate.slot.x + 1.0) / count - 0.5 / msize.y);
+    let covered = to_srgb(textureSampleLevel(bg_tex, video_samp, vec2<f32>(at.x, mv), 0.0).rgb).g;
+    var c = vec3<f32>(0.0);
+    if (covered > 0.003) {
+        let dims = vec2<f32>(textureDimensions(video_tex));
+        let uv = plate_stored_uv(at, dims);
+        let ux = plate_stored_uv(at + vec2<f32>(step.x, 0.0), dims) - uv;
+        let uy = plate_stored_uv(at + vec2<f32>(0.0, step.y), dims) - uv;
+        // The recording has no mips: average a grid of samples over the pixel's footprint, as
+        // many as it takes (each sample already blends 2 x 2 texels).
+        let foot = max(length(ux * dims), length(uy * dims));
+        let n = i32(clamp(ceil(foot * 0.5), 1.0, 6.0));
+        var acc = vec3<f32>(0.0);
+        for (var j = 0; j < n; j++) {
+            for (var i = 0; i < n; i++) {
+                let o = (vec2<f32>(f32(i), f32(j)) + 0.5) / f32(n) - 0.5;
+                let s = clamp(uv + ux * o.x + uy * o.y, vec2<f32>(0.0), vec2<f32>(1.0));
+                acc += textureSampleLevel(video_tex, video_samp, s, 0.0).rgb;
+            }
+        }
+        c = acc / f32(n * n) * covered;
+    }
+    if (plate.light.z > 0.5) {
+        let ssize = vec2<f32>(textureDimensions(small_tex));
+        let su = clamp((at.x + plate.slot.x) / count, plate.slot.x / count + 0.5 / ssize.x, (plate.slot.x + 1.0) / count - 0.5 / ssize.x);
+        let code = to_srgb(textureSampleLevel(small_tex, video_samp, vec2<f32>(su, at.y), 0.0).rgb);
+        c += code * code * plate.light.y * textureLoad(plate_mean, vec2<i32>(0, 0), 0).rgb;
+    }
+    return vec4<f32>(c * plate.light.x, 0.0);
+}

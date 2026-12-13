@@ -631,7 +631,47 @@ extension AgentBridge {
                 throw Refusal("BAD_REQUEST", "stage is one of \(Stage.names.map(\.0).joined(separator: ", ")).")
             }
             parts.append("Stage")
-            changes.append { model.style.stage = stage }
+            changes.append {
+                model.style.stage = stage
+                if stage != .none { model.scene = nil }
+            }
+        }
+        // A pre-rendered scene in place of the 3D devices.
+        let sceneName = (args["scene"] as? String)?.lowercased()
+        let sceneBrightness = Self.number(args["scene_brightness"]).map { Float(min(max($0, 0.4), 1.3)) }
+        let sceneScreen = (args["scene_screen"] as? String)?.lowercased()
+        if sceneName != nil || sceneBrightness != nil || sceneScreen != nil {
+            let shots = SceneLibrary.installed()
+            let id = sceneName ?? model.scene?.id
+            var chosen: SceneLibrary.Shot?
+            if let id, id != "none" {
+                guard let shot = shots.first(where: { $0.id == id }) else {
+                    let have = shots.map(\.id).joined(separator: ", ")
+                    throw Refusal("BAD_REQUEST", have.isEmpty ? "No scenes are on this Mac yet: download one under Scene › Rendered Scene."
+                                                              : "scene is none or one of: \(have).")
+                }
+                chosen = shot
+            } else if sceneName == nil {
+                throw Refusal("BAD_REQUEST", "scene_brightness and scene_screen go with a scene: give scene too.")
+            }
+            if let sceneScreen, sceneScreen != "auto", let chosen, !chosen.screens.contains(sceneScreen) {
+                throw Refusal("BAD_REQUEST", "scene_screen is auto or one of: \(chosen.screens.joined(separator: ", ")).")
+            }
+            parts.append("Rendered Scene")
+            changes.append {
+                guard let chosen else { model.scene = nil; return }
+                var next = model.scene ?? SceneChoice(id: chosen.id)
+                if next.id != chosen.id {
+                    next.id = chosen.id
+                    next.mainScreen = nil
+                    // A scene is taken in its own shape.
+                    if chosen.portrait != (model.aspect != .landscape) { model.aspect = chosen.portrait ? .portrait : .landscape }
+                }
+                if let sceneBrightness { next.brightness = sceneBrightness }
+                if let sceneScreen { next.mainScreen = sceneScreen == "auto" ? nil : sceneScreen }
+                model.scene = next
+                if model.style.stage != .none { model.style.stage = .none }
+            }
         }
         if let props = args["stage_props"] as? Bool {
             parts.append("Desk Props")
@@ -679,6 +719,9 @@ extension AgentBridge {
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
             : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+        if let scene = model.scene {
+            r["scene"] = ["id": scene.id, "brightness": Double(scene.brightness), "screen": scene.mainScreen ?? "auto"] as [String: Any]
+        }
         if model.style.stage != .none {
             r["stage"] = model.style.stage.id
             r["stage_props"] = model.style.stageProps
