@@ -129,7 +129,7 @@
     }
   }
 
-  // Templates: seven names, one stage.
+  // Templates: twelve names, one stage.
   const reelStage = document.getElementById('reelStage');
   const reelTabs = [...document.querySelectorAll('#reelList [role="tab"]')];
   if (reelStage && reelTabs.length) {

@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bezelcut — 3D Device Mockups &amp; App Demo Videos for Mac</title>
-<meta name="description" content="Turn screen recordings and iOS Simulator captures into studio-lit 3D app trailers automatically. No keyframe homework. $49 one-time for Mac.">
+<title>Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac</title>
+<meta name="description" content="Drop in a screen recording. Bezelcut finds every tap, moves the camera and trims the waits, then exports a studio-lit 3D app demo video in every shape. Free for Mac, $49 once.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Bezelcut">
 <meta property="og:url" content="https://bezelcut.com/">
-<meta property="og:title" content="Bezelcut — 3D Device Mockups &amp; App Demo Videos for Mac">
+<meta property="og:title" content="Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac">
 <meta property="og:description" content="Drop in a recording of your iPhone, Android or Mac app. Bezelcut stages it on studio-lit 3D hardware, follows every tap with camera moves and exports every aspect ratio at once. Free to use, $49 once.">
 <meta property="og:image" content="https://bezelcut.com/media/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Bezelcut — studio-lit 3D app demos, cut automatically.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Bezelcut — 3D Device Mockups &amp; App Demo Videos for Mac">
+<meta name="twitter:title" content="Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac">
 <meta name="twitter:description" content="Screen recordings and iOS Simulator captures, staged on studio-lit 3D hardware with camera moves on every tap. Every aspect ratio at once. Free to use, $49 once.">
 <meta name="twitter:image" content="https://bezelcut.com/media/og.jpg">
 <meta name="twitter:image:alt" content="Bezelcut — studio-lit 3D app demos, cut automatically.">
@@ -25,9 +25,9 @@
 <link rel="icon" href="/favicon.png">
 <link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/media/hero-film.webp" as="image" type="image/webp" fetchpriority="high">
-<link rel="preload" href="/media/before-raw.webp" as="image" type="image/webp">
-<link rel="stylesheet" href="/styles.css">
+<link rel="preload" href="/media/v3/scrub/1600/001.webp" as="image" type="image/webp" fetchpriority="high" media="(min-width: 721px)">
+<link rel="preload" href="/media/v3/scrub/960/001.webp" as="image" type="image/webp" fetchpriority="high" media="(max-width: 720px)">
+<link rel="stylesheet" href="/next.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -196,16 +196,16 @@
 }
 </script>
 </head>
-<body>
+<body id="top">
 <a class="skip" href="#main">Skip to content</a>
 
 <div class="ph-banner" id="phBanner" role="region" aria-label="Product Hunt launch offer" hidden>
-  <div class="wrap ph-banner-inner">
-    <p class="ph-banner-text">
+  <div class="wrap ph-inner">
+    <p class="ph-text">
       <span class="ph-dot" aria-hidden="true"></span>
       <span>Welcome from Product Hunt — use code <button class="ph-code" type="button" data-copy-code="PRODUCTHUNT">PRODUCTHUNT</button> for <strong>25% off</strong> ($36.75 once, 3 Macs).</span>
     </p>
-    <div class="ph-banner-actions">
+    <div class="ph-actions">
       <a class="ph-cta" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Claim 25% off →</a>
       <button class="ph-close" type="button" id="phClose" aria-label="Dismiss banner">
         <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -214,32 +214,31 @@
   </div>
 </div>
 
-<div class="sticky-nav" id="stickyNav" aria-hidden="true">
-  <div class="wrap sticky-inner">
-    <a class="brand brand-ink" href="#top" aria-label="Bezelcut, back to top" tabindex="-1">
-      <img src="/media/icon-60.webp" width="28" height="28" alt="">
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top" aria-label="Bezelcut, back to top">
+      <img src="/media/icon-60.webp" width="30" height="30" alt="">
       <span>Bezelcut</span>
     </a>
-    <nav class="sticky-links" aria-label="Quick navigation">
-      <a href="#features" tabindex="-1">Features</a>
-      <a href="#devices" tabindex="-1">Devices</a>
-      <a href="#agents" tabindex="-1">AI / MCP</a>
-      <a href="#price" tabindex="-1">Pricing</a>
-      <a href="/tools/app-store-preview-checker" tabindex="-1">Preview Checker</a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#how">Features</a>
+      <a href="#devices">Devices</a>
+      <a href="#agents">AI / MCP</a>
+      <a href="#price">Pricing</a>
     </nav>
-    <div class="sticky-end">
-      <a class="btn-primary btn-sticky" href="/start?dl" data-get data-away="Send to Mac" tabindex="-1">Download for Mac</a>
-      <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu" tabindex="-1">
+    <div class="nav-end">
+      <a class="btn btn-primary btn-sm" href="/start?dl" data-get data-away="Send to Mac"><span>Download</span></a>
+      <button class="menu-btn" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
         <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
       </button>
     </div>
   </div>
-</div>
+</header>
 
 <div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
   <div class="mobile-menu-panel">
     <div class="mobile-menu-head">
-      <a class="brand brand-ink" href="#top" data-menu-close>
+      <a class="brand" href="#top" data-menu-close>
         <img src="/media/icon-60.webp" width="28" height="28" alt="">
         <span>Bezelcut</span>
       </a>
@@ -248,7 +247,7 @@
       </button>
     </div>
     <nav class="mobile-menu-links" aria-label="Mobile sections">
-      <a href="#features" data-menu-close>Features</a>
+      <a href="#how" data-menu-close>Features</a>
       <a href="#devices" data-menu-close>Devices</a>
       <a href="#shapes" data-menu-close>Export shapes</a>
       <a href="#templates" data-menu-close>Templates</a>
@@ -259,637 +258,462 @@
       <a href="#questions" data-menu-close>Questions</a>
     </nav>
     <div class="mobile-menu-actions">
-      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
-      <a class="btn-outline-ink btn-card" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy licence — $49</a>
+      <a class="btn btn-primary btn-block" href="/start?dl" data-get data-menu-close><span>Download free for Mac</span></a>
+      <a class="btn btn-quiet btn-block" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy licence — $49</a>
     </div>
   </div>
-</div>
-
-<div class="hero-band" id="top">
-  <section class="hero2" aria-labelledby="hero-h">
-    <header class="hero-nav">
-      <div class="wrap nav-inner">
-        <a class="brand" href="#top" aria-label="Bezelcut, back to top">
-          <img src="/media/icon-60.webp" width="32" height="32" alt="">
-          <span>Bezelcut</span>
-        </a>
-        <nav class="nav-links" aria-label="Sections">
-          <a href="#features">Features</a>
-          <a href="#devices">Devices</a>
-          <a href="#agents">AI / MCP</a>
-          <a href="#price">Pricing</a>
-          <a href="/tools/app-store-preview-checker">Preview Checker</a>
-        </nav>
-        <div class="nav-end">
-          <a class="btn-primary btn-nav" href="/start?dl" data-get data-away="Send to Mac">Download for Mac</a>
-          <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
-            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-          </button>
-        </div>
-      </div>
-    </header>
-    <div class="wrap hero2-copy">
-      <p class="eyebrow">3D app mockups &amp; launch videos for Mac</p>
-      <h1 id="hero-h">Studio-lit 3D app demos, <span>cut automatically.</span></h1>
-      <p class="hero-lede">Drop in a screen recording, or capture the iOS Simulator, a cabled iPhone or any Mac window. Bezelcut stages it on 3D hardware, follows every tap with camera moves and exports every aspect ratio in one go.</p>
-      <div class="hero2-actions">
-        <a class="btn-primary btn-hero" href="/start?dl" data-get>
-            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-            </svg>
-            <span>Download for Mac — Free</span>
-          </a>
-          <p class="away-note" hidden>Bezelcut is a Mac app. Send yourself the link, then open it on your Mac.</p>
-      </div>
-      <p class="hero-meta">No account required · Free with a small watermark · $49 once to remove it</p>
-      <p class="hero-req">macOS 14 or later · Apple silicon</p>
-    </div>
-    <div class="wrap">
-      <div class="hero-ba">
-        <figure class="hero-ba-side hero-ba-before">
-          <div class="hero-ba-frame">
-            <video data-src="/media/before-raw.mp4" poster="/media/before-raw.webp" width="540" height="1174" muted loop playsinline preload="none" data-auto aria-label="The raw screen recording of Unwalked, a walking app: a flat iPhone screen with no device, motion or framing"></video>
-          </div>
-          <figcaption><b>Raw recording</b><span>26 s, straight off the iPhone</span></figcaption>
-        </figure>
-        <div class="hero-ba-arrow" aria-hidden="true">
-          <svg width="32" height="32" viewBox="0 0 40 40"><path d="M8 20h22M22 12l8 8-8 8" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </div>
-        <figure class="hero-ba-side hero-ba-after">
-          <div class="hero2-film">
-            <video data-src="/media/hero-film.mp4" poster="/media/hero-film.webp" width="1600" height="900" muted loop playsinline preload="none" data-auto aria-label="The same recording staged by Bezelcut on a 3D iPhone: the camera moves in on each tap, then steps back for the walk"></video>
-          </div>
-          <figcaption><b>Bezelcut output</b><span>10 s, trimmed, staged and moved in on every tap</span></figcaption>
-        </figure>
-      </div>
-      <div class="also-row hero-devices" aria-label="Devices Bezelcut stages your app on">
-        <span class="also-label">Stages it on</span>
-        <span class="also-chip">MacBook</span>
-        <span class="also-chip">iPhone</span>
-        <span class="also-chip">iPhone Duo foldable</span>
-        <span class="also-chip">iPad</span>
-        <span class="also-chip">Apple Watch Ultra</span>
-        <span class="also-chip">Pixel 10 Pro</span>
-        <span class="also-chip">Galaxy S26 Ultra</span>
-        <span class="also-chip">Floating Mac windows</span>
-      </div>
-      <a class="hero-film-link" href="#film">Watch the 46-second film</a>
-    </div>
-  </section>
 </div>
 
 <main id="main">
 
-  <section class="sec-pillars" id="features" aria-labelledby="features-h">
-    <div class="wrap">
-      <div class="sec-center-head">
-        <h2 id="features-h">The polish of a 3D mockup.<br>None of the keyframes.</h2>
-        <p>Bezelcut does the parts other mockup tools leave to you: finding the moments, moving the camera and laying out every format.</p>
-      </div>
-      <div class="pillars">
-        <article class="pillar">
-          <span class="pillar-num" aria-hidden="true">01</span>
-          <h3>Zero-keyframe 3D motion</h3>
-          <p>Forget timeline curves. Bezelcut finds the taps and the dead air in your recording and builds the camera pushes, orbits and cuts before you touch a slider.</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-num" aria-hidden="true">02</span>
-          <h3>A lit studio, live</h3>
-          <p>Your app on a studio floor, with glow from its screen, glass reflections, depth of field and motion blur, drawn live on Apple silicon.</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-num" aria-hidden="true">03</span>
-          <h3>One take, every format</h3>
-          <p>16:9 widescreen, 9:16 App Store previews, 4:5 feeds and 1:1 posts in one export. Each shape is framed for itself, not cropped from another.</p>
-        </article>
-        <article class="pillar">
-          <span class="pillar-num" aria-hidden="true">04</span>
-          <h3>Built for coding agents</h3>
-          <p>Ship a feature in Claude Code, Cursor or Claude Desktop, and your agent can record the iOS Simulator or a Mac window and render the finished video through <code>bezelcut-mcp</code>, all on your Mac.</p>
-        </article>
-      </div>
+    <section class="hero wrap" aria-labelledby="hero-h">
+    <h1 id="hero-h">3D app demos <span class="tone">that cut themselves.</span></h1>
+    <p class="hero-lede">Drop in a screen recording. Bezelcut finds every tap, moves the camera and trims the waits.</p>
+    <div class="hero-cta">
+      <a class="btn btn-primary btn-lg" href="/start?dl" data-get>
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        <span>Download for Mac — Free</span>
+      </a>
+      <p class="away-note" hidden>Bezelcut is a Mac app. Send yourself the link, then open it on your Mac.</p>
+      <p class="hero-meta">Free with a small watermark · $49 once · No account · macOS 14+</p>
+      <p class="hero-cue" aria-hidden="true">Scroll to watch it cut one <span>↓</span></p>
     </div>
   </section>
 
-  <section class="sec-how" id="how" aria-labelledby="how-h">
-    <div class="wrap how-grid">
-      <div class="how-left">
-        <div class="how-head">
-          <h2 id="how-h">The first cut is done before you start.</h2>
-          <p>The moment a recording lands, Bezelcut trims the pauses, moves the camera in on each tap and stages your app in its own colours — iPhone, Android, iPad or a Mac window.</p>
-        </div>
-        <div class="step-list" role="tablist" aria-label="How Bezelcut works">
-          <button class="step-item" id="how-tab-1" type="button" role="tab" aria-selected="true" aria-controls="howPanel" data-img="/media/step-style.webp" data-alt="Bezelcut's Style view after dropping in a recording: phone staged in the app's colours with templates and looks ready">
-            <span class="step-badge" aria-hidden="true">1</span>
-            <span class="step-body">
-              <span class="step-title">Record or drop in your app</span>
-              <span class="step-desc">Record an iOS Simulator, a cabled iPhone or iPad, or any Mac window — or drop in a video. Bezelcut finds every tap.</span>
-            </span>
-          </button>
-          <button class="step-item" id="how-tab-2" type="button" role="tab" aria-selected="false" aria-controls="howPanel" data-img="/media/step-motion.webp" data-alt="Bezelcut's motion picker showing spring motion presets ready to preview on hover">
-            <span class="step-badge" aria-hidden="true">2</span>
-            <span class="step-body">
-              <span class="step-title">Pick a template, polish in one click</span>
-              <span class="step-desc">Sixteen templates (including seven 3D studio desks), 39 spring motions, automatic private-info blur, local captions and beat-snapped music.</span>
-            </span>
-          </button>
-          <button class="step-item" id="how-tab-3" type="button" role="tab" aria-selected="false" aria-controls="howPanel" data-img="/media/step-share.webp" data-alt="Bezelcut's Share screen exporting multiple aspect ratios and App Store previews together">
-            <span class="step-badge" aria-hidden="true">3</span>
-            <span class="step-body">
-              <span class="step-title">Export every shape at once</span>
-              <span class="step-desc">Choose App Store previews, YouTube, Reels or GIFs. Bezelcut checks every frame and renders them all in one go.</span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <div class="how-window" id="howPanel" role="tabpanel" aria-labelledby="how-tab-1">
-        <img id="howShot" src="/media/step-style.webp" width="1440" height="900" alt="Bezelcut's Style view after dropping in a recording: phone staged in the app's colours with templates and looks ready" loading="lazy" decoding="async">
-      </div>
-    </div>
-  </section>
-
-  <section class="sec-shapes" id="shapes" aria-labelledby="shapes-h">
-    <div class="wrap">
-      <div class="sec-center-head">
-        <h2 id="shapes-h">One recording.<br>Every shape it needs.</h2>
-        <p>Each shape is laid out for its own frame, not cropped from another. Pick one to see it. Pick them all and Bezelcut exports them in one go.</p>
-      </div>
-
-      <div class="morph" id="morph">
-        <div class="morph-box">
-          <div class="morph-frame" id="morphFrame">
-            <video class="is-on" data-src="/media/fmt-16x9.mp4" poster="/media/fmt-16x9.webp" muted loop playsinline preload="none" aria-label="16:9 widescreen video for YouTube and your website"></video>
-            <video data-src="/media/fmt-1x1.mp4" poster="/media/fmt-1x1.webp" muted loop playsinline preload="none" aria-label="1:1 square video for square social posts"></video>
-            <video data-src="/media/fmt-4x5.mp4" poster="/media/fmt-4x5.webp" muted loop playsinline preload="none" aria-label="4:5 vertical video for social feed posts"></video>
-            <video data-src="/media/fmt-9x16.mp4" poster="/media/fmt-9x16.webp" muted loop playsinline preload="none" aria-label="9:16 full vertical video for Reels and TikTok"></video>
+  <section class="cam" id="camera" aria-label="How Bezelcut cuts a recording, shot by shot">
+    <div class="cam-track" id="camTrack">
+      <div class="cam-sticky">
+        <div class="wrap cam-wrap">
+          <div class="cam-panel" id="camPanel">
+            <img class="cam-poster" id="camPoster" src="/media/v3/scrub/1600/001.webp" srcset="/media/v3/scrub/960/001.webp 960w, /media/v3/scrub/1600/001.webp 1600w" sizes="(max-width: 720px) 100vw, 1312px" width="1600" height="900" alt="An iPhone on a pale grey studio floor showing Unwalked, a walking app" decoding="async">
+            <canvas class="cam-canvas" id="camCanvas" aria-hidden="true"></canvas>
+            <div class="cam-beats" id="camBeats">
+              <div class="beat is-on" data-to="2.15">
+                <p class="beat-tag"><i aria-hidden="true"></i>Drop · 0:00</p>
+                <h2>Drop in a recording. <span class="tone">That's the setup.</span></h2>
+                <p>26 seconds straight off an iPhone, staged in a studio. Nothing marked, nothing keyed.</p>
+              </div>
+              <div class="beat" data-to="3.78">
+                <p class="beat-tag"><i aria-hidden="true"></i>Tap · 0:02</p>
+                <h2>Tap found. <span class="tone">Camera in.</span></h2>
+                <p>Bezelcut saw the tap and moved in before it landed. Nobody set a keyframe.</p>
+              </div>
+              <div class="beat" data-to="5.35">
+                <p class="beat-tag"><i aria-hidden="true"></i>Cut · 3.2 s</p>
+                <h2>The wait, <span class="tone">cut.</span></h2>
+                <p>Three seconds of a loading screen, gone before anyone sees them.</p>
+              </div>
+              <div class="beat" data-to="6.7">
+                <p class="beat-tag"><i aria-hidden="true"></i>Tap · 0:05</p>
+                <h2>Every tap, <span class="tone">followed.</span></h2>
+                <p>In before the tap, a hold while it lands, then a step back.</p>
+              </div>
+              <div class="beat" data-to="99">
+                <p class="beat-tag"><i aria-hidden="true"></i>Done · 0:08</p>
+                <h2>First cut, <span class="tone">done.</span></h2>
+                <p>This is what Bezelcut hands you the moment a recording lands.</p>
+              </div>
+            </div>
+            <div class="cam-timeline" aria-hidden="true">
+              <div class="cam-bar">
+                <span class="cam-fill" id="camFill"></span>
+                <span class="cam-mark is-tap" style="left: 28.8%"></span>
+                <span class="cam-mark is-tap" style="left: 45.4%"></span>
+                <span class="cam-mark is-cut" style="left: 46.9%"><b>✂ 3.2 s</b></span>
+                <span class="cam-mark is-tap" style="left: 69%"></span>
+              </div>
+              <div class="cam-times"><span>0:00</span><span>0:08</span></div>
+            </div>
           </div>
         </div>
-        <div class="morph-picker" role="radiogroup" aria-label="Export shape">
-          <button type="button" role="radio" aria-checked="true" data-ar="1.7778"><i style="aspect-ratio: 16 / 9"></i><b>16:9</b><span>YouTube and your website</span></button>
-          <button type="button" role="radio" aria-checked="false" data-ar="1" tabindex="-1"><i style="aspect-ratio: 1"></i><b>1:1</b><span>Square posts</span></button>
-          <button type="button" role="radio" aria-checked="false" data-ar="0.8" tabindex="-1"><i style="aspect-ratio: 4 / 5"></i><b>4:5</b><span>Feed posts</span></button>
-          <button type="button" role="radio" aria-checked="false" data-ar="0.5625" tabindex="-1"><i style="aspect-ratio: 9 / 16"></i><b>9:16</b><span>Reels, TikTok</span></button>
-        </div>
-      </div>
-
-      <div class="also-row" aria-label="Additional export formats">
-        <span class="also-label">Also</span>
-        <span class="also-chip">App Store previews</span>
-        <span class="also-chip">ProRes 4444 with transparency</span>
-        <span class="also-chip">GIFs</span>
-        <span class="also-chip">PNG stills</span>
-        <span class="also-chip">Up to 4K at 60 fps</span>
       </div>
     </div>
   </section>
 
-  <section class="sec-templates" id="templates" aria-labelledby="templates-h">
-    <div class="wrap reel">
-      <div class="reel-left">
-        <h2 id="templates-h">Templates. Change anything.</h2>
-        <p class="reel-lede">Sixteen templates in the app — including seven architectural 3D studio desks. A template sets the look, the motion, where the device sits and how the video ends. Every part stays editable.</p>
-        <div class="reel-list" role="tablist" aria-label="Templates" id="reelList">
-          <button type="button" role="tab" id="reel-tab-0" aria-selected="true" aria-controls="reelStage" data-slug="headline" data-desc="The phone turned toward a headline beside it.">Headline</button>
-          <button type="button" role="tab" id="reel-tab-1" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="midnight" data-desc="A dark stage with a reflection on the floor.">Midnight</button>
-          <button type="button" role="tab" id="reel-tab-2" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="spotlight" data-desc="A low, hard light on the phone.">Spotlight</button>
-          <button type="button" role="tab" id="reel-tab-3" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="launch" data-desc="Opens and closes on your app&#39;s name.">Launch</button>
-          <button type="button" role="tab" id="reel-tab-4" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="showcase" data-desc="The phone centred in your app&#39;s colours, then a clean exit.">Showcase</button>
-          <button type="button" role="tab" id="reel-tab-5" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="feature" data-desc="The phone on the left, with a headline and second line beside it.">Feature</button>
-          <button type="button" role="tab" id="reel-tab-6" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="vertical" data-contain data-desc="A 9:16 layout for Reels, Shorts and TikTok, with a bold headline.">Vertical</button>
-        </div>
-      </div>
-      <div class="reel-right">
-        <div class="reel-stage" id="reelStage" role="tabpanel" aria-labelledby="reel-tab-0">
-          <img id="reelPoster" src="/media/tpl-headline.webp" width="1280" height="720" alt="" loading="lazy" decoding="async">
-          <video id="reelVideo" muted loop playsinline preload="none" aria-label="Template preview"></video>
-        </div>
-        <p class="reel-desc" id="reelDesc">The phone turned toward a headline beside it.</p>
-      </div>
-    </div>
+  <section class="facts wrap" id="facts" aria-labelledby="facts-h">
+    <h2 class="vh" id="facts-h">Measured, not promised</h2>
+    <p class="hero-devices" aria-label="Devices Bezelcut stages your app on">
+      <span class="hero-devices-label">Stages it on</span>
+      <span>iPhone</span><span>iPhone Duo</span><span>iPad</span><span>Watch Ultra</span><span>MacBook</span><span>Studio Display XDR</span><span>Pixel</span><span>Galaxy</span>
+    </p>
+    <dl class="facts-row">
+      <div><dt>0</dt><dd><b>files uploaded</b></dd></div>
+      <div><dt>3.4 s</dt><dd><b>to render a 12.5 s demo</b></dd></div>
+      <div><dt>15–30 s</dt><dd><b>App Store rules, checked</b><a href="/tools/app-store-preview-checker">Test a video</a></dd></div>
+      <div><dt>7</dt><dd><b>releases in 16 days</b><a href="/whats-new">What changed</a></dd></div>
+    </dl>
   </section>
 
-  <section class="sec-film" id="film" aria-labelledby="film-h">
-    <div class="wrap">
-      <div class="sec-center-head">
-        <h2 id="film-h">Watch a whole one.</h2>
-        <p>46 seconds, with sound. A recording goes in, a template goes on, and every shape comes out.</p>
-      </div>
-      <div class="film-frame">
-        <video id="filmVideo" data-src="/media/film.mp4" poster="/media/film.webp" width="1920" height="1080" playsinline preload="none" aria-label="Bezelcut's 46-second film: a running app's recording dropped into Bezelcut, a template picked, and the demo exported in every shape"></video>
-        <button class="film-play" id="filmPlay" type="button" aria-label="Play the 46-second film with sound">
-          <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M9 6.5v15l12-7.5z" fill="currentColor"/></svg>
-          <span>Play the film</span>
+  <section class="split wrap" id="how" aria-labelledby="how-h">
+    <div class="split-copy">
+      <h2 class="h-sec" id="how-h">Three steps. <span class="tone">All on your Mac.</span></h2>
+      <p class="sec-lede">Nothing is uploaded. Every step stays editable. <a class="link" href="#film">Watch the film</a></p>
+      <div class="tabs" role="tablist" aria-label="How Bezelcut works">
+        <button class="tab" id="how-tab-1" type="button" role="tab" aria-selected="true" aria-controls="howPanel" data-img="/media/step-style.webp" data-alt="Bezelcut's Style view after dropping in a recording: phone staged in the app's colours with templates and looks ready">
+          <span class="tab-title">Record or drop in your app</span>
+          <span class="tab-desc">An iOS Simulator, a cabled iPhone or iPad, any Mac window, or a video you already have. Every tap is found.</span>
+        </button>
+        <button class="tab" id="how-tab-2" type="button" role="tab" aria-selected="false" aria-controls="howPanel" data-img="/media/step-motion.webp" data-alt="Bezelcut's motion picker showing spring motion presets ready to preview on hover">
+          <span class="tab-title">Pick a template, polish in one click</span>
+          <span class="tab-desc">Sixteen templates, seven of them 3D desks. 39 spring motions, private details blurred for you, local captions and beat-snapped music.</span>
+        </button>
+        <button class="tab" id="how-tab-3" type="button" role="tab" aria-selected="false" aria-controls="howPanel" data-img="/media/step-share.webp" data-alt="Bezelcut's Share screen exporting multiple aspect ratios and App Store previews together">
+          <span class="tab-title">Export every shape at once</span>
+          <span class="tab-desc">App Store previews, YouTube, Reels or GIFs. Every frame is checked, then they all render in one go.</span>
         </button>
       </div>
     </div>
+    <div class="split-media tint-peri" id="howPanel" role="tabpanel" aria-labelledby="how-tab-1">
+      <img id="howShot" class="window-shot" src="/media/step-style.webp" width="1440" height="900" alt="Bezelcut's Style view after dropping in a recording: phone staged in the app's colours with templates and looks ready" loading="lazy" decoding="async">
+    </div>
   </section>
 
-  <section class="sec-more" id="devices" aria-labelledby="more-h">
-    <div class="wrap">
-      <div class="more-head">
-        <h2 id="more-h">It doesn't stop at a phone on a backdrop.</h2>
-        <p>Every clip here came out of Bezelcut from one recording of Unwalked, a real iOS app.</p>
-      </div>
-
-      <div class="bento">
-        <article class="bento-card bento-wide">
-          <video data-src="/media/feat-duo.mp4" poster="/media/feat-duo.webp" muted loop playsinline preload="none" data-auto aria-label="A foldable phone opening from closed to a book pose to fully open, then closing, with the walking app's map across the inner screen"></video>
-          <div class="bento-copy">
-            <h3>A foldable that folds mid-take</h3>
-            <p>iPhone Duo opens, props up and closes at the seconds you choose, with its own recording for the outer screen.</p>
-          </div>
-        </article>
-        <article class="bento-card">
-          <video data-src="/media/feat-watch.mp4" poster="/media/feat-watch.webp" muted loop playsinline preload="none" data-auto aria-label="An Apple Watch turning slowly with the walking app's turn card and map on its screen"></video>
-          <div class="bento-copy">
-            <h3>Apple Watch, in 3D</h3>
-            <p>Watch and Watch Ultra, lit and turned the same way as the phone.</p>
-          </div>
-        </article>
-        <article class="bento-card">
-          <video data-src="/media/feat-blur.mp4" poster="/media/feat-blur.webp" muted loop playsinline preload="none" data-auto aria-label="A phone flipping twice with motion blur on the fast part of the move"></video>
-          <div class="bento-copy">
-            <h3>Fast moves blur like film</h3>
-            <p>Motion blur follows the speed of the move, so a flip reads as one sweep.</p>
-          </div>
-        </article>
-        <article class="bento-card bento-wide">
-          <video class="is-top" data-src="/media/feat-lens.mp4" poster="/media/feat-lens.webp" muted loop playsinline preload="none" data-auto aria-label="A phone on a dark stage with a soft floor reflection, a glow from its screen and a blurred background"></video>
-          <div class="bento-copy">
-            <h3>A lens, a floor and light from the screen</h3>
-            <p>Depth of field, bloom, a reflection underneath and a glow in your app's own colours.</p>
-          </div>
-        </article>
-      </div>
-
-      <div class="kit" aria-labelledby="kit-h">
-        <h3 id="kit-h">Also in the app</h3>
-        <div class="kit-cols">
-          <div class="kit-col">
-            <h4>Capture</h4>
-            <ul>
-              <li><b>iOS Simulator</b><span>Recorded from inside Bezelcut</span></li>
-              <li><b>Cabled iPhone or iPad</b><span>Straight over USB</span></li>
-              <li><b>Any Mac window</b><span>Staged as a clean window</span></li>
-              <li><b>Videos and screenshots</b><span>Drop in what you already have</span></li>
-              <li><b>Taps found for you</b><span>Or read from a tap log</span></li>
-            </ul>
-          </div>
-          <div class="kit-col">
-            <h4>Motion</h4>
-            <ul>
-              <li><b>39 spring motions</b><span>With speed and bounce to tune</span></li>
-              <li><b>Zoom on every tap</b><span>The camera moves in, holds, moves on</span></li>
-              <li><b>Camera moves</b><span>Orbit, push in, pull back, sweep</span></li>
-              <li><b>Cuts, speed-ups, freezes</b><span>On any stretch of the recording</span></li>
-              <li><b>Fold poses</b><span>Open, book, closed, tabletop, tent</span></li>
-            </ul>
-          </div>
-          <div class="kit-col">
-            <h4>Look</h4>
-            <ul>
-              <li><b>Your app's colours</b><span>Picked from the recording</span></li>
-              <li><b>Backdrops</b><span>Gradients, images, video, patterns</span></li>
-              <li><b>Moving backgrounds</b><span>Aurora, silk, flow, rays, sweep, orbs or horizon</span></li>
-              <li><b>Realistic hardware &amp; desks</b><span>Phones, Watch, MacBook, Studio Display and 3D desks</span></li>
-              <li><b>Grain, vignette and parallax</b><span>Whole-frame film grain, soft vignette and depth</span></li>
-            </ul>
-          </div>
-          <div class="kit-col">
-            <h4>Words and sound</h4>
-            <ul>
-              <li><b>Titles</b><span>Six ways in, in front of or behind the device</span></li>
-              <li><b>Captions</b><span>Written on your Mac, not a server</span></li>
-              <li><b>Music</b><span>Fades, and it ducks under your recording</span></li>
-              <li><b>Intros and outros</b><span>With your logo and a closing line</span></li>
-              <li><b>Private details hidden</b><span>Found for you, or mark your own</span></li>
-            </ul>
-          </div>
+  <section class="split wrap split-tpl" id="templates" aria-labelledby="templates-h">
+    <div class="split-copy">
+      <h2 class="h-sec" id="templates-h">Templates. <span class="accent">All editable.</span></h2>
+      <p class="sec-lede">A template sets the look, the motion and the ending.</p>
+      <div class="reel-list" role="tablist" aria-label="Templates" id="reelList">
+        <span class="reel-group" role="presentation">Studio</span>
+        <div class="reel-names" role="presentation">
+          <button type="button" role="tab" id="reel-tab-0" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="headline" data-desc="The phone turned toward a headline beside it.">Headline</button>
+          <button type="button" role="tab" id="reel-tab-1" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="midnight" data-desc="A dark stage with a reflection on the floor.">Midnight</button>
+          <button type="button" role="tab" id="reel-tab-2" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="spotlight" data-desc="A low, hard light on the phone.">Spotlight</button>
+          <button type="button" role="tab" id="reel-tab-3" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="launch" data-desc="Opens and closes on your app&#x27;s name.">Launch</button>
+          <button type="button" role="tab" id="reel-tab-4" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="showcase" data-desc="The phone centred in your app&#x27;s colours, then a clean exit.">Showcase</button>
+          <button type="button" role="tab" id="reel-tab-5" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="feature" data-desc="The phone on the left, with a headline and second line beside it.">Feature</button>
+          <button type="button" role="tab" id="reel-tab-6" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="vertical" data-contain data-desc="A 9:16 layout for Reels, Shorts and TikTok, with a bold headline.">Vertical</button>
         </div>
-        <a class="kit-link" href="/whats-new">Every release, in What's new</a>
+        <span class="reel-group" role="presentation">3D desks</span>
+        <div class="reel-names" role="presentation">
+          <button type="button" role="tab" id="reel-tab-7" aria-selected="true" aria-controls="reelStage" data-slug="warm-desk" data-desc="A walnut desk with a felt mat and a lamp, here with this page on a Studio Display.">Warm Desk</button>
+          <button type="button" role="tab" id="reel-tab-8" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="daylight-desk" data-desc="Pale oak against a plaster wall in morning light, the phone on a stand.">Daylight Desk</button>
+          <button type="button" role="tab" id="reel-tab-9" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="golden-loft" data-desc="Smoked oak at golden hour, with blind shadows across the wall.">Golden Loft</button>
+          <button type="button" role="tab" id="reel-tab-10" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="obsidian-desk" data-desc="Dark slate and black hardware under a warm pool of lamp light.">Obsidian Desk</button>
+          <button type="button" role="tab" id="reel-tab-11" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="epic-concrete" data-desc="A concrete studio desk, cut between a wide shot and close-ups.">Epic Concrete</button>
+        </div>
+      </div>
+    </div>
+    <div class="reel-right">
+      <div class="reel-stage" id="reelStage" role="tabpanel" aria-labelledby="reel-tab-7">
+        <img id="reelPoster" src="/media/tpl-warm-desk.webp" width="1280" height="720" alt="" loading="lazy" decoding="async">
+        <video id="reelVideo" muted loop playsinline preload="none" aria-label="Template preview"></video>
+      </div>
+      <div class="reel-foot">
+        <p class="reel-desc" id="reelDesc">A walnut desk with a felt mat and a lamp, here with this page on a Studio Display.</p>
+        <span class="reel-count" id="reelCount">8 / 12</span>
       </div>
     </div>
   </section>
 
-  <section class="sec-dark" id="facts" aria-labelledby="agents-h">
-    <div class="wrap dark-inner">
-      <div class="stats-grid" aria-label="Key facts">
-        <div class="stat-col">
-          <p class="stat-num">0</p>
-          <p class="stat-title">files uploaded</p>
-          <p class="stat-desc">Recordings, projects and exports stay on your Mac. No account and no analytics.</p>
-        </div>
-        <div class="stat-col">
-          <p class="stat-num">3.4 s</p>
-          <p class="stat-title">to render a 12.5-second demo</p>
-          <p class="stat-desc">On an M4 Pro. Up to 4K at 60 fps, in HEVC or H.264.</p>
-        </div>
-        <div class="stat-col">
-          <p class="stat-num">15–30 s</p>
-          <p class="stat-title">App Store preview rules, checked</p>
-          <p class="stat-desc">Previews at 886×1920 and 1080×1920. Bezelcut warns you before you export one App Store Connect would refuse. <a class="stat-link" href="/tools/app-store-preview-checker">Test a video free in your browser →</a></p>
+  <section class="wrap" id="shapes" aria-labelledby="shapes-h">
+    <div class="panel tint-lilac">
+      <div class="panel-head">
+        <div class="panel-copy">
+          <h3 class="h-panel" id="shapes-h">Every shape, <span class="accent line">one render.</span></h3>
+          <p>Each shape is framed on its own, not cropped from another.</p>
         </div>
       </div>
-
-      <div class="agent-row" id="agents">
-        <div class="agent-copy">
-          <h2 id="agents-h">Or let your agent make it.</h2>
-          <p>Bezelcut comes with an MCP server. Claude, Cursor, ChatGPT and VS Code can find the taps, write captions, check every frame and hand you a project to finish.</p>
-          <div class="terminal">
-            <div class="term-bar" aria-hidden="true">
-              <span class="dot dot-red"></span>
-              <span class="dot dot-yellow"></span>
-              <span class="dot dot-green"></span>
-            </div>
-            <div class="term-body">
-              <p class="term-comment"># Claude Code</p>
-              <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpCmd">claude mcp add bezelcut -- "/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp"</code></p>
-              <div class="term-foot">
-                <p>Claude Desktop or Cursor? Set it up in Bezelcut's Settings.</p>
-                <button class="btn-copy" type="button" data-copy="mcpCmd">Copy</button>
-              </div>
-            </div>
+      <div class="morph" id="morph">
+        <div class="morph-box">
+          <div class="morph-frame" id="morphFrame">
+            <video class="is-on" data-src="/media/v3/fmt-16x9.mp4" poster="/media/v3/fmt-16x9.webp" muted loop playsinline preload="none" aria-label="16:9 widescreen video for YouTube and your website"></video>
+            <video data-src="/media/v3/fmt-1x1.mp4" poster="/media/v3/fmt-1x1.webp" muted loop playsinline preload="none" aria-label="1:1 square video for square social posts"></video>
+            <video data-src="/media/v3/fmt-4x5.mp4" poster="/media/v3/fmt-4x5.webp" muted loop playsinline preload="none" aria-label="4:5 vertical video for social feed posts"></video>
+            <video data-src="/media/v3/fmt-9x16.mp4" poster="/media/v3/fmt-9x16.webp" muted loop playsinline preload="none" aria-label="9:16 full vertical video for Reels and TikTok"></video>
           </div>
         </div>
-        <figure class="session" id="session">
-          <div class="session-log">
-            <p class="session-ask">Make a square demo from unwalked.mov and move in on every tap.</p>
-            <ol class="session-calls">
-              <li style="--i:0"><code>bezelcut_status</code><span>Bezelcut is running</span></li>
-              <li style="--i:1"><code>open_project</code><span>unwalked.mov, 25.7 s</span></li>
-              <li style="--i:2"><code>analyze_recording</code><span>4 taps found</span></li>
-              <li style="--i:3"><code>apply_board</code><span>camera moves, cuts</span></li>
-              <li style="--i:4"><code>review_project</code><span>every frame checked</span></li>
-              <li style="--i:5"><code>export_project</code><span>1:1, ready</span></li>
-            </ol>
-            <p class="session-note" style="--i:6">It stays an open project. Each change is one undo.</p>
-          </div>
-          <video class="session-out" style="--i:6" data-src="/media/fmt-1x1.mp4" poster="/media/fmt-1x1.webp" muted loop playsinline preload="none" data-auto aria-label="The finished square demo of the walking app"></video>
-          <figcaption>How a session runs. The tool names are Bezelcut's own.</figcaption>
-        </figure>
+        <div class="morph-picker" role="radiogroup" aria-label="Export shape">
+          <button type="button" role="radio" aria-checked="true" data-ar="1.7778"><i style="aspect-ratio: 16 / 9"></i><b>16:9</b><span>YouTube, your site</span></button>
+          <button type="button" role="radio" aria-checked="false" data-ar="1" tabindex="-1"><i style="aspect-ratio: 1"></i><b>1:1</b><span>Square posts</span></button>
+          <button type="button" role="radio" aria-checked="false" data-ar="0.8" tabindex="-1"><i style="aspect-ratio: 4 / 5"></i><b>4:5</b><span>Feeds</span></button>
+          <button type="button" role="radio" aria-checked="false" data-ar="0.5625" tabindex="-1"><i style="aspect-ratio: 9 / 16"></i><b>9:16</b><span>Reels, TikTok</span></button>
+        </div>
       </div>
     </div>
   </section>
 
-  <section class="sec-for" id="who" aria-labelledby="for-h">
-    <div class="wrap">
-      <div class="more-head">
-        <h2 id="for-h">Made for whoever ships the app.</h2>
-        <p>Any app with a screen: on a phone, a tablet, a laptop or as a Mac window.</p>
-      </div>
-      <div class="for-grid">
-        <article class="for-card">
-          <video data-src="/media/mac-window.mp4" poster="/media/mac-window.webp" muted loop playsinline preload="none" data-auto aria-label="Bezelcut's own window, recorded while templates are picked, staged by Bezelcut as a floating Mac window on an indigo backdrop"></video>
-          <div class="for-copy">
-            <h3>Mac app developers</h3>
-            <p>Record any Mac window. Bezelcut stages it as a clean floating window and moves in on every click. This one is Bezelcut itself.</p>
-          </div>
-        </article>
-        <article class="for-card">
-          <video data-src="/media/fern.mp4" poster="/media/fern.webp" muted loop playsinline preload="none" data-auto aria-label="A plant-care app on an iPhone, staged by Bezelcut on an indigo backdrop"></video>
-          <div class="for-copy">
-            <h3>Indie developers</h3>
-            <p>App Store previews and launch posts the day you ship, without learning a video editor.</p>
-          </div>
-        </article>
-        <article class="for-card">
-          <video data-src="/media/range-laptop.mp4" poster="/media/range-laptop.webp" muted loop playsinline preload="none" data-auto aria-label="This page, recorded in a browser and staged by Bezelcut on a laptop"></video>
-          <div class="for-copy">
-            <h3>Product and marketing teams</h3>
-            <p>One recording becomes every feed shape, in your app's own colours, for each release.</p>
-          </div>
-        </article>
-        <article class="for-card">
-          <video data-src="/media/range-android.mp4" poster="/media/range-android.webp" muted loop playsinline preload="none" data-auto aria-label="The walking app on an Android phone, staged by Bezelcut on a pale backdrop"></video>
-          <div class="for-copy">
-            <h3>Agencies and studios</h3>
-            <p>Client demos on iPhone, Android, iPad or a Mac window. A licence covers client work.</p>
-          </div>
-        </article>
-      </div>
+  <section class="wrap" id="devices" aria-labelledby="devices-h">
+    <div class="sec-head">
+      <h2 class="h-sec" id="devices-h">Real hardware. <span class="tone">Modelled, lit and shot in 3D.</span></h2>
+    </div>
+    <div class="bento">
+      <article class="tile tile-7 tint-stage">
+        <h3>A foldable that <span class="accent">folds mid-take.</span></h3>
+        <p>iPhone Duo opens, props up and closes at the seconds you choose.</p>
+        <video data-src="/media/v3/feat-duo.mp4" poster="/media/v3/feat-duo.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="iPhone Duo on a grey studio floor: closed, its cover screen shows a music app playing a record; it opens to the record and its track list; then it closes"></video>
+      </article>
+      <article class="tile tile-5 tint-lilac">
+        <h3>Studio Display <span class="accent">XDR.</span></h3>
+        <video data-src="/media/v3/feat-xdr.mp4" poster="/media/v3/feat-xdr.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="A music app for the Mac, browsing a wall of record sleeves, on a Studio Display XDR turning slowly on a lilac studio floor"></video>
+      </article>
+      <article class="tile tile-5 tint-lilac">
+        <h3>Apple Watch, <span class="accent">in 3D.</span></h3>
+        <video data-src="/media/v3/feat-watch.mp4" poster="/media/v3/feat-watch.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="An Apple Watch Ultra turning slowly on a grey studio floor, its screen giving walking directions: a map, a left turn counting down to Now, then the next street"></video>
+      </article>
+      <article class="tile tile-7 tint-stage">
+        <h3>A MacBook <span class="accent">that opens.</span></h3>
+        <video data-src="/media/v3/feat-laptop.mp4" poster="/media/v3/feat-laptop.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="A MacBook opening its lid on a grey studio floor, with Bezelcut's editor and timeline on screen"></video>
+      </article>
+      <article class="tile tile-6 tint-ink">
+        <h3>A lens, a floor <span class="accent">and screen light.</span></h3>
+        <video data-src="/media/v3/feat-lens.mp4" poster="/media/v3/feat-lens.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="A black iPhone showing a running app on a dark stage, with a soft floor reflection and an orange glow from its screen"></video>
+      </article>
+      <article class="tile tile-6 tint-stage">
+        <h3>Fast moves <span class="accent">blur like film.</span></h3>
+        <video data-src="/media/v3/feat-blur.mp4" poster="/media/v3/feat-blur.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="A phone showing a quiz game, flipping twice over moving silver silk with motion blur on the fast part of the move"></video>
+      </article>
+      <article class="tile tile-6 tint-lilac">
+        <h3>Android, <span class="accent">in its own colours.</span></h3>
+        <p>Pixel 10 Pro, Pixel 10 Pro XL and Galaxy S26 Ultra, with their real finishes.</p>
+        <video data-src="/media/v3/range-android.mp4" poster="/media/v3/range-android.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="A Bible study app on a black Pixel phone on a grey studio floor"></video>
+      </article>
+      <article class="tile tile-6 tint-stage">
+        <h3>Any Mac window, <span class="accent">floating.</span></h3>
+        <video data-src="/media/v3/mac-window.mp4" poster="/media/v3/mac-window.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="Bezelcut's own window floating on a grey studio floor, turning slowly"></video>
+      </article>
     </div>
   </section>
 
-  <section class="sec-compare" id="compare" aria-labelledby="compare-h">
-    <div class="wrap">
-      <div class="sec-center-head">
-        <h2 id="compare-h">Why switch from Rotato or Matte</h2>
-        <p>All three put your app on 3D hardware. Here is where they differ.</p>
+  <section class="kit wrap" id="kit" aria-labelledby="kit-h">
+    <h2 class="h-kit" id="kit-h">…and everything else in the app.</h2>
+    <div class="kit-cols">
+      <div class="kit-col">
+        <h3>Capture</h3>
+        <ul>
+          <li><b>iOS Simulator</b></li>
+          <li><b>Cabled iPhone or iPad</b></li>
+          <li><b>Any Mac window</b></li>
+          <li><b>Videos and screenshots</b></li>
+          <li><b>Taps found for you</b></li>
+        </ul>
       </div>
-      <div class="lp-table-wrap compare-wrap">
-        <table class="lp-table compare-table">
+      <div class="kit-col">
+        <h3>Motion</h3>
+        <ul>
+          <li><b>39 spring motions</b></li>
+          <li><b>Zoom on every tap</b></li>
+          <li><b>Camera moves</b></li>
+          <li><b>Cuts, speed-ups, freezes</b></li>
+          <li><b>Fold poses</b></li>
+        </ul>
+      </div>
+      <div class="kit-col">
+        <h3>Look</h3>
+        <ul>
+          <li><b>Your app's colours</b></li>
+          <li><b>Backdrops</b></li>
+          <li><b>Moving backgrounds</b></li>
+          <li><b>Realistic hardware and desks</b></li>
+          <li><b>Grain, vignette, parallax</b></li>
+        </ul>
+      </div>
+      <div class="kit-col">
+        <h3>Words and sound</h3>
+        <ul>
+          <li><b>Titles</b></li>
+          <li><b>Captions</b></li>
+          <li><b>Music</b></li>
+          <li><b>Intros and outros</b></li>
+          <li><b>Private details hidden</b></li>
+        </ul>
+      </div>
+    </div>
+    <a class="link link-strong" href="/whats-new">Every release, in What's new</a>
+  </section>
+
+  <section class="wrap" id="agents" aria-labelledby="agents-h">
+    <div class="panel tint-blush panel-row panel-agents">
+      <div class="panel-copy">
+        <h3 class="h-panel" id="agents-h">Or let your <span class="accent">agent</span> make it.</h3>
+        <p>Bezelcut comes with an MCP server for Claude, Cursor, ChatGPT and VS Code.</p>
+        <div class="terminal">
+          <p class="term-comment"># Claude Code</p>
+          <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpCmd">claude mcp add bezelcut -- "/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp"</code></p>
+          <div class="term-foot">
+            <p>Claude Desktop or Cursor? Set it up in Bezelcut's Settings.</p>
+            <button class="btn-copy" type="button" data-copy="mcpCmd">Copy</button>
+          </div>
+        </div>
+      </div>
+      <figure class="session" id="session">
+        <p class="session-ask">Make a square demo from unwalked.mov and move in on every tap.</p>
+        <ol class="session-calls">
+          <li style="--i:0"><code>bezelcut_status</code><span>Bezelcut is running</span></li>
+          <li style="--i:1"><code>open_project</code><span>unwalked.mov, 25.7 s</span></li>
+          <li style="--i:2"><code>analyze_recording</code><span>4 taps found</span></li>
+          <li style="--i:3"><code>apply_board</code><span>Camera moves, cuts</span></li>
+          <li style="--i:4"><code>review_project</code><span>Every frame checked</span></li>
+          <li style="--i:5"><code>export_project</code><span>1:1, ready</span></li>
+        </ol>
+        <div class="session-out" style="--i:6">
+          <video data-src="/media/v3/session-1x1.mp4" poster="/media/v3/session-1x1.webp" width="640" height="640" muted loop playsinline preload="none" data-auto aria-label="The finished square demo of the walking app"></video>
+          <p>It stays an open project.<br>Each change is one undo.</p>
+        </div>
+        <figcaption>How a session runs. The tool names are Bezelcut's own.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="film wrap" id="film" aria-labelledby="film-h">
+    <h2 class="h-sec h-center" id="film-h">Watch a whole one. <span class="tone">46 seconds, with sound.</span></h2>
+    <div class="film-frame">
+      <video id="filmVideo" data-src="/media/film.mp4" poster="/media/film.webp" width="1920" height="1080" playsinline preload="none" aria-label="Bezelcut's 46-second film: a running app's recording dropped into Bezelcut, a template picked, and the demo exported in every shape"></video>
+      <button class="film-play" id="filmPlay" type="button" aria-label="Play the 46-second film with sound">
+        <i aria-hidden="true"><svg width="14" height="14" viewBox="0 0 28 28"><path d="M9 6.5v15l12-7.5z" fill="currentColor"/></svg></i>
+        <span>Play the film</span>
+      </button>
+    </div>
+  </section>
+
+  <section class="wrap" id="price" aria-labelledby="price-h">
+    <h2 class="h-sec" id="price-h">Free to try. <span class="tone">$49 once to own it.</span></h2>
+    <div class="plans">
+      <div class="plan">
+        <div class="plan-top"><h3>Free</h3><p class="plan-amt">$0</p><p class="plan-sub">No time limit</p></div>
+        <ul class="plan-list">
+          <li>Every feature, device and format</li>
+          <li>No account, no card</li>
+          <li class="is-muted">A small “Made with Bezelcut” mark on exports</li>
+        </ul>
+        <a class="btn btn-quiet btn-block" href="/start?dl" data-get><span>Download free for Mac</span></a>
+      </div>
+      <div class="plan plan-paid">
+        <div class="plan-top"><h3>Bezelcut Licence <em>One-time</em></h3><p class="plan-amt">$49</p><p class="plan-sub">Once. No subscription.</p></div>
+        <ul class="plan-list">
+          <li>No watermark, up to 4K</li>
+          <li>Every 1.x update, up to three Macs</li>
+          <li>Full refund within 15 days</li>
+        </ul>
+        <a class="btn btn-primary btn-block" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy licence — $49</a>
+        <a class="plan-alt" href="/start?dl" data-get><span>Or download the free version first</span></a>
+      </div>
+      <div class="plan">
+        <div class="plan-top"><h3>Teams</h3><p class="plan-amt">Ask us</p><p class="plan-sub">For a studio or a whole team</p></div>
+        <ul class="plan-list">
+          <li>Everything in the licence</li>
+          <li>A volume discount</li>
+          <li>Keys and receipts in one portal</li>
+        </ul>
+        <a class="btn btn-quiet btn-block" href="/support">Write to us</a>
+      </div>
+    </div>
+    <p class="assure-line">Notarised by Apple · 15-day refund · Works offline · Checkout by Polar, with your key in its <a href="https://polar.sh/screencraft/portal">customer portal</a></p>
+    <div class="compare-block" id="compare">
+      <div class="sec-head">
+        <h3 class="h-panel" id="compare-h">Why switch <span class="tone">from Rotato or Matte.</span></h3>
+      </div>
+      <div class="table-wrap">
+        <table class="compare">
           <thead>
             <tr><td></td><th scope="col" class="is-us">Bezelcut</th><th scope="col">Rotato</th><th scope="col">Matte</th></tr>
           </thead>
           <tbody>
-            <tr><th scope="row">Price</th><td class="is-us"><strong>$49 once</strong></td><td>$79, $89 or $199 once</td><td>$96 a year, or $199 lifetime</td></tr>
-            <tr><th scope="row">Updates</th><td class="is-us"><strong>Every 1.x update</strong></td><td>6 or 12 months, then renew</td><td>Lifetime, or while subscribed</td></tr>
-            <tr><th scope="row">Camera follows your taps</th><td class="is-us"><strong>Automatic, no keyframes</strong></td><td>Animated on a timeline</td><td>Automatic zoom</td></tr>
-            <tr><th scope="row">Records the iOS Simulator</th><td class="is-us"><strong>Built in</strong></td><td>Not listed (iPhone over USB)</td><td>Built in</td></tr>
-            <tr><th scope="row">Records any Mac window</th><td class="is-us"><strong>Built in</strong></td><td>Not listed</td><td>Built in</td></tr>
-            <tr><th scope="row">Every aspect ratio in one export</th><td class="is-us"><strong>Framed per shape</strong></td><td>Not listed</td><td>Not listed</td></tr>
-            <tr><th scope="row">MCP server for AI agents</th><td class="is-us"><strong>Every licence</strong></td><td>$199 Premium plan only</td><td>Yes</td></tr>
-            <tr><th scope="row">Runs on</th><td class="is-us"><strong>macOS 14 or later</strong></td><td>macOS 11 or later</td><td>macOS 15 or later</td></tr>
+            <tr><th scope="row">Price</th><td class="is-us">$49 once</td><td>$79, $89 or $199 once</td><td>$96 a year, or $199 lifetime</td></tr>
+            <tr><th scope="row">Updates</th><td class="is-us">Every 1.x update</td><td>6 or 12 months, then renew</td><td>Lifetime, or while subscribed</td></tr>
+            <tr><th scope="row">Camera follows your taps</th><td class="is-us">Automatic, no keyframes</td><td>Animated on a timeline</td><td>Automatic zoom</td></tr>
+            <tr><th scope="row">Every aspect ratio in one export</th><td class="is-us">Framed per shape</td><td>Not listed</td><td>Not listed</td></tr>
+            <tr><th scope="row">MCP server for AI agents</th><td class="is-us">Every licence</td><td>$199 Premium plan only</td><td>Yes</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="compare-note">From rotato.app and matte.app, checked 13 December 2026. “Not listed” means their site doesn't say. <a href="/vs/rotato">Bezelcut vs Rotato</a> · <a href="/vs/matte">Bezelcut vs Matte</a></p>
+      <p class="fine">From rotato.app and matte.app, checked 13 December 2026. “Not listed” means their site doesn't say. <a href="/vs/rotato">Bezelcut vs Rotato</a> · <a href="/vs/matte">Bezelcut vs Matte</a></p>
     </div>
   </section>
 
-  <section class="sec-price" id="price" aria-labelledby="price-h">
-    <div class="wrap price-inner">
-      <div class="sec-center-head">
-        <h2 id="price-h">Free to try.<br>$49 once to own it.</h2>
-        <p>Every feature, device and format works on the free download. A licence removes the watermark.</p>
-      </div>
-
-      <div class="plans-grid">
-        <div class="plan-card plan-free">
-          <div class="plan-top">
-            <h3>Free</h3>
-            <p class="plan-amt"><b>$0</b><span>no time limit</span></p>
-          </div>
-          <ul class="plan-list">
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#0C0D24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Every feature, device and format</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#0C0D24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>iOS Simulator, iPhone and Mac window capture</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#0C0D24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span><code>bezelcut-mcp</code> for Claude Code and Cursor</span>
-            </li>
-            <li class="muted-item">
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5" fill="#9A9BB0"/></svg>
-              <span>A small “Made with Bezelcut” mark on exports</span>
-            </li>
-          </ul>
-          <a class="btn-outline-ink btn-card" href="/start?dl" data-get>
-            <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-            </svg>
-            <span>Download free for Mac</span>
-          </a>
-        </div>
-
-        <div class="plan-card plan-paid">
-          <div class="plan-top">
-            <h3>Bezelcut Licence</h3>
-            <p class="plan-amt"><b>$49</b><span>one-time payment</span></p>
-          </div>
-          <ul class="plan-list">
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#FFB02E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Unlimited exports, no watermark, up to 4K</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#FFB02E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Every 1.x update included</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#FFB02E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Up to three Macs, client work included</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#FFB02E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Local and offline: no account, no uploads, no subscription</span>
-            </li>
-            <li>
-              <svg width="18" height="18" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5L6.5 12L13 4.5" fill="none" stroke="#FFB02E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Full refund within 15 days</span>
-            </li>
-          </ul>
-          <a class="btn-white btn-card" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Buy licence — $49</a>
-          <a class="plan-alt" href="/start?dl" data-get>Or download the free version first</a>
-        </div>
-      </div>
-
-      <p class="team-note">Buying for a team? <a href="/support">Ask for a volume discount.</a> Payments and keys are handled by Polar.</p>
+  <section class="faq wrap" id="questions" aria-labelledby="faq-h">
+    <div class="faq-left">
+      <h2 class="h-sec" id="faq-h">Common <span class="tone">questions.</span></h2>
+      <p>Anything else? <a class="link" href="/support">Write to us.</a></p>
+    </div>
+    <div class="faq-list">
+      <details open>
+        <summary><span>Is it really free?</span><i aria-hidden="true"></i></summary>
+        <p>Yes. Every feature works without a licence, with no time limit. Until you add a key, exports carry a small “Made with Bezelcut” mark in the corner so you can test the whole workflow on your own app before paying.</p>
+      </details>
+      <details>
+        <summary><span>Does anything get uploaded?</span><i aria-hidden="true"></i></summary>
+        <p>No. Recordings, projects and exports stay on your Mac, and there is no account or analytics. The app checks your licence key with Polar about once a day, and checks for updates only if you allow it.</p>
+      </details>
+      <details>
+        <summary><span>Which Macs does it run on?</span><i aria-hidden="true"></i></summary>
+        <p>Any Mac with Apple silicon (M1 or later) running macOS 14 Sonoma or newer.</p>
+      </details>
+      <details>
+        <summary><span>Are updates included?</span><i aria-hidden="true"></i></summary>
+        <p>Yes. All 1.x updates are included through the app's update check, with no subscription.</p>
+      </details>
+      <details>
+        <summary><span>Can I use it for client work?</span><i aria-hidden="true"></i></summary>
+        <p>Yes. A licence covers both your own apps and client or commercial work, on up to three Macs.</p>
+      </details>
+      <details>
+        <summary><span>Is there a refund?</span><i aria-hidden="true"></i></summary>
+        <p>Yes. If Bezelcut isn't right for you, write to us within 15 days of buying your licence and you'll get a full refund. The address is on the <a href="/support">support page</a>.</p>
+      </details>
+      <details>
+        <summary><span>How do I move my licence to another Mac?</span><i aria-hidden="true"></i></summary>
+        <p>In Settings, choose Remove from This Mac to free the key, then enter it on the other Mac. One licence covers three Macs at a time, and your key and receipt live in Polar's <a href="https://polar.sh/screencraft/portal">customer portal</a>.</p>
+      </details>
+      <details>
+        <summary><span>Wasn't Bezelcut called Orbito?</span><i aria-hidden="true"></i></summary>
+        <p>Yes. Bezelcut was called Orbito until December 2026. Your licence key, projects and settings carry over, and the app keeps updating as before.</p>
+      </details>
     </div>
   </section>
 
-  <section class="sec-faq" id="questions" aria-labelledby="faq-h">
-    <div class="wrap faq-grid">
-      <div class="faq-left">
-        <h2 id="faq-h">Questions</h2>
-        <p>Anything else? <a href="/support">Write to us.</a></p>
-      </div>
-      <div class="faq-list">
-        <details open>
-          <summary>
-            <span>Is it really free?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Yes. Every feature works without a licence, with no time limit. Until you add a key, exports carry a small “Made with Bezelcut” mark in the corner so you can test the whole workflow on your own app before paying.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Does anything get uploaded?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>No. Recordings, projects and exports stay on your Mac, and there is no account or analytics. The app checks your licence key with Polar about once a day, and checks for updates only if you allow it.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Which Macs does it run on?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Any Mac with Apple silicon (M1 or later) running macOS 14 Sonoma or newer.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Are updates included?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Yes. All 1.x updates are included through the app's update check, with no subscription.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Can I use it for client work?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Yes. A licence covers both your own apps and client or commercial work, on up to three Macs.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Is there a refund?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Yes. If Bezelcut isn't right for you, write to us within 15 days of buying your licence and you'll get a full refund. The address is on the <a href="/support">support page</a>.</p>
-        </details>
-        <details>
-          <summary>
-            <span>How do I move my licence to another Mac?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>In Settings, choose Remove from This Mac to free the key, then enter it on the other Mac. One licence covers three Macs at a time, and your key and receipt live in Polar's <a href="https://polar.sh/screencraft/portal">customer portal</a>.</p>
-        </details>
-        <details>
-          <summary>
-            <span>Wasn't Bezelcut called Orbito?</span>
-            <span class="faq-icon" aria-hidden="true"></span>
-          </summary>
-          <p>Yes. Bezelcut was called Orbito until December 2026. Your licence key, projects and settings carry over, and the app keeps updating as before.</p>
-        </details>
-      </div>
-    </div>
+  <section class="closer wrap" aria-labelledby="closer-h">
+    <img src="/media/icon.webp" width="104" height="104" alt="" loading="lazy" decoding="async">
+    <h2 id="closer-h">Got a recording? <span class="tone">That's all it needs.</span></h2>
+    <a class="btn btn-primary btn-lg" href="/start?dl" data-get>
+      <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      <span>Download free for Mac</span>
+    </a>
+    <p class="away-note" hidden>Bezelcut is a Mac app. Send yourself the link, then open it on your Mac.</p>
+    <p class="hero-meta">Free to use. macOS 14 or later on Apple silicon.</p>
   </section>
 
 </main>
-
-<footer class="closer-band">
-  <svg class="closer-orbit" width="1500" height="520" viewBox="0 0 1500 520" aria-hidden="true">
-    <ellipse cx="750" cy="260" rx="746" ry="256" fill="none" stroke="currentColor" stroke-width="1.5"/>
-  </svg>
-
-  <div class="wrap closer-body">
-    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy" decoding="async">
-    <h2>Got a recording?<br>That's all it needs.</h2>
-    <div class="closer-cta">
-      <a class="btn-primary btn-closer" href="/start?dl" data-get>
-        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
-          <path d="M10 3V13M10 13L5.5 8.5M10 13L14.5 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M3.5 16.5H16.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-        </svg>
-        <span>Download free for Mac</span>
-      </a>
-      <p class="closer-sub">Free to use. macOS 14 or later on Apple silicon.</p>
+  <nav class="tl" id="tl" aria-label="On this page">
+    <span class="tl-now" id="tlNow" aria-hidden="true">Steps</span>
+    <div class="tl-track">
+      <span class="tl-fill" id="tlFill"></span>
+      <a href="#how"><span>Steps</span></a>
+      <a href="#templates"><span>Templates</span></a>
+      <a href="#shapes"><span>Shapes</span></a>
+      <a href="#devices"><span>Devices</span></a>
+      <a href="#kit"><span>Features</span></a>
+      <a href="#agents"><span>Agents</span></a>
+      <a href="#film"><span>Film</span></a>
+      <a href="#price"><span>Pricing</span></a>
+      <a href="#questions"><span>Questions</span></a>
     </div>
-  </div>
+  </nav>
 
-  <div class="wrap">
-    <div class="closer-foot">
-      <div class="foot-brand-group">
-        <a class="brand brand-sm brand-ink" href="#top" aria-label="Bezelcut, back to top">
-          <img src="/media/icon-60.webp" width="26" height="26" alt="" loading="lazy">
-          <span>Bezelcut</span>
-        </a>
-        <span class="foot-copy">© 2026</span>
-      </div>
-      <nav class="foot-links" aria-label="More">
-        <a href="/whats-new">What's new</a>
-        <a href="/support">Support</a>
-        <a href="/privacy">Privacy</a>
-        <a href="https://polar.sh/screencraft/portal">Manage your licence</a>
-      </nav>
-    </div>
-    <nav class="foot-meta-links" aria-label="Use cases and comparisons">
-      <span>Use cases:</span>
-      <a href="/app-store-preview-video">App Store previews</a>
-      <a href="/tools/app-store-preview-checker">Preview video checker</a>
-      <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
-      <a href="/mcp-video-agent">MCP video agent</a>
-      <a href="/vs/rotato">Rotato alternative</a>
-      <a href="/vs/matte">Matte alternative</a>
+
+<footer class="foot wrap">
+  <div class="foot-row">
+    <a class="brand brand-sm" href="#top" aria-label="Bezelcut, back to top">
+      <img src="/media/icon-60.webp" width="24" height="24" alt="" loading="lazy">
+      <span>Bezelcut</span>
+      <small>© 2026</small>
+    </a>
+    <nav class="foot-links" aria-label="More">
+      <a href="/whats-new">What's new</a>
+      <a href="/support">Support</a>
+      <a href="/privacy">Privacy</a>
+      <a href="https://polar.sh/screencraft/portal">Manage your licence</a>
     </nav>
   </div>
+  <nav class="foot-uses" aria-label="Use cases and comparisons">
+    <span>Use cases:</span>
+    <a href="/app-store-preview-video">App Store previews</a>
+    <a href="/tools/app-store-preview-checker">Preview video checker</a>
+    <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
+    <a href="/mcp-video-agent">MCP video agent</a>
+    <a href="/vs/rotato">Rotato alternative</a>
+    <a href="/vs/matte">Matte alternative</a>
+  </nav>
 </footer>
-<script src="/main.js" defer></script>
+<script src="/next.js" defer></script>
 </body>
 </html>
