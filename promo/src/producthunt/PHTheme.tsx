@@ -65,7 +65,7 @@ export const BrandHeader: React.FC<{ dark?: boolean; badge?: string }> = ({
           color: dark ? colors.white : colors.ink,
         }}
       >
-        Orbito
+        Bezelcut
       </span>
     </div>
     {badge ? (

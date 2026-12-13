@@ -258,7 +258,7 @@ const SceneBeforeAfter: React.FC = () => {
               style={{ width: "100%", height: "100%" }}
             />
           </div>
-          <div style={{ fontSize: 22, fontWeight: 700, color: colors.ink }}>Staged by Orbito</div>
+          <div style={{ fontSize: 22, fontWeight: 700, color: colors.ink }}>Staged by Bezelcut</div>
         </div>
       </div>
     </AbsoluteFill>
@@ -640,7 +640,7 @@ const SceneMCP: React.FC = () => {
             }}
           >
             <span style={{ color: colors.amber }}>$ </span>
-            claude mcp add orbito -- &quot;/Applications/Orbito.app/Contents/MacOS/orbito-mcp&quot;
+            claude mcp add bezelcut -- &quot;/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp&quot;
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -731,7 +731,7 @@ const SceneClosing: React.FC = () => {
             transform: `translateY(${(1 - title) * 20}px)`,
           }}
         >
-          Orbito
+          Bezelcut
         </div>
         <div
           style={{
@@ -760,7 +760,7 @@ const SceneClosing: React.FC = () => {
             transform: `translateY(${(1 - offer) * 14}px)`,
           }}
         >
-          <span>orbitostudio.app</span>
+          <span>bezelcut.com</span>
           <span style={{ color: "rgba(255,255,255,0.35)" }}>·</span>
           <span style={{ color: colors.amber, fontFamily: monoFont, fontSize: 23 }}>
             PRODUCTHUNT (25% off)

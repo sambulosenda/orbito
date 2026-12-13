@@ -54,7 +54,7 @@ export const PHSlide1Hero: React.FC = () => (
             maxWidth: 470,
           }}
         >
-          Drop in an iPhone, Android, iPad or Mac recording. Orbito trims pauses, zooms in on every tap and blurs private test info on the first pass.
+          Drop in an iPhone, Android, iPad or Mac recording. Bezelcut trims pauses, zooms in on every tap and blurs private test info on the first pass.
         </div>
 
         <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 6 }}>
@@ -175,7 +175,7 @@ export const PHSlide1Hero: React.FC = () => (
             />
           </div>
           <div style={{ fontSize: 14, fontWeight: 700, color: colors.ink }}>
-            First export by Orbito (9 s)
+            First export by Bezelcut (9 s)
           </div>
         </div>
       </div>
@@ -198,7 +198,7 @@ export const PHSlide2Desks: React.FC = () => (
       color: colors.white,
     }}
   >
-    <BrandHeader dark badge="New in Orbito 1.5" />
+    <BrandHeader dark badge="New in Bezelcut 1.5" />
 
     <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: 14 }}>
       <div>
@@ -592,7 +592,9 @@ export const PHSlide4MCP: React.FC = () => (
             }}
           >
             <span style={{ color: colors.amber }}>$ </span>
-            claude mcp add orbito -- &quot;/Applications/Orbito.app/Contents/MacOS/orbito-mcp&quot;
+            claude mcp add bezelcut --
+            <br />
+            &quot;/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp&quot;
           </div>
         </div>
 
@@ -673,7 +675,7 @@ export const PHSlide4MCP: React.FC = () => (
               Hands back an editable project
             </div>
             <div style={{ fontSize: 14, lineHeight: 1.4, color: "rgba(255, 255, 255, 0.72)" }}>
-              Every agent edit opens cleanly in Orbito&apos;s window with full timeline &amp; one-step Undo.
+              Every agent edit opens cleanly in Bezelcut&apos;s window with full timeline &amp; one-step Undo.
             </div>
           </div>
         </div>
@@ -807,7 +809,7 @@ export const PHSlide5Pricing: React.FC = () => (
             Product Hunt Launch Week: 25% off ($36.75 once)
           </div>
           <div style={{ fontSize: 15, color: colors.slate }}>
-            Download free at <strong style={{ color: colors.ink }}>orbitostudio.app</strong> — enter code at checkout
+            Download free at <strong style={{ color: colors.ink }}>bezelcut.com</strong> — enter code at checkout
           </div>
         </div>
       </div>
@@ -859,12 +861,11 @@ export const PHThumbnail: React.FC = () => {
       />
       <Img
         src={staticFile("icon.png")}
+        // The icon file carries its own margin and shadow: 244 px puts its body at 196 px.
         style={{
-          width: 196,
-          height: 196,
-          borderRadius: 44,
+          width: 244,
+          height: 244,
           transform: `scale(${pulse})`,
-          boxShadow: "0 12px 28px rgba(0, 0, 0, 0.45)",
         }}
       />
     </AbsoluteFill>
