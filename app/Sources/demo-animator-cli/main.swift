@@ -276,6 +276,36 @@ if let a = take("--aspect") {
     // App Store Connect accepts H.264 (or ProRes) previews, not HEVC.
     if found.isAppStore && codecArg == nil { options.codec = .h264 }
 }
+// --scene PACK_DIR: play the recording in a pre-rendered scene (a folder scenes/pack_shot.sh makes)
+// in place of a 3D device. --scene-also FILE puts another recording on the scene's other screen,
+// --scene-screen display|phone names the screen the input goes on (default: the one of its shape),
+// --scene-brightness 0..1.5 is how bright the screens are (default 0.9).
+var sceneAlso: [URL] = []
+while let f = take("--scene-also") { sceneAlso.append(URL(fileURLWithPath: f)) }
+let sceneScreen = take("--scene-screen")
+let sceneBrightness = take("--scene-brightness").flatMap(Float.init)
+if let dir = take("--scene") {
+    let folder = URL(fileURLWithPath: dir, isDirectory: true)
+    let pack: ScenePack
+    do { pack = try ScenePack.load(folder) } catch { print("\(error)"); exit(1) }
+    if let sceneScreen, !pack.screens.contains(where: { $0.id == sceneScreen }) {
+        print("the scene has no screen \(sceneScreen); it has: \(pack.screens.map(\.id).joined(separator: ", "))"); exit(2)
+    }
+    options.scene = SceneOptions(pack: folder, brightness: min(max(sceneBrightness ?? 0.9, 0), 1.5), mainScreen: sceneScreen)
+    // The scene's own shape and size, unless another was asked for.
+    if !CommandLine.arguments.contains("--aspect") { options.aspect = pack.isPortrait ? .portrait : .landscape }
+    if !CommandLine.arguments.contains("--res"), min(pack.width, pack.height) <= 1080 { options.preset = .hd1080 }
+    // The camera moves at the scene's frame rate: more frames would only repeat its pictures.
+    if !fpsGiven { options.fps = pack.fps }
+    for url in sceneAlso {
+        do {
+            let m = try await MediaInput.load(url)
+            options.extraTracks.append(DeviceTrack(url: url, duration: m.duration, start: 0))
+        } catch { print("can't read \(url.path): \(error)"); exit(1) }
+    }
+} else if !sceneAlso.isEmpty || sceneScreen != nil || sceneBrightness != nil {
+    print("--scene-also, --scene-screen and --scene-brightness go with --scene PACK_DIR"); exit(2)
+}
 if let m = take("--preset") {
     guard let found = motionPresets.first(where: { $0.name == m }) else {
         print("unknown preset \(m); choose one of: \(motionPresets.map(\.name).joined(separator: ", "))")
@@ -284,7 +314,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--grain-all]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--grain-all]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])

@@ -1119,7 +1119,36 @@ public final class PreviewController {
         var s = s
         s.motionDelay = cards.motionDelay
         s.bgLoop = Float(cardTiming.total)
+        if scenePlayback != nil {
+            // As exported: the scene is the picture, with no lens, glow or vignette over it.
+            s.lensBlur = 0
+            s.bloom = 0
+            s.vignette = 0
+        }
         return s
+    }
+
+    /// The pre-rendered scene the recordings play in (nil: the 3D devices), as `ExportOptions.scene`.
+    public private(set) var scene: SceneOptions?
+    @ObservationIgnored private var scenePlayback: ScenePlayback?
+
+    public func setScene(_ options: SceneOptions?) async {
+        guard options != scene else { return }
+        var problem: String?
+        if options?.pack != scene?.pack {
+            scenePlayback = nil
+            if let options {
+                do {
+                    scenePlayback = try await ScenePlayback.open(try ScenePack.load(options.pack))
+                } catch {
+                    problem = describeError(error)
+                }
+            }
+        }
+        scene = options
+        renderer?.setStyle(style: rendered(style))
+        renderCurrent()
+        if let problem { self.error = problem }
     }
 
     /// Everything timed from the trim, after it changes.
@@ -1244,7 +1273,15 @@ public final class PreviewController {
             // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
             let outerPb = try outerScreen.map { try $0.frame(at: max(0, (edits?.sourceTime(at: time) ?? time) + outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
-            if visibleExtras.isEmpty && outerPtr == 0 {
+            if let scenePlayback, let media {
+                var sources: [(track: DeviceTrack, source: ScenePlayback.Source)] = []
+                for (i, track) in visibleExtras.enumerated() {
+                    guard let st = extraStates[track.id] else { continue }
+                    sources.append((track, .init(media: st.media, crop: track.crop, buffer: extraBuffers[i])))
+                }
+                try scenePlayback.draw(renderer, t: t, main: .init(media: media, crop: crop, buffer: input), extras: sources,
+                                       options: scene, output: out)
+            } else if visibleExtras.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
                                                        inputSurface: ioSurfacePointer(input),
                                                        backgroundSurface: bgPtr,

@@ -248,6 +248,9 @@ let toolDefinitions: [[String: Any]] = [
                 "stage_lamp": ["type": "boolean", "description": "Show the cantilevered architectural desk lamp and its warm tungsten spotlight."],
                 "stage_plant": ["type": "boolean", "description": "Show the ribbed stoneware planter and botanical foliage."],
                 "stage_wall_art": ["type": "boolean", "description": "Show the gallery-framed wall art and floating architectural shelf."],
+                "scene": ["type": "string", "description": "A pre-rendered, photographed-looking room the recordings play in, in place of the 3D devices: \"desk/front_push\" and the like (scene/shot), or none. Each shot is a camera move of a few seconds over a desk with a display and a phone; the main recording goes on the screen of its shape, another device's on the other. Only shots on this Mac can be chosen (a refusal lists them). The project takes the shot's shape (9:16 for the vertical ones)."],
+                "scene_brightness": ["type": "number", "description": "0.4-1.3: how bright the scene's screens are (0.9 as usual; under 1 leaves the glass its reflections)."],
+                "scene_screen": ["type": "string", "description": "The scene's screen the main recording plays on: display, phone, or auto (by its shape)."],
                 "light_brightness": ["type": "number", "description": "0.2-6: the studio's brightness (1 as designed)."],
                 "light_contrast": ["type": "number", "description": "0.5-2: darker darks and brighter lights (1 as designed)."],
                 "light_turn": ["type": "number", "description": "-180 to 180: turns the studio round the device, degrees."],
@@ -1032,6 +1035,7 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["motion"] = motionPresets.first { $0.preset == f.motion }?.name ?? "\(f.motion)"
     d["background"] = f.backgroundMode.rawValue
     if f.style.stage != .none { d["stage"] = f.style.stage.id }
+    if let scene = f.scene { d["scene"] = ["id": scene.id, "brightness": secs(Double(scene.brightness)), "screen": scene.mainScreen ?? "auto"] as [String: Any] }
     var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
     if f.style.deviceSize == .laptop && !f.style.flat && !f.style.screenOnly { devDict["lid_opens"] = f.style.lidIntro }
     if f.style.deviceSize == .duo {

@@ -237,6 +237,9 @@ public struct ExportOptions: Sendable {
     public var primaryVisibleEnd: Double? = nil
     /// Additional 3D devices composited in the same scene.
     public var extraTracks: [DeviceTrack] = []
+    /// A pre-rendered scene the recordings play in, in place of the 3D devices: the main
+    /// recording and each of `extraTracks` go on one of its screens (see `ScenePack.screenOrder`).
+    public var scene: SceneOptions? = nil
     public init() {}
 }
 
@@ -331,7 +334,8 @@ public final class Exporter: @unchecked Sendable {
             defer { try? FileManager.default.removeItem(at: scratch) }
             let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
                           timing: timing, output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
-                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen)
+                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen,
+                          playback: scene.playback)
             let stats: ExportStats
             switch kind {
             case .mp4: stats = try self.writeMovie(job)
@@ -365,6 +369,7 @@ public final class Exporter: @unchecked Sendable {
         let timing: CardTiming
         let backgroundVideo: LoopingFrameSource?
         let outerScreen: OuterScreenSource?
+        let playback: ScenePlayback?
     }
 
     fileprivate static func load(footage: Footage, options: ExportOptions) async throws -> Scene {
@@ -392,8 +397,17 @@ public final class Exporter: @unchecked Sendable {
         if options.style.deviceSize == .duo, let url = options.outerVideo {
             outerScreen = try? await OuterScreenSource.open(url)
         }
+        var playback: ScenePlayback?
+        if let scene = options.scene {
+            // A blurred region is someone's private text: never show it for want of the blur.
+            guard options.censors.isEmpty, options.extraTracks.allSatisfy({ $0.censors.isEmpty }) else {
+                throw ExportError.reader("Blurred regions aren't drawn in a scene yet. Remove them, or take the recording out of the scene.")
+            }
+            playback = try await ScenePlayback.open(try ScenePack.load(scene.pack))
+        }
         return Scene(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
-                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo, outerScreen: outerScreen)
+                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo, outerScreen: outerScreen,
+                     playback: playback)
     }
 
     fileprivate struct Job {
@@ -413,6 +427,8 @@ public final class Exporter: @unchecked Sendable {
         let backgroundVideo: LoopingFrameSource?
         /// Synchronized outer cover display media for a foldable iPhone Duo.
         let outerScreen: OuterScreenSource?
+        /// The pre-rendered scene the recordings play in (`ExportOptions.scene`).
+        let playback: ScenePlayback?
 
         final class ExtraSources {
             private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
@@ -454,6 +470,15 @@ public final class Exporter: @unchecked Sendable {
         /// with extra devices and background video when present.
         func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer,
                   extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
+            if let playback {
+                var sources: [(track: DeviceTrack, source: ScenePlayback.Source)] = []
+                for (i, e) in extraMedia.enumerated() {
+                    sources.append((e.track, .init(media: e.media, crop: e.track.crop, buffer: i < extras.count ? extras[i] : nil)))
+                }
+                try playback.draw(renderer, t: t, main: .init(media: media, crop: options.crop, buffer: input), extras: sources,
+                                  options: options.scene, output: output)
+                return
+            }
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
             // The cover screen's recording isn't cut with the video: it's read at the recording's
@@ -490,6 +515,13 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             Bezels.prepare(deviceModel: options.style.deviceModel)
             settings.style = options.style
+            if playback != nil {
+                // The scene is the picture: no lens to blur it (there is no depth), and no second
+                // helping of the looks it was rendered with.
+                settings.style.lensBlur = 0
+                settings.style.bloom = 0
+                settings.style.vignette = 0
+            }
             settings.style.motionDelay = Float(timing.lead)
             settings.style.bgLoop = Float(timing.total)
             settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
@@ -595,7 +627,8 @@ public final class Exporter: @unchecked Sendable {
         try? FileManager.default.removeItem(at: job.output)
         let writer = try AVAssetWriter(outputURL: job.output, fileType: isProRes ? .mov : .mp4)
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
-        let bitsPerPixel = isHEVC ? 0.08 : 0.14
+        // A photographed-looking scene has detail everywhere, where a studio backdrop is mostly flat.
+        let bitsPerPixel = (isHEVC ? 0.08 : 0.14) * (job.playback != nil ? 2.5 : 1)
         let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
         var settings: [String: Any] = [
             AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
@@ -840,7 +873,8 @@ public final class FrameStills: @unchecked Sendable {
         let scene = try await Exporter.load(footage: footage, options: options)
         job = Exporter.Job(media: scene.media, extraMedia: scene.extraMedia, background: scene.background, start: scene.start,
                            seconds: scene.seconds, timing: scene.timing, output: URL(fileURLWithPath: "/dev/null"),
-                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen)
+                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen,
+                           playback: scene.playback)
     }
 
     /// The frames at `times` (seconds of the output, the cards included), each `width` × `height`.

@@ -39,13 +39,16 @@ struct CanvasView: View {
                                 ZoomAreaDrawer()
                             } else if !model.addingTaps {
                                 ZStack {
-                                    if model.posingCamera {
-                                        CanvasCamera(preview: preview)
-                                    } else {
-                                        CanvasDevice(preview: preview)
+                                    // A rendered scene has no device to move and no camera to pose.
+                                    if model.scene == nil {
+                                        if model.posingCamera {
+                                            CanvasCamera(preview: preview)
+                                        } else {
+                                            CanvasDevice(preview: preview)
+                                        }
                                     }
                                     CanvasTitles(preview: preview)
-                                    CanvasAreas(preview: preview)
+                                    if model.scene == nil { CanvasAreas(preview: preview) }
                                 }
                             }
                         }

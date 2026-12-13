@@ -480,6 +480,18 @@ let guideSections: [(title: String, body: String)] = [
     difference between a device placed on a backdrop and one lit on a stage; on a light one, leave
     it off.
 
+    **A rendered scene** (set_style `scene`): a photographed-looking desk (a display, a laptop, a
+    phone on a stand, daylight through a window) with the recordings on its screens, in place of
+    the 3D devices. `scene` names the shot, "desk/front_push" and the like; each is a camera move
+    of five or six seconds, and the picture holds on its last frame when the video runs longer, so
+    trim the recording to about the shot's length. The main recording takes the screen of its
+    shape (a Mac recording the display, a phone's the phone); a second device's recording
+    (edit_devices) takes the other, and a screen with none stays dark. `scene_screen` forces the
+    main one; `scene_brightness` sets the screens (0.9). In a scene the device's look, the
+    background, the camera moves, tap ripples and callouts aren't drawn (titles, captions, cards
+    and sound are), and a project with blurred regions won't render: take them off first.
+    `scene: none` goes back to the devices.
+
     **The camera and the light** (set_style): `camera_orbit` (-180 to 180, 180 behind) and
     `camera_tilt` (-85 to 85) place the camera round the devices for the whole video, under any
     camera move; `camera_distance`, `camera_focal` and `camera_pan_x/y` frame it. `lens_blur` with
