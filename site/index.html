@@ -48,7 +48,7 @@
       "@id": "https://orbitostudio.app/#app",
       "name": "Orbito",
       "url": "https://orbitostudio.app/",
-      "softwareVersion": "1.4.0",
+      "softwareVersion": "1.5.0",
       "description": "Orbito is a native Mac app that turns a screen recording of your app into a 3D demo video with automatic tap zooms, spring motions, templates, App Store preview validation, an MCP server for AI agents, and batch multi-aspect exports.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
@@ -60,15 +60,15 @@
         "https://orbitostudio.app/media/step-share.webp"
       ],
       "featureList": [
-        "3D iPhone, Android, tablet and clean Mac window staging",
+        "3D iPhone, Android, tablet, Apple Watch, MacBook, Studio Display and 3D studio desk staging",
         "Record an iOS Simulator, cabled iPhone or iPad, or Mac window with automatic tap tracking",
         "Automatic pause trimming, camera zoom on every tap and Polish Whole Video",
         "Automatic on-device detection and blur for emails, phone numbers, keys and cards",
-        "39 spring motions, 7 editable templates, local captions and beat-snapped music",
+        "39 spring motions, 16 editable templates including 7 architectural 3D desks, local captions and beat-snapped music",
         "Batch export in 16:9, 1:1, 4:5, 9:16, GIF, PNG and ProRes 4444 with transparency",
         "App Store preview validation for 886x1920 and 1080x1920 at 15-30 seconds",
         "100% offline processing on Mac with no account or uploads",
-        "Built-in MCP server with 11 tools for Claude Code, Claude Desktop, Cursor, ChatGPT and VS Code"
+        "Built-in MCP server with 33 tools for Claude Code, Claude Desktop, Cursor, ChatGPT and VS Code"
       ],
       "publisher": {
         "@id": "https://orbitostudio.app/#organization"
@@ -187,6 +187,21 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
+
+<div class="ph-banner" id="phBanner" role="region" aria-label="Product Hunt launch offer" hidden>
+  <div class="wrap ph-banner-inner">
+    <p class="ph-banner-text">
+      <span class="ph-dot" aria-hidden="true"></span>
+      <span>Welcome from Product Hunt — use code <button class="ph-code" type="button" data-copy-code="PRODUCTHUNT">PRODUCTHUNT</button> for <strong>25% off</strong> ($36.75 once, 3 Macs).</span>
+    </p>
+    <div class="ph-banner-actions">
+      <a class="ph-cta" href="https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa">Claim 25% off →</a>
+      <button class="ph-close" type="button" id="phClose" aria-label="Dismiss banner">
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+</div>
 
 <div class="sticky-nav" id="stickyNav" aria-hidden="true">
   <div class="wrap sticky-inner">
@@ -331,7 +346,7 @@
             <span class="step-badge" aria-hidden="true">2</span>
             <span class="step-body">
               <span class="step-title">Pick a template, polish in one click</span>
-              <span class="step-desc">Seven templates, 39 spring motions, automatic private-info blur, local captions and beat-snapped music.</span>
+              <span class="step-desc">Sixteen templates (including seven 3D studio desks), 39 spring motions, automatic private-info blur, local captions and beat-snapped music.</span>
             </span>
           </button>
           <button class="step-item" id="how-tab-3" type="button" role="tab" aria-selected="false" aria-controls="howPanel" data-img="/media/step-share.webp" data-alt="Orbito's Share screen exporting multiple aspect ratios and App Store previews together">
@@ -387,8 +402,8 @@
   <section class="sec-templates" id="templates" aria-labelledby="templates-h">
     <div class="wrap reel">
       <div class="reel-left">
-        <h2 id="templates-h">Seven templates. Change anything.</h2>
-        <p class="reel-lede">A template sets the look, the motion, where the phone sits, the headline and how the video ends. Every part stays editable.</p>
+        <h2 id="templates-h">Templates. Change anything.</h2>
+        <p class="reel-lede">Sixteen templates in the app — including seven architectural 3D studio desks. A template sets the look, the motion, where the device sits and how the video ends. Every part stays editable.</p>
         <div class="reel-list" role="tablist" aria-label="Templates" id="reelList">
           <button type="button" role="tab" id="reel-tab-0" aria-selected="true" aria-controls="reelStage" data-slug="headline" data-desc="The phone turned toward a headline beside it.">Headline</button>
           <button type="button" role="tab" id="reel-tab-1" aria-selected="false" aria-controls="reelStage" tabindex="-1" data-slug="midnight" data-desc="A dark stage with a reflection on the floor.">Midnight</button>
@@ -491,9 +506,9 @@
             <ul>
               <li><b>Your app's colours</b><span>Picked from the recording</span></li>
               <li><b>Backdrops</b><span>Gradients, images, video, patterns</span></li>
-              <li><b>Moving backgrounds</b><span>Aurora, sweep or orbs</span></li>
-              <li><b>Six device finishes</b><span>Or a single-colour clay model</span></li>
-              <li><b>Grain and parallax</b><span>For a backdrop with some depth</span></li>
+              <li><b>Moving backgrounds</b><span>Aurora, silk, flow, rays, sweep, orbs or horizon</span></li>
+              <li><b>Realistic hardware &amp; desks</b><span>Phones, Watch, MacBook, Studio Display and 3D desks</span></li>
+              <li><b>Grain, vignette and parallax</b><span>Whole-frame film grain, soft vignette and depth</span></li>
             </ul>
           </div>
           <div class="kit-col">

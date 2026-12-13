@@ -383,3 +383,43 @@
     video.focus();
   });
 })();
+
+// Show the Product Hunt launch banner only when arriving from Product Hunt (?ref=producthunt / ?ph).
+(() => {
+  const banner = document.getElementById('phBanner');
+  if (!banner) return;
+  const params = new URLSearchParams(location.search);
+  const fromPH = params.get('ref') === 'producthunt'
+    || params.get('utm_source') === 'producthunt'
+    || params.has('ph');
+  try {
+    if (fromPH) sessionStorage.setItem('orbito_ph', '1');
+    const dismissed = sessionStorage.getItem('orbito_ph_dismissed') === '1';
+    if (!dismissed && (fromPH || sessionStorage.getItem('orbito_ph') === '1')) {
+      banner.hidden = false;
+    }
+  } catch {
+    if (fromPH) banner.hidden = false;
+  }
+
+  const closeBtn = document.getElementById('phClose');
+  if (closeBtn) {
+    closeBtn.addEventListener('click', () => {
+      banner.hidden = true;
+      try { sessionStorage.setItem('orbito_ph_dismissed', '1'); } catch {}
+    });
+  }
+
+  banner.querySelectorAll('[data-copy-code]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.copyCode;
+      try {
+        await navigator.clipboard.writeText(code);
+        btn.textContent = 'Copied!';
+      } catch {
+        btn.textContent = code;
+      }
+      setTimeout(() => { btn.textContent = code; }, 1600);
+    });
+  });
+})();
