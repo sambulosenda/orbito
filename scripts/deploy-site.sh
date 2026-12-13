@@ -65,6 +65,9 @@ if [ -n "$LATEST" ]; then
             --link "https://bezelcut.com" \
             --maximum-deltas 0 \
             "$RELEASES"
+        # generate_appcast keeps the newest few and moves older disk images to old_updates/:
+        # list again, so one it moved isn't copied from where it no longer is.
+        DMGS=("$RELEASES"/Orbito-*.dmg "$RELEASES"/Bezelcut-*.dmg)
     else
         echo "==> update feed: every release is in it already, kept as signed"
     fi
