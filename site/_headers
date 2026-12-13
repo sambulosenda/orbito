@@ -11,6 +11,12 @@
 /main.js
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
 
+/next.css
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
+/next.js
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+
 /appcast.xml
   Cache-Control: no-cache
   Content-Type: application/xml; charset=utf-8

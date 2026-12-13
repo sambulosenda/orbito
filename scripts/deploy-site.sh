@@ -33,7 +33,7 @@ rsync -a --exclude .DS_Store --exclude img --exclude wrangler.jsonc --exclude wo
 # Browsers keep the stylesheet and script for an hour (site/_headers) but check every page each
 # time, so at a fixed address a visitor from the last hour gets a new page with the old styles.
 # Each deploy links them at an address carrying a hash of what's in them.
-for asset in styles.css main.js; do
+for asset in styles.css main.js next.css next.js; do
     hash="$(shasum -a 256 "$STAGE/$asset" | cut -c1-10)"
     find "$STAGE" -name '*.html' -exec sed -i '' "s#\"/$asset\"#\"/$asset?v=$hash\"#g" {} +
     if grep -rlq --include='*.html' "\"/$asset\"" "$STAGE"; then
