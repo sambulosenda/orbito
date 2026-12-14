@@ -360,6 +360,22 @@ fn leaf_corners(right: bool) -> [Vec3; 8] {
     ]
 }
 
+/// The free corners and hinge ends of both leaves' inner faces, posed as the meshes are: what
+/// motion blur measures to see how far a fold carries the phone within a frame.
+pub fn leaf_points(state: &DuoState) -> [Vec3; 6] {
+    let (left, right) = leaf_transforms(state.fold_deg);
+    let pose = pose_matrix(state);
+    let at = |leaf: Mat4, x: f32, y: f32| pose.transform_point3(leaf.transform_point3(Vec3::new(x, y, 0.0)));
+    [
+        at(left, -LEAF_W, -HALF_H),
+        at(left, -LEAF_W, HALF_H),
+        at(right, LEAF_W, -HALF_H),
+        at(right, LEAF_W, HALF_H),
+        at(left, 0.0, -HALF_H),
+        at(left, 0.0, HALF_H),
+    ]
+}
+
 /// Whole-device pose transform (rotation + bounding-box centering) applied to every Duo mesh vertex.
 fn pose_matrix(state: &DuoState) -> Mat4 {
     Mat4::from_translation(state.center_offset) * Mat4::from_quat(state.pose_rot)

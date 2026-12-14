@@ -3646,6 +3646,22 @@ impl Engine {
                 _ => return (max_samples, shutter),
             }
         }
+        // An iPhone Duo's leaves swing about its hinge, which the flat screen's corners above
+        // don't see: measure the leaves themselves, posed at each end of the shutter.
+        if self.is_duo() {
+            let state = |t| duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+            let (a, b) = (duo::leaf_points(&state(t0)), duo::leaf_points(&state(t1)));
+            let world = |g: &Globals, p: Vec3| {
+                let c = Mat4::from_cols_array_2d(&g.view_proj) * Mat4::from_cols_array_2d(&g.model).transform_point3(p).extend(1.0);
+                (c.w > 1e-4).then(|| glam::Vec2::new((c.x / c.w + 1.0) * 0.5 * w, (1.0 - c.y / c.w) * 0.5 * h))
+            };
+            for (&pa, &pb) in a.iter().zip(&b) {
+                match (world(&g0, pa), world(&g1, pb)) {
+                    (Some(a), Some(b)) => travel = travel.max(a.distance(b)),
+                    _ => return (max_samples, shutter),
+                }
+            }
+        }
         for o in &self.overlays {
             let (Some(a), Some(b)) = (o.layer.state_at(t0), o.layer.state_at(t1)) else { continue };
             let d = ((a.dx - b.dx) * w).hypot((a.dy - b.dy) * h) + (a.scale - b.scale).abs() * o.layer.size * h;

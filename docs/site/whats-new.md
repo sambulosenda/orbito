@@ -4,6 +4,10 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.6.1, December 2026
+
+- **Motion blur on the iPhone Duo's fold**: with Motion Blur on, the half that swings now blurs as it turns, as a laptop's lid already did. Before, a fold stayed sharp however fast it moved.
+
 ## 1.6, 14 December 2026
 
 - **Open and close the MacBook lid**: key the lid angle on the timeline, from Motion › Lid, so a laptop opens onto your app or shuts at the end. The screen lights the keyboard as it closes, and a shut lid stays sharp with depth blur on.
