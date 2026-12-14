@@ -46,8 +46,6 @@ const SEAM_W: f32 = 0.11 * MM;
 const BUMPER_W: f32 = 2.4 * MM;
 /// How far the flat side wall's shading leans toward each face (radians), as if crowned.
 const WALL_CROWN: f32 = 0.24;
-/// The blasted spine plate's tone against the polished frame's.
-const SPINE_TONE: f32 = 0.4;
 /// How far the spine's face leans at its long sides, as a slope: shading only, the face is flat.
 const SPINE_CROWN: f32 = 0.12;
 /// The spine, measured off Apple's model: how far it stands proud of the hinge line, and its half width.
@@ -484,11 +482,12 @@ struct DuoPalette {
 impl DuoPalette {
     fn of(color: DeviceColor) -> Self {
         // Apple's two finishes, measured off its launch film (linear colour):
-        // - Black  -> the deep blue: a flat teal-navy, about sRGB 47,62,76 on a white set
+        // - Black  -> the deep blue: a flat teal-navy, about sRGB 47,62,76 on a white set, in
+        //   a steel-blue frame that reads lighter than the glass (its rail about 89,97,102)
         // - Silver -> the white: frosted white glass in a polished silver frame
         let color = color.nearest_apple();
         let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match color {
-            DeviceColor::Black => ([0.020, 0.030, 0.042], [0.0094, 0.0275, 0.049]),
+            DeviceColor::Black => ([0.083, 0.100, 0.112], [0.0094, 0.0275, 0.049]),
             DeviceColor::Silver => ([0.66, 0.66, 0.645], [0.70, 0.695, 0.675]),
             DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
             DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
@@ -1195,7 +1194,9 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         // whole between the two leaves' rails; as the device opens the leaves' walls close over
         // its sides, and flat it lies wholly inside them.
         {
-            let spine = Finish { kind: MAT_PBR, color: pal.frame.color.map(|c| c * SPINE_TONE), pbr: [1.0, 0.4], grain: 1.5 };
+            // The frame's own metal, blasted. (Darker than the frame, it read near-black on the
+            // deep blue; in Apple's film the shut phone's hinge side is as light as its rails.)
+            let spine = Finish { kind: MAT_PBR, color: pal.frame.color, pbr: [1.0, 0.4], grain: 1.5 };
             let (hw, half_h) = (SPINE_HALF_W, HALF_H - 1.3 * MM);
             let (roll, corner) = (1.1 * MM, 1.8 * MM);
             // Its skirt ends inside the leaves at every angle: just under the display when

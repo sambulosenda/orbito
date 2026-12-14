@@ -3678,7 +3678,9 @@ impl Engine {
         }
         let n = ((travel / 1.5).ceil() as u32).clamp(1, max_samples);
         // The widest gap between sub-frames that still blends, in pixels of a 1080 px frame.
-        let reach = n as f32 * Self::BLUR_GAP * (w.min(h) / 1080.0).max(1.0);
+        // (A smaller frame's gap shrinks with it, down to a pixel: the 720 px preview kept the
+        // whole two, and stretched to the stage a moving rail showed as a row of copies.)
+        let reach = n as f32 * (Self::BLUR_GAP * w.min(h) / 1080.0).max(1.0);
         (n, if travel > reach { shutter * (reach / travel) as f64 } else { shutter })
     }
 
