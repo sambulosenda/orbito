@@ -4,7 +4,7 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
-## 1.6.1, December 2026
+## 1.6.1, 14 December 2026
 
 - **Motion blur on the iPhone Duo's fold**: with Motion Blur on, the half that swings now blurs as it turns, as a laptop's lid already did. Before, a fold stayed sharp however fast it moved.
 
