@@ -1157,10 +1157,10 @@ struct DeviceLookSection: View {
                     .controlSize(.small)
                     .help("Smoothly fold or unfold the iPhone Duo at the playhead")
                 }
-                if !model.foldMarkers.isEmpty {
-                    ForEach(model.foldMarkers) { m in
+                if !model.foldMarkers.filter({ !$0.isLid }).isEmpty {
+                    ForEach(model.foldMarkers.filter { !$0.isLid }) { m in
                         HStack(spacing: 6) {
-                            Image(systemName: m.pose.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
+                            Image(systemName: m.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
                             Text(m.label).font(.caption)
                             Spacer()
                             Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -1589,6 +1589,31 @@ struct DeviceMotionSection: View {
             if model.style.deviceSize == .laptop && !model.style.flat && !model.style.screenOnly && model.style.deviceModel.isEmpty {
                 Toggle("Open the Lid", isOn: $model.style.lidIntro)
                     .help("The laptop starts shut and its lid swings open as it enters")
+                HStack {
+                    Text("Lid")
+                    Spacer()
+                    Button {
+                        model.addLidMarker()
+                    } label: {
+                        Label("Add at Playhead", systemImage: "laptopcomputer")
+                    }
+                    .controlSize(.small)
+                    .help("Shut or open the lid from the playhead on: set its angle and how long it takes")
+                }
+                ForEach(model.foldMarkers.filter(\.isLid)) { m in
+                    HStack(spacing: 6) {
+                        Image(systemName: m.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
+                        Text(m.label).font(.caption)
+                        Spacer()
+                        Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button { model.select(.fold(m.id)) } label: { Image(systemName: "slider.horizontal.3").font(.caption) }
+                            .buttonStyle(.borderless)
+                            .help("Edit lid keyframe")
+                        Button { model.removeFoldMarker(m.id) } label: { Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                            .help("Remove lid keyframe")
+                    }
+                }
             }
             Text(model.currentPreset.summary)
                 .font(.caption).foregroundStyle(.secondary)

@@ -303,7 +303,9 @@ let toolDefinitions: [[String: Any]] = [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "list"]],
+"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "list"]],
+                "lid_deg": ["type": "number", "description": "lid (a Realistic laptop): the angle its lid eases to from `time`, degrees from shut: 0 shut, 101 as it rests open, up to 135 leaning back; `seconds` is how long it takes (1.2). Keys take over from the lid's own opening (set_style lid_opens) at the first one. A slow reveal: time 0 lid_deg 0 seconds 0.1, then time 0.4 lid_deg 101 seconds 2.5. A close to end on: lid_deg 0 seconds 2, about 2.5 s before the end. With id it changes a key; delete_fold with its id removes it (ids: describe_project's lid_keys)."],
+                "lid_open": ["type": "number", "description": "lid: the same as a share, 0 shut to 1 at rest."],
                 "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
                 "fold_deg": ["type": "number", "description": "fold: the hinge's angle, 0-180, when the pose's own isn't it."],
                 "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame."],
@@ -1043,7 +1045,13 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))
         if let outer = f.outerVideo { devDict["outer_video"] = outer.path }
         // Each eases the phone to its pose from its time on (edit_timeline op fold).
-        let folds = f.liveFolds.sorted { $0.at < $1.at }
+        let lidKeys = f.liveFolds.filter(\.isLid).sorted { $0.at < $1.at }
+        if !lidKeys.isEmpty, f.style.deviceSize == .laptop {
+            d["lid_keys"] = lidKeys.map { m -> [String: Any] in
+                ["id": m.id.uuidString, "time": secs(m.at - t0), "lid_deg": secs(Double(m.foldDeg)), "seconds": secs(m.duration)]
+            }
+        }
+        let folds = f.liveFolds.filter { !$0.isLid }.sorted { $0.at < $1.at }
         if !folds.isEmpty {
             d["folds"] = folds.map { m -> [String: Any] in
                 ["id": m.id.uuidString, "time": secs(m.at - t0), "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",

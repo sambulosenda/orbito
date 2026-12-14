@@ -283,6 +283,13 @@ fn main() {
         }).collect());
         times = (0..240).map(|i| i as f64 / 24.0).collect();
     }
+    // LID_KEYS=at:degrees:seconds,...: a laptop's lid keys (0 shut, about 101 at rest).
+    if let Ok(list) = std::env::var("LID_KEYS") {
+        engine.set_fold_markers(list.split(',').filter_map(|k| {
+            let v: Vec<f64> = k.split(':').filter_map(|n| n.parse().ok()).collect();
+            (v.len() == 3).then(|| engine::FoldMarker { at: v[0], pose: engine::DuoPose::Open, fold_deg: v[1] as f32, duration: v[2], turned: false })
+        }).collect());
+    }
     // CUT_DEMO=1: a director-style cut (two keyframes a 60 fps frame apart) from wide to a close-up
     // at t = 2, with frames either side of it (use with MOTION_BLUR=1).
     if std::env::var("CUT_DEMO").is_ok() {

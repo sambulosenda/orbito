@@ -27,6 +27,36 @@ pub fn lid_open_at(t: f64) -> f32 {
     (1.0 - (1.0 - u).powi(3)) as f32
 }
 
+/// The widest a lid opens, degrees from shut (a MacBook Pro's stops at about 135).
+pub const LID_MAX_DEG: f32 = 135.0;
+
+/// How far open the lid is (0 shut, 1 at rest, more leaning further back) at `t` seconds of the
+/// video, with lid keys on the timeline. Each marker eases the lid from wherever it is to its own
+/// angle (`fold_deg`, degrees from shut; its pose is a foldable's and unused), starting gently
+/// and landing softly, as a hand does it. Before the first marker the lid is where `base_at`
+/// (the opening as the laptop enters, or at rest) puts it.
+pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32) -> f32 {
+    let mut sorted: Vec<&crate::FoldMarker> = markers.iter().collect();
+    sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
+    let Some(first) = sorted.first() else { return base_at(t) };
+    if t < first.at {
+        return base_at(t);
+    }
+    let mut open = base_at(first.at);
+    for (i, m) in sorted.iter().enumerate() {
+        if t < m.at {
+            break;
+        }
+        // A marker cut short by the next one hands over from where it got to.
+        let sample = sorted.get(i + 1).map_or(t, |next| t.min(next.at));
+        let target = m.fold_deg.clamp(0.0, LID_MAX_DEG) / rest_deg.max(1.0);
+        let u = (((sample - m.at) / m.duration.max(0.05)) as f32).clamp(0.0, 1.0);
+        let s = u * u * (3.0 - 2.0 * u);
+        open += (target - open) * (1.0 - (1.0 - s).powf(1.6));
+    }
+    open
+}
+
 /// The base under a laptop's lid, in the lid's own space: from the hinge (the lid's foot, at its
 /// back) out along `dir()` toward the camera and down, `depth` deep and `thickness` thick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -68,20 +98,27 @@ impl LaptopBase {
         std::f32::consts::FRAC_PI_2 + self.lean
     }
 
-    /// The shader's `lid` and `lid_slide` for a lid `open` (0 shut, 1 open), `lid_half_h` the
+    /// The lid's opening at rest, degrees from shut (about 101).
+    pub fn rest_deg(&self) -> f32 {
+        self.shut_angle().to_degrees()
+    }
+
+    /// The shader's `lid` and `lid_slide` for a lid `open` (0 shut, 1 at rest, past 1 leaning
+    /// further back, to `LID_MAX_DEG`), `lid_half_h` the
     /// lid's half height over its middle: the cosine and sine of its turn toward the deck and the
     /// pivot (y, z); then how far it slides back toward the hinge as it shuts (y, z), so shut its
     /// top edge is flush with the base's front. (It sits in front of the hinge, so turned alone
     /// it overhung the front by 4 mm.)
     pub fn lid_uniform(&self, lid_half_h: f32, lid_half_depth: f32, open: f32) -> ([f32; 4], [f32; 4]) {
-        let shut = 1.0 - open.clamp(0.0, 1.0);
-        let a = shut * self.shut_angle();
+        let open = open.clamp(0.0, LID_MAX_DEG / self.rest_deg());
+        let a = (1.0 - open) * self.shut_angle();
+        let shut = (1.0 - open).max(0.0);
         let p = self.lid_pivot(lid_half_depth);
         // Shut, the top edge is this far along the deck from its back.
         let reach = (p - self.hinge).dot(Vec2::new(-self.lean.sin(), self.lean.cos())) + lid_half_h - p.x;
         let back = (reach - (self.depth - 0.5 * MM)).max(0.0) * shut;
         let slide = Vec2::new(self.lean.sin(), -self.lean.cos()) * back;
-        ([a.cos(), a.sin(), p.x, p.y], [slide.x, slide.y, 0.0, 0.0])
+        ([a.cos(), a.sin(), p.x, p.y], [slide.x, slide.y, open, 0.0])
     }
 
     /// Where its underside's front edge is (y, z): the lowest point, and the nearest the camera.
@@ -534,8 +571,13 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     // shadow: glossier, it caught the studio and read as a grey rail laid across the deck.
     let hinge: Part = (MAT_PBR, [0.005, 0.005, 0.006], [0.0, 0.7]);
     let hinge_from = mesh.vertices.len();
-    slab(&mut mesh, Vec2::new(d.half_w * 0.84, 3.0 * MM), 2.5 * MM, d.half_depth * 1.3, 1.2 * MM,
-         Mat4::from_translation(Vec3::new(0.0, lid_bottom + 1.5 * MM, -0.5 * MM)), hinge, hinge, hinge);
+    // (A barrel, round in section, lying on the deck: it reads the same at every angle of the
+    // lid, and stays under the shut lid's back. A bar standing as tall as the open lid's foot
+    // stood up behind the shut lid, a black lump over its back edge.)
+    let barrel = 2.4 * MM;
+    let seat = base.point(0.0, 0.0, 0.0) + up * (barrel + 0.1 * MM) + along * (d.half_depth + 0.8 * MM);
+    slab(&mut mesh, Vec2::new(d.half_w * 0.84, barrel), barrel * 0.96, barrel, barrel * 0.96,
+         Mat4::from_translation(seat), hinge, hinge, hinge);
     for v in &mut mesh.vertices[hinge_from..] { v.uv[0] = 0.82; }
     // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
     // face from the top and into the deck behind it, its inside in shadow.
@@ -813,5 +855,27 @@ mod tests {
         assert!(top < base.depth && top > base.depth - 1.0 * MM, "{top} {}", base.depth);
         assert_eq!(lid_open_at(0.0), 0.0);
         assert_eq!(lid_open_at(2.0), 1.0);
+    }
+
+    #[test]
+    fn lid_keys_ease_the_lid_between_angles() {
+        use crate::{DuoPose, FoldMarker};
+        let rest = dims(1.54).base.unwrap().rest_deg();
+        let key = |at: f64, deg: f32, duration: f64| FoldMarker { at, pose: DuoPose::Open, fold_deg: deg, duration, turned: false };
+        let keys = [key(1.0, 0.0, 2.0), key(5.0, rest, 2.5), key(9.0, 135.0, 1.0)];
+        let at = |t: f64| lid_open_with(&keys, rest, t, |_| 1.0);
+        // Before the first key it's where the laptop had it; then it shuts, opens, leans back.
+        assert_eq!(at(0.5), 1.0);
+        assert!(at(2.0) < 0.6 && at(2.0) > 0.2, "{}", at(2.0));
+        assert!(at(3.0).abs() < 1e-5 && at(4.9).abs() < 1e-5);
+        assert!(at(5.2) < 0.05 && at(7.3) > 0.98, "starts gently and lands softly");
+        assert!((at(7.5) - 1.0).abs() < 1e-5);
+        assert!((at(10.5) - 135.0 / rest).abs() < 1e-5);
+        // With none, the laptop's own opening.
+        assert_eq!(lid_open_with(&[], rest, 0.3, |t| t as f32), 0.3);
+        // Past its resting angle the lid leans further back, without sliding.
+        let base = dims(1.54).base.unwrap();
+        let (turn, slide) = base.lid_uniform(1.0, 0.02, 135.0 / rest);
+        assert!(turn[1] < 0.0 && slide[0] == 0.0 && slide[1] == 0.0);
     }
 }

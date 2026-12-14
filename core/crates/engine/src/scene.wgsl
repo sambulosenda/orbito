@@ -681,7 +681,8 @@ fn screen_glow(frag: vec2<f32>) -> vec3<f32> {
     let normal = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
     let toward = p.xy - centre.xy;
     let facing = clamp(0.65 + 0.6 * dot(normal.xy, toward / max(length(toward), 1e-4)), 0.15, 1.0);
-    return screen_average() * g.bloom.w * 0.55 * exp(-d * 3.5) * facing;
+    // (A laptop's shut lid faces its keyboard, not the backdrop: none until it's well open.)
+    return screen_average() * g.bloom.w * 0.55 * exp(-d * 3.5) * facing * smoothstep(0.2, 0.9, g.lid_slide.z);
 }
 
 // Averages an 8x8 grid of video samples over each texel of the small blur target.
@@ -1195,7 +1196,70 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
     let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
-    return vec4<f32>(shoulder(phone_color(in) * lit), 1.0);
+    return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit)), 1.0);
+}
+
+// A laptop's screen lighting its own base: the deck, the keys and the trackpad take the picture's
+// colour, faintly with the lid open and strongly as it comes down over them (the room's light is
+// shut out as the screen nears). The screen is six patches of the picture's average, each lighting
+// the surface by how squarely they face each other and how near they are.
+fn lid_spill(in: VOut) -> vec3<f32> {
+    if (g.laptop_hinge.z < 0.5 || abs(in.material - 3.0) > 0.5) { return vec3<f32>(0.0); }
+    let local = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    // The base alone: what's at or under the deck (the lid's face, shut, lies just over it).
+    let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
+    if (dot(local - vec3<f32>(0.0, g.laptop_hinge.x, g.laptop_hinge.y), up) > 0.004) { return vec3<f32>(0.0); }
+    let n = normalize((g.inv_model * vec4<f32>(normalize(in.normal), 0.0)).xyz);
+    let c = g.lid.x;
+    let s = g.lid.y;
+    let facing = vec3<f32>(0.0, -s, c);
+    // How much of what the surface sees is screen: fifteen patches, each softened to its own
+    // size (nearer than that it's no longer a point, and showed as a blob of its own).
+    var seen = 0.0;
+    let tile = 4.0 * g.phone.x * g.phone.y / 15.0;
+    for (var i = 0; i < 5; i++) {
+        for (var j = 0; j < 3; j++) {
+            let at = vec3<f32>((f32(i) - 2.0) * 0.4 * g.phone.x, (f32(j) - 1.0) * 0.62 * g.phone.y, 0.022);
+            let q = at.yz - g.lid.zw;
+            let p = vec3<f32>(at.x, q.x * c - q.y * s + g.lid.z, q.x * s + q.y * c + g.lid.w) + vec3<f32>(0.0, g.lid_slide.xy);
+            let d = local - p;
+            let dd = dot(d, d);
+            let dir = d / sqrt(max(dd, 1e-8));
+            seen += max(dot(facing, dir), 0.0) * max(dot(n, -dir), 0.0) * tile / (3.14159 * (dd + tile * 0.6));
+        }
+    }
+    // (Never more than all of it.)
+    let gain = 0.9 + 1.2 * g.bloom.w;
+    let metal = in.pbr.x;
+    let matte = screen_average() * seen / (1.0 + seen) * gain * in.color * (1.0 - metal);
+    // And the screen mirrored in it: where the view, bounced off the surface, meets the screen,
+    // softened by the surface's roughness and stronger seen edge-on. This is what lights a
+    // black keyboard from a low camera as the lid comes down.
+    let v = normalize((g.inv_model * vec4<f32>(g.cam_pos.xyz - in.world, 0.0)).xyz);
+    let ndv = max(dot(n, v), 0.0);
+    let r = reflect(-v, n);
+    let centre = vec3<f32>(0.0, 0.0, 0.022);
+    let cq = centre.yz - g.lid.zw;
+    let p0 = vec3<f32>(0.0, cq.x * c - cq.y * s + g.lid.z, cq.x * s + cq.y * c + g.lid.w) + vec3<f32>(0.0, g.lid_slide.xy);
+    let along = dot(r, facing);
+    var mirrored = 0.0;
+    if (along < -1e-3) {
+        let t = dot(p0 - local, facing) / along;
+        if (t > 0.0) {
+            let h = local + r * t - vec3<f32>(0.0, g.lid_slide.xy);
+            let hq = h.yz - g.lid.zw;
+            let on_lid = vec2<f32>(h.x, hq.x * c + hq.y * s + g.lid.z);
+            let outside = length(max(abs(on_lid) - (g.phone.xy - vec2<f32>(0.047)), vec2<f32>(0.0)));
+            let soft = 0.02 + in.pbr.y * (t * 0.9 + 0.05);
+            mirrored = (1.0 - smoothstep(0.0, soft, outside)) * (1.0 - 0.6 * in.pbr.y);
+        }
+    }
+    let f0 = mix(vec3<f32>(0.04), in.color, metal);
+    let fres = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - ndv, 5.0);
+    // (Least with the lid at rest, where the keys already mirror the studio over them: in full
+    // there, it greyed a black keyboard that should stay black.)
+    let down = 0.18 + 0.82 * smoothstep(0.0, 0.45, 1.0 - g.lid_slide.z);
+    return matte + screen_average() * mirrored * fres * gain * down;
 }
 
 fn phone_color(in: VOut) -> vec3<f32> {
@@ -1613,7 +1677,9 @@ fn screen_color(in: VOut) -> vec3<f32> {
     // the second half is `bg_params.w` further asleep than the first (4 more than that when
     // the hinge lies across the picture).
     let across = g.bg_params.w > 2.0;
-    let second = smoothstep(-0.02, 0.02, select(in.uv.x - 0.5, 0.5 - in.uv.y, across));
+    // (No line down the hinge between a half that's soft and one that's sharp: the soft half
+    // comes into focus across its own width, softest at its far edge.)
+    let second = smoothstep(-0.44, 0.03, select(in.uv.x - 0.5, 0.5 - in.uv.y, across));
     let sleep = clamp(g.style.y + (g.bg_params.w - select(0.0, 4.0, across)) * second, 0.0, 1.0);
     // Going to sleep, and waking, the picture goes soft before it goes dark: a disc of samples,
     // most of the weight at its middle. Spread wide, samples of the picture itself show as so
@@ -1673,6 +1739,20 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let glass_most = mix(0.08, 0.12, sleep);
     // Sleep: powered-off OLED drops to deep obsidian black while preserving cover-glass reflections.
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
+    // A folding display seen from well off its face (a leaf mid-swing) gives less light the
+    // further round it turns: the leaf darkens as it goes, as it would in a room.
+    if (nano > 0.5 || g.style.z < -0.5) {
+        c *= mix(0.22, 1.0, smoothstep(0.05, 0.8, max(dot(n, v), 0.0)));
+    }
+    // Bent, each half of the folding display lights the other: its picture shows in the glass
+    // across the hinge, mirrored, soft, and stronger the nearer the hinge and the further shut.
+    if (crease > 0.001 && nano > 0.5) {
+        let axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
+        let over = select(vec2<f32>(1.0 - in.uv.x, in.uv.y), vec2<f32>(in.uv.x, 1.0 - in.uv.y), crease_horiz);
+        let od = (over - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+        let glow = textureSampleLevel(small_tex, video_samp, clamp(od, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        c += glow * (1.0 - sleep) * min(crease * 1.6, 1.0) * (0.05 + 0.3 * exp(-abs(axis) * 7.0));
+    }
     // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
     if (crease > 0.001) {
         let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);

@@ -1459,9 +1459,10 @@ impl Engine {
         let init_props = Self::prop_layout_for(&cfg, &dims);
         let stage_mesh_key = (cfg.style.stage.has_mat(), init_props, cfg.style.stage_prop_mask, 0, None);
         let stage_mesh = upload_mesh(&device, &stage::build(stage_mesh_key.0, stage_mesh_key.1, stage_mesh_key.2, 0.0, None), "stage");
+        // (With the video's group: a laptop's base is lit by its screen, `lid_spill`.)
         let phone_pipe = pipeline(
             "phone",
-            &layout0,
+            &layout1,
             "vs_phone",
             "fs_phone",
             &[Some(vertex_layout.clone())],
@@ -2019,7 +2020,20 @@ impl Engine {
         d
     }
 
-    /// Sets timeline fold keyframes for an animated foldable iPhone Duo.
+    /// How far open the main laptop's lid is at `t` (0 shut, 1 at rest): its lid keys (the fold
+    /// markers, on a laptop) over the opening as it enters.
+    fn lid_open(&self, base: &laptop::LaptopBase, t: f64) -> f32 {
+        let st = &self.cfg.style;
+        laptop::lid_open_with(&self.fold_markers, base.rest_deg(), t, |t| {
+            if !st.lid_intro {
+                return 1.0;
+            }
+            laptop::lid_open_at((t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64)
+        })
+    }
+
+    /// Sets timeline fold keyframes for an animated foldable iPhone Duo; on a laptop they are its
+    /// lid's keys (`laptop::lid_open_with`).
     pub fn set_fold_markers(&mut self, markers: Vec<FoldMarker>) {
         self.fold_markers = markers;
         if self.is_duo() {
@@ -2977,10 +2991,28 @@ impl Engine {
         let shadow_up = if shadow_light.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
         let light_vp = Mat4::orthographic_rh(-5.2, 5.2, -3.6, 4.2, 0.5, 20.0) * Mat4::look_at_rh(shadow_eye, shadow_center, shadow_up);
         let highlights = self.highlight_uniforms(t);
-        let lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0; 4]), |b| {
-            let motion_t = (t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64;
-            b.lid_uniform(self.dims.half_h, self.dims.half_depth, if st.lid_intro { laptop::lid_open_at(motion_t) } else { 1.0 })
+        let lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
+            b.lid_uniform(self.dims.half_h, self.dims.half_depth, self.lid_open(&b, t))
         });
+        // The lens's focus goes with a laptop's lid: its middle, shut, lies on the deck well in
+        // front of where it stands open, and left behind the shut laptop was a blur.
+        let lid_focus = if self.dims.base.is_some() {
+            let ([c, s, py, pz], [sy, sz, ..]) = lid;
+            let mid = Vec3::new(0.0, 0.0, self.dims.screen_z);
+            let (qy, qz) = (mid.y - py, mid.z - pz);
+            let turned = Vec3::new(0.0, qy * c - qz * s + py + sy, qy * s + qz * c + pz + sz);
+            (cam - model.transform_point3(turned)).length() - (cam - model.transform_point3(mid)).length()
+        } else {
+            0.0
+        };
+        // Shut, the laptop lies flat across far more depth than its screen standing up, and the
+        // lens left only a stripe of the lid sharp: the blur comes in as the lid opens.
+        let lid_sharp = if self.dims.base.is_some() {
+            let o = ((lid.1[2] - 0.08) / 0.62).clamp(0.0, 1.0);
+            0.12 + 0.88 * o * o * (3.0 - 2.0 * o)
+        } else {
+            1.0
+        };
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -3053,8 +3085,8 @@ impl Engine {
             inv_model: model.inverse().to_cols_array_2d(),
             // Camera keyframes can pull focus and add blur during a move.
             dof: [
-                0.016 * self.cfg.height as f32 * (st.lens_blur + cm.blur).clamp(0.0, 1.0),
-                ((cam - target).length() + (st.focus_offset + cm.focus) * 2.0 * self.dims.half_h).max(0.05),
+                0.016 * self.cfg.height as f32 * (st.lens_blur + cm.blur).clamp(0.0, 1.0) * lid_sharp,
+                ((cam - target).length() + lid_focus + (st.focus_offset + cm.focus) * 2.0 * self.dims.half_h).max(0.05),
                 self.dims.screen_z,
                 0.0,
             ],
@@ -3313,7 +3345,7 @@ impl Engine {
         g.highlight_fx = [[0.0; 4]; MAX_HIGHLIGHTS];
         g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
         g.laptop_hinge = dev.dims.base.map_or([0.0, 0.0, 0.0, if dev.dims.model.monitor() { 1.0 } else { 0.0 }], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
-        (g.lid, g.lid_slide) = dev.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0; 4]), |b| {
+        (g.lid, g.lid_slide) = dev.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
             let st = &self.cfg.style;
             let motion_t = if cfg.linked {
                 (t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64
@@ -3417,7 +3449,8 @@ impl Engine {
                 // is off while the phone's open, as the phone's is.
                 outer.style[1] = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti).cover;
                 outer.bg_params[3] = 0.0;
-                outer.style[2] = 0.0;
+                // (-1: a foldable's cover, which darkens off its face as the inner display does.)
+                outer.style[2] = -1.0;
                 outer.style[3] = 0.0;
                 if outer_input.is_some() {
                     outer.touch_params[2] = 0.0;
@@ -3586,6 +3619,15 @@ impl Engine {
         let sh = self.dims.screen_half();
         let (w, h) = (self.cfg.width as f32, self.cfg.height as f32);
         let px = |g: &Globals, p: Vec3| -> Option<glam::Vec2> {
+            // A laptop's screen turns with its lid (as `turn_lid` in the shader), which is motion
+            // too: a lid swung open or shut blurs.
+            let p = if self.dims.base.is_some() {
+                let ([c, s, py, pz], [sy, sz, ..]) = (g.lid, g.lid_slide);
+                let (qy, qz) = (p.y - py, p.z - pz);
+                Vec3::new(p.x, qy * c - qz * s + py + sy, qy * s + qz * c + pz + sz)
+            } else {
+                p
+            };
             let world = Mat4::from_cols_array_2d(&g.model).transform_point3(p);
             let c = Mat4::from_cols_array_2d(&g.view_proj) * world.extend(1.0);
             (c.w > 1e-4).then(|| glam::Vec2::new((c.x / c.w + 1.0) * 0.5 * w, (1.0 - c.y / c.w) * 0.5 * h))
@@ -3819,7 +3861,8 @@ impl Engine {
             })
         };
         // The video averaged into a tiny texture: the blurred-video background, screen light, and 3D desk bounce.
-        if self.cfg.background == Background::BlurredVideo || self.cfg.style.screen_light > 0.0 || self.stage_active() {
+        // (And a laptop's screen lighting its own keyboard, `lid_spill`.)
+        if self.cfg.background == Background::BlurredVideo || self.cfg.style.screen_light > 0.0 || self.stage_active() || self.dims.base.is_some() {
             // Not the small texture itself: it's this pass's target.
             let downsample_group = video_group(input, &self.bg_view, &self.black_view);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

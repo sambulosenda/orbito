@@ -564,7 +564,7 @@ public final class Exporter: @unchecked Sendable {
             renderer.setPrimaryVisibleStart(start: shown.start)
             renderer.setPrimaryVisibleEnd(end: shown.end)
             renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
-            renderer.setFoldMarkers(markers: options.foldMarkers.map { $0.marker(trimStart: origin) })
+            renderer.setFoldMarkers(markers: options.foldMarkers.playing(on: options.style.deviceSize).map { $0.marker(trimStart: origin) })
             if let outer = outerScreen {
                 renderer.setOuterScreenInfo(screenAspect: outer.displayAspect, inputQuarterTurns: outer.quarterTurns)
             }
