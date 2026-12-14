@@ -118,6 +118,14 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
     /// where the pose lays the hinge across (Open Portrait, Handheld, Tabletop) the app's own
     /// upright layout was recorded and isn't turned again. (Nil, as false, in older projects.)
     public var turned: Bool?
+    /// A laptop's lid key, not a foldable's fold: `foldDeg` is the lid's angle from shut
+    /// (0 shut, `lidRestDeg` as it rests open, to `lidMaxDeg` leaning back) and the pose is
+    /// unused. A project's lid keys play on a laptop, its folds on a foldable. (Nil: a fold.)
+    public var lid: Bool?
+
+    /// A laptop's lid as it rests open, and the furthest it leans back, degrees from shut.
+    public static let lidRestDeg: Float = 101
+    public static let lidMaxDeg: Float = 135
 
     public init(id: UUID = UUID(), at: Double, pose: DuoPose = .open, foldDeg: Float? = nil, duration: Double = 0.75, turned: Bool? = nil) {
         self.id = id
@@ -128,15 +136,32 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
         self.turned = turned
     }
 
+    /// A laptop's lid eased to `degrees` from shut, from `at`, over `duration` seconds.
+    public init(lidAt at: Double, degrees: Float, duration: Double = 1.2) {
+        self.init(at: at, pose: .open, foldDeg: min(max(degrees, 0), Self.lidMaxDeg), duration: duration)
+        lid = true
+    }
+
+    public var isLid: Bool { lid ?? false }
+
     public var label: String {
         let deg = Int(foldDeg.rounded())
+        if isLid { return deg <= 1 ? "Lid Shut" : abs(foldDeg - Self.lidRestDeg) < 1.5 ? "Lid Open" : "Lid \(deg)°" }
         return "\(pose.title) (\(deg)°)"
     }
+
+    public var symbol: String { isLid ? (foldDeg <= 1 ? "laptopcomputer.slash" : "laptopcomputer") : pose.symbol }
 
     /// Converts to the renderer's `FoldMarker` in output time (shifted by `trimStart`).
     public func marker(trimStart: Double) -> FoldMarker {
         FoldMarker(at: at - trimStart, pose: pose, foldDeg: foldDeg, duration: max(0.05, duration), turned: turned ?? false)
     }
+}
+
+extension Array where Element == DeviceFold {
+    /// Those that play on a device of this size: a laptop's lid keys on a laptop, a foldable's
+    /// folds on anything else.
+    public func playing(on size: DeviceSize) -> [DeviceFold] { filter { $0.isLid == (size == .laptop) } }
 }
 
 /// A face cam: the presenter's video in a bubble in a corner of the frame, over everything (the

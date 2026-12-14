@@ -217,9 +217,8 @@ fn inner_off(fold_deg: f32, outer_rotation: f32) -> f32 {
 
 /// Which of the Duo's screens are lit at output time `t`. At rest one is: the cover while it's
 /// shut (and in the tent), the inner display otherwise. A fold that changes which is a
-/// hand-over, as on the phone: the screen being left blurs and dims out as the fold begins,
-/// neither is lit through the turn, and the other blurs in as it arrives. Shutting, the half of
-/// the inner display that swings over goes first and the cover comes on once it's shut.
+/// hand-over with both lit through the turn: the screen being left softens and dims as its leaf
+/// turns away, and the one arriving comes round soft and sharpens as it lands.
 pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
     let at_rest = |t: f64| {
         let st = state_at(base_pose, base_fold_deg, markers, t);
@@ -237,11 +236,16 @@ pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]
     if was_off > 0.5 && will_be_off < 0.5 {
         // Opening: the hinge has barely moved by a quarter of the way through, and is nearly
         // flat by three quarters.
-        DuoScreens { inner_lead: smoothstep(0.92, 0.6, p), inner_lag: smoothstep(1.0, 0.68, p), cover: smoothstep(0.0, 0.25, p) }
+        // Both stay lit through the turn: the cover rides its leaf round, softening as it turns
+        // away, the half that stays put is lit from the first degree, and the half swinging in
+        // arrives soft and sharpens as it lands.
+        DuoScreens { inner_lead: (0.8 * smoothstep(1.0, 0.4, p)).max(smoothstep(0.25, 0.0, p)), inner_lag: smoothstep(0.25, 0.0, p), cover: (0.55 * smoothstep(0.05, 0.45, p)).max(smoothstep(0.55, 0.85, p)) }
     } else if was_off < 0.5 && will_be_off > 0.5 {
         // Shutting: the cover starts to light as it comes shut (the hinge has all but stopped
         // by four fifths of the way through).
-        DuoScreens { inner_lead: smoothstep(0.03, 0.3, p), inner_lag: smoothstep(0.5, 0.82, p), cover: smoothstep(1.08, 0.78, p) }
+        // The same played back: the half swinging over softens as it lifts, the other stays lit
+        // until it's covered, and the cover comes round already lit, sharpening as it shuts.
+        DuoScreens { inner_lead: (0.8 * smoothstep(0.0, 0.6, p)).max(smoothstep(0.75, 1.0, p)), inner_lag: smoothstep(0.75, 1.0, p), cover: (0.55 * smoothstep(0.95, 0.55, p)).max(smoothstep(0.45, 0.15, p)) }
     } else {
         at_rest(t)
     }
@@ -254,6 +258,7 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
     let mut inner_rotation = if base_pose.turns_inner() { 1.0 } else { 0.0 };
     let mut outer_rotation = if base_pose == DuoPose::Tent { 1.0 } else { 0.0 };
 
+    let mut settle: Option<(f64, f32, bool)> = None;
     if !markers.is_empty() {
         let mut sorted: Vec<FoldMarker> = markers.to_vec();
         sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
@@ -261,6 +266,10 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
             let sample_t = sorted.get(index + 1).map_or(t, |next| t.min(next.at));
             let dur = m.duration.max(0.05);
             let target_fold = m.fold_deg.clamp(0.0, 180.0);
+            if t >= m.at {
+                // (The last fold begun by `t` is the one whose landing the phone settles from.)
+                settle = Some((m.at + dur, (target_fold - fold).abs() / 180.0, target_fold > fold));
+            }
             let target_rot = orientation_for(m.pose, target_fold);
             let target_inner = if m.pose.turns_inner() && !m.turned { 1.0 } else { 0.0 };
             let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
@@ -282,6 +291,19 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
                 outer_rotation += (target_outer - outer_rotation) * e;
                 if sample_t >= t { break; }
             }
+        }
+    }
+
+    // A fold lands with a little weight: the phone carries on round a few degrees the way its
+    // leaf was swinging, and eases back. (Nothing by 1.5 s after: a pose at rest is at rest.)
+    if let Some((landed, size, opening)) = settle {
+        let since = (t - landed) as f32;
+        if since > -0.12 && since < 1.5 && size > 0.05 {
+            let u = since + 0.12;
+            let swing = (-3.2 * u).exp() * (u * 5.2).sin() * (1.0 - smoothstep(1.1, 1.62, u));
+            let way = if opening { 1.0 } else { -1.0 };
+            let lean = Quat::from_rotation_y((14.0 * size * swing * way).to_radians()) * Quat::from_rotation_x((-4.5 * size * swing).to_radians());
+            rot = (lean * rot).normalize();
         }
     }
 
@@ -1606,16 +1628,16 @@ mod tests {
         let at = |t: f64| screens_at(DuoPose::Closed, 0.0, &markers, t);
         // Shut: the cover's lit, the inner display off.
         assert_eq!(at(0.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
-        // Opening: the cover goes first, neither is lit through the turn, the inner comes on last.
-        assert!(at(1.1).cover > 0.2 && at(1.1).cover < 0.8 && at(1.1).inner_lead == 1.0);
-        assert_eq!(at(1.4), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 1.0 });
-        assert!(at(1.62).inner_lead < at(1.62).inner_lag && at(1.62).inner_lag < 1.0);
+        // Opening: both stay lit through the turn. The cover softens as it turns away, the half
+        // that stays put is sharp, the half swinging in arrives soft.
+        assert!(at(1.3).cover > 0.2 && at(1.3).cover < 0.7);
+        let mid = at(1.4);
+        assert!(mid.inner_lag == 0.0 && mid.inner_lead > 0.3 && mid.inner_lead < 0.9 && mid.cover < 1.0);
         assert_eq!(at(3.0), DuoScreens { inner_lead: 0.0, inner_lag: 0.0, cover: 1.0 });
-        // Shutting: the half that swings over goes first, the other after it, then the cover
-        // lights once it's shut.
-        assert!(at(5.15).inner_lead > 0.3 && at(5.15).inner_lag == 0.0 && at(5.15).cover == 1.0);
-        assert!(at(5.6).inner_lead == 1.0 && at(5.6).inner_lag > 0.8 && at(5.6).cover == 1.0);
-        assert!(at(5.75).cover < 0.9 && at(5.75).cover > 0.1);
+        // Shutting: the half that swings over softens, the other stays lit until it's covered,
+        // and the cover comes round lit.
+        assert!(at(5.3).inner_lead > 0.3 && at(5.3).inner_lead < 0.9 && at(5.3).inner_lag == 0.0);
+        assert!(at(5.6).cover < 0.7 && at(5.6).cover > 0.1 && at(5.6).inner_lag < 1.0);
         assert_eq!(at(6.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
         // Nothing jumps: a frame apart is never far apart.
         let mut t = 0.0;

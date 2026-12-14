@@ -134,6 +134,22 @@ extension AppModel {
         showInspector = true
     }
 
+    /// Adds a lid key at the playhead for a laptop: shut if the lid is open there, open if shut.
+    func addLidMarker(degrees: Float? = nil) {
+        guard input != nil, !refuseLocked(.rotation) else { return }
+        checkpoint()
+        let at = max(0, min(preview.time, preview.duration))
+        let before = foldMarkers.filter { $0.isLid && $0.at <= at }.sorted { $0.at < $1.at }.last?.foldDeg
+        // (With none before it, the lid is open at the playhead unless it's still opening as the laptop enters.)
+        let open = before ?? ((style.lidIntro && at - preview.trimStart < 0.3) ? 0 : DeviceFold.lidRestDeg)
+        let marker = DeviceFold(lidAt: at, degrees: degrees ?? (open <= 1 ? DeviceFold.lidRestDeg : 0))
+        foldMarkers.append(marker)
+        foldMarkers.sort { $0.at < $1.at }
+        switchMode(to: .edit)
+        selection = .fold(marker.id)
+        showInspector = true
+    }
+
     func removeFoldMarker(_ id: UUID) {
         guard foldMarkers.contains(where: { $0.id == id }) else { return }
         checkpoint()
@@ -862,6 +878,34 @@ struct FoldInspector: View {
     let maxDuration: Double
 
     var body: some View {
+        if marker.isLid { lid } else { fold }
+    }
+
+    @ViewBuilder private var lid: some View {
+        InspectorSection("Laptop Lid", id: "fold") {
+            ValueSlider("Lid angle", value: $marker.foldDeg, in: 0...DeviceFold.lidMaxDeg, format: .degrees, default: DeviceFold.lidRestDeg)
+                .help("How far the lid is open from here on: 0° shut, 101° as it rests, up to 135° leaning back")
+            HStack {
+                Button("Shut") { marker.foldDeg = 0 }
+                Button("Open") { marker.foldDeg = DeviceFold.lidRestDeg }
+            }
+            .controlSize(.small)
+            ValueSlider("At", value: Binding(
+                get: { Float(marker.at) },
+                set: { marker.at = Double($0) }
+            ), in: 0...Float(max(0.2, maxDuration)), format: .seconds)
+            ValueSlider("Takes", value: Binding(
+                get: { Float(marker.duration) },
+                set: { marker.duration = Double($0) }
+            ), in: 0.2...5, format: .seconds, default: 1.2)
+                .help("How long the lid takes to get there: about 1 s is brisk, 2.5 s a slow reveal")
+        }
+        InspectorDeleteButton("Delete Lid Keyframe") {
+            model.removeFoldMarker(marker.id)
+        }
+    }
+
+    @ViewBuilder private var fold: some View {
         InspectorSection("iPhone Duo Fold", id: "fold") {
             InspectorSegmented("Pose", selection: Binding(
                 get: { marker.pose },

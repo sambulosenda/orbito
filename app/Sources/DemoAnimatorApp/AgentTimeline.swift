@@ -25,7 +25,43 @@ extension AgentBridge {
     private func editTimeline(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model)]) { $1 } }
+        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model), "lid_keys": lidKeys(model)]) { $1 } }
+        if op == "lid" {
+            // A laptop's lid: each key eases it to an angle from its time on.
+            try unlocked(model, .rotation)
+            let id = (args["id"] as? String).flatMap(UUID.init(uuidString:))
+            if let id {
+                guard model.foldMarkers.contains(where: { $0.id == id && $0.isLid }) else {
+                    throw Refusal("NOT_FOUND", "Say which lid key: id, from describe_project's lid_keys.")
+                }
+            }
+            guard model.style.deviceSize == .laptop, !model.style.flat, !model.style.screenOnly else {
+                throw Refusal("NOT_A_LAPTOP", "Only a Realistic laptop has a lid: set_style device laptop first.")
+            }
+            let t0 = model.preview.trimStart
+            let at = Self.number(args["time"]).map { max(0, min(t0 + $0, model.preview.duration)) }
+            var degrees = Self.number(args["lid_deg"]).map { Float(min(max($0, 0), Double(DeviceFold.lidMaxDeg))) }
+            if let open = Self.number(args["lid_open"]) { degrees = Float(min(max(open, 0), 1)) * DeviceFold.lidRestDeg }
+            let length = Self.number(args["seconds"]).map { min(max($0, 0.1), 8) }
+            if let id {
+                guard at != nil || degrees != nil || length != nil else { throw Refusal("BAD_REQUEST", "Say what to change: time, lid_deg (or lid_open) or seconds.") }
+                _ = try await model.agentStep("Change Lid", agent: agent, group: group(args)) {
+                    guard let i = model.foldMarkers.firstIndex(where: { $0.id == id }) else { return }
+                    if let at { model.foldMarkers[i].at = at }
+                    if let degrees { model.foldMarkers[i].foldDeg = degrees }
+                    if let length { model.foldMarkers[i].duration = length }
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            } else {
+                guard model.input != nil else { throw Refusal("BAD_REQUEST", "There's nothing on the timeline.") }
+                guard let at, let degrees else { throw Refusal("BAD_REQUEST", "lid needs time (seconds of the video from its in point) and lid_deg (0 shut, 101 open) or lid_open (0-1); or id, to change a key that's there.") }
+                _ = try await model.agentStep("Add Lid Key", agent: agent, group: group(args)) {
+                    model.foldMarkers.append(DeviceFold(lidAt: at, degrees: degrees, duration: length ?? 1.2))
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            }
+            return describe(model).merging(["lid_keys": lidKeys(model)]) { $1 }
+        }
         if op == "fold" || op == "delete_fold" {
             // A foldable's folds: each eases the phone to a pose from its time on.
             try unlocked(model, .rotation)
@@ -190,7 +226,7 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
@@ -211,9 +247,16 @@ extension AgentBridge {
     }
 
     /// A foldable's folds, in video seconds from the in point.
+    private func lidKeys(_ model: AppModel) -> [[String: Any]] {
+        let t0 = model.preview.trimStart
+        return model.foldMarkers.filter(\.isLid).map { m in
+            ["id": m.id.uuidString, "time": m.at - t0, "lid_deg": Double(m.foldDeg), "seconds": m.duration]
+        }
+    }
+
     private func folds(_ model: AppModel) -> [[String: Any]] {
         let t0 = model.preview.trimStart
-        return model.foldMarkers.map { m in
+        return model.foldMarkers.filter { !$0.isLid }.map { m in
             ["id": m.id.uuidString, "time": m.at - t0, "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",
              "fold_deg": Double(m.foldDeg), "seconds": m.duration]
         }

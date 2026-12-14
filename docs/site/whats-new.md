@@ -4,6 +4,12 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.6, 14 December 2026
+
+- **Open and close the MacBook lid**: key the lid angle on the timeline, from Motion › Lid, so a laptop opens onto your app or shuts at the end. The screen lights the keyboard as it closes, and a shut lid stays sharp with depth blur on.
+- **iPhone Duo folds with both screens lit**: as the phone opens or shuts, both screens stay on through the turn instead of going dark, the half that swings away dims as it turns, and the phone settles with a small wobble when it lands.
+- **Agents and the command line**: an agent can key the lid (edit_timeline op lid), and demo-animator-cli takes --lid.
+
 ## 1.5, 13 December 2026
 
 - **3D studio desks**: seven architectural desk templates — Epic Concrete, Warm Desk, Daylight Desk, Obsidian Desk, Golden Loft, Midnight Studio and Ecosystem Desk — with lighting moods (Auto, Daylight, Golden Hour, Night) and toggleable desk props (peripherals, lamp, plant and wall art).
