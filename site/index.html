@@ -3,19 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac</title>
-<meta name="description" content="Drop in a screen recording. Bezelcut finds every tap, moves the camera and trims the waits, then exports a studio-lit 3D app demo video in every shape. Free for Mac, $49 once.">
+<title>3D App Demo Video Maker for Mac | Bezelcut</title>
+<meta name="description" content="Turn any screen recording or iOS Simulator capture into a studio-lit 3D app demo video on Mac. Auto tap zooms, pause cuts &amp; batch export. Free, $49 once.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Bezelcut">
 <meta property="og:url" content="https://bezelcut.com/">
-<meta property="og:title" content="Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac">
+<meta property="og:title" content="3D App Demo Video Maker for Mac — Bezelcut">
 <meta property="og:description" content="Drop in a recording of your iPhone, Android or Mac app. Bezelcut stages it on studio-lit 3D hardware, follows every tap with camera moves and exports every aspect ratio at once. Free to use, $49 once.">
 <meta property="og:image" content="https://bezelcut.com/media/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Bezelcut — studio-lit 3D app demos, cut automatically.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Bezelcut — 3D App Demo Videos from a Screen Recording, for Mac">
+<meta name="twitter:title" content="3D App Demo Video Maker for Mac — Bezelcut">
 <meta name="twitter:description" content="Screen recordings and iOS Simulator captures, staged on studio-lit 3D hardware with camera moves on every tap. Every aspect ratio at once. Free to use, $49 once.">
 <meta name="twitter:image" content="https://bezelcut.com/media/og.jpg">
 <meta name="twitter:image:alt" content="Bezelcut — studio-lit 3D app demos, cut automatically.">
@@ -43,6 +43,22 @@
         "url": "https://bezelcut.com/media/icon.png",
         "width": 256,
         "height": 256
+      },
+      "contactPoint": {
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "email": "sambulosendas@gmail.com",
+        "url": "https://bezelcut.com/support"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://bezelcut.com/#website",
+      "name": "Bezelcut",
+      "alternateName": "Orbito",
+      "url": "https://bezelcut.com/",
+      "publisher": {
+        "@id": "https://bezelcut.com/#organization"
       }
     },
     {
@@ -51,7 +67,7 @@
       "name": "Bezelcut",
       "alternateName": "Orbito",
       "url": "https://bezelcut.com/",
-      "softwareVersion": "1.5.0",
+      "softwareVersion": "1.6.0",
       "description": "Bezelcut is a native Mac app that turns a screen recording or iOS Simulator capture into a studio-lit 3D device video, with automatic camera moves on every tap, templates, App Store preview validation, an MCP server for AI agents, and batch multi-aspect exports.",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
@@ -98,25 +114,12 @@
     },
     {
       "@type": "VideoObject",
-      "@id": "https://bezelcut.com/#demo-video",
-      "name": "Bezelcut 3D app demo video",
-      "description": "A screen recording of a walking app staged by Bezelcut on a 3D iPhone, with the camera moving in on a tap and stepping back for the walk.",
-      "thumbnailUrl": "https://bezelcut.com/media/hero-film.webp",
-      "contentUrl": "https://bezelcut.com/media/hero-film.mp4",
-      "uploadDate": "2026-12-05",
-      "duration": "PT10S",
-      "publisher": {
-        "@id": "https://bezelcut.com/#organization"
-      }
-    },
-    {
-      "@type": "VideoObject",
       "@id": "https://bezelcut.com/#film",
       "name": "Bezelcut in 46 seconds",
       "description": "A running app's screen recording dropped into Bezelcut, a template picked, and the demo exported in every shape.",
       "thumbnailUrl": "https://bezelcut.com/media/film.webp",
       "contentUrl": "https://bezelcut.com/media/film.mp4",
-      "uploadDate": "2026-11-28",
+      "uploadDate": "2026-11-28T00:00:00Z",
       "duration": "PT46S",
       "publisher": {
         "@id": "https://bezelcut.com/#organization"
@@ -225,6 +228,7 @@
       <a href="#devices">Devices</a>
       <a href="#agents">AI / MCP</a>
       <a href="#price">Pricing</a>
+      <a href="/tools/app-store-preview-checker">Preview Checker</a>
     </nav>
     <div class="nav-end">
       <a class="btn btn-primary btn-sm" href="/start?dl" data-get data-away="Send to Mac"><span>Download</span></a>
@@ -285,7 +289,7 @@
       <div class="cam-sticky">
         <div class="wrap cam-wrap">
           <div class="cam-panel" id="camPanel">
-            <img class="cam-poster" id="camPoster" src="/media/v3/scrub/1600/001.webp" srcset="/media/v3/scrub/960/001.webp 960w, /media/v3/scrub/1600/001.webp 1600w" sizes="(max-width: 720px) 100vw, 1312px" width="1600" height="900" alt="An iPhone on a pale grey studio floor showing Unwalked, a walking app" decoding="async">
+            <img class="cam-poster" id="camPoster" src="/media/v3/scrub/1600/001.webp" srcset="/media/v3/scrub/960/001.webp 960w, /media/v3/scrub/1600/001.webp 1600w" sizes="(max-width: 720px) 100vw, 1312px" width="1600" height="900" alt="An iPhone on a pale grey studio floor showing Unwalked, a walking app" fetchpriority="high" decoding="async">
             <canvas class="cam-canvas" id="camCanvas" aria-hidden="true"></canvas>
             <div class="cam-beats" id="camBeats">
               <div class="beat is-on" data-to="2.15">
@@ -347,7 +351,7 @@
   <section class="split wrap" id="how" aria-labelledby="how-h">
     <div class="split-copy">
       <h2 class="h-sec" id="how-h">Three steps. <span class="tone">All on your Mac.</span></h2>
-      <p class="sec-lede">Nothing is uploaded. Every step stays editable. <a class="link" href="#film">Watch the film</a></p>
+      <p class="sec-lede">Nothing is uploaded. Every step stays editable. <a class="link" href="#film">Watch the film</a> · <a class="link" href="/ios-simulator-demo-video">iOS Simulator guide</a></p>
       <div class="tabs" role="tablist" aria-label="How Bezelcut works">
         <button class="tab" id="how-tab-1" type="button" role="tab" aria-selected="true" aria-controls="howPanel" data-img="/media/step-style.webp" data-alt="Bezelcut's Style view after dropping in a recording: phone staged in the app's colours with templates and looks ready">
           <span class="tab-title">Record or drop in your app</span>
@@ -395,8 +399,8 @@
     </div>
     <div class="reel-right">
       <div class="reel-stage" id="reelStage" role="tabpanel" aria-labelledby="reel-tab-7">
-        <img id="reelPoster" src="/media/tpl-warm-desk.webp" width="1280" height="720" alt="" loading="lazy" decoding="async">
-        <video id="reelVideo" muted loop playsinline preload="none" aria-label="Template preview"></video>
+        <img id="reelPoster" src="/media/tpl-warm-desk.webp" width="1280" height="720" alt="Warm Desk template preview: a walnut desk with a felt mat and a lamp, here with this page on a Studio Display." loading="lazy" decoding="async">
+        <video id="reelVideo" width="1280" height="720" muted loop playsinline preload="none" aria-label="Template preview"></video>
       </div>
       <div class="reel-foot">
         <p class="reel-desc" id="reelDesc">A walnut desk with a felt mat and a lamp, here with this page on a Studio Display.</p>
@@ -409,17 +413,17 @@
     <div class="panel tint-lilac">
       <div class="panel-head">
         <div class="panel-copy">
-          <h3 class="h-panel" id="shapes-h">Every shape, <span class="accent line">one render.</span></h3>
-          <p>Each shape is framed on its own, not cropped from another.</p>
+          <h2 class="h-panel" id="shapes-h">Every shape, <span class="accent line">one render.</span></h2>
+          <p>Each shape is framed on its own, not cropped from another — including <a class="link" href="/app-store-preview-video">App Store previews</a>.</p>
         </div>
       </div>
       <div class="morph" id="morph">
         <div class="morph-box">
           <div class="morph-frame" id="morphFrame">
-            <video class="is-on" data-src="/media/v3/fmt-16x9.mp4" poster="/media/v3/fmt-16x9.webp" muted loop playsinline preload="none" aria-label="16:9 widescreen video for YouTube and your website"></video>
-            <video data-src="/media/v3/fmt-1x1.mp4" poster="/media/v3/fmt-1x1.webp" muted loop playsinline preload="none" aria-label="1:1 square video for square social posts"></video>
-            <video data-src="/media/v3/fmt-4x5.mp4" poster="/media/v3/fmt-4x5.webp" muted loop playsinline preload="none" aria-label="4:5 vertical video for social feed posts"></video>
-            <video data-src="/media/v3/fmt-9x16.mp4" poster="/media/v3/fmt-9x16.webp" muted loop playsinline preload="none" aria-label="9:16 full vertical video for Reels and TikTok"></video>
+            <video class="is-on" data-src="/media/v3/fmt-16x9.mp4" poster="/media/v3/fmt-16x9.webp" width="960" height="540" muted loop playsinline preload="none" aria-label="16:9 widescreen video for YouTube and your website"></video>
+            <video data-src="/media/v3/fmt-1x1.mp4" poster="/media/v3/fmt-1x1.webp" width="640" height="640" muted loop playsinline preload="none" aria-label="1:1 square video for square social posts"></video>
+            <video data-src="/media/v3/fmt-4x5.mp4" poster="/media/v3/fmt-4x5.webp" width="640" height="800" muted loop playsinline preload="none" aria-label="4:5 vertical video for social feed posts"></video>
+            <video data-src="/media/v3/fmt-9x16.mp4" poster="/media/v3/fmt-9x16.webp" width="540" height="960" muted loop playsinline preload="none" aria-label="9:16 full vertical video for Reels and TikTok"></video>
           </div>
         </div>
         <div class="morph-picker" role="radiogroup" aria-label="Export shape">
@@ -524,8 +528,8 @@
   <section class="wrap" id="agents" aria-labelledby="agents-h">
     <div class="panel tint-blush panel-row panel-agents">
       <div class="panel-copy">
-        <h3 class="h-panel" id="agents-h">Or let your <span class="accent">agent</span> make it.</h3>
-        <p>Bezelcut comes with an MCP server for Claude, Cursor, ChatGPT and VS Code.</p>
+        <h2 class="h-panel" id="agents-h">Or let your <span class="accent">agent</span> make it.</h2>
+        <p>Bezelcut comes with a local <a class="link" href="/mcp-video-agent">MCP server (33 tools)</a> for Claude, Cursor, ChatGPT and VS Code.</p>
         <div class="terminal">
           <p class="term-comment"># Claude Code</p>
           <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpCmd">claude mcp add bezelcut -- "/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp"</code></p>
