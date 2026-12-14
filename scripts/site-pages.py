@@ -2,11 +2,17 @@
 """Writes site/privacy.html, support.html, whats-new.html and start.html from docs/site/*.md, in the landing page's style.
 Run by scripts/deploy-site.sh, so the pages on bezelcut.com follow the Markdown."""
 import html
+import json
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PAGES = {"privacy": "Privacy", "support": "Support", "whats-new": "What's new", "start": "Getting started"}
+PAGES = {
+    "privacy": ("Privacy Policy — 100% Local on Mac | Bezelcut", "Privacy Policy", "WebPage"),
+    "support": ("Support, FAQ & Licence Help | Bezelcut", "Support", "ContactPage"),
+    "whats-new": ("What's New & Release Notes | Bezelcut", "What's new", "WebPage"),
+    "start": ("Getting Started with Bezelcut on Mac | Bezelcut", "Getting started", "WebPage"),
+}
 # For search results: what the page is, in a sentence.
 DESCRIPTIONS = {
     "privacy": "Bezelcut collects no personal data: no account, no analytics, and your recordings stay on your Mac. "
@@ -64,11 +70,33 @@ def body(markdown):
     return "\n".join(out)
 
 
-for name, title in PAGES.items():
+for name, (full_title, crumb_name, page_type) in PAGES.items():
     content = body((ROOT / "docs/site" / f"{name}.md").read_text())
     desc = html.escape(DESCRIPTIONS[name])
-    page_title = html.escape(f"Bezelcut — {title}")
+    page_title = html.escape(full_title)
     page_url = f"https://bezelcut.com/{name}"
+    schema_data = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": 1, "name": "Bezelcut", "item": "https://bezelcut.com/"},
+                    {"@type": "ListItem", "position": 2, "name": crumb_name, "item": page_url},
+                ],
+            },
+            {
+                "@type": page_type,
+                "@id": f"{page_url}#webpage",
+                "url": page_url,
+                "name": full_title,
+                "description": DESCRIPTIONS[name],
+                "isPartOf": {"@id": "https://bezelcut.com/#website"},
+                "about": {"@id": "https://bezelcut.com/#app"},
+            },
+        ],
+    }
+    schema_json = f'<script type="application/ld+json">\n{json.dumps(schema_data, indent=2)}\n</script>\n'
     (ROOT / "site" / f"{name}.html").write_text(f"""<!doctype html>
 <html lang="en">
 <head>
@@ -97,7 +125,7 @@ for name, title in PAGES.items():
 <link rel="stylesheet" href="/styles.css">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#FFFFFF">
-{SCRIPTS.get(name, "")}</head>
+{schema_json}{SCRIPTS.get(name, "")}</head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
@@ -142,7 +170,7 @@ for name, title in PAGES.items():
 </main>
 <footer class="foot">
   <div class="wrap base">
-    <span>© 2026 Bezelcut · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/mcp-video-agent">MCP agent</a></span>
+    <span>© 2026 Bezelcut · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/ios-simulator-demo-video">iOS Simulator</a> · <a href="/mcp-video-agent">MCP agent</a> · <a href="/vs/rotato">vs Rotato</a> · <a href="/vs/matte">vs Matte</a></span>
   </div>
 </footer>
 <script src="/main.js" defer></script>

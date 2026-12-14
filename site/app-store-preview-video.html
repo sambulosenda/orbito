@@ -39,10 +39,13 @@
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://bezelcut.com/#app",
       "name": "Bezelcut",
       "url": "https://bezelcut.com/",
+      "softwareVersion": "1.6.0",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
+      "publisher": { "@id": "https://bezelcut.com/#organization" },
       "offers": [
         { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
         { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
@@ -240,28 +243,51 @@
       <div class="shapes-row" style="margin-top: 0">
         <figure class="shape-card" style="--w: 1.7778; --ar: 16 / 9">
           <div class="shape-media">
-            <video data-src="/media/fmt-16x9.mp4" poster="/media/fmt-16x9.webp" muted loop playsinline preload="none" data-auto aria-label="16:9 website demo"></video>
+            <video data-src="/media/v3/fmt-16x9.mp4" poster="/media/v3/fmt-16x9.webp" width="960" height="540" muted loop playsinline preload="none" data-auto aria-label="16:9 website demo"></video>
           </div>
           <figcaption><b>16:9</b><span>Website &amp; YouTube</span></figcaption>
         </figure>
         <figure class="shape-card" style="--w: 1; --ar: 1 / 1">
           <div class="shape-media">
-            <video data-src="/media/fmt-1x1.mp4" poster="/media/fmt-1x1.webp" muted loop playsinline preload="none" data-auto aria-label="1:1 square demo"></video>
+            <video data-src="/media/v3/fmt-1x1.mp4" poster="/media/v3/fmt-1x1.webp" width="640" height="640" muted loop playsinline preload="none" data-auto aria-label="1:1 square demo"></video>
           </div>
           <figcaption><b>1:1</b><span>Square posts</span></figcaption>
         </figure>
         <figure class="shape-card" style="--w: 0.8; --ar: 4 / 5">
           <div class="shape-media">
-            <video data-src="/media/fmt-4x5.mp4" poster="/media/fmt-4x5.webp" muted loop playsinline preload="none" data-auto aria-label="4:5 feed demo"></video>
+            <video data-src="/media/v3/fmt-4x5.mp4" poster="/media/v3/fmt-4x5.webp" width="640" height="800" muted loop playsinline preload="none" data-auto aria-label="4:5 feed demo"></video>
           </div>
           <figcaption><b>4:5</b><span>Feed posts</span></figcaption>
         </figure>
         <figure class="shape-card" style="--w: 0.5625; --ar: 9 / 16">
           <div class="shape-media">
-            <video data-src="/media/fmt-9x16.mp4" poster="/media/fmt-9x16.webp" muted loop playsinline preload="none" data-auto aria-label="9:16 vertical preview"></video>
+            <video data-src="/media/v3/fmt-9x16.mp4" poster="/media/v3/fmt-9x16.webp" width="540" height="960" muted loop playsinline preload="none" data-auto aria-label="9:16 vertical preview"></video>
           </div>
           <figcaption><b>9:16</b><span>App Store &amp; Reels</span></figcaption>
         </figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="convert-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="convert-h">Built for how previews actually play on the App Store.</h2>
+        <p>App Store previews autoplay muted in search results and on product pages. Small details in pacing, framing and poster selection decide whether someone stops scrolling.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>Lead with the core action</h3>
+          <p>Skip splash screens and login forms. Bezelcut's first pass trims hesitant waits to a crisp beat so viewers see your app working in the first three seconds — and your poster frame looks sharp even before playback starts.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Readable with sound off</h3>
+          <p>Most App Store shoppers never tap unmute. Add short callout titles or on-device captions that stay clear of the device and stay legible at search-card thumbnail size, while keeping music or voice-over optional.</p>
+        </article>
+        <article class="lp-card">
+          <h3>iPhone, iPad and Mac specs</h3>
+          <p>Whether you upload <code>886×1920</code> for modern iPhones, <code>1080×1920</code> for 16:9 slots, or want to verify an existing export in our <a href="/tools/app-store-preview-checker">free browser preview checker</a>, every dimension is checked before you open App Store Connect.</p>
+        </article>
       </div>
     </div>
   </section>

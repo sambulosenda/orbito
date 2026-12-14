@@ -39,11 +39,13 @@
     },
     {
       "@type": "WebApplication",
+      "@id": "https://bezelcut.com/tools/app-store-preview-checker#tool",
       "name": "App Store Preview Video Checker",
       "url": "https://bezelcut.com/tools/app-store-preview-checker",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Any (runs locally in browser)",
       "description": "Free client-side validator that checks MP4 and MOV videos against Apple App Store Connect preview video resolutions, 15 to 30 second duration rules, container format, and file size limits without uploading files.",
+      "publisher": { "@id": "https://bezelcut.com/#organization" },
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
     }
   ]
@@ -177,7 +179,7 @@
           <div class="chk-preview-empty" id="previewEmpty">
             Your video preview will appear here so you can scrub the poster frame and verify framing locally.
           </div>
-          <video id="previewVideo" controls playsinline muted hidden></video>
+          <video id="previewVideo" width="886" height="1920" controls playsinline muted hidden></video>
         </div>
       </div>
     </div>
@@ -239,6 +241,61 @@
         <a href="/mcp-video-agent">MCP video agent</a>
         <a href="/vs/rotato">Rotato alternative</a>
         <a href="/vs/matte">Matte alternative</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec lp-sec-surface" aria-labelledby="fixes-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="fixes-h">Why App Store Connect rejects preview videos — and how to fix each error.</h2>
+        <p>App Store Connect validates preview uploads strictly at upload time. Most rejections come from four mismatches between a raw iOS recording and Apple's delivery spec.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>Wrong pixel dimensions</h3>
+          <p>A raw iPhone Screen Recording or Xcode Simulator capture exports at the device's native pixel size (such as <code>1179×2556</code> or <code>1290×2796</code>). App Store Connect only accepts exact preview dimensions like <code>886×1920</code> (6.5&Prime;–6.9&Prime; iPhone) or <code>1080×1920</code>. Re-frame to the exact pixel size rather than letting an editor round by 2 pixels.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Under 15 s or over 30 s</h3>
+          <p>Apple enforces a hard 15-to-30-second window per preview clip. A 14.8-second export or a 30.2-second clip will fail upload. Trim dead pauses between taps if you are over 30 seconds, or hold the closing frame cleanly for a beat if your take finishes just short of 15 seconds.</p>
+        </article>
+        <article class="lp-card">
+          <h3>60 fps, HEVC or missing audio</h3>
+          <p>Raw iOS captures are often variable-frame-rate 60 fps HEVC with no audio track. App Store Connect expects constant frame rate up to 30 fps in H.264 (or ProRes 422 HQ) and a stereo AAC audio track at 44.1 kHz or 48 kHz — even if your preview is silent.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="chk-faq-h">
+    <div class="wrap faq-grid">
+      <div class="faq-left">
+        <h2 id="chk-faq-h">Common questions</h2>
+        <p>Need to build a passing preview from a raw recording? See the <a href="/app-store-preview-video">App Store preview maker</a>.</p>
+      </div>
+      <div class="faq-list">
+        <details open>
+          <summary>
+            <span>Does this checker upload my video anywhere?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>No. The file stays on your machine and is inspected locally with your browser's built-in video metadata API. Zero bytes leave your device, so it is safe for unreleased apps and NDA builds.</p>
+        </details>
+        <details>
+          <summary>
+            <span>How many App Store preview videos can I upload per app?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>App Store Connect lets you upload up to three app previews per localisation and device size, each between 15 and 30 seconds and under 500 MB. Previews autoplay muted in search results and on your product page, so clear visual pacing and short on-screen titles matter more than voice-over.</p>
+        </details>
+        <details>
+          <summary>
+            <span>Why did my video pass here but still get rejected in App Store Connect?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Browsers can verify exact pixel dimensions, duration, container extension and file size, but they do not expose audio channel layout or H.264 profile levels. If resolution, duration and size all pass here, re-export at 30 fps H.264 with a 48 kHz stereo AAC track (even silent) — or export directly from Bezelcut's App Store preset.</p>
+        </details>
       </div>
     </div>
   </section>

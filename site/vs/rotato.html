@@ -39,10 +39,13 @@
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://bezelcut.com/#app",
       "name": "Bezelcut",
       "url": "https://bezelcut.com/",
+      "softwareVersion": "1.6.0",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
+      "publisher": { "@id": "https://bezelcut.com/#organization" },
       "offers": [
         { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
         { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
@@ -123,7 +126,7 @@
           </div>
         </div>
         <div class="lp-media-frame">
-          <video src="/media/unwalked-staged.mp4" poster="/media/unwalked-staged.webp" muted loop playsinline preload="metadata" data-auto aria-label="3D phone app demo rendered in Bezelcut"></video>
+          <video src="/media/unwalked-staged.mp4" poster="/media/unwalked-staged.webp" width="1920" height="1080" muted loop playsinline preload="metadata" data-auto aria-label="3D phone app demo rendered in Bezelcut"></video>
         </div>
       </div>
     </div>
@@ -200,8 +203,64 @@
       <div class="lp-related">
         <a href="/vs/matte">Compare with Matte</a>
         <a href="/app-store-preview-video">App Store preview videos</a>
+        <a href="/tools/app-store-preview-checker">Free preview checker</a>
         <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
         <a href="/mcp-video-agent">MCP video agent</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="workflow-rotato-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="workflow-rotato-h">How the day-to-day workflow differs.</h2>
+        <p>If you ship app updates every week or two, the time spent staging each recording matters as much as the final render.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>Automatic first pass vs manual timeline</h3>
+          <p>Drop a 25-second iPhone or Simulator recording into Bezelcut and it trims dead pauses, places camera zooms onto every tap and stages the device in your app's own colours automatically. You can still tweak any keyframe, or start from 16 editable templates including 7 architectural 3D studio desks.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Modern hardware &amp; transparent exports</h3>
+          <p>Stage on procedural iPhone 18 Pro, foldable iPhone Duo, Pixel 10 Pro, Galaxy S26 Ultra, iPad, Apple Watch Ultra, MacBook and Studio Display XDR — or export clean ProRes 4444 video with alpha transparency, 4K 60 fps HEVC/H.264, GIFs and PNG stills.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Predictable $49 pricing with MCP included</h3>
+          <p>Bezelcut costs $49 once for up to three Macs, with every 1.x update and all 33 <a href="/mcp-video-agent">MCP agent tools</a> included on every licence — whereas Rotato's MCP and CLI sit on its $199 Premium plan, with 6 or 12 months of updates per purchase.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec lp-sec-surface" aria-labelledby="rotato-faq-h">
+    <div class="wrap faq-grid">
+      <div class="faq-left">
+        <h2 id="rotato-faq-h">Questions when switching from Rotato</h2>
+        <p>Still deciding? Try Bezelcut free on your own recording first — no account required.</p>
+      </div>
+      <div class="faq-list">
+        <details open>
+          <summary>
+            <span>Can Bezelcut export transparent backgrounds like Rotato?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Yes. Bezelcut exports ProRes 4444 with an alpha channel (and PNG stills) so you can drop a 3D device render straight onto a landing page hero or into Final Cut, Premiere or After Effects.</p>
+        </details>
+        <details>
+          <summary>
+            <span>Does Bezelcut work with my existing screen recordings?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Yes. Drop in any MOV, MP4 or screenshot and Bezelcut detects taps visually to build its first pass — or record your Xcode iOS Simulator, cabled iPhone/iPad or any Mac window straight from Bezelcut for exact tap logging.</p>
+        </details>
+        <details>
+          <summary>
+            <span>What if Bezelcut doesn't replace Rotato for my workflow?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Every feature works in the free version with no time limit (with a small mark on exports) so you can test it on a real project first. If you buy a $49 licence and change your mind within 15 days, email us for a full refund.</p>
+        </details>
       </div>
     </div>
   </section>

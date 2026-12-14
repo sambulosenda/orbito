@@ -39,10 +39,13 @@
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://bezelcut.com/#app",
       "name": "Bezelcut",
       "url": "https://bezelcut.com/",
+      "softwareVersion": "1.6.0",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
+      "publisher": { "@id": "https://bezelcut.com/#organization" },
       "offers": [
         { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
         { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
@@ -214,8 +217,64 @@
       <div class="lp-related">
         <a href="/vs/rotato">Compare with Rotato</a>
         <a href="/app-store-preview-video">App Store preview videos</a>
+        <a href="/tools/app-store-preview-checker">Free preview checker</a>
         <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
         <a href="/mcp-video-agent">MCP video agent</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="cost-matte-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="cost-matte-h">Pricing, compatibility and shipping speed compared.</h2>
+        <p>Both apps render locally on Apple silicon with no cloud uploads. The practical gap is price, macOS requirement and how quickly one take turns into every format you need on launch day.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>$49 once vs $96/year or $199 lifetime</h3>
+          <p>Over three years, Matte's annual subscription totals $288 and its full-price lifetime licence is $199. Bezelcut is $49 paid once, covers up to three Macs, includes commercial and client work, and includes every 1.x release with no subscription.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Runs on macOS 14 Sonoma and newer</h3>
+          <p>Matte requires macOS 15 Sequoia or later. Bezelcut runs natively on macOS 14 Sonoma or later on any Apple silicon Mac (M1 or newer), rendering a 12.5-second 1080p 60 fps demo in 3.4 seconds on an M4 Pro.</p>
+        </article>
+        <article class="lp-card">
+          <h3>App Store rules &amp; every shape in one render</h3>
+          <p>Bezelcut validates Apple's <code>886×1920</code> / <code>1080×1920</code> dimensions and 15–30 second window before you export, and batch-exports 16:9, 1:1, 4:5, 9:16, GIF, PNG and ProRes 4444 together — each framed for its own shape rather than cropped.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec lp-sec-surface" aria-labelledby="matte-faq-h">
+    <div class="wrap faq-grid">
+      <div class="faq-left">
+        <h2 id="matte-faq-h">Questions when comparing Bezelcut and Matte</h2>
+        <p>Have a specific question about devices, formats or licences? <a href="/support">Write to us</a>.</p>
+      </div>
+      <div class="faq-list">
+        <details open>
+          <summary>
+            <span>Does Bezelcut include 3D studio desks and multi-device scenes?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Yes. Bezelcut includes 16 editable templates — 7 of them architectural 3D desks (including Ecosystem Desk, which pairs a Studio Display or MacBook with a companion iPhone on a MagSafe stand) — plus iPhone Duo, Pixel 10 Pro, Galaxy S26 Ultra, Apple Watch Ultra and Mac windows.</p>
+        </details>
+        <details>
+          <summary>
+            <span>How does Bezelcut's MCP server compare for Claude Code and Cursor?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Bezelcut bundles <code>bezelcut-mcp</code> with 33 local tools: your agent can discover running Simulators, drive your app with <code>make_videos_for_app</code>, detect taps and private info, inspect rendered contact sheets, check App Store rules and export locally. See the full <a href="/mcp-video-agent">MCP tool reference</a>.</p>
+        </details>
+        <details>
+          <summary>
+            <span>Can I test Bezelcut before paying anything?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Yes. Download Bezelcut without creating an account and use every feature, device and export shape with no time limit. Free exports include a small "Made with Bezelcut" mark; a $49 one-time licence removes it, backed by a 15-day refund.</p>
+        </details>
       </div>
     </div>
   </section>

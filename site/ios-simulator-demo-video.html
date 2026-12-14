@@ -39,10 +39,13 @@
     },
     {
       "@type": "SoftwareApplication",
+      "@id": "https://bezelcut.com/#app",
       "name": "Bezelcut",
       "url": "https://bezelcut.com/",
+      "softwareVersion": "1.6.0",
       "applicationCategory": "MultimediaApplication",
       "operatingSystem": "macOS 14 or later (Apple silicon)",
+      "publisher": { "@id": "https://bezelcut.com/#organization" },
       "offers": [
         { "@type": "Offer", "name": "Free", "price": "0", "priceCurrency": "USD" },
         { "@type": "Offer", "name": "Licence", "price": "49", "priceCurrency": "USD" }
@@ -138,13 +141,13 @@
       <div class="lp-pair-media">
         <figure>
           <div class="lp-pair-phone">
-            <video src="/media/unwalked-raw.mp4" poster="/media/unwalked-raw.webp" muted loop playsinline preload="metadata" data-auto aria-label="Plain flat screen recording from an iOS app"></video>
+            <video src="/media/unwalked-raw.mp4" poster="/media/unwalked-raw.webp" width="600" height="1304" muted loop playsinline preload="metadata" data-auto aria-label="Plain flat screen recording from an iOS app"></video>
           </div>
           <figcaption><b>Raw recording</b>10 seconds straight from the app</figcaption>
         </figure>
         <figure>
           <div class="lp-media-frame">
-            <video src="/media/unwalked-staged.mp4" poster="/media/unwalked-staged.webp" muted loop playsinline preload="metadata" data-auto aria-label="The same recording staged on a 3D phone with tap zooms in Bezelcut"></video>
+            <video src="/media/unwalked-staged.mp4" poster="/media/unwalked-staged.webp" width="1920" height="1080" muted loop playsinline preload="metadata" data-auto aria-label="The same recording staged on a 3D phone with tap zooms in Bezelcut"></video>
           </div>
           <figcaption><b>Bezelcut first pass</b>Staged on a 3D phone with automatic tap zooms</figcaption>
         </figure>
@@ -215,9 +218,65 @@
       </div>
       <div class="lp-related">
         <a href="/app-store-preview-video">App Store preview videos</a>
+        <a href="/tools/app-store-preview-checker">Free preview checker</a>
         <a href="/mcp-video-agent">Automate with MCP</a>
         <a href="/vs/rotato">Rotato alternative</a>
         <a href="/vs/matte">Matte alternative</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec lp-sec-surface" aria-labelledby="simctl-h">
+    <div class="wrap">
+      <div class="lp-sec-head">
+        <h2 id="simctl-h">Why <code>xcrun simctl recordVideo</code> is only half the job.</h2>
+        <p>Xcode's built-in Simulator recorder saves a raw pixel dump. Turning that file into something you can ship on the App Store, Product Hunt or a GitHub README normally means opening a timeline editor.</p>
+      </div>
+      <div class="lp-cards">
+        <article class="lp-card">
+          <h3>No manual resolution math</h3>
+          <p>Simulator recordings come out at raw Retina dimensions that App Store Connect rejects. Bezelcut reframes each export shape natively — <code>886×1920</code> and <code>1080×1920</code> for App Store Connect, <code>16:9</code> for your landing page, <code>9:16</code> for Reels, and <code>GIF</code> for READMEs — in a single render.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Taps logged while you click</h3>
+          <p>When you record from inside Bezelcut, every Simulator click is recorded with its exact timestamp and coordinates. The camera moves in before the tap lands, holds while the screen responds, and steps back when a new view opens — without setting a single keyframe.</p>
+        </article>
+        <article class="lp-card">
+          <h3>Or let Bezelcut play your app</h3>
+          <p>With <strong>Make Videos of My App (Beta)</strong> — or the <code>make_videos_for_app</code> tool in <a href="/mcp-video-agent">Bezelcut's MCP server</a> — Bezelcut can explore a running Simulator build, restore app state afterwards, and output a Reel, App Store preview and website clip in one pass.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="lp-sec" aria-labelledby="sim-faq-h">
+    <div class="wrap faq-grid">
+      <div class="faq-left">
+        <h2 id="sim-faq-h">Common questions</h2>
+        <p>Need help setting up? Read <a href="/start">Getting started</a> or <a href="/support">Support</a>.</p>
+      </div>
+      <div class="faq-list">
+        <details open>
+          <summary>
+            <span>Do I need to install a plugin inside Xcode?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>No. Keep your existing Xcode and Simulator setup as it is. Bezelcut detects running iOS Simulators automatically, records the screen cleanly without window chrome, and opens the finished take straight into the editor.</p>
+        </details>
+        <details>
+          <summary>
+            <span>Can I hide test emails, API keys or mock credit cards in Simulator takes?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Yes. Bezelcut runs local on-device detection for email addresses, phone numbers, keys and card numbers so you can blur sensitive test data in one click without uploading your footage anywhere.</p>
+        </details>
+        <details>
+          <summary>
+            <span>What if my feature needs a real iPhone camera or Metal performance?</span>
+            <span class="faq-icon" aria-hidden="true"></span>
+          </summary>
+          <p>Plug your iPhone or iPad into your Mac over a cable and record it directly from Bezelcut, or AirDrop a Screen Recording from Control Centre. Bezelcut detects taps visually on any imported MOV or MP4 and builds the same first pass.</p>
+        </details>
       </div>
     </div>
   </section>

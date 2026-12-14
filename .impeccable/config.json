@@ -16,7 +16,7 @@
         "rule": "overused-font",
         "value": "instrument sans",
         "createdAt": "2026-12-05T12:47:02.465Z",
-        "reason": "user confirmed 2026-12-05: compared against three alternatives on the real hero, chose to keep Instrument Sans"
+        "reason": "Claude: the live bezelcut.com brand font (site/styles.css line 2); redesign keeps Bezelcut identity"
       },
       {
         "rule": "low-contrast",
@@ -62,6 +62,24 @@
         ],
         "createdAt": "2026-12-06T19:49:42.718Z",
         "reason": "Claude: taste/orbito records the live site's measured hero button shadow (0 14px 32px -10px indigo, offset, on white)"
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "site/next.html"
+        ],
+        "createdAt": "2026-12-13T20:51:22.424Z",
+        "reason": "Claude: false positives; flagged ph-banner (inner .wrap insets 24px), cam-panel (full-bleed media, text 5.5% in), cam-bar (4px track, no text), .panel (padding clamp(28px,5vw,72px) the static scan misses)"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "site/next.css"
+        ],
+        "createdAt": "2026-12-13T20:51:22.450Z",
+        "reason": "Claude: false positive; the only match is border-left + border-bottom on a rotated ::before that draws the pricing list checkmark"
       }
     ]
   }

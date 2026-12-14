@@ -291,6 +291,7 @@
       reelStage.classList.toggle('is-contain', tab.hasAttribute('data-contain'));
       video.pause();
       poster.src = `/media/tpl-${tab.dataset.slug}.webp`;
+      poster.alt = `${tab.textContent.trim()} template preview: ${tab.dataset.desc}`;
       desc.textContent = tab.dataset.desc;
       if (count) count.textContent = `${i + 1} / ${reelTabs.length}`;
       play(byUser);
