@@ -1744,15 +1744,6 @@ fn screen_color(in: VOut) -> vec3<f32> {
     if (nano > 0.5 || g.style.z < -0.5) {
         c *= mix(0.22, 1.0, smoothstep(0.05, 0.8, max(dot(n, v), 0.0)));
     }
-    // Bent, each half of the folding display lights the other: its picture shows in the glass
-    // across the hinge, mirrored, soft, and stronger the nearer the hinge and the further shut.
-    if (crease > 0.001 && nano > 0.5) {
-        let axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
-        let over = select(vec2<f32>(1.0 - in.uv.x, in.uv.y), vec2<f32>(in.uv.x, 1.0 - in.uv.y), crease_horiz);
-        let od = (over - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
-        let glow = textureSampleLevel(small_tex, video_samp, clamp(od, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
-        c += glow * (1.0 - sleep) * min(crease * 1.6, 1.0) * (0.05 + 0.3 * exp(-abs(axis) * 7.0));
-    }
     // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
     if (crease > 0.001) {
         let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
