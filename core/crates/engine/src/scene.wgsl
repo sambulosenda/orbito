@@ -1360,7 +1360,16 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // of the internal curved reflections; its normal is the actual leaf normal.
         let cover_f = fresnel(ndv, 0.035);
         let cover = env_lod_at(near, env_lod(0.025)) * cover_f;
-        c = interior * (1.0 - cover_f) + cover / (vec3<f32>(1.0) + cover / 0.035);
+        // (A lens whose coating tint sums under 1 reflects that much less in its cover: the
+        // Duo's black glass, which a pale backdrop otherwise lifts to grey.)
+        // (The full amount keeps its own line: folded into one expression, the other phones'
+        // lenses changed by a rounding step.)
+        let cover_share = in.color.r + in.color.g + in.color.b;
+        if (cover_share >= 1.0) {
+            c = interior * (1.0 - cover_f) + cover / (vec3<f32>(1.0) + cover / 0.035);
+        } else {
+            c = interior * (1.0 - cover_f) + cover / (vec3<f32>(1.0) + cover / (0.035 * cover_share));
+        }
     } else if (in.material > 2.5) {
         // A loaded model's part: its own colour, metalness and roughness. Metals tint their
         // reflections and have no diffuse; rough surfaces get a wider, dimmer highlight.
