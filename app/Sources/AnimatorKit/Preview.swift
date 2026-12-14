@@ -33,6 +33,11 @@ public final class PreviewController {
 
     public private(set) var width: Int
     public private(set) var height: Int
+    /// The long edge the preview is drawn at now, and the one that suits the stage (see `settleSize`).
+    @ObservationIgnored private var longEdge = 1280
+    @ObservationIgnored private var stageEdge = 1280
+    @ObservationIgnored private var sharpen: Task<Void, Never>?
+    @ObservationIgnored private var aspect = OutputAspect.landscape
     let layer = CALayer()
 
     private var player: AVPlayer?
@@ -147,10 +152,51 @@ public final class PreviewController {
         outputPool = pool
     }
 
-    /// Resizes the preview to the export aspect, with a long edge of at most 1280 px.
+    /// Resizes the preview to the export aspect, with a long edge of at most `longEdge` px.
     public func setAspect(_ aspect: OutputAspect) {
+        self.aspect = aspect
+        resize()
+    }
+
+    /// The stage's long edge on screen, in device pixels. A paused preview is drawn at the smallest
+    /// of 1280, 1920 and 2560 px that covers it: a 1280 px picture stretched over a larger stage
+    /// broke a device's thin rim into dashes.
+    func setStagePixels(_ pixels: CGFloat) {
+        // A stage up to 15% over a step keeps it: stretched that little, nothing shows.
+        let edge = [1280, 1920, 2560].first { CGFloat($0) * 1.15 >= pixels } ?? 2560
+        guard edge != stageEdge else { return }
+        stageEdge = edge
+        settleSize()
+    }
+
+    /// Playing, the preview is drawn at 1280 px, which holds 60 fps; larger costs frames (1920 px
+    /// fell to the 40s in a fold, 2560 px to 30). Paused, it sharpens to the stage's size, once
+    /// the pause has lasted: a renderer is remade for each size, too much for a pause that a
+    /// seek or the next play follows at once.
+    private func settleSize() {
+        sharpen?.cancel()
+        sharpen = nil
+        if isPlaying {
+            setLongEdge(1280)
+        } else if stageEdge != longEdge {
+            sharpen = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self, !self.isPlaying else { return }
+                self.setLongEdge(self.stageEdge)
+            }
+        }
+    }
+
+    private func setLongEdge(_ edge: Int) {
+        guard edge != longEdge else { return }
+        longEdge = edge
+        resize()
+    }
+
+    private func resize() {
         let full = aspect.size(.hd1080)
-        let scale = min(1.0, 1280.0 / Double(max(full.width, full.height)))
+        // (Up to 1280 px an aspect smaller than that is drawn at its own size, as before.)
+        let scale = min(1.0, 1280.0 / Double(max(full.width, full.height))) * Double(longEdge) / 1280
         let w = Int((Double(full.width) * scale / 2).rounded()) * 2
         let h = Int((Double(full.height) * scale / 2).rounded()) * 2
         guard w != width || h != height else { return }
@@ -994,6 +1040,7 @@ public final class PreviewController {
         // From the start at the end, or outside what plays (footage the trim leaves out).
         if time >= playEnd - 0.05 || !isPlayable(time) { seek(to: playStart) }
         isPlaying = true
+        settleSize()
         startClocks()
         syncExtraPlayers(to: time)
         syncMusic()
@@ -1033,6 +1080,7 @@ public final class PreviewController {
         isPlaying = false
         for st in extraStates.values { st.player?.pause() }
         musicPlayer?.pause()
+        settleSize()
     }
 
     private func startStillClock() {
@@ -1370,6 +1418,24 @@ final class PreviewNSView: NSView {
         CATransaction.setDisableActions(true)
         layer.frame = bounds
         CATransaction.commit()
+        reportStagePixels()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        reportStagePixels()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        reportStagePixels()
+    }
+
+    /// Tells the controller how large the picture is on screen, so it's drawn sharp enough for it.
+    /// Not while a window edge is being dragged: a new size remakes the renderer.
+    private func reportStagePixels() {
+        guard let window, !inLiveResize, controller?.layer.superlayer === layer else { return }
+        controller?.setStagePixels(max(bounds.width, bounds.height) * window.backingScaleFactor)
     }
 
     override func viewDidMoveToWindow() {
@@ -1392,6 +1458,7 @@ final class PreviewNSView: NSView {
         layer.frame = bounds
         self.layer?.addSublayer(layer)
         CATransaction.commit()
+        reportStagePixels()
     }
 
     @objc private func step(_ link: CADisplayLink) {
