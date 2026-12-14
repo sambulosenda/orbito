@@ -139,9 +139,11 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
+    // SIZE=max: the larger phone. SIZE=17: iPhone 17, SIZE=air: iPhone Air. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
+        Ok("17") => cfg.style.device_size = engine::mesh::DeviceSize::Iphone17,
+        Ok("air") => cfg.style.device_size = engine::mesh::DeviceSize::Air,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
         Ok("pixel-xl") => cfg.style.device_size = engine::mesh::DeviceSize::PixelXl,
         Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
@@ -191,6 +193,14 @@ fn main() {
             "glacier" => Glacier,
             "blue" => Blue,
             "orange" => Orange,
+            "lavender" => Lavender,
+            "sage" => Sage,
+            "mist-blue" => MistBlue,
+            "white" => White,
+            "sky-blue" => SkyBlue,
+            "light-gold" => LightGold,
+            "cloud-white" => CloudWhite,
+            "space-black" => SpaceBlack,
             _ => Silver,
         };
     }

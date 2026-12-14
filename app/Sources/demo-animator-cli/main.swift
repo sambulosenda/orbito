@@ -50,14 +50,14 @@ if args.contains("--list-devices") {
 }
 if let id = take("--device") { options.style.deviceModel = id }
 if let v = take("--device-color") {
-    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy)"); exit(2) }
+    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone Pro), lavender, sage, mist-blue, white or black (iPhone 17), sky-blue, light-gold, cloud-white or space-black (iPhone Air), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy)"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max|duo|android|pixel-xl|galaxy|laptop|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
+// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
 // chosen from the recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
 }

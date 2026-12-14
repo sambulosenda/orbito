@@ -39,6 +39,15 @@ pub enum DeviceColor {
     CobaltViolet,
     SilverShadow,
     White,
+    /// iPhone 17's (it comes in `White` and `Black` too).
+    Lavender,
+    Sage,
+    MistBlue,
+    /// iPhone Air's.
+    SkyBlue,
+    LightGold,
+    CloudWhite,
+    SpaceBlack,
 }
 
 impl DeviceColor {
@@ -50,6 +59,9 @@ impl DeviceColor {
             DeviceColor::Porcelain | DeviceColor::SilverShadow | DeviceColor::White => DeviceColor::Silver,
             DeviceColor::Moonstone | DeviceColor::Jade => DeviceColor::Glacier,
             DeviceColor::CobaltViolet => DeviceColor::Blue,
+            DeviceColor::Lavender | DeviceColor::Sage | DeviceColor::CloudWhite | DeviceColor::LightGold => DeviceColor::Silver,
+            DeviceColor::MistBlue | DeviceColor::SkyBlue => DeviceColor::Glacier,
+            DeviceColor::SpaceBlack => DeviceColor::Black,
             c => c,
         }
     }
@@ -61,7 +73,7 @@ impl DeviceSize {
     /// is a Pixel 10 Pro in Porcelain or Obsidian.) Mirrors `DeviceSize.fitting` in the app.
     pub fn fit(self, color: DeviceColor) -> DeviceColor {
         use DeviceColor::*;
-        let light = matches!(color, Silver | Porcelain | SilverShadow | White);
+        let light = matches!(color, Silver | Porcelain | SilverShadow | White | Lavender | Sage | MistBlue | SkyBlue | LightGold | CloudWhite);
         match self {
             DeviceSize::Android | DeviceSize::PixelXl => match color {
                 Obsidian | Porcelain | Moonstone | Jade => color,
@@ -74,6 +86,21 @@ impl DeviceSize {
                 Blue | Burgundy | Moonstone => CobaltViolet,
                 _ if light => SilverShadow,
                 _ => Black,
+            },
+            DeviceSize::Iphone17 => match color {
+                Lavender | Sage | MistBlue | White | Black => color,
+                Burgundy | Orange | CobaltViolet => Lavender,
+                Glacier | Blue | Moonstone | SkyBlue => MistBlue,
+                Jade => Sage,
+                _ if light => White,
+                _ => Black,
+            },
+            DeviceSize::Air => match color {
+                SkyBlue | LightGold | CloudWhite | SpaceBlack => color,
+                Glacier | Blue | MistBlue | Moonstone | CobaltViolet => SkyBlue,
+                Orange | Porcelain | Burgundy | Lavender => LightGold,
+                _ if light => CloudWhite,
+                _ => SpaceBlack,
             },
             _ => color.nearest_apple(),
         }
@@ -89,6 +116,12 @@ pub enum DeviceSize {
     Pro,
     /// 163.4 mm tall: the same hardware on a larger body, so it all sits smaller on it.
     ProMax,
+    /// iPhone 17, 149.6 × 71.5 × 7.95 mm: an aluminium frame round colour glass, two lenses in a
+    /// pill at the top left of the back, the flash beside it.
+    Iphone17,
+    /// iPhone Air, 156.2 × 74.7 × 5.64 mm: a polished titanium frame, one lens, the mic and the
+    /// flash on a bar across the top of the back.
+    Air,
     /// Pixel 10 Pro, 152.8 × 72.0 × 8.6 mm: a camera bar across the back, both buttons on the
     /// right, a punch-hole front camera. (Kept under this name: projects from before there were
     /// other Android phones open as it.)
@@ -121,6 +154,11 @@ impl DeviceSize {
         matches!(self, DeviceSize::Android | DeviceSize::PixelXl | DeviceSize::Galaxy)
     }
 
+    /// An iPhone: the Pro, the Pro Max, the 17 or the Air.
+    pub fn iphone(self) -> bool {
+        matches!(self, DeviceSize::Pro | DeviceSize::ProMax | DeviceSize::Iphone17 | DeviceSize::Air)
+    }
+
     /// Either of the displays on a stand.
     pub fn monitor(self) -> bool {
         matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr)
@@ -131,6 +169,8 @@ impl DeviceSize {
         match self {
             DeviceSize::Pro => 1.0,
             DeviceSize::ProMax => 150.0 / 163.4,
+            DeviceSize::Iphone17 => 150.0 / 149.6,
+            DeviceSize::Air => 150.0 / 156.2,
             DeviceSize::Android => 150.0 / 152.8,
             DeviceSize::PixelXl => 150.0 / 162.8,
             DeviceSize::Galaxy => 150.0 / 163.6,
@@ -248,8 +288,10 @@ impl PhoneDims {
         // Real iPhones keep the same physical corner radius in mm across Pro and Pro Max, so on a
         // taller body it is `k` times smaller; tablets carry a tighter ratio against their 250 mm height.
         let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else if let Some(a) = android { a.1 } else { corner_r * k };
-        // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if let Some(a) = android { a.2 } else { 0.05833 * k };
+        // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height (the 17 7.95 mm, the
+        // Air 5.64 mm), a tablet 5.3 mm to 250.
+        let iphone_depth = match size { DeviceSize::Iphone17 => 7.95 / 150.0, DeviceSize::Air => 5.64 / 150.0, _ => 0.05833 };
+        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if let Some(a) = android { a.2 } else { iphone_depth * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
@@ -298,7 +340,7 @@ impl PhoneDims {
     /// front shows: on an iPhone that's a millimetre, round a black border wider than it, while
     /// the side is rounded over nearly two.
     pub fn edge_z(&self) -> f32 {
-        let iphone = !self.flat && matches!(self.model, DeviceSize::Pro | DeviceSize::ProMax) && !is_tablet(self.screen.x / self.screen.y);
+        let iphone = !self.flat && self.model.iphone() && !is_tablet(self.screen.x / self.screen.y);
         if iphone { self.edge_r * (IPHONE_EDGE_Z / IPHONE_EDGE) } else { self.edge_r }
     }
 

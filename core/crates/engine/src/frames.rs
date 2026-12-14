@@ -22,6 +22,8 @@ pub struct Frame {
 pub enum FrameKind {
     Phone,
     PhoneMax,
+    Iphone17,
+    Air,
     DuoInner,
     DuoOuter,
     /// Pixel 10 Pro (the first Android phone Orbito drew, so it keeps that name).
@@ -39,9 +41,11 @@ pub enum FrameKind {
 }
 
 impl FrameKind {
-    pub const ALL: [FrameKind; 15] = [
+    pub const ALL: [FrameKind; 17] = [
         FrameKind::Phone,
         FrameKind::PhoneMax,
+        FrameKind::Iphone17,
+        FrameKind::Air,
         FrameKind::DuoInner,
         FrameKind::DuoOuter,
         FrameKind::Android,
@@ -62,6 +66,8 @@ impl FrameKind {
         match self {
             FrameKind::Phone => "iphone-18-pro",
             FrameKind::PhoneMax => "iphone-18-pro-max",
+            FrameKind::Iphone17 => "iphone-17",
+            FrameKind::Air => "iphone-air",
             FrameKind::DuoInner => "iphone-duo-inner",
             FrameKind::DuoOuter => "iphone-duo-outer",
             FrameKind::Android => "pixel-10-pro",
@@ -84,6 +90,8 @@ impl FrameKind {
         match self {
             FrameKind::Phone => "iPhone 18 Pro",
             FrameKind::PhoneMax => "iPhone 18 Pro Max",
+            FrameKind::Iphone17 => "iPhone 17",
+            FrameKind::Air => "iPhone Air",
             FrameKind::DuoInner => "iPhone Duo (Inner Open)",
             FrameKind::DuoOuter => "iPhone Duo (Outer Closed)",
             FrameKind::Android => "Pixel 10 Pro",
@@ -103,7 +111,7 @@ impl FrameKind {
     /// "iPhone", "Android", "iPad", "Mac", "Watch" or "Other".
     pub fn category(self) -> &'static str {
         match self {
-            FrameKind::Phone | FrameKind::PhoneMax | FrameKind::DuoInner | FrameKind::DuoOuter => "iPhone",
+            FrameKind::Phone | FrameKind::PhoneMax | FrameKind::Iphone17 | FrameKind::Air | FrameKind::DuoInner | FrameKind::DuoOuter => "iPhone",
             FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => "Android",
             FrameKind::Tablet11 | FrameKind::Tablet13 => "iPad",
             FrameKind::Laptop | FrameKind::Desktop | FrameKind::Monitor | FrameKind::MonitorXdr => "Mac",
@@ -115,6 +123,8 @@ impl FrameKind {
     pub fn colors(self) -> &'static [&'static str] {
         match self {
             FrameKind::Phone | FrameKind::PhoneMax => &["Silver", "Black", "Blue", "Orange", "Burgundy", "Glacier"],
+            FrameKind::Iphone17 => &["Lavender", "Sage", "Mist Blue", "White", "Black"],
+            FrameKind::Air => &["Sky Blue", "Light Gold", "Cloud White", "Space Black"],
             FrameKind::DuoInner | FrameKind::DuoOuter => &["Night Sky", "Star White"],
             FrameKind::Android | FrameKind::PixelXl => &["Obsidian", "Porcelain", "Moonstone", "Jade"],
             FrameKind::Galaxy => &["Black", "Cobalt Violet", "Silver Shadow", "White"],
@@ -129,7 +139,7 @@ impl FrameKind {
 
     /// Whether it's also held on its side (a phone, a tablet).
     pub fn turns(self) -> bool {
-        matches!(self, FrameKind::Phone | FrameKind::PhoneMax | FrameKind::DuoInner | FrameKind::DuoOuter
+        matches!(self, FrameKind::Phone | FrameKind::PhoneMax | FrameKind::Iphone17 | FrameKind::Air | FrameKind::DuoInner | FrameKind::DuoOuter
             | FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy | FrameKind::Tablet11 | FrameKind::Tablet13)
     }
 
@@ -140,6 +150,8 @@ impl FrameKind {
             // rim, a black border and room for the buttons.
             FrameKind::Phone => round(1206.0, 2622.0, 72.0, 69.0, 188.0),
             FrameKind::PhoneMax => round(1320.0, 2868.0, 72.0, 69.0, 188.0),
+            FrameKind::Iphone17 => round(1206.0, 2622.0, 72.0, 69.0, 188.0),
+            FrameKind::Air => round(1260.0, 2736.0, 72.0, 69.0, 196.0),
             FrameKind::DuoInner => round(2007.0, 2853.0, 86.0, 86.0, 160.0),
             // The hinge is down its left side; its screen's left corners are nearly square.
             FrameKind::DuoOuter => Layout { w: 1574.0, h: 2162.0, hole: [100.0, 64.0, 1398.0, 2034.0], corner: 24.0 },
@@ -209,7 +221,7 @@ pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
     let l = kind.layout();
     let mut c = Canvas::new(&l);
     match kind {
-        FrameKind::Phone | FrameKind::PhoneMax => phone(&mut c, &l, color),
+        FrameKind::Phone | FrameKind::PhoneMax | FrameKind::Iphone17 | FrameKind::Air => phone(&mut c, &l, kind, color),
         FrameKind::DuoInner => duo_inner(&mut c, &l, color),
         FrameKind::DuoOuter => duo_outer(&mut c, &l, color),
         FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => android(&mut c, &l, kind, color),
@@ -571,14 +583,23 @@ fn circle(cx: f32, cy: f32, r: f32) -> RRect {
 
 // MARK: Phones
 
-fn phone(c: &mut Canvas, l: &Layout, color: &str) {
-    // Titanium. The darker the finish, the more its grain shows.
-    let metal = match color {
-        "Black" => Metal::new([0.31, 0.31, 0.32], 0.3, 0.16),
-        "Blue" => Metal::new([0.30, 0.37, 0.52], 0.15, 0.10),
-        "Orange" => Metal::new([0.96, 0.58, 0.34], 0.0, 0.045),
-        "Burgundy" => Metal::new([0.58, 0.31, 0.35], 0.12, 0.09),
-        "Glacier" => Metal::new([0.80, 0.87, 0.97], 0.0, 0.035),
+fn phone(c: &mut Canvas, l: &Layout, kind: FrameKind, color: &str) {
+    // Titanium (the 17's aluminium). The darker the finish, the more its grain shows.
+    let metal = match (kind, color) {
+        (FrameKind::Iphone17, "Lavender") => Metal::new([0.86, 0.80, 0.93], 0.0, 0.04),
+        (FrameKind::Iphone17, "Sage") => Metal::new([0.68, 0.76, 0.64], 0.05, 0.05),
+        (FrameKind::Iphone17, "Mist Blue") => Metal::new([0.70, 0.80, 0.92], 0.0, 0.04),
+        (FrameKind::Iphone17, "White") => Metal::new([0.93, 0.93, 0.94], 0.0, 0.035),
+        (FrameKind::Iphone17, _) => Metal::new([0.28, 0.28, 0.29], 0.3, 0.14),
+        (FrameKind::Air, "Sky Blue") => Metal::new([0.80, 0.86, 0.93], 0.0, 0.035),
+        (FrameKind::Air, "Light Gold") => Metal::new([0.94, 0.89, 0.79], 0.0, 0.035),
+        (FrameKind::Air, "Cloud White") => Metal::new([0.95, 0.95, 0.94], 0.0, 0.035),
+        (FrameKind::Air, _) => Metal::new([0.25, 0.25, 0.26], 0.3, 0.16),
+        (_, "Black") => Metal::new([0.31, 0.31, 0.32], 0.3, 0.16),
+        (_, "Blue") => Metal::new([0.30, 0.37, 0.52], 0.15, 0.10),
+        (_, "Orange") => Metal::new([0.96, 0.58, 0.34], 0.0, 0.045),
+        (_, "Burgundy") => Metal::new([0.58, 0.31, 0.35], 0.12, 0.09),
+        (_, "Glacier") => Metal::new([0.80, 0.87, 0.97], 0.0, 0.035),
         _ => Metal::new([0.95, 0.95, 0.955], 0.0, 0.035),
     };
     let screen = hole_rect(l);
@@ -588,11 +609,31 @@ fn phone(c: &mut Canvas, l: &Layout, color: &str) {
     let (rim_w, glass) = (21.0, 14.0);
 
     // Buttons first, so the body's edge covers where they meet it. Where they sit is measured
-    // down a Pro; a Pro Max's sit the same distance from its top.
-    for (y0, y1) in [(580.0, 705.0), (797.0, 1000.0), (1054.0, 1257.0)] {
-        side_button(c, body.x0, -1.0, y0, y1, 8.0, metal);
+    // down a Pro; a Pro Max's sit the same distance from its top. The 17's and the Air's are
+    // measured in millimetres from the top (their middles and lengths), Camera Control the lower
+    // one on the right, nearly flush.
+    let own: Option<(f32, [(f32, f32); 3], [(f32, f32); 2])> = match kind {
+        FrameKind::Iphone17 => Some((149.6, [(33.25, 7.1), (48.7, 11.8), (64.1, 11.8)], [(56.2, 18.8), (102.7, 18.6)])),
+        FrameKind::Air => Some((156.2, [(31.9, 6.6), (46.65, 11.1), (61.55, 11.1)], [(54.15, 17.9), (105.95, 17.1)])),
+        _ => None,
+    };
+    if let Some((height, left, right)) = own {
+        let mm = (body.y1 - body.y0) / height;
+        let at = |(mid, len): (f32, f32)| (body.y0 + (mid - len * 0.5) * mm, body.y0 + (mid + len * 0.5) * mm);
+        for b in left {
+            let (y0, y1) = at(b);
+            side_button(c, body.x0, -1.0, y0, y1, 8.0, metal);
+        }
+        for (i, b) in right.into_iter().enumerate() {
+            let (y0, y1) = at(b);
+            side_button(c, body.x1, 1.0, y0, y1, if i == 0 { 8.0 } else { 4.0 }, metal);
+        }
+    } else {
+        for (y0, y1) in [(580.0, 705.0), (797.0, 1000.0), (1054.0, 1257.0)] {
+            side_button(c, body.x0, -1.0, y0, y1, 8.0, metal);
+        }
+        side_button(c, body.x1, 1.0, 867.0, 1187.0, 8.0, metal);
     }
-    side_button(c, body.x1, 1.0, 867.0, 1187.0, 8.0, metal);
 
     c.fill(body, BLACK);
     rim(c, body, rim_w, glass, metal, ROUND_RIM);
@@ -1246,7 +1287,7 @@ mod tests {
     /// A device's colours are different pictures.
     #[test]
     fn colours_differ() {
-        for kind in [FrameKind::Phone, FrameKind::Desktop, FrameKind::WatchUltra] {
+        for kind in [FrameKind::Phone, FrameKind::Iphone17, FrameKind::Air, FrameKind::Desktop, FrameKind::WatchUltra] {
             let colors = kind.colors();
             assert!(draw(kind, colors[0], false).rgba != draw(kind, colors[1], false).rgba, "{kind:?}");
             // A name that isn't one of its colours is its first.

@@ -213,6 +213,12 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(1080, 2400, size: .android), "frame:pixel-10-pro/obsidian")
         XCTAssertEqual(model(1344, 2992, size: .pixelXl), "frame:pixel-10-pro-xl/obsidian")
         XCTAssertEqual(model(3120, 1440, size: .galaxy), "frame:galaxy-s26-ultra/black/landscape")
+        // iPhone 17 and iPhone Air are drawn as themselves, whichever iPhone frame was shown before.
+        XCTAssertEqual(model(1206, 2622, size: .iphone17), "frame:iphone-17/lavender")
+        XCTAssertEqual(model(2736, 1260, size: .air), "frame:iphone-air/sky-blue/landscape")
+        let wasPro = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices))
+        XCTAssertEqual(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices, current: wasPro,
+                                   size: .iphone17, color: "Sage").map(Bezels.modelID), "frame:iphone-17/sage")
         // Picking another Android phone changes the frame, in that phone's colour where it has it.
         let pixel = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1280, height: 2856), among: devices, size: .android, color: "Jade"))
         XCTAssertEqual(Bezels.modelID(pixel), "frame:pixel-10-pro/jade")
