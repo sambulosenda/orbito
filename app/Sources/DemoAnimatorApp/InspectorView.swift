@@ -1525,7 +1525,7 @@ struct DeviceModelPicker: View {
                 Text("Studio Display").tag("monitor")
                 Text("Studio Display XDR").tag("monitor-xdr")
             } else if tablet {
-                Text("iPad Pro").tag("tablet")
+                Text(model.preview.tabletName).tag("tablet")
                 Text("iPhone Duo").tag("duo")
                 Text("Apple Watch").tag("watch")
                 Text("Apple Watch Ultra").tag("watch-ultra")

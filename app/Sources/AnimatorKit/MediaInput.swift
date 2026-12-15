@@ -27,6 +27,14 @@ public struct MediaInput: @unchecked Sendable {
         return a < 1.7 ? "Tablet" : "Phone"
     }
 
+    /// The iPad Pro a tablet-shaped recording plays on: the 13" for a screen as square as 0.73 or
+    /// more (2064 × 2752), the 11" for a narrower one (1668 × 2420). Mirrors `tablet_long_mm` in
+    /// the renderer.
+    public var tabletName: String {
+        let a = min(Double(displayAspect), 1 / Double(displayAspect))
+        return a >= 0.73 ? "iPad Pro 13\"" : "iPad Pro 11\""
+    }
+
     /// The recording's size in pixels, as displayed. (`poster` is no guide: a video's is a small
     /// thumbnail.)
     public func pixelSize() async throws -> CGSize {

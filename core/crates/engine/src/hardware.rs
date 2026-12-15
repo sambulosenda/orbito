@@ -535,6 +535,13 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
             pal.button = metal(pal.button.color, 0.14);
         }
     }
+    if tablet {
+        // The mark is polished into the aluminium and reads lighter than the blasted metal round
+        // it (as metal here it would mirror the dark studio instead).
+        pal.logo = Finish { kind: MAT_PBR, color: pal.body.color.map(|c| (c * 1.6 + 0.1).min(1.0)), pbr: [0.0, 0.3], grain: 0.0 };
+        // A soft, evenly blasted back, as Matte's iPad: the studio's light spread over it.
+        pal.body.pbr = [0.5, 0.62];
+    }
     if android && d.model == DeviceSize::Galaxy {
         // Satin metal round frosted glass, a Galaxy Black darker than an iPhone's.
         let dark = if color == DeviceColor::Black { 0.7 } else { 1.0 };
@@ -1297,20 +1304,23 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
     } else {
         Mat4::from_scale(Vec3::new(long, long, 1.0))
     };
-    let (w, corner, hd) = (short / long, d.corner_r / long, d.half_depth);
+    let (w, hd) = (short / long, d.half_depth);
     let flat = hd - d.edge_r;
     let corner_span = squircle_span(short, long, d.corner_r) / long;
     let (side_run, end_run) = (1.0 - corner_span, w - corner_span);
+    // A millimetre in these units: the tablet is 2 long.
+    let mm = 2.0 / crate::mesh::tablet_long_mm(d.screen.x / d.screen.y);
 
     b.at(frame, |b| {
         // ----- back (local +X is the viewer's right when looking at the back) -----
         b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
-            // Camera: a low square of glass in the top corner, with a lens, a depth sensor, a
-            // flash and a microphone.
-            let (half, lift) = (0.088, 0.01);
-            let inset = corner.max(0.1) * 0.5 + half;
-            b.at(translate(-w + inset, 1.0 - inset, 0.0), |b| {
-                let ring = squircle_outline(half, half, half * 0.36, 16);
+            // Camera: a low square of the back's aluminium in the top corner, 27.8 mm across with 6 mm corners,
+            // its middle 20.3 mm in from the side and 19.6 down from the top; the lens above the
+            // LiDAR window down its outer side, a sensor, the flash and a microphone down its inner
+            // side. Measured off Matte's iPad Pro 13", flat on, in millimetres.
+            let (half, lift) = (13.9 * mm, 0.01);
+            b.at(translate(-w + 20.3 * mm, 1.0 - 19.6 * mm, 0.0), |b| {
+                let ring = squircle_outline(half, half, 6.0 * mm, 16);
                 b.skirt(&ring, 0.012, DECAL, pal.body, 0.4);
                 // Like the phone's plateau, it grows out of the back: a hollow curve at its
                 // foot, a metal wall and a rounded shoulder, with a face of glass.
@@ -1321,41 +1331,41 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
                 let mut top = vec![(0.0, foot)];
                 arc(&mut top, -shoulder, lift - shoulder, shoulder, 0.0, FRAC_PI_2, 6);
                 b.sweep(&ring, &top, pal.body);
-                b.cap(&ring, -shoulder, lift, pal.back_glass);
-                // The lens is built to a phone's measure, where a millimetre is larger.
-                b.at(translate(-half * 0.32, half * 0.32, lift) * Mat4::from_scale(Vec3::splat(0.6)), |b| {
-                    lens(b, 0.074, 0.56, 0.30, LensKind::Standard, pal.back_glass);
+                b.cap(&ring, -shoulder, lift, pal.body);
+                // The lens is built to a phone's measure (a ring 0.074 across), scaled to 5.3 mm.
+                b.at(translate(-6.6 * mm, 6.05 * mm, lift) * Mat4::from_scale(Vec3::splat(5.3 * mm / 0.074)), |b| {
+                    lens(b, 0.074, 0.56, 0.30, LensKind::Standard, pal.body);
                 });
-                // Depth sensor: black glass in a thin trim ring.
-                b.at(translate(half * 0.42, -half * 0.42, lift), |b| {
-                    let window = circle(0.021, 28);
+                // LiDAR: black glass in a thin trim ring.
+                b.at(translate(-6.6 * mm, -6.25 * mm, lift), |b| {
+                    let window = circle(4.2 * mm, 32);
                     b.sweep(&window, &[(0.0028, DECAL), (0.0, DECAL)], LENS_TRIM);
                     b.cap(&window, 0.0, DECAL, SENSOR);
                 });
-                b.at(translate(half * 0.46, half * 0.46, lift), |b| {
-                    let ring = circle(0.012, 24);
+                b.at(translate(6.3 * mm, 7.95 * mm, lift), |b| b.cap(&circle(1.8 * mm, 20), 0.0, DECAL, SENSOR));
+                b.at(translate(6.1 * mm, -0.15 * mm, lift), |b| {
+                    let ring = circle(3.0 * mm, 24);
                     b.pad(&ring, 0.0014, 0.001, pal.lens_ring);
                     b.cap(&ring, -0.0024, 0.0014 + DECAL, FLASH_DIFFUSER);
                     b.cap(&ring, -0.008, 0.0014 + 2.0 * DECAL, FLASH_LED);
                 });
-                b.at(translate(-half * 0.5, -half * 0.55, lift), |b| b.cap(&circle(0.0045, 12), 0.0, DECAL, HOLE));
+                b.at(translate(6.2 * mm, -8.05 * mm, lift), |b| b.cap(&circle(0.9 * mm, 12), 0.0, DECAL, HOLE));
             });
-            // The maker's mark in the middle, upright when the tablet is on its side (its top
-            // towards the front camera's edge, which from behind is local -X).
+            // The maker's mark, upright, 35 mm tall, its middle 2.8 mm above the back's.
             if logo {
                 for outline in crate::logo::OUTLINES {
-                    let points: Vec<Vec2> = outline.iter().map(|p| Vec2::new(-p[1], p[0]) * 0.2).collect();
+                    let points: Vec<Vec2> = outline.iter().map(|p| (Vec2::from(*p) * 35.1 + Vec2::new(0.0, 2.8)) * mm).collect();
                     b.fill(&points, DECAL, pal.logo);
                 }
             }
-            // Three contacts for a keyboard, by the edge opposite the front camera.
-            for y in [-0.04, 0.0, 0.04] {
-                b.at(translate(w - 0.055, y, 0.0), |b| {
-                    // Each a metal pad set in a dark ring.
-                    let pad = circle(0.0068, 16);
-                    b.skirt(&pad, 0.004, DECAL, pal.body, 0.35);
-                    b.sweep(&pad, &[(0.0018, 2.0 * DECAL), (0.0, 2.0 * DECAL)], HOLE);
-                    b.cap(&pad, 0.0, 2.0 * DECAL, pal.lens_ring);
+            // Three contacts for a keyboard, 5.25 mm apart, 11.8 mm up from the bottom edge:
+            // pads under a light satin coat, lighter than the blasted metal, in a fine seam.
+            let contact = Finish { kind: MAT_PBR, color: pal.body.color.map(|c| (c * 0.9 + 0.12).min(1.0)), pbr: [0.1, 0.45], grain: 0.0 };
+            for x in [-5.25, 0.0, 5.25] {
+                b.at(translate(x * mm, -1.0 + 11.8 * mm, 0.0), |b| {
+                    let pad = circle(2.1 * mm, 24);
+                    b.skirt(&pad, 0.0015, DECAL, pal.body, 0.3);
+                    b.cap(&pad, 0.0, 2.0 * DECAL, contact);
                 });
             }
         });
@@ -1781,6 +1791,22 @@ mod tests {
             assert!(with.vertices.len() > 8000, "{} vertices", with.vertices.len());
             let mark: usize = crate::logo::OUTLINES.iter().map(|o| o.len()).sum();
             assert_eq!(with.vertices.len() - without.vertices.len(), mark);
+        }
+    }
+
+    #[test]
+    fn each_ipad_is_true_to_size() {
+        // (screen pixels, the iPad's long side and thickness in millimetres), upright and on its side.
+        for (w, h, long, thick) in [(1668.0, 2420.0, 249.7, 5.3), (2064.0, 2752.0, 281.6, 5.1)] {
+            for aspect in [w / h, h / w] {
+                let d = PhoneDims::for_screen_aspect(aspect, 0.134, false);
+                // A millimetre in its units: its long side is 2 * the longer half.
+                let mm = d.half_w.max(d.half_h) * 2.0 / long;
+                let short = d.half_w.min(d.half_h) * 2.0 / mm;
+                assert!((short - if long > 260.0 { 215.5 } else { 177.5 }).abs() < 1.0, "{long}: {short} mm wide");
+                assert!((d.screen_inset / mm - 8.45).abs() < 0.01, "{long}: border {}", d.screen_inset / mm);
+                assert!((d.half_depth * 2.0 / mm - thick).abs() < 0.01, "{long}: {} mm thick", d.half_depth * 2.0 / mm);
+            }
         }
     }
 

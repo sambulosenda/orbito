@@ -644,7 +644,7 @@ struct DeviceTrackInspector: View {
             if track.screenOnly == true {
                 // The screen alone: no model to choose.
             } else if deviceName == "Tablet" {
-                LabeledContent("Model", value: track.deviceSize == .watch ? "Apple Watch" : track.deviceSize == .watchUltra ? "Apple Watch Ultra" : "iPad Pro")
+                LabeledContent("Model", value: track.deviceSize == .watch ? "Apple Watch" : track.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.extraTabletName(track.id))
             } else {
                 InspectorPicker("Model", selection: Binding(get: { track.deviceSize }, set: { size in
                     track.deviceSize = size
