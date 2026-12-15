@@ -1,12 +1,13 @@
 //! Procedural laptop, for a recording of a computer's screen or a window on one, built to the
 //! proportions of a 14-inch laptop: a thin lid with a narrow black bezel, a notch at the top of
-//! the screen and a darker strip under it, opened to about 100 degrees; and a base with its keyboard in
+//! the screen and a darker strip under it, opened to 92 degrees (as Apple shows it: the lid all but
+//! upright over a level base); and a base with its keyboard in
 //! a black well (a full layout, speaker grilles either side), a large trackpad and a thumb scoop
 //! in its front edge.
 //!
 //! The lid is the device as far as the rest of the engine goes (the screen is in its face, at its
-//! middle, as on a phone), so seen square on, the base slopes away from the lid's foot toward the
-//! camera and the keyboard shows below the screen. What rests on the base (the floor, its
+//! middle, as on a phone), so seen square on, the base lies out from the lid's foot toward the
+//! camera, all but level, and the keyboard shows foreshortened below the screen. What rests on the base (the floor, its
 //! shadow, a reflection) lies in the base's plane.
 
 use crate::mesh::{outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_CUTOUT, MAT_GLASS, MAT_PBR};
@@ -63,10 +64,13 @@ pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_
 pub struct LaptopBase {
     pub depth: f32,
     pub thickness: f32,
-    /// How far past upright the lid leans back from the base (radians): 11 degrees.
+    /// How far past upright the lid leans back from the base (radians): 2 degrees.
     pub lean: f32,
     /// The hinge line: where the base's top meets the lid's back at its foot (y, z).
     pub hinge: Vec2,
+    /// The line the lid turns about (y, z), where a measured model gives it (Apple's has its
+    /// own); else `lid_pivot`, and a slide as it shuts.
+    pub pivot: Option<Vec2>,
 }
 
 impl LaptopBase {
@@ -98,7 +102,7 @@ impl LaptopBase {
         std::f32::consts::FRAC_PI_2 + self.lean
     }
 
-    /// The lid's opening at rest, degrees from shut (about 101).
+    /// The lid's opening at rest, degrees from shut (92).
     pub fn rest_deg(&self) -> f32 {
         self.shut_angle().to_degrees()
     }
@@ -107,16 +111,20 @@ impl LaptopBase {
     /// further back, to `LID_MAX_DEG`), `lid_half_h` the
     /// lid's half height over its middle: the cosine and sine of its turn toward the deck and the
     /// pivot (y, z); then how far it slides back toward the hinge as it shuts (y, z), so shut its
-    /// top edge is flush with the base's front. (It sits in front of the hinge, so turned alone
-    /// it overhung the front by 4 mm.)
+    /// top edge is flush with the base's front.
     pub fn lid_uniform(&self, lid_half_h: f32, lid_half_depth: f32, open: f32) -> ([f32; 4], [f32; 4]) {
         let open = open.clamp(0.0, LID_MAX_DEG / self.rest_deg());
         let a = (1.0 - open) * self.shut_angle();
+        if let Some(p) = self.pivot {
+            return ([a.cos(), a.sin(), p.x, p.y], [0.0, 0.0, open, 0.0]);
+        }
         let shut = (1.0 - open).max(0.0);
         let p = self.lid_pivot(lid_half_depth);
         // Shut, the top edge is this far along the deck from its back.
         let reach = (p - self.hinge).dot(Vec2::new(-self.lean.sin(), self.lean.cos())) + lid_half_h - p.x;
-        let back = (reach - (self.depth - 0.5 * MM)).max(0.0) * shut;
+        // (Either way: a lid shorter above the deck than the base is deep slides forward, and
+        // its foot, which hangs behind the base when open, comes up over the deck's back.)
+        let back = (reach - (self.depth - 0.5 * MM)) * shut;
         let slide = Vec2::new(self.lean.sin(), -self.lean.cos()) * back;
         ([a.cos(), a.sin(), p.x, p.y], [slide.x, slide.y, open, 0.0])
     }
@@ -143,20 +151,47 @@ impl LaptopBase {
 
 /// The black strip under the screen, below the lid's ordinary bezel, and the notch's size.
 const CHIN: f32 = 6.0 * MM;
+/// The OLED model's: its screen reaches nearer the lid's foot.
+const OLED_CHIN: f32 = 3.3 * MM;
+/// The OLED model's camera: a pill in the screen, 1.8 mm under its top edge, the lens toward its
+/// right end (measured off Matte's render of Apple's own model).
+const PILL: Vec2 = Vec2::new(11.6 * MM, 6.1 * MM);
+const PILL_GAP: f32 = 1.8 * MM;
+const PILL_LENS_X: f32 = 2.6 * MM;
+/// The OLED model's screen corners, all four rounded alike.
+pub(crate) const OLED_SCREEN_CORNER: f32 = 6.8 * MM;
+
+/// The black under the screen on this laptop, in its own millimetres.
+/// How far the lid reaches down behind the base's back edge, below the deck: what's left of a
+/// lid as long as the base is deep (a MacBook Pro shut is one block), so about 5 mm on the OLED
+/// model and 2 on the one with the notch, whose screen sits higher over the deck.
+fn lid_foot(d: &PhoneDims) -> f32 {
+    let Some(base) = d.base else { return 0.0 };
+    (base.depth - 0.8 * MM * d.hardware_scale - (d.half_h - base.hinge.x)).max(0.0)
+}
+
+fn chin(size: DeviceSize) -> f32 {
+    if size.laptop_oled() { OLED_CHIN } else { CHIN }
+}
 // (A 14-inch MacBook Pro's notch is an eighth of its screen across and the menu bar deep.)
 const NOTCH: Vec2 = Vec2::new(38.0 * MM, 7.0 * MM);
 
 /// A laptop whose screen has `screen_aspect` (width / height): a 14-inch MacBook Pro, or
-/// (`size` `Laptop16`) a 16-inch, whose lid is 239 mm tall to the 14-inch's 212.
+/// (`size` `Laptop16`) a 16-inch, whose lid is 239 mm tall to the 14-inch's 212; either with the
+/// notch, or the OLED model (`LaptopOled`, `Laptop16Oled`): a camera pill in the screen, its
+/// corners all round, its bezels a little slimmer.
 pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
     let half_h = 1.0;
-    let sixteen = size == DeviceSize::Laptop16;
+    let sixteen = matches!(size, DeviceSize::Laptop16 | DeviceSize::Laptop16Oled);
+    let oled = size.laptop_oled();
     // Its millimetres against the 14-inch's: the lid is 2 units tall on either.
     let k = if sixteen { 212.0 / 239.4 } else { 1.0 };
     let mm = MM * k;
-    // About 3.5 mm of black round the screen, inside the lid's rolled metal edge (the chin's
+    // About 4.4 mm of black round the screen, inside the lid's fine metal edge (the chin's
     // strip is added under it).
-    let screen_inset = 5.0 * mm;
+    // (3.9 mm on the OLED model. Measured off Matte's render of Apple's own models, as is the
+    // edge: 0.8 mm of metal seen from the front. At 1.2 it was a white outline round the lid.)
+    let screen_inset = if oled { 4.7 } else { 5.2 } * mm;
     let screen_half_h = half_h - screen_inset;
     let screen_half_w = screen_aspect.max(0.3) * screen_half_h;
     // The lid is about 4.5 mm thick.
@@ -166,20 +201,23 @@ pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
         half_h,
         corner_r: 9.0 * mm,
         half_depth,
-        edge_r: 1.2 * mm,
+        edge_r: 0.8 * mm,
         screen_inset,
         screen: Vec2::new(screen_half_w, screen_half_h),
         screen_z: half_depth + 0.0008,
         flat: false,
         hardware_scale: k,
-        model: if sixteen { DeviceSize::Laptop16 } else { DeviceSize::Laptop },
-        // About 221 mm deep and 9.5 mm thick (the 16-inch 248 mm and 10.8 mm), opened to about
-        // 100 degrees.
+        model: size,
+        // About 221 mm deep and 9.5 mm thick (the 16-inch 248 mm and 10.8 mm), opened to 92
+        // degrees.
         base: Some(LaptopBase {
             depth: if sixteen { 248.1 } else { 221.0 } * mm,
             thickness: if sixteen { 10.8 } else { 9.5 } * mm,
-            lean: 11f32.to_radians(),
-            hinge: Vec2::new(-half_h - CHIN * k, -half_depth - 1.5 * mm),
+            lean: 2f32.to_radians(),
+            // (The base's back edge is just in front of the lid's face: the lid's foot hangs
+            // behind it, as a MacBook Pro's does, see `lid_foot`.)
+            hinge: Vec2::new(-half_h - chin(size) * k, half_depth + 0.6 * mm),
+            pivot: Option::None,
         }),
         centre_y: 0.0,
     }
@@ -475,8 +513,8 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     // Millimetres on this laptop: the 16-inch's lid is taller, so its hardware (the same size
     // as the 14-inch's) is smaller against it.
     let mm = MM * d.hardware_scale;
-    let (chin, notch_size) = (CHIN * d.hardware_scale, NOTCH * d.hardware_scale);
-    let sixteen = d.model == DeviceSize::Laptop16;
+    let (chin, notch_size) = (self::chin(d.model) * d.hardware_scale, NOTCH * d.hardware_scale);
+    let sixteen = matches!(d.model, DeviceSize::Laptop16 | DeviceSize::Laptop16Oled);
     let (alu, alu_pbr) = metal(color);
     let aluminium: Part = (MAT_PBR, alu, alu_pbr);
     // (Its colour's red asks the shader for the deep black a phone's border has: the plain one
@@ -484,29 +522,43 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let glass: Part = (MAT_GLASS, [1.0, 0.0, 0.0], [0.0; 2]);
     let black: Part = (MAT_PBR, [0.012, 0.012, 0.014], [0.0, 0.32]);
 
-    // The lid, reaching below the screen's bezel by the chin, its front black glass.
-    let lid_bottom = -d.half_h - chin;
+    // The lid, reaching below the screen's bezel by the chin, its front black glass; and on down
+    // behind the base's back edge.
+    let lid_bottom = -d.half_h - chin - lid_foot(d);
     let lid_half = Vec2::new(d.half_w, (d.half_h - lid_bottom) / 2.0);
     let lid_mid = (d.half_h + lid_bottom) / 2.0;
     // The lid's back: the same aluminium, but rougher on silver. (At the base's 0.36 it mirrored
     // the softbox as a hard diagonal band across the lid; a real one, and Matte's, is one soft
     // gradient. Space black, rougher already, was soft.)
-    let lid_back: Part = (MAT_PBR, alu, if color == DeviceColor::Black { alu_pbr } else { [alu_pbr[0], 0.55] });
+    // (And lighter: it faces away from the key light, and in the deck's own tone it was a mid
+    // grey, Space Grey more than Silver, 45 levels under Matte's on the same backdrop.)
+    let k = 1.7;
+    let lid_back: Part = if color == DeviceColor::Black { (MAT_PBR, alu, alu_pbr) } else { (MAT_PBR, [alu[0] * k, alu[1] * k, alu[2] * k], [alu_pbr[0], 0.55]) };
     slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, lid_back, aluminium);
-    // The notch: a black tab hanging into the top of the screen, over the picture.
     let notch_z = d.screen_z + 0.0006;
-    // (It runs up into the bezel by more than its corners' radius, so only its lower corners
-    // are round: stopping at the screen's edge, the upper two showed the picture round them and
-    // it read as a pill laid on the screen.)
-    let notch_y = d.screen.y - notch_size.y / 2.0;
-    let over = 3.0 * mm;
-    slab(&mut mesh, Vec2::new(notch_size.x / 2.0, (notch_size.y + over) / 2.0), 2.0 * mm, 0.0004, 0.0001,
-         Mat4::from_translation(Vec3::new(0.0, notch_y + over / 2.0, notch_z)), glass, black, black);
-    // The camera in it: a small lens, a faint blue, with a black pupil.
+    let lens_at = if d.model.laptop_oled() {
+        // The OLED model's camera: a black pill in the screen under its top edge, over the
+        // picture, the lens toward its right end.
+        let pill = PILL * d.hardware_scale;
+        let y = d.screen.y - PILL_GAP * d.hardware_scale - pill.y / 2.0;
+        slab(&mut mesh, pill / 2.0, pill.y / 2.0, 0.0004, 0.0001, Mat4::from_translation(Vec3::new(0.0, y, notch_z)), glass, black, black);
+        Vec2::new(PILL_LENS_X * d.hardware_scale, y)
+    } else {
+        // The notch: a black tab hanging into the top of the screen, over the picture.
+        // (It runs up into the bezel by more than its corners' radius, so only its lower corners
+        // are round: stopping at the screen's edge, the upper two showed the picture round them
+        // and it read as a pill laid on the screen.)
+        let notch_y = d.screen.y - notch_size.y / 2.0;
+        let over = 3.0 * mm;
+        slab(&mut mesh, Vec2::new(notch_size.x / 2.0, (notch_size.y + over) / 2.0), 2.0 * mm, 0.0004, 0.0001,
+             Mat4::from_translation(Vec3::new(0.0, notch_y + over / 2.0, notch_z)), glass, black, black);
+        Vec2::new(0.0, notch_y + 0.6 * mm)
+    };
+    // The camera: a small lens, a faint blue, with a black pupil.
     for (r, c) in [(1.3 * mm, [0.0035, 0.005, 0.014]), (0.55 * mm, [0.0008, 0.001, 0.002])] {
         let lens: Part = (MAT_CUTOUT, c, [0.0, 0.09]);
         let z = notch_z + 0.0005 + if r < mm { 0.0001 } else { 0.0 };
-        slab(&mut mesh, Vec2::splat(r), r, 0.00005, 0.00001, Mat4::from_translation(Vec3::new(0.0, notch_y + 0.6 * mm, z)), lens, lens, lens);
+        slab(&mut mesh, Vec2::splat(r), r, 0.00005, 0.00001, Mat4::from_translation(lens_at.extend(z)), lens, lens, lens);
     }
 
     // The maker's mark, mirror-polished into the middle of the lid's back (a fifth of its height).
@@ -582,17 +634,13 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     };
     shell(&mut mesh, Vec2::new(d.half_w, depth / 2.0), 9.0 * mm, half_t, deck,
           (aluminium, aluminium, aluminium), &finish);
-    // The hinge: a dark bar along the lid's foot, behind the chin. Matte and in the lid's
-    // shadow: glossier, it caught the studio and read as a grey rail laid across the deck.
+    // The hinge's cover: a black strip let into the base's back face, behind the lid's foot.
+    // Open, the lid hides all but a dark line under its bottom edge; shut, it's the black bar
+    // along the back of a MacBook Pro.
     let hinge: Part = (MAT_PBR, [0.005, 0.005, 0.006], [0.0, 0.7]);
     let hinge_from = mesh.vertices.len();
-    // (A barrel, round in section, lying on the deck: it reads the same at every angle of the
-    // lid, and stays under the shut lid's back. A bar standing as tall as the open lid's foot
-    // stood up behind the shut lid, a black lump over its back edge.)
-    let barrel = 2.4 * mm;
-    let seat = base.point(0.0, 0.0, 0.0) + up * (barrel + 0.1 * mm) + along * (d.half_depth + 0.8 * mm);
-    slab(&mut mesh, Vec2::new(d.half_w * 0.84, barrel), barrel * 0.96, barrel, barrel * 0.96,
-         Mat4::from_translation(seat), hinge, hinge, hinge);
+    let behind = Mat4::from_cols((-Vec3::X).extend(0.0), up.extend(0.0), (-along).extend(0.0), (base.point(0.0, 0.0, 0.31) - along * 0.0003).extend(1.0));
+    slab(&mut mesh, Vec2::new(d.half_w * 0.84, base.thickness * 0.27), 1.0 * mm, 0.0003, 0.00005, behind, hinge, hinge, hinge);
     for v in &mut mesh.vertices[hinge_from..] { v.uv[0] = 0.82; }
     // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
     // face from the top and into the deck behind it, its inside in shadow.
@@ -791,20 +839,70 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     slab(&mut mesh, Vec2::new(pad_w / 2.0 + 0.3 * mm, pad_d / 2.0 + 0.3 * mm), 4.3 * mm, 0.0004, 0.00005,
          frame(on_top(0.0, pad_at, 0.0004)), seam, seam, seam);
     for v in &mut mesh.vertices[seam_from..] { v.uv[0] = 0.8; }
-    // The ports along the base's sides, as on a 14-inch MacBook Pro: MagSafe, two Thunderbolt and
-    // the headphone jack on the left; HDMI, Thunderbolt and the SD slot on the right. Each is
-    // (mm from the back, length, height, corner radius).
-    let port: Part = (MAT_PBR, [0.008, 0.008, 0.009], [0.0, 0.6]);
-    let left = [(28.0, 17.0, 2.6, 1.3), (47.0, 8.4, 2.6, 1.3), (60.0, 8.4, 2.6, 1.3), (175.0, 3.6, 3.6, 1.8)];
-    let right = [(30.0, 14.0, 4.4, 0.7), (50.0, 8.4, 2.6, 1.3), (168.0, 24.0, 2.0, 0.6)];
+    // The ports along the base's sides, as on a 14-inch MacBook Pro, all toward the back: MagSafe,
+    // two Thunderbolt and the headphone jack on the left; HDMI, Thunderbolt and the SD slot on the
+    // right (their places and sizes measured off Matte's render of Apple's own model). Each is
+    // (mm from the back to its middle, length, height, corner radius, what's inside it).
+    #[derive(Clone, Copy, PartialEq)]
+    enum Inside { Nothing, Tongue, Pins }
+    // An opening, black inside, in a fine machined edge a shade under the wall's own tone.
+    let port: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.7]);
+    let lip: Part = (MAT_PBR, [alu[0] * 0.5, alu[1] * 0.5, alu[2] * 0.5], alu_pbr);
+    let tongue: Part = (MAT_PBR, [0.05, 0.05, 0.055], [0.0, 0.5]);
+    let plate: Part = (MAT_PBR, [alu[0] * 0.55, alu[1] * 0.55, alu[2] * 0.55], [1.0, 0.4]);
+    let pin: Part = (MAT_PBR, [0.83, 0.62, 0.28], [1.0, 0.35]);
+    let left = [(27.6, 16.4, 2.9, 1.45, Inside::Pins), (46.8, 8.4, 2.6, 1.3, Inside::Tongue), (62.3, 8.4, 2.6, 1.3, Inside::Tongue), (75.8, 3.7, 3.7, 1.85, Inside::Nothing)];
+    let right = [(27.2, 14.6, 4.5, 1.0, Inside::Tongue), (46.5, 8.4, 2.6, 1.3, Inside::Tongue), (72.0, 27.4, 2.2, 1.0, Inside::Nothing)];
+    // (In the wall's flat, between the tight edge over it and the round one under.)
+    let port_below = (3.25 * mm / base.thickness).min(0.5);
+    let ports_from = mesh.vertices.len();
     for (sx, ports) in [(-1.0f32, &left[..]), (1.0, &right[..])] {
         // Across the side: along the base (outward-facing for either side), up, then out.
         let out = Vec3::X * sx;
         let xf = |at: Vec3| Mat4::from_cols((-along * sx).extend(0.0), up.extend(0.0), out.extend(0.0), at.extend(1.0));
-        for &(from_back, len, h, r) in ports {
-            slab(&mut mesh, Vec2::new(len * mm / 2.0, h * mm / 2.0), r * mm, 0.00015, 0.00005,
-                 xf(base.point(sx * (d.half_w + 0.00005), from_back * mm, 0.5)), port, port, port);
+        for &(from_back, len, h, r, inside) in ports {
+            // (Each layer stands a hair over the last: closer, they fought for the same pixels
+            // and the openings came out a pale grey.)
+            let at = |lift: f32| xf(base.point(sx * (d.half_w + lift), from_back * mm, port_below));
+            let layer = 0.0003;
+            slab(&mut mesh, Vec2::new(len / 2.0 + 0.3, h / 2.0 + 0.3) * mm, (r + 0.3) * mm, layer, 0.00005, at(0.0), lip, lip, lip);
+            slab(&mut mesh, Vec2::new(len / 2.0, h / 2.0) * mm, r * mm, layer, 0.00005, at(layer), port, port, port);
+            match inside {
+                Inside::Nothing => {}
+                // A connector's tongue, grey in the dark of the opening.
+                Inside::Tongue => slab(&mut mesh, Vec2::new(len * 0.36, h * 0.13) * mm, h * 0.12 * mm, layer, 0.00005, at(layer * 2.0), tongue, tongue, tongue),
+                // MagSafe: a metal plate set back in it, with its five gold pins.
+                Inside::Pins => {
+                    slab(&mut mesh, Vec2::new(len * 0.4, h * 0.27) * mm, h * 0.27 * mm, layer, 0.00005, at(layer * 2.0), plate, plate, plate);
+                    for i in -2..=2 {
+                        let x = from_back + i as f32 * 1.6;
+                        slab(&mut mesh, Vec2::splat(0.32 * mm), 0.32 * mm, layer, 0.00005,
+                             xf(base.point(sx * (d.half_w + layer * 3.0), x * mm, port_below)), pin, pin, pin);
+                    }
+                }
+            }
         }
+    }
+    // The air intakes: two long slots each side, cut into the round of the base's lower edge,
+    // from its middle toward the front.
+    let turn = 45f32.to_radians();
+    let round = 3.6 * mm;
+    for sx in [-1.0f32, 1.0] {
+        let out = Vec3::X * sx;
+        let (normal, rise) = (out * turn.cos() - up * turn.sin(), out * turn.sin() + up * turn.cos());
+        for middle in [0.53, 0.775] {
+            let on_round = base.point(sx * (d.half_w - round * (1.0 - turn.cos())), base.depth * middle, 0.0)
+                - up * (base.thickness - round + round * turn.sin());
+            for (grow, part, lift) in [(0.35 * mm, lip, 0.0003), (0.0, port, 0.0006)] {
+                let xf = Mat4::from_cols((-along * sx).extend(0.0), rise.extend(0.0), normal.extend(0.0), (on_round + normal * lift).extend(1.0));
+                slab(&mut mesh, Vec2::new(base.depth * 0.113 + grow, 0.45 * mm + grow), 0.45 * mm + grow, 0.0003, 0.00005, xf, part, part, part);
+            }
+        }
+    }
+    // An opening is in its own shadow: black, the connector in it barely lit. (Lit as the wall
+    // is, its black mirrored the studio and came out a pale grey.)
+    for v in &mut mesh.vertices[ports_from..] {
+        v.uv[0] = if v.color == port.1 { 0.97 } else if v.color == lip.1 { 0.0 } else { 0.55 };
     }
     mesh
 }
@@ -814,14 +912,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_screen_takes_the_recording_and_the_base_slopes_toward_the_camera() {
+    fn the_screen_takes_the_recording_and_the_base_lies_before_it() {
         let d = dims(1.6, DeviceSize::Laptop);
         assert!((d.screen.x / d.screen.y - 1.6).abs() < 1e-5);
         assert_eq!(d.model, DeviceSize::Laptop);
         let base = d.base.expect("a laptop has a base");
         let front = base.front_bottom();
         assert!(front.y > 1.5, "the base comes toward the camera");
-        assert!(front.x < -d.half_h - 0.5, "and down from the lid's foot");
+        assert!(front.x < -d.half_h - base.thickness, "under the lid's foot");
+        // All but level: the lid stands 92 degrees open, as Apple shows a MacBook Pro.
+        assert!((base.rest_deg() - 92.0).abs() < 1e-3);
+        assert!(front.x > -d.half_h - 0.3, "{}", front.x);
+        // The base's back edge is in front of the lid's face, the lid's foot hanging behind it:
+        // as long as the base is deep, so shut the two are one block.
+        assert!(base.hinge.y > d.screen_z);
+        let foot = lid_foot(&d);
+        assert!(foot > 1.5 * MM && foot < 8.0 * MM, "{foot}");
+        assert!(((d.half_h - base.hinge.x) + foot - base.depth).abs() < 1.0 * MM);
         let mesh = body(&d, DeviceColor::Silver, true);
         assert!(!mesh.indices.is_empty());
         // Nothing reaches lower than the base's front edge, or nearer the camera.
@@ -911,5 +1018,27 @@ mod tests {
         let mesh = body(&b, DeviceColor::Silver, true);
         assert_eq!(mesh.indices.len() % 3, 0);
         assert!(mesh.indices.iter().all(|i| (*i as usize) < mesh.vertices.len()));
+    }
+
+    /// The OLED model is the same laptop with its screen's corners all round (6.8 mm), a little
+    /// slimmer bezels, and its camera in a pill in the screen in place of the notch.
+    #[test]
+    fn the_oled_model_has_round_screen_corners_and_a_pill() {
+        for (notch, oled) in [(DeviceSize::Laptop, DeviceSize::LaptopOled), (DeviceSize::Laptop16, DeviceSize::Laptop16Oled)] {
+            let (a, b) = (dims(1.54, notch), dims(1.54, oled));
+            assert_eq!(b.model, oled);
+            assert!(b.model.laptop() && b.model.laptop_oled() && !a.model.laptop_oled());
+            assert_eq!(a.hardware_scale, b.hardware_scale);
+            assert!((b.screen_corner_r() / (MM * b.hardware_scale) - 6.8).abs() < 1e-3);
+            assert!(b.screen_inset < a.screen_inset);
+            let mesh = body(&b, DeviceColor::Black, true);
+            assert!(mesh.indices.iter().all(|i| (*i as usize) < mesh.vertices.len()));
+            // Nothing of the notch (3 mm up into the bezel) above the screen's top edge in the
+            // screen's plane: the pill sits inside the screen.
+            let top = b.screen.y;
+            let z = b.screen_z + 0.0006;
+            assert!(mesh.vertices.iter().filter(|v| (v.pos[2] - z).abs() < 0.0005 && v.material < LID + 3.5)
+                .all(|v| v.pos[1] < top), "a black tab above the screen");
+        }
     }
 }

@@ -148,17 +148,21 @@ final class StyleCodingTests: XCTestCase {
     }
 
     func testA16InchMacBookProsRecordingPlaysOnThe16Inch() {
-        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3456, height: 2234)), .laptop16)
-        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1728, height: 1117)), .laptop16)
-        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3024, height: 1964)), .laptop)
-        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1920, height: 1080)), .laptop)
+        // (The OLED model, Apple's newest.)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3456, height: 2234)), .laptop16Oled)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1728, height: 1117)), .laptop16Oled)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3024, height: 1964)), .laptopOled)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1920, height: 1080)), .laptopOled)
+        XCTAssertTrue(DeviceSize.laptopOled.isLaptop && DeviceSize.laptop16Oled.isLaptop)
+        XCTAssertEqual(DeviceSize.named("laptop-oled"), .laptopOled)
+        XCTAssertEqual(DeviceSize.named("laptop"), .laptop, "a saved project's laptop keeps its notch")
         XCTAssertTrue(DeviceSize.laptop16.isLaptop)
         XCTAssertEqual(DeviceSize.laptop16.fitting(.white), .silver)
         XCTAssertEqual(DeviceSize.laptop16.fitting(.black), .black)
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "iphone-17", "air", "android", "pixel-xl", "galaxy", "laptop", "laptop-16", "duo", "watch", "watch-ultra", "monitor", "monitor-xdr", "imac"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "iphone-17", "air", "android", "pixel-xl", "galaxy", "laptop", "laptop-16", "laptop-oled", "laptop-16-oled", "duo", "watch", "watch-ultra", "monitor", "monitor-xdr", "imac"])
         XCTAssertEqual(Set(Stage.names.map(\.0)), ["none", "concrete", "walnut", "oak", "obsidian", "loft", "midnight"])
         XCTAssertEqual(Set(Stage.allCases), Set(Stage.names.map(\.1)))
         for (name, value) in Stage.names { XCTAssertEqual(Stage.named(name), value) }

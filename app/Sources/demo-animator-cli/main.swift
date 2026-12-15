@@ -53,11 +53,11 @@ if let v = take("--device-color") {
     guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone Pro), lavender, sage, mist-blue, white or black (iPhone 17), sky-blue, light-gold, cloud-white or space-black (iPhone Air), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy), silver, blue, green, yellow, orange, pink or purple (iMac)"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop|laptop-16|imac|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; imac is iMac 24; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
+// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop-oled|laptop-16-oled|laptop|laptop-16|imac|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; imac is iMac 24; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
 // chosen from the recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, laptop-16 (MacBook Pro 16), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
 }
@@ -89,11 +89,11 @@ if let v = take("--duo-folds") {
         options.foldMarkers.append(DeviceFold(at: at, pose: pose, turned: bits.count == 3 ? true : nil))
     }
 }
-// --lid 0:0:0.1,0.4:101:2.5,11:0:2: a laptop's lid keys, SECONDS:DEGREES[:TAKES] (0 shut, 101 open, to 135).
+// --lid 0:0:0.1,0.4:92:2.5,11:0:2: a laptop's lid keys, SECONDS:DEGREES[:TAKES] (0 shut, 92 open, to 135).
 if let v = take("--lid") {
     for part in v.split(separator: ",") {
         let bits = part.split(separator: ":").compactMap { Double($0) }
-        guard bits.count == 2 || bits.count == 3 else { print("unknown --lid \(part); use SECONDS:DEGREES[:TAKES], e.g. 0.4:101:2.5 (0 shut, 101 open)"); exit(2) }
+        guard bits.count == 2 || bits.count == 3 else { print("unknown --lid \(part); use SECONDS:DEGREES[:TAKES], e.g. 0.4:92:2.5 (0 shut, 92 open)"); exit(2) }
         options.foldMarkers.append(DeviceFold(lidAt: bits[0], degrees: Float(bits[1]), duration: bits.count == 3 ? max(0.05, bits[2]) : 1.2))
     }
 }

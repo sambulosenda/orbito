@@ -658,6 +658,8 @@ struct DeviceTrackInspector: View {
                     Text("Pixel 10 Pro").tag(DeviceSize.android)
                     Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
                     Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
+                    Text("MacBook Pro 14\" OLED").tag(DeviceSize.laptopOled)
+                    Text("MacBook Pro 16\" OLED").tag(DeviceSize.laptop16Oled)
                     Text("MacBook Pro 14\"").tag(DeviceSize.laptop)
                     Text("MacBook Pro 16\"").tag(DeviceSize.laptop16)
                     Text("iMac 24\"").tag(DeviceSize.imac)
@@ -888,7 +890,7 @@ struct FoldInspector: View {
     @ViewBuilder private var lid: some View {
         InspectorSection("Laptop Lid", id: "fold") {
             ValueSlider("Lid angle", value: $marker.foldDeg, in: 0...DeviceFold.lidMaxDeg, format: .degrees, default: DeviceFold.lidRestDeg)
-                .help("How far the lid is open from here on: 0° shut, 101° as it rests, up to 135° leaning back")
+                .help("How far the lid is open from here on: 0° shut, 92° as it rests, up to 135° leaning back")
             HStack {
                 Button("Shut") { marker.foldDeg = 0 }
                 Button("Open") { marker.foldDeg = DeviceFold.lidRestDeg }

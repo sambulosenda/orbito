@@ -54,7 +54,7 @@ extension AgentBridge {
                 }
             } else {
                 guard model.input != nil else { throw Refusal("BAD_REQUEST", "There's nothing on the timeline.") }
-                guard let at, let degrees else { throw Refusal("BAD_REQUEST", "lid needs time (seconds of the video from its in point) and lid_deg (0 shut, 101 open) or lid_open (0-1); or id, to change a key that's there.") }
+                guard let at, let degrees else { throw Refusal("BAD_REQUEST", "lid needs time (seconds of the video from its in point) and lid_deg (0 shut, 92 open) or lid_open (0-1); or id, to change a key that's there.") }
                 _ = try await model.agentStep("Add Lid Key", agent: agent, group: group(args)) {
                     model.foldMarkers.append(DeviceFold(lidAt: at, degrees: degrees, duration: length ?? 1.2))
                     model.foldMarkers.sort { $0.at < $1.at }

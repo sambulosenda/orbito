@@ -23,6 +23,7 @@ public enum DeviceModels {
 
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
+        AppleModels.prepare()
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.
@@ -70,14 +71,15 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
-    /// Either laptop: the 14-inch MacBook Pro (`.laptop`) or the 16-inch.
-    public var isLaptop: Bool { [.laptop, .laptop16].contains(self) }
+    /// Any laptop: the MacBook Pro 14-inch (`.laptop`) or 16-inch with the notch, or either OLED
+    /// model.
+    public var isLaptop: Bool { [.laptop, .laptop16, .laptopOled, .laptop16Oled].contains(self) }
 
-    /// The laptop a computer's recording plays on: the 16-inch MacBook Pro at its screen's own
-    /// size (3456 × 2234, or half that), the 14-inch otherwise.
+    /// The laptop a computer's recording plays on: Apple's newest, the OLED MacBook Pro, 16-inch
+    /// at that screen's own size (3456 × 2234, or half that), 14-inch otherwise.
     public static func laptop(pixels: CGSize) -> DeviceSize {
         let size = [Int(pixels.width.rounded()), Int(pixels.height.rounded())]
-        return [[3456, 2234], [1728, 1117]].contains(size) ? .laptop16 : .laptop
+        return [[3456, 2234], [1728, 1117]].contains(size) ? .laptop16Oled : .laptopOled
     }
 
     /// A device that comes in its own finishes: an Android, iPhone 17, iPhone Air or the iMac.
@@ -93,7 +95,7 @@ extension DeviceSize {
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
         case .iphone17: [.lavender, .sage, .mistBlue, .white, .black]
         case .air: [.skyBlue, .lightGold, .cloudWhite, .spaceBlack]
-        case .laptop, .laptop16, .monitor, .monitorXdr: [.silver, .black]
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr: [.silver, .black]
         case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
@@ -151,7 +153,7 @@ extension DeviceSize {
             if [.glacier, .blue, .mistBlue, .moonstone, .cobaltViolet].contains(color) { return .skyBlue }
             if [.orange, .porcelain, .burgundy, .lavender].contains(color) { return .lightGold }
             return light ? .cloudWhite : .spaceBlack
-        case .laptop, .laptop16, .monitor, .monitorXdr:
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr:
             return light ? .silver : .black
         case .imac:
             if colors.contains(color) { return color }

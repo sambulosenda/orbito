@@ -33,6 +33,8 @@ pub enum FrameKind {
     Tablet11,
     Tablet13,
     Laptop,
+    /// The OLED MacBook Pro 14: a camera pill in the screen, its corners all round.
+    LaptopOled,
     Desktop,
     Monitor,
     MonitorXdr,
@@ -41,7 +43,7 @@ pub enum FrameKind {
 }
 
 impl FrameKind {
-    pub const ALL: [FrameKind; 17] = [
+    pub const ALL: [FrameKind; 18] = [
         FrameKind::Phone,
         FrameKind::PhoneMax,
         FrameKind::Iphone17,
@@ -54,6 +56,7 @@ impl FrameKind {
         FrameKind::Tablet11,
         FrameKind::Tablet13,
         FrameKind::Laptop,
+        FrameKind::LaptopOled,
         FrameKind::Desktop,
         FrameKind::Monitor,
         FrameKind::MonitorXdr,
@@ -76,6 +79,7 @@ impl FrameKind {
             FrameKind::Tablet11 => "ipad-pro-11",
             FrameKind::Tablet13 => "ipad-pro-13",
             FrameKind::Laptop => "macbook-pro-14",
+            FrameKind::LaptopOled => "macbook-pro-14-oled",
             FrameKind::Desktop => "imac-24",
             FrameKind::Monitor => "studio-display",
             FrameKind::MonitorXdr => "studio-display-xdr",
@@ -100,6 +104,7 @@ impl FrameKind {
             FrameKind::Tablet11 => "iPad Pro 11\"",
             FrameKind::Tablet13 => "iPad Pro 13\"",
             FrameKind::Laptop => "MacBook Pro 14\"",
+            FrameKind::LaptopOled => "MacBook Pro 14\" OLED",
             FrameKind::Desktop => "iMac 24\"",
             FrameKind::Monitor => "Studio Display",
             FrameKind::MonitorXdr => "Studio Display XDR",
@@ -114,7 +119,7 @@ impl FrameKind {
             FrameKind::Phone | FrameKind::PhoneMax | FrameKind::Iphone17 | FrameKind::Air | FrameKind::DuoInner | FrameKind::DuoOuter => "iPhone",
             FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => "Android",
             FrameKind::Tablet11 | FrameKind::Tablet13 => "iPad",
-            FrameKind::Laptop | FrameKind::Desktop | FrameKind::Monitor | FrameKind::MonitorXdr => "Mac",
+            FrameKind::Laptop | FrameKind::LaptopOled | FrameKind::Desktop | FrameKind::Monitor | FrameKind::MonitorXdr => "Mac",
             FrameKind::Watch | FrameKind::WatchUltra => "Watch",
         }
     }
@@ -128,7 +133,7 @@ impl FrameKind {
             FrameKind::DuoInner | FrameKind::DuoOuter => &["Night Sky", "Star White"],
             FrameKind::Android | FrameKind::PixelXl => &["Obsidian", "Porcelain", "Moonstone", "Jade"],
             FrameKind::Galaxy => &["Black", "Cobalt Violet", "Silver Shadow", "White"],
-            FrameKind::Tablet11 | FrameKind::Tablet13 | FrameKind::Laptop => &["Silver", "Space Black"],
+            FrameKind::Tablet11 | FrameKind::Tablet13 | FrameKind::Laptop | FrameKind::LaptopOled => &["Silver", "Space Black"],
             FrameKind::Desktop => &["Silver", "Blue", "Green", "Yellow", "Orange", "Pink", "Purple"],
             FrameKind::Monitor => &["Silver"],
             FrameKind::MonitorXdr => &["Silver", "Black"],
@@ -164,6 +169,8 @@ impl FrameKind {
             FrameKind::Tablet13 => round(2064.0, 2752.0, 106.0, 106.0, 58.0),
             // The base is wider than the lid, and below it.
             FrameKind::Laptop => Layout { w: 3860.0, h: 2330.0, hole: [418.0, 78.0, 3024.0, 1964.0], corner: 0.0 },
+            // (At 10 to the millimetre: the screen's corners 6.8 mm round.)
+            FrameKind::LaptopOled => Layout { w: 3860.0, h: 2330.0, hole: [418.0, 78.0, 3024.0, 1964.0], corner: 68.0 },
             // A chin and a stand under the screen.
             FrameKind::Desktop => Layout { w: 4760.0, h: 4040.0, hole: [140.0, 150.0, 4480.0, 2520.0], corner: 0.0 },
             FrameKind::Monitor => Layout { w: 5400.0, h: 4160.0, hole: [140.0, 140.0, 5120.0, 2880.0], corner: 0.0 },
@@ -226,7 +233,8 @@ pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
         FrameKind::DuoOuter => duo_outer(&mut c, &l, color),
         FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => android(&mut c, &l, kind, color),
         FrameKind::Tablet11 | FrameKind::Tablet13 => tablet(&mut c, &l, color),
-        FrameKind::Laptop => laptop(&mut c, &l, color),
+        FrameKind::Laptop => laptop(&mut c, &l, color, false),
+        FrameKind::LaptopOled => laptop(&mut c, &l, color, true),
         FrameKind::Desktop => desktop(&mut c, &l, color),
         FrameKind::Monitor => monitor(&mut c, &l),
         FrameKind::MonitorXdr => monitor_xdr(&mut c, &l, color),
@@ -797,7 +805,7 @@ fn aluminium(metal: Metal, v: f32, x: f32, y: f32) -> [f32; 3] {
 }
 
 /// A laptop seen from its front: the lid standing, the base's front edge under it.
-fn laptop(c: &mut Canvas, l: &Layout, color: &str) {
+fn laptop(c: &mut Canvas, l: &Layout, color: &str, oled: bool) {
     let metal = match color {
         "Space Black" => Metal::new([0.33, 0.33, 0.345], 0.25, 0.10),
         _ => Metal::new([0.95, 0.95, 0.955], 0.0, 0.028),
@@ -830,15 +838,27 @@ fn laptop(c: &mut Canvas, l: &Layout, color: &str) {
         (grey(if dark { 0.09 } else { 0.12 }), c.cover(depth - 18.0))
     });
     // Under the screen: the strip the maker's name is on, a little lighter than the glass.
-    let strip = RRect::new(lid.x0 + 18.0, hy + hh + 36.0, lid.x1 - 18.0, hy + hh + 61.0, 0.0);
-    c.fill(strip, grey(0.075));
+    // (Not on the OLED model: black glass all the way down.)
+    if !oled {
+        let strip = RRect::new(lid.x0 + 18.0, hy + hh + 36.0, lid.x1 - 18.0, hy + hh + 61.0, 0.0);
+        c.fill(strip, grey(0.075));
+    }
     c.cut(screen);
 
-    // The notch: down from the top border into the screen, its camera in it.
-    let notch = RRect { x0: mid - 184.0, y0: hy - 30.0, x1: mid + 184.0, y1: hy + 63.0, r: [0.0, 0.0, 18.0, 18.0] };
-    c.fill(notch, BLACK);
-    c.fill(circle(mid, hy + 17.0, 13.0), grey(0.045));
-    lens(c, mid, hy + 17.0, 5.0);
+    if oled {
+        // The OLED model's camera: a pill in the screen 18 under its top, the lens to its right.
+        let (pw, ph) = (116.0, 61.0);
+        let cy = hy + 18.0 + ph * 0.5;
+        c.fill(RRect::new(mid - pw * 0.5, cy - ph * 0.5, mid + pw * 0.5, cy + ph * 0.5, ph * 0.5), BLACK);
+        c.fill(circle(mid + 26.0, cy, 13.0), grey(0.045));
+        lens(c, mid + 26.0, cy, 5.0);
+    } else {
+        // The notch: down from the top border into the screen, its camera in it.
+        let notch = RRect { x0: mid - 184.0, y0: hy - 30.0, x1: mid + 184.0, y1: hy + 63.0, r: [0.0, 0.0, 18.0, 18.0] };
+        c.fill(notch, BLACK);
+        c.fill(circle(mid, hy + 17.0, 13.0), grey(0.045));
+        lens(c, mid, hy + 17.0, 5.0);
+    }
 
     // The base's front edge: its top face lit, a shaded band where it turns under, a bright
     // lip along the bottom; darker round its two ends.

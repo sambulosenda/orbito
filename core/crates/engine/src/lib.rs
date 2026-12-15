@@ -11,6 +11,9 @@ pub mod imac;
 mod hardware;
 mod keyfont;
 pub mod laptop;
+pub mod laptop_model;
+pub mod measured;
+pub mod phone_model;
 pub mod monitor;
 pub mod monitor_xdr;
 pub mod stage;
@@ -3144,7 +3147,7 @@ impl Engine {
                 .as_ref()
                 .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
             laptop: self.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]),
-            laptop_hinge: self.dims.base.map_or([0.0, 0.0, 0.0, if self.dims.model.monitor() { 1.0 } else { 0.0 }], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
+            laptop_hinge: device_flags(&self.dims),
             highlight: highlights.0,
             highlight_fx: highlights.1,
             highlight_color: highlights.2,
@@ -3350,7 +3353,7 @@ impl Engine {
         g.pointer = [0.0; 4];
         g.highlight_fx = [[0.0; 4]; MAX_HIGHLIGHTS];
         g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
-        g.laptop_hinge = dev.dims.base.map_or([0.0, 0.0, 0.0, if dev.dims.model.monitor() { 1.0 } else { 0.0 }], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
+        g.laptop_hinge = device_flags(&dev.dims);
         (g.lid, g.lid_slide) = dev.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
             let st = &self.cfg.style;
             let motion_t = if cfg.linked {
@@ -4385,6 +4388,17 @@ impl Engine {
     /// Uploads RGBA8 sRGB pixels as a texture usable as `input` (stills and tests).
     pub fn texture_from_rgba(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::Texture {
         rgba_texture(&self.device, &self.queue, width, height, rgba)
+    }
+}
+
+/// What the shader needs to know of the device: a laptop's hinge (y, z) and 1; else 1 in the last
+/// for a desktop display, -1 for a phone drawn from Apple's own model.
+fn device_flags(d: &mesh::PhoneDims) -> [f32; 4] {
+    match d.base {
+        Some(b) => [b.hinge.x, b.hinge.y, 1.0, 0.0],
+        None if d.model.monitor() => [0.0, 0.0, 0.0, 1.0],
+        None if d.measured_phone() => [0.0, 0.0, 0.0, -1.0],
+        None => [0.0; 4],
     }
 }
 

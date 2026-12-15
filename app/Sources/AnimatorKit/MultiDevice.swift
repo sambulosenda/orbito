@@ -124,7 +124,7 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
     public var lid: Bool?
 
     /// A laptop's lid as it rests open, and the furthest it leans back, degrees from shut.
-    public static let lidRestDeg: Float = 101
+    public static let lidRestDeg: Float = 92
     public static let lidMaxDeg: Float = 135
 
     public init(id: UUID = UUID(), at: Double, pose: DuoPose = .open, foldDeg: Float? = nil, duration: Double = 0.75, turned: Bool? = nil) {
