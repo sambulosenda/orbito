@@ -278,6 +278,10 @@ public final class PreviewController {
     }
     /// "Phone" or "Tablet", from the input's aspect ratio.
     public var deviceName: String { media?.deviceName ?? "Phone" }
+    /// The iPad Pro a tablet-shaped recording plays on ("iPad Pro 11\"" or "iPad Pro 13\"").
+    public var tabletName: String { media?.tabletName ?? "iPad Pro" }
+    /// The same, for an extra device track.
+    public func extraTabletName(_ id: UUID) -> String { extraStates[id]?.media.tabletName ?? "iPad Pro" }
 
     /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
     /// the same file after an edit.

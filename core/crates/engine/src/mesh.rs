@@ -242,20 +242,31 @@ impl PhoneDims {
             DeviceSize::PixelXl => (2.9, 8.8, 4.25, 1.35),
             _ => (2.9, 8.8, 4.3, 1.35),
         }).map(|(border, corner, half_depth, edge): (f32, f32, f32, f32)| (border / 75.0 * k, corner / 75.0 * k, half_depth / 75.0 * k, edge / 75.0 * k));
-        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if let Some(a) = android { a.0 } else { 0.0355 * k };
+        // A tablet in millimetres: iPad Pro's 8.45 mm border and 11.9 mm corner, its edge rounded
+        // over 0.875 mm, 5.3 mm thick (the 13" 5.1), `mm` being a millimetre in units of half its
+        // height (whichever way round it's held). The 11" and 13" share all but thickness, so the
+        // larger's border and corners are smaller against it.
+        let tablet_mm = (tablet && !flat).then(|| {
+            let (long, border) = (tablet_long_mm(screen_aspect), 8.45);
+            let short = (long - 2.0 * border) * screen_aspect.min(1.0 / screen_aspect) + 2.0 * border;
+            1.0 / (if screen_aspect > 1.0 { short } else { long } * 0.5)
+        });
+        let screen_inset = if let Some(mm) = tablet_mm { 8.45 * mm } else if tablet { 0.05 } else if flat { 0.042 } else if let Some(a) = android { a.0 } else { 0.0355 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         // Real iPhones keep the same physical corner radius in mm across Pro and Pro Max, so on a
         // taller body it is `k` times smaller; tablets carry a tighter ratio against their 250 mm height.
-        let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else if let Some(a) = android { a.1 } else { corner_r * k };
+        let corner_r = if let Some(mm) = tablet_mm { corner_r * 0.71 * 125.0 * mm } else if tablet { corner_r * 0.52 } else if let Some(a) = android { a.1 } else { corner_r * k };
         // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if let Some(a) = android { a.2 } else { 0.05833 * k };
+        let half_depth = if flat { 0.008 } else if let Some(mm) = tablet_mm {
+            if tablet_long_mm(screen_aspect) > 260.0 { 2.55 * mm } else { 2.65 * mm }
+        } else if let Some(a) = android { a.2 } else { 0.05833 * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if let Some(a) = android { a.3 } else { IPHONE_EDGE * k },
+            edge_r: if flat { 0.004 } else if let Some(mm) = tablet_mm { 0.875 * mm } else if let Some(a) = android { a.3 } else { IPHONE_EDGE * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
@@ -318,6 +329,12 @@ const IPHONE_EDGE_Z: f32 = 0.025;
 
 pub fn is_tablet(screen_aspect: f32) -> bool {
     screen_aspect.max(1.0 / screen_aspect) < 1.7
+}
+
+/// The long side of the iPad Pro a tablet screen is, in millimetres: the 13" (2064 × 2752, 3:4)
+/// for a screen as square as 0.73 or more, the 11" (1668 × 2420) for a narrower one.
+pub fn tablet_long_mm(screen_aspect: f32) -> f32 {
+    if screen_aspect.min(1.0 / screen_aspect) >= 0.73 { 281.6 } else { 249.7 }
 }
 
 /// Continuous-corner exponent (superellipse) matching modern iPhone / iPad squircle corners:
