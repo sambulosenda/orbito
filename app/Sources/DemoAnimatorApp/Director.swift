@@ -252,7 +252,7 @@ extension AppModel {
     private func screenShareOfDevice(at t: Double) -> Float? {
         // A laptop's outline takes in its base: its lid, the device the camera's pans count in,
         // is nearly all screen.
-        if style.deviceSize == .laptop, !style.screenOnly, style.deviceModel.isEmpty { return 0.95 }
+        if style.deviceSize.isLaptop, !style.screenOnly, style.deviceModel.isEmpty { return 0.95 }
         guard let s = preview.deviceSamples(at: [t], aspect: aspect).first else { return nil }
         let side = { (p: [CGPoint]) in hypot(p[3].x - p[0].x, p[3].y - p[0].y) + hypot(p[2].x - p[1].x, p[2].y - p[1].y) }
         let body = side(s.body)

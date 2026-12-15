@@ -161,7 +161,7 @@ public struct DeviceFold: Identifiable, Equatable, Sendable, Codable {
 extension Array where Element == DeviceFold {
     /// Those that play on a device of this size: a laptop's lid keys on a laptop, a foldable's
     /// folds on anything else.
-    public func playing(on size: DeviceSize) -> [DeviceFold] { filter { $0.isLid == (size == .laptop) } }
+    public func playing(on size: DeviceSize) -> [DeviceFold] { filter { $0.isLid == size.isLaptop } }
 }
 
 /// A face cam: the presenter's video in a bubble in a corner of the frame, over everything (the
@@ -524,7 +524,7 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
             primaryStyle.stagePropMask |= StageProp.peripherals.rawValue
             primaryPlacement = PrimaryPlacement(posX: -0.15, posY: 0, posZ: 0, scale: 1.0)
             primaryStyle.deviceYawDeg = 0
-            let companionY: Float = primaryStyle.deviceSize == .laptop ? 0.17 : 0.264
+            let companionY: Float = primaryStyle.deviceSize.isLaptop ? 0.17 : 0.264
             for i in tracks.indices {
                 let step = Float(i)
                 tracks[i].posX = 0.80 + step * 0.28

@@ -970,7 +970,7 @@ public final class PreviewController {
         // An outro over the app places its words by where the device rests.
         let sideChanged = cards.background == .product && cards.outro && newStyle.deviceX != style.deviceX
         // A laptop plays its lid keys, a foldable its folds.
-        let foldsChanged = (newStyle.deviceSize == .laptop) != (style.deviceSize == .laptop)
+        let foldsChanged = newStyle.deviceSize.isLaptop != style.deviceSize.isLaptop
         style = newStyle
         renderer?.setStyle(style: rendered(newStyle))
         if foldsChanged { pushFolds() }

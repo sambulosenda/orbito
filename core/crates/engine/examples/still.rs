@@ -148,6 +148,7 @@ fn main() {
         Ok("pixel-xl") => cfg.style.device_size = engine::mesh::DeviceSize::PixelXl,
         Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
+        Ok("laptop-16") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop16,
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,

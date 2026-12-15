@@ -70,6 +70,16 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
+    /// Either laptop: the 14-inch MacBook Pro (`.laptop`) or the 16-inch.
+    public var isLaptop: Bool { [.laptop, .laptop16].contains(self) }
+
+    /// The laptop a computer's recording plays on: the 16-inch MacBook Pro at its screen's own
+    /// size (3456 × 2234, or half that), the 14-inch otherwise.
+    public static func laptop(pixels: CGSize) -> DeviceSize {
+        let size = [Int(pixels.width.rounded()), Int(pixels.height.rounded())]
+        return [[3456, 2234], [1728, 1117]].contains(size) ? .laptop16 : .laptop
+    }
+
     /// A device that comes in its own finishes: an Android, iPhone 17, iPhone Air or the iMac.
     public var hasOwnFinishes: Bool { isAndroid || [.iphone17, .air, .imac].contains(self) }
 
@@ -83,7 +93,7 @@ extension DeviceSize {
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
         case .iphone17: [.lavender, .sage, .mistBlue, .white, .black]
         case .air: [.skyBlue, .lightGold, .cloudWhite, .spaceBlack]
-        case .laptop, .monitor, .monitorXdr: [.silver, .black]
+        case .laptop, .laptop16, .monitor, .monitorXdr: [.silver, .black]
         case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
@@ -141,7 +151,7 @@ extension DeviceSize {
             if [.glacier, .blue, .mistBlue, .moonstone, .cobaltViolet].contains(color) { return .skyBlue }
             if [.orange, .porcelain, .burgundy, .lavender].contains(color) { return .lightGold }
             return light ? .cloudWhite : .spaceBlack
-        case .laptop, .monitor, .monitorXdr:
+        case .laptop, .laptop16, .monitor, .monitorXdr:
             return light ? .silver : .black
         case .imac:
             if colors.contains(color) { return color }
