@@ -70,8 +70,8 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
-    /// Either display on a stand: Studio Display (`.monitor`) or Studio Display XDR.
-    public var isMonitor: Bool { [.monitor, .monitorXdr].contains(self) }
+    /// Any display on a stand: Studio Display (`.monitor`), Studio Display XDR, or the iMac.
+    public var isMonitor: Bool { [.monitor, .monitorXdr, .imac].contains(self) }
 
     /// The finishes it comes in, the first the one it starts in.
     public var colors: [DeviceColor] {
@@ -79,6 +79,7 @@ extension DeviceSize {
         case .android, .pixelXl: [.obsidian, .porcelain, .moonstone, .jade]
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
         case .laptop, .monitor, .monitorXdr: [.silver, .black]
+        case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
     }
@@ -98,6 +99,7 @@ extension DeviceSize {
         switch self {
         case .monitor: "Studio Display"
         case .monitorXdr: "Studio Display XDR"
+        case .imac: "iMac 24\""
         default: nil
         }
     }
@@ -116,13 +118,24 @@ extension DeviceSize {
             return [.blue, .burgundy, .moonstone].contains(color) ? .cobaltViolet : light ? .silverShadow : .black
         case .laptop, .monitor, .monitorXdr:
             return light ? .silver : .black
+        case .imac:
+            if colors.contains(color) { return color }
+            switch color {
+            case .glacier, .moonstone: return .blue
+            case .jade: return .green
+            case .cobaltViolet: return .purple
+            case .burgundy: return .pink
+            default: return .silver
+            }
         default:
             // The iPhone's six.
             switch color {
             case .obsidian: return .black
             case .porcelain, .silverShadow, .white: return .silver
             case .moonstone, .jade: return .glacier
-            case .cobaltViolet: return .blue
+            case .cobaltViolet, .purple: return .blue
+            case .green: return .glacier
+            case .pink, .yellow: return .silver
             default: return color
             }
         }

@@ -103,6 +103,8 @@ impl Palette {
             DeviceColor::CobaltViolet => ([0.14, 0.12, 0.26], [0.097, 0.08, 0.216]),
             DeviceColor::SilverShadow => ([0.45, 0.46, 0.48], [0.40, 0.41, 0.43]),
             DeviceColor::White => ([0.62, 0.62, 0.62], [0.80, 0.80, 0.79]),
+            // iMac's, on a phone: the nearest of the iPhone's.
+            DeviceColor::Green | DeviceColor::Pink | DeviceColor::Yellow | DeviceColor::Purple => return Self::of(color.nearest_apple()),
         };
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         // Antenna lines: plastic matched to the metal, a little duller and greyer.

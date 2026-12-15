@@ -151,6 +151,7 @@ fn main() {
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
         Ok("monitor") => cfg.style.device_size = engine::mesh::DeviceSize::Monitor,
         Ok("monitor-xdr") => cfg.style.device_size = engine::mesh::DeviceSize::MonitorXdr,
+        Ok("imac") => cfg.style.device_size = engine::mesh::DeviceSize::Imac,
         _ => {}
     }
     match std::env::var("STAGE").as_deref() {
@@ -182,7 +183,7 @@ fn main() {
         }
     }
     if let Some(v) = knob("FOLD") { cfg.style.duo_fold_deg = v; }
-    // COLOR=silver|black|burgundy|glacier|blue|orange: the procedural phone's colour.
+    // COLOR=silver|black|burgundy|glacier|blue|orange|green|pink|yellow|purple: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
         cfg.style.device_color = match c.as_str() {
@@ -191,6 +192,10 @@ fn main() {
             "glacier" => Glacier,
             "blue" => Blue,
             "orange" => Orange,
+            "green" => Green,
+            "pink" => Pink,
+            "yellow" => Yellow,
+            "purple" => Purple,
             _ => Silver,
         };
     }

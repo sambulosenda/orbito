@@ -57,7 +57,7 @@ struct BezelPicker: View {
     /// Realistic look too.
     private func use(_ b: Bezels.Bezel) {
         model.style.deviceModel = Bezels.modelID(b)
-        let named: [DeviceSize] = [.android, .pixelXl, .galaxy, .monitor, .monitorXdr]
+        let named: [DeviceSize] = [.android, .pixelXl, .galaxy, .monitor, .monitorXdr, .imac]
         if let size = named.first(where: { ($0.androidFrameName ?? $0.displayFrameName) == b.device }) {
             model.style.deviceSize = size
             model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)

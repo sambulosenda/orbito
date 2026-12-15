@@ -126,7 +126,8 @@ public enum Bezels {
         // the display picked, unless a computer's frame (an iMac's) was chosen over it.
         let displays = [DeviceSize.monitor, .monitorXdr].compactMap(\.displayFrameName)
         let overDisplay = current.map { !displays.contains($0.device) } ?? false
-        let named = cat == .android ? size.androidFrameName : cat == .mac && !overDisplay ? size.displayFrameName : nil
+        // (The iMac's is its own whatever was shown: it is a computer, not a display.)
+        let named = cat == .android ? size.androidFrameName : cat == .mac && (!overDisplay || size == .imac) ? size.displayFrameName : nil
         let own = named.flatMap { name in pool.first { $0.name == name } }
         if let current, let same = pool.first(where: { $0.name == current.device }), own == nil || own?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)

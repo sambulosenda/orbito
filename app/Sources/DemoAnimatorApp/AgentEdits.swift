@@ -573,7 +573,7 @@ extension AgentBridge {
         let choices = Self.deviceChoices
         if let name = args["device"] as? String {
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
@@ -718,7 +718,7 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "imac": "imac-24", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
         if let scene = model.scene {
             r["scene"] = ["id": scene.id, "brightness": Double(scene.brightness), "screen": scene.mainScreen ?? "auto"] as [String: Any]
         }
@@ -850,6 +850,7 @@ extension AgentBridge {
     static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
             "screen": (nil, true), "laptop": (.laptop, false), "monitor": (.monitor, false), "studio-display": (.monitor, false),
             "monitor-xdr": (.monitorXdr, false), "studio-display-xdr": (.monitorXdr, false),
+            "imac": (.imac, false), "imac-24": (.imac, false),
             "iphone-pro": (.pro, false), "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
             "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
             "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
@@ -857,7 +858,7 @@ extension AgentBridge {
 
     /// The finish an agent named, if `size` comes in it; refused with its list otherwise.
     static func finish(_ name: String, on size: DeviceSize) throws -> DeviceColor {
-        let finishes: [DeviceColor] = size.isAndroid ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
+        let finishes: [DeviceColor] = size.isAndroid || size == .imac ? size.colors : [.silver, .black, .glacier, .burgundy, .blue, .orange]
         guard let color = DeviceColor.names.first(where: { $0.0 == name })?.1, finishes.contains(color) else {
             let names = finishes.compactMap { c in DeviceColor.names.first { $0.1 == c }?.0 }
             throw Refusal("BAD_REQUEST", "This device comes in \(names.joined(separator: ", ")).")

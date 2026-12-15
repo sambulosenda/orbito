@@ -382,7 +382,7 @@ let guideSections: [(title: String, body: String)] = [
       the recording's size: the iPhone, Pixel or Galaxy phone it was made on, a tablet, a watch, or for a Mac
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
       recorded with Bezelcut's window recorder, or at a size no display has) floating as itself
-      (`set_style` device: screen shows the recording alone, laptop, studio-display or
+      (`set_style` device: screen shows the recording alone, laptop, imac-24, studio-display or
       studio-display-xdr (a display on its stand), a phone, watch or watch-ultra;
       iphone-duo is the foldable, posed with `duo_pose` and folded over time with `edit_timeline` op fold). Keep a window
       floating: inside a laptop it plays as the laptop's whole screen and reads small.
