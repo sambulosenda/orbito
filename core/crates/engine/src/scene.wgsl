@@ -289,13 +289,21 @@ fn vs_bg(@builtin(vertex_index) i: u32) -> BgOut {
 // Where the device is in the frame, for the glow behind it: its middle in output uv (y down),
 // raised a little, and its size relative to resting (half a frame tall), 0.6..1.8.
 fn device_glow_centre() -> vec3<f32> {
-    let c = g.view_proj * g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    let t = g.view_proj * g.model * vec4<f32>(0.0, g.phone.y, 0.0, 1.0);
+    var local_mid = vec3<f32>(0.0, 0.0, 0.0);
+    if (g.laptop_hinge.z > 0.5) {
+        // As a laptop lid shuts, shift the backdrop glow down from the upright lid to the closed base.
+        let open = clamp(g.lid_slide.z, 0.0, 1.0);
+        let base_mid = vec3<f32>(0.0, g.laptop_hinge.x - g.laptop.x * g.laptop.z * 0.5, g.laptop_hinge.y + g.laptop.y * g.laptop.z * 0.5);
+        local_mid = mix(base_mid, vec3<f32>(0.0), open);
+    }
+    let c = g.view_proj * g.model * vec4<f32>(local_mid, 1.0);
+    let t = g.view_proj * g.model * vec4<f32>(local_mid + vec3<f32>(0.0, g.phone.y, 0.0), 1.0);
     if (c.w <= 1e-4 || t.w <= 1e-4) { return vec3<f32>(0.5, 0.42, 1.0); }
     let cu = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
     let tu = vec2<f32>(t.x / t.w * 0.5 + 0.5, 0.5 - t.y / t.w * 0.5);
     let half_h = length((tu - cu) * vec2<f32>(g.shadow.w, 1.0));
-    return vec3<f32>(cu - vec2<f32>(0.0, 0.16 * half_h), clamp(half_h / 0.5, 0.6, 1.8));
+    let lift = select(0.16, 0.16 * clamp(g.lid_slide.z, 0.0, 1.0), g.laptop_hinge.z > 0.5);
+    return vec3<f32>(cu - vec2<f32>(0.0, lift * half_h), clamp(half_h / 0.5, 0.6, 1.8));
 }
 
 // The glow round the device at `uv`: a soft band of light hugging its outline as drawn (its
@@ -629,9 +637,14 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
             c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, t_grad));
             // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
             // moving with the camera), a little above its middle and as wide as it is tall.
+            // Tempered on bright backdrops so a light studio never clips to a harsh white disc,
+            // and softened when a laptop lid is shut.
             let glow = device_glow_centre();
             let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
-            c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+            let bg_lum = dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let lid_k = select(1.0, mix(0.35, 1.0, clamp(g.lid_slide.z, 0.0, 1.0)), g.laptop_hinge.z > 0.5);
+            let glow_k = 0.35 * (1.0 - smoothstep(0.25, 0.85, bg_lum) * 0.82) * lid_k;
+            c += g.bg_top.rgb * glow_k * exp(-dot(q, q) * 4.0);
         }
     }
     // The studio as the backdrop: what lights the device, seen behind it.
@@ -1568,6 +1581,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        // Printed laptop key legends: soften peak white once strokes drop below a pixel so small
+        // glyphs stay smooth at full-frame distance while remaining crisp bright white up close.
+        if (g.laptop_hinge.z > 0.5 && metal < 0.05 && min(in.color.r, min(in.color.g, in.color.b)) > 0.5) {
+            let far = smoothstep(2.0, 9.0, grain_step);
+            c *= mix(1.0, 0.52, far);
+        }
         // Round holes through the sheet, one per pitch, dark inside. Finer than a pixel they
         // become the tone they average to, so a far-off vent is an even grey and never shimmers.
         if (perforated) {
