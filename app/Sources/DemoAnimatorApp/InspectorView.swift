@@ -1468,6 +1468,8 @@ struct DeviceModelPicker: View {
     private static let phones: [(tag: String, name: String, size: DeviceSize)] = [
         ("pro", "iPhone 18 Pro", .pro),
         ("pro-max", "iPhone 18 Pro Max", .proMax),
+        ("iphone-17", "iPhone 17", .iphone17),
+        ("air", "iPhone Air", .air),
         ("duo", "iPhone Duo", .duo),
         ("android", "Pixel 10 Pro", .android),
         ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),

@@ -257,7 +257,7 @@ extension AppModel {
            let px = try? await loaded.pixelSize() {
             track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? .laptop : .matching(pixels: px)
         }
-        let colors = track.deviceSize.isAndroid ? track.deviceSize.colors : [.black, .silver, .burgundy, .glacier]
+        let colors = track.deviceSize.hasOwnFinishes ? track.deviceSize.colors : [.black, .silver, .burgundy, .glacier]
         track.deviceColor = colors[index % colors.count]
         track.deviceLogo = style.deviceLogo
         track.flat = style.flat
@@ -652,6 +652,8 @@ struct DeviceTrackInspector: View {
                 })) {
                     Text("iPhone 18 Pro").tag(DeviceSize.pro)
                     Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
+                    Text("iPhone 17").tag(DeviceSize.iphone17)
+                    Text("iPhone Air").tag(DeviceSize.air)
                     Text("iPhone Duo").tag(DeviceSize.duo)
                     Text("Pixel 10 Pro").tag(DeviceSize.android)
                     Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)

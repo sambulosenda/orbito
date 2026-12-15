@@ -135,12 +135,14 @@ extension DeviceColor: NamedEnumCodable {
     public static var names: [(String, DeviceColor)] {
         [("silver", .silver), ("black", .black), ("glacier", .glacier), ("burgundy", .burgundy), ("blue", .blue), ("orange", .orange),
          ("obsidian", .obsidian), ("porcelain", .porcelain), ("moonstone", .moonstone), ("jade", .jade),
-         ("cobalt-violet", .cobaltViolet), ("silver-shadow", .silverShadow), ("white", .white)]
+         ("cobalt-violet", .cobaltViolet), ("silver-shadow", .silverShadow), ("white", .white),
+         ("lavender", .lavender), ("sage", .sage), ("mist-blue", .mistBlue),
+         ("sky-blue", .skyBlue), ("light-gold", .lightGold), ("cloud-white", .cloudWhite), ("space-black", .spaceBlack)]
     }
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor), ("monitor-xdr", .monitorXdr)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("iphone-17", .iphone17), ("air", .air), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor), ("monitor-xdr", .monitorXdr)] }
 }
 
 extension Stage: NamedEnumCodable {
