@@ -433,6 +433,9 @@ pub enum DeviceSize {
     Imac,
     /// A 16-inch laptop.
     Laptop16,
+    /// The OLED MacBook Pro, 14-inch and 16-inch.
+    LaptopOled,
+    Laptop16Oled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -490,6 +493,8 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
         DeviceSize::Laptop16 => engine::mesh::DeviceSize::Laptop16,
+        DeviceSize::LaptopOled => engine::mesh::DeviceSize::LaptopOled,
+        DeviceSize::Laptop16Oled => engine::mesh::DeviceSize::Laptop16Oled,
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
@@ -2138,6 +2143,13 @@ pub fn register_bezel(id: String, width: u32, height: u32, rgba: Vec<u8>, hole: 
     let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
     cache.get_or_insert_with(Default::default).insert(format!("{BEZEL_PREFIX}{id}"), Some(Arc::new(model)));
     Ok(())
+}
+
+/// Draws `size` from a measured model (a `BCLM` file's bytes, see `engine::measured`) in place
+/// of the drawn one. Renderers made after pick it up.
+#[uniffi::export]
+pub fn register_device_model(size: DeviceSize, bytes: Vec<u8>) -> Result<(), RenderError> {
+    engine::measured::register(map_device_size(size), &bytes).map_err(|message| RenderError::InvalidInput { message })
 }
 
 /// Whether a device picture is registered as `bezel:<id>`.

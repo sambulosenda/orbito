@@ -65,6 +65,8 @@ if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
 fi
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
+# Apple's own AR models of the MacBook Pro and iPhone 18 Pro, converted by scripts/device-model.
+ditto "$REPO_ROOT/app/Resources/AppleModels" "$APP/Contents/Resources/AppleModels"
 # duo-pose: what folds an iPhone Duo simulator while Bezelcut records it (an iOS Simulator
 # program; skipped, with a note, on a Mac without the simulator SDK).
 "$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"

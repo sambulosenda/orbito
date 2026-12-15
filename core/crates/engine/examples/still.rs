@@ -149,6 +149,8 @@ fn main() {
         Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
         Ok("laptop") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop,
         Ok("laptop-16") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop16,
+        Ok("laptop-oled") => cfg.style.device_size = engine::mesh::DeviceSize::LaptopOled,
+        Ok("laptop-16-oled") => cfg.style.device_size = engine::mesh::DeviceSize::Laptop16Oled,
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
@@ -156,6 +158,11 @@ fn main() {
         Ok("monitor-xdr") => cfg.style.device_size = engine::mesh::DeviceSize::MonitorXdr,
         Ok("imac") => cfg.style.device_size = engine::mesh::DeviceSize::Imac,
         _ => {}
+    }
+    // MEASURED_MODEL=<file.bclm>: SIZE drawn from a measured model (Apple's own).
+    if let Ok(path) = std::env::var("MEASURED_MODEL") {
+        let bytes = std::fs::read(&path).expect("measured model");
+        engine::measured::register(cfg.style.device_size, &bytes).expect("measured model");
     }
     match std::env::var("STAGE").as_deref() {
         Ok("concrete") => cfg.style.stage = engine::Stage::Concrete,
@@ -299,7 +306,7 @@ fn main() {
         }).collect());
         times = (0..240).map(|i| i as f64 / 24.0).collect();
     }
-    // LID_KEYS=at:degrees:seconds,...: a laptop's lid keys (0 shut, about 101 at rest).
+    // LID_KEYS=at:degrees:seconds,...: a laptop's lid keys (0 shut, 92 at rest).
     if let Ok(list) = std::env::var("LID_KEYS") {
         engine.set_fold_markers(list.split(',').filter_map(|k| {
             let v: Vec<f64> = k.split(':').filter_map(|n| n.parse().ok()).collect();

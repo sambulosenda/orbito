@@ -1489,7 +1489,7 @@ struct DeviceModelPicker: View {
         InspectorPicker("Model", selection: Binding(
             get: {
                 if let current { return "file:" + current.family.id }
-                if computer { return model.style.deviceSize == .imac ? "imac" : model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : model.style.deviceSize == .laptop16 ? "laptop-16" : "laptop" }
+                if computer { return model.style.deviceSize == .imac ? "imac" : model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : (DeviceSize.names.first { $0.1 == model.style.deviceSize && model.style.deviceSize.isLaptop }?.0 ?? "laptop-oled") }
                 if model.style.deviceSize == .duo { return "duo" }
                 if model.style.deviceSize == .watch { return "watch" }
                 if model.style.deviceSize == .watchUltra { return "watch-ultra" }
@@ -1499,8 +1499,7 @@ struct DeviceModelPicker: View {
                 return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
             },
             set: { tag in
-                if tag == "laptop" || tag == "laptop-16" {
-                    let size: DeviceSize = tag == "laptop" ? .laptop : .laptop16
+                if let size = DeviceSize.named(tag), size.isLaptop {
                     model.style.deviceModel = ""
                     model.style.deviceSize = size
                     model.style.deviceColor = size.fitting(model.style.deviceColor)
@@ -1523,6 +1522,8 @@ struct DeviceModelPicker: View {
                 }
             })) {
             if computer {
+                Text("MacBook Pro 14\" OLED").tag("laptop-oled")
+                Text("MacBook Pro 16\" OLED").tag("laptop-16-oled")
                 Text("MacBook Pro 14\"").tag("laptop")
                 Text("MacBook Pro 16\"").tag("laptop-16")
                 Text("iMac 24\"").tag("imac")

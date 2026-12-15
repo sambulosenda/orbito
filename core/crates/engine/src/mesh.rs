@@ -170,6 +170,10 @@ pub enum DeviceSize {
     Imac,
     /// A 16-inch MacBook Pro: the 14-inch's hardware, true to size, on a larger body.
     Laptop16,
+    /// The OLED MacBook Pro, 14-inch and 16-inch: as `Laptop` and `Laptop16`, with a camera pill
+    /// in the screen in place of the notch, and the screen's corners all round.
+    LaptopOled,
+    Laptop16Oled,
 }
 
 impl DeviceSize {
@@ -180,7 +184,12 @@ impl DeviceSize {
 
     /// Either laptop: the 14-inch (`Laptop`) or the 16-inch.
     pub fn laptop(self) -> bool {
-        matches!(self, DeviceSize::Laptop | DeviceSize::Laptop16)
+        matches!(self, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled)
+    }
+
+    /// Either OLED laptop.
+    pub fn laptop_oled(self) -> bool {
+        matches!(self, DeviceSize::LaptopOled | DeviceSize::Laptop16Oled)
     }
 
     /// An iPhone: the Pro, the Pro Max, the 17 or the Air.
@@ -203,7 +212,7 @@ impl DeviceSize {
             DeviceSize::Android => 150.0 / 152.8,
             DeviceSize::PixelXl => 150.0 / 162.8,
             DeviceSize::Galaxy => 150.0 / 163.6,
-            DeviceSize::Laptop | DeviceSize::Laptop16 => 1.0,
+            DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
             DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac => 1.0,
@@ -274,7 +283,10 @@ impl PhoneDims {
     pub fn for_device(screen_aspect: f32, corner_r: f32, flat: bool, size: DeviceSize) -> Self {
         if size.laptop() {
             // The flat look: the lid alone, a plain slab.
-            let mut d = crate::laptop::dims(screen_aspect, size);
+            let mut d = match crate::measured::laptop(size) {
+                Some(model) => model.dims(screen_aspect, size),
+                None => crate::laptop::dims(screen_aspect, size),
+            };
             if flat {
                 d.flat = true;
                 d.base = None;
@@ -301,6 +313,11 @@ impl PhoneDims {
             return d;
         }
         let tablet = is_tablet(screen_aspect);
+        if !tablet && !flat {
+            if let Some(model) = crate::measured::phone(size) {
+                return model.dims(screen_aspect, size);
+            }
+        }
         // The bezel, thickness and edge are the same in millimetres on every phone, so they are
         // smaller against a larger body.
         let k = if tablet || flat { 1.0 } else { size.hardware_scale() };
@@ -392,7 +409,25 @@ impl PhoneDims {
         self.screen
     }
 
+    /// Whether this is a phone drawn from a measured model (see `phone_model`).
+    pub fn measured_phone(&self) -> bool {
+        !self.flat && !is_tablet(self.screen.x / self.screen.y) && crate::measured::phone(self.model).is_some()
+    }
+
     pub fn screen_corner_r(&self) -> f32 {
+        if self.model.laptop() && !self.flat {
+            if let Some(model) = crate::measured::laptop(self.model) {
+                return model.screen_corner_r(self);
+            }
+        }
+        if self.measured_phone() {
+            if let Some(model) = crate::measured::phone(self.model) {
+                return model.screen_corner_r(self);
+            }
+        }
+        if self.model.laptop_oled() && !self.flat {
+            return crate::laptop::OLED_SCREEN_CORNER * self.hardware_scale;
+        }
         (self.corner_r - self.screen_inset).max(0.002)
     }
 }
@@ -544,7 +579,15 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
         return flat_body(d);
     }
     if d.model.laptop() {
+        if let Some(model) = crate::measured::laptop(d.model) {
+            return model.body(d, color, logo);
+        }
         return crate::laptop::body(d, color, logo);
+    }
+    if !is_tablet(d.screen.x / d.screen.y) {
+        if let Some(model) = crate::measured::phone(d.model) {
+            return model.body(d, color, logo);
+        }
     }
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
         return crate::watch::body(d, color);
@@ -613,6 +656,16 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) && !d.flat {
         return crate::watch::screen(d);
     }
+    if d.model.laptop() && !d.flat {
+        if let Some(model) = crate::measured::laptop(d.model) {
+            return model.screen(d);
+        }
+    }
+    if !d.flat && !is_tablet(d.screen.x / d.screen.y) {
+        if let Some(model) = crate::measured::phone(d.model) {
+            return model.screen(d);
+        }
+    }
     let sh = d.screen_half();
     let r = d.screen_corner_r();
     let mut ring: Vec<Vec2> = if d.model.monitor() {
@@ -622,9 +675,9 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     } else {
         squircle_outline(sh.x, sh.y, r, 64).into_iter().map(|(p, _)| p).collect()
     };
-    if d.model.laptop() {
+    if d.model.laptop() && !d.model.laptop_oled() {
         // A MacBook's display is rounded at the top only: its bottom corners run square into
-        // the chin.
+        // the chin. (The OLED model's are round.)
         for p in &mut ring {
             if p.y <= -(sh.y - r) + 1e-6 {
                 *p = Vec2::new(sh.x.copysign(p.x), -sh.y);

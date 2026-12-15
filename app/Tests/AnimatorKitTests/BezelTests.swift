@@ -228,7 +228,7 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(1398, 2034), "frame:iphone-duo-outer/night-sky")
         XCTAssertEqual(model(1668, 2420), "frame:ipad-pro-11/silver")
         XCTAssertEqual(model(2752, 2064), "frame:ipad-pro-13/silver/landscape")
-        XCTAssertEqual(model(3024, 1964), "frame:macbook-pro-14/silver")
+        XCTAssertEqual(model(3024, 1964), "frame:macbook-pro-14-oled/silver", "the newest of two the same shape")
         XCTAssertEqual(model(1920, 1080), "frame:imac-24/silver", "a computer, not the display of the same shape")
         // A display picked as the device is shown in its own frame, in its finish.
         XCTAssertEqual(model(1920, 1080, size: .monitor), "frame:studio-display/silver")

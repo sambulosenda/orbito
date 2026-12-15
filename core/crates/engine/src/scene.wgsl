@@ -36,7 +36,7 @@ struct Globals {
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
     laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
-    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop; 1 for a desktop display
+    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop; 1 for a desktop display, -1 for a phone from Apple's model
     highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
     highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
@@ -121,6 +121,10 @@ fn dither(c: vec3<f32>, frag: vec2<f32>) -> vec3<f32> {
 }
 
 const ENV_LEVELS: f32 = 6.0;
+// The key light's level the iPhone Pro's fitted finishes were measured under.
+const PRO_KEY: f32 = 0.787;
+const PRO_LENS_BLUR: f32 = 0.15;
+const PRO_LENS_GLOW: f32 = 0.0;
 
 // Mip level for a roughness (0 mirror .. 1 diffuse); levels double their blur angle from 0.06 rad.
 fn env_lod(rough: f32) -> f32 {
@@ -138,6 +142,83 @@ fn env_lod_at(dir: vec3<f32>, lod: f32) -> vec3<f32> {
 
 // The environment with `k` of the background's tint (a laptop's aluminium keeps less of it: it
 // stays silver on a coloured backdrop).
+// PRO-STUDIO-BEGIN (generated: iPhone Pro finishes fitted to Apple's model under a studio set)
+// blend 0.35
+fn pro_metal_light(q: vec3<f32>, r: vec3<f32>) -> f32 {
+    let x = q.x; let y = q.y; let x2 = x*x; let y2 = y*y; let x3 = x2*x; let y3 = y2*y; let x4 = x3*x; let y4 = y3*y; let x5 = x4*x; let y5 = y4*y; let x6 = x5*x; let y6 = y5*y;
+    let soft = 0.14799 * exp(30.0 * (dot(r, vec3<f32>(-0.7707, 0.4815, 0.4173)) - 1.0));
+    return max(soft + 0.500463 + 0.483156*y - 0.489829*y2 - 0.495963*y3 + 0.21577*y4 + 0.299483*y5 + 0.0897535*y6 - 0.239859*x - 0.0435972*x*y + 0.33868*x*y2 + 0.139398*x*y3 + 0.0658494*x*y4 + 0.209968*x*y5 - 0.350398*x2 - 0.0852586*x2*y + 0.494372*x2*y2 + 0.403856*x2*y3 + 0.314277*x2*y4 + 0.0625146*x3 + 0.146386*x3*y + 0.0273998*x3*y2 - 0.0916005*x3*y3 + 0.658428*x4 + 0.438504*x4*y + 0.104876*x4*y2 + 0.0306794*x5 + 0.0752703*x5*y - 0.229411*x6
+        + q.z * (0.132639 + 0.368202*y - 0.266848*y2 - 1.03796*y3 + 0.0581263*y4 + 0.529863*y5 - 0.379844*x - 0.660139*x*y + 0.0934947*x*y2 + 0.642197*x*y3 + 0.12928*x*y4 - 0.464012*x2 - 1.40565*x2*y + 0.563982*x2*y2 + 1.69774*x2*y3 + 0.488724*x3 + 0.574014*x3*y + 0.228746*x3*y2 + 0.2579*x4 + 1.00491*x4*y - 0.161263*x5), 0.0);
+}
+// blend 0.2
+fn pro_metal_dark(q: vec3<f32>, r: vec3<f32>) -> f32 {
+    let x = q.x; let y = q.y; let x2 = x*x; let y2 = y*y; let x3 = x2*x; let y3 = y2*y; let x4 = x3*x; let y4 = y3*y; let x5 = x4*x; let y5 = y4*y; let x6 = x5*x; let y6 = y5*y;
+    let soft = 0.13604 * exp(100.0 * (dot(r, vec3<f32>(-0.7863, 0.4477, 0.4258)) - 1.0));
+    return max(soft + 0.0297015 + 0.0781347*y + 0.0218509*y2 - 0.137003*y3 - 0.127561*y4 + 0.0621629*y5 + 0.0801669*y6 - 0.0150721*x + 0.0228337*x*y + 0.158568*x*y2 + 0.128196*x*y3 - 0.0975934*x*y4 - 0.10201*x*y5 + 0.0538168*x2 + 0.0934354*x2*y + 0.0455084*x2*y2 - 0.0819825*x2*y3 - 0.110145*x2*y4 - 0.0678809*x3 + 0.0210581*x3*y - 0.0476787*x3*y2 - 0.176141*x3*y3 - 0.0466321*x4 - 0.0915474*x4*y - 0.0889838*x4*y2 + 0.0702654*x5 - 0.0772605*x5*y - 0.0242104*x6
+        + q.z * (-0.0189368 - 0.0334633*y - 0.0173904*y2 - 0.0169499*y3 + 0.0282254*y4 + 0.0546737*y5 - 0.016258*x - 0.146118*x*y - 0.178129*x*y2 + 0.0403191*x*y3 + 0.109291*x*y4 - 0.0695261*x2 - 0.104436*x2*y - 0.0500341*x2*y2 + 0.0344412*x2*y3 + 0.124055*x3 + 0.12269*x3*y - 0.0485062*x3*y2 + 0.0215073*x4 - 0.027691*x4*y - 0.060939*x5), 0.0);
+}
+// blend 0.35, gradient 0.14
+fn pro_glass_light(q: vec3<f32>, r: vec3<f32>) -> f32 {
+    let x = q.x; let y = q.y; let x2 = x*x; let y2 = y*y; let x3 = x2*x; let y3 = y2*y; let x4 = x3*x; let y4 = y3*y; let x5 = x4*x; let y5 = y4*y;
+    let soft = 0.06268 * exp(12.0 * (dot(r, vec3<f32>(-0.7707, 0.4815, 0.4173)) - 1.0));
+    return max(soft + 0.435871 + 0.686205*y - 0.353705*y2 - 0.879024*y3 + 0.233416*y4 + 0.485379*y5 - 0.324335*x - 0.270516*x*y + 0.330042*x*y2 + 0.522277*x*y3 + 0.171313*x*y4 - 0.0212764*x2 - 0.227491*x2*y + 0.521479*x2*y2 + 0.704531*x2*y3 + 0.200836*x3 + 0.325626*x3*y + 0.139*x3*y2 + 0.165366*x4 + 0.356167*x4*y - 0.078486*x5
+        + q.z * (0.145569 + 0.0559826*y - 0.191946*y2 - 0.251086*y3 - 0.0936215*y4 - 0.319102*x - 0.549765*x*y + 0.0632926*x*y2 + 0.379062*x*y3 - 0.295722*x2 - 0.279807*x2*y + 0.0172677*x2*y2 + 0.260514*x3 + 0.319273*x3*y + 0.024242*x4), 0.0);
+}
+// blend 0.2, gradient 0.1
+fn pro_glass_dark(q: vec3<f32>, r: vec3<f32>) -> f32 {
+    let x = q.x; let y = q.y; let x2 = x*x; let y2 = y*y; let x3 = x2*x; let y3 = y2*y; let x4 = x3*x; let y4 = y3*y; let x5 = x4*x; let y5 = y4*y;
+    let soft = 0.02164 * exp(25.0 * (dot(r, vec3<f32>(-0.7863, 0.4477, 0.4258)) - 1.0));
+    return max(soft + 0.0288003 + 0.0625277*y - 0.0214396*y2 - 0.0955712*y3 - 0.00473583*y4 + 0.0361222*y5 - 0.0203933*x + 0.0228993*x*y + 0.0804944*x*y2 + 0.00360615*x*y3 - 0.0339072*x*y4 + 0.0140991*x2 + 0.0179553*x2*y - 0.0150101*x2*y2 - 0.0207109*x2*y3 + 0.0143637*x3 - 0.034065*x3*y - 0.0462381*x3*y2 - 0.031693*x4 - 0.0432834*x4*y - 0.00101287*x5
+        + q.z * (-0.0223312 - 0.0432798*y + 0.00796244*y2 + 0.0299863*y3 - 0.00525588*y4 + 0.00373487*x - 0.0627519*x*y - 0.0586831*x*y2 + 0.0210552*x*y3 - 0.0246345*x2 - 0.0407073*x2*y - 0.0204245*x2*y2 + 0.00893476*x3 + 0.0538512*x3*y + 0.0130766*x4), 0.0);
+}
+fn pro_tone(y: vec3<f32>) -> vec3<f32> {
+    let u = pow(max(y, vec3<f32>(0.0)), vec3<f32>(0.5721));
+    return u * (0.94 * u + 0.0059) / (u * u + 0.281 * u + 0.0576);
+}
+fn pro_untone(l: f32) -> f32 {
+    let c = clamp(l, 0.0, 0.925);
+    let a = 0.94 - c; let b = 0.0059 - 0.281 * c;
+    return pow((-b + sqrt(b * b + 4.0 * a * 0.0576 * c)) / (2.0 * a), 1.74795);
+}
+// PRO-STUDIO-END
+// The studio Apple's model was measured in, as a mirror sees it: a softbox in front and up-left
+// of the camera, a strip light down the left, another behind on the right, the key between the
+// first two, and a dim room that goes black toward the floor. (Read off the LiDAR window.)
+fn pro_band(v: f32, lo: f32, hi: f32, e: f32) -> f32 {
+    return smoothstep(lo - e, lo + e, v) * (1.0 - smoothstep(hi - e, hi + e, v));
+}
+fn pro_studio(r: vec3<f32>) -> f32 {
+    return pro_studio_blur(r, 0.0);
+}
+// The studio seen in a slightly rough mirror: `blur` widens every light's edge (in r units).
+fn pro_studio_blur(r: vec3<f32>, blur: f32) -> f32 {
+    let turn = atan2(r.x, r.z) * 57.29578;
+    let front = pro_band(r.x, -0.78, 0.10, 0.07 + blur) * pro_band(r.y, -0.04, 0.66, 0.08) * smoothstep(0.3, 0.5, r.z)
+        * (0.47 - 0.26 * r.x);
+    let left = pro_band(turn, -150.0, -74.0, 5.0 + 57.0 * blur) * pro_band(r.y, 0.0, 0.68, 0.07 + blur)
+        * mix(0.55, 1.1, clamp((-78.0 - turn) / 60.0, 0.0, 1.0));
+    let behind = pro_band(turn, 88.0, 166.0, 6.0 + 57.0 * blur) * pro_band(r.y, 0.2, 0.92, 0.07 + blur)
+        * mix(0.6, 1.25, clamp((turn - 100.0) / 40.0, 0.0, 1.0));
+    // (Blurred, the key is lost in the softbox round it.)
+    let key = select(35.0, 0.0, blur > 0.0) * exp(1700.0 * (dot(r, vec3<f32>(-0.7962, 0.4379, 0.4180)) - 1.0));
+    return front + left + behind + key;
+}
+// The LiDAR window's own dark grey under that studio, on top of what it mirrors.
+// What `shoulder` turns into `c`: a display value the output's shoulder gives back unchanged.
+fn pro_unshoulder(c: vec3<f32>) -> vec3<f32> {
+    let k = 0.75;
+    let over = -(1.0 - k) * log(max(vec3<f32>(1.0) - (min(c, vec3<f32>(0.995)) - vec3<f32>(k)) / (1.0 - k), vec3<f32>(1e-4)));
+    return select(c, vec3<f32>(k) + over, c > vec3<f32>(k));
+}
+fn pro_room(r: vec3<f32>) -> f32 {
+    return 0.004 + 0.036 * smoothstep(-1.0, 0.3, r.y) * (0.3 + 0.7 * smoothstep(-0.8, 0.6, r.z));
+}
+
+// A phone drawn from Apple's own model: how much of the backdrop's wash it takes, and how
+// strongly its back's frosted coat mirrors the studio (both measured against Matte's render).
+const PHONE_WASH: f32 = 0.05;
+const PHONE_COAT: f32 = 0.1;
+
 fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
     let light = env_sample(dir, lod) * g.env.x;
     let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
@@ -1264,6 +1345,7 @@ fn lid_spill(in: VOut) -> vec3<f32> {
 
 fn phone_color(in: VOut) -> vec3<f32> {
     let n = normalize(in.normal);
+    var pro_display = false;
     let v = normalize(g.cam_pos.xyz - in.world);
     let l = g.light_dir.xyz;
     let h = normalize(l + v);
@@ -1381,7 +1463,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let f = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
         // (A laptop's or a display's aluminium keeps a quarter of the backdrop's wash: all of it
         // turned the big flat back of a display near-white on a light backdrop.)
-        let tint_k = select(select(1.0, 0.25, g.laptop_hinge.z > 0.5 || g.laptop_hinge.w > 0.5), 0.02, g.stage.x > 0.5);
+        // (A phone from Apple's own model keeps hardly any: with it, Space Black went grey on a
+        // light backdrop, where Matte's stays near black.)
+        let measured_phone = g.laptop_hinge.w < -0.5;
+        let tint_k = select(select(select(1.0, PHONE_WASH, measured_phone), 0.25, g.laptop_hinge.z > 0.5 || g.laptop_hinge.w > 0.5), 0.02, g.stage.x > 0.5);
         let diffuse = in.color * (1.0 - metal) * env_lod_tinted(n, ENV_LEVELS, tint_k);
         // The studio's lights are close, not at infinity: what a point reflects depends on
         // where on the device it is, so a flat face carries a soft sweep of light across it
@@ -1398,6 +1483,58 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let polish = metal * (1.0 - smoothstep(0.1, 0.3, base_rough));
         let spec_k = tint_k * (1.0 - 0.85 * polish);
         c = diffuse + env_lod_tinted(near, env_lod(rough), spec_k) * f;
+        // A material a third past its kind is an iPhone Pro finish: blasted, anodised aluminium
+        // or etched glass, whose colour is its reflectance. These read off fits to Apple's own
+        // model under a studio set, in place of the lighting above: how bright the silver
+        // finish is by where a face points and what it mirrors, a darker finish that much of it
+        // through the set's film curve, plus the faint clear sheen the black finish shows.
+        let backlit = abs(fract(in.material) - 0.3) < 0.05;
+        if (backlit) {
+            let q_light = normalize(mix(r, n, 0.35));
+            let q_dark = normalize(mix(r, n, 0.2));
+            var light = pro_metal_light(q_light, r);
+            var dark = pro_metal_dark(q_dark, r);
+            var floor_k = 0.0022;
+            // (The glass is lighter toward the top of the device, whichever way it's held.)
+            var lift = vec2<f32>(1.0);
+            if (in.material > 5.5) {
+                let axis = g.model[1].xyz;
+                let up = dot(in.world - g.model[3].xyz, axis) / max(dot(axis, axis), 1e-6);
+                let u = clamp(0.675 + 1.875 * up, -1.3, 1.3);
+                light = pro_glass_light(q_light, r);
+                dark = pro_glass_dark(q_dark, r);
+                lift = vec2<f32>(1.0 + 0.14 * u, 1.0 + 0.1 * u);
+                floor_k = 0.00153;
+            }
+            if (metal > 0.5) {
+                // Black glass (the LiDAR window): only what it mirrors. A rough one (a camera's
+                // cover on Apple's model) mirrors the studio blurred, and less of it.
+                let blur = select(0.0, in.pbr.y, in.pbr.y > 0.01);
+                c = pro_tone(vec3<f32>(select(1.0, 0.66, blur > 0.0) * fresnel(ndv, 0.04) * (pro_studio_blur(r, blur) + select(pro_room(r), 0.0, blur > 0.0)))) * env_lod_tinted(l, ENV_LEVELS, 0.0) / PRO_KEY;
+            } else {
+                // A finish between the two takes its place between them by the set's film curve:
+                // where its reflectance puts it between black's and silver's under this light.
+                let x = pro_untone(min(light, 0.8));
+                let low = pro_tone(vec3<f32>(floor_k * x)).x;
+                var place = (pro_tone(in.color * x) - vec3<f32>(low)) / (pro_tone(vec3<f32>(x)).x - low);
+                if (in.material > 5.5 && metal > 0.2) {
+                    // The logo is polished into the glass: on a pale finish it holds a little
+                    // more light than the etched glass round it, most facing the front light;
+                    // on black a little less. A coloured finish's swings further: well above
+                    // its glass facing that light, well below turned away. The darker, the more.
+                    let pale = clamp(dot(place, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+                    let facing = smoothstep(0.7, 0.98, r.z);
+                    place *= mix(0.3 + 0.7 * pow(pale, 1.2), 1.0 + 0.25 * (1.0 - pale) + 1.7 * pow(1.0 - pale, 3.0), facing);
+                    light = min(light + 0.045 + 0.085 * facing, 1.0);
+                    dark = 0.8 * dark;
+                }
+                c = (vec3<f32>(dark * lift.y) + place * (light * lift.x - dark * lift.y)) * env_lod_tinted(l, ENV_LEVELS, 0.0) / PRO_KEY;
+            }
+            // (Measured as it shows on screen: the shoulders below would take its whites, which
+            // Apple's model shows at 255 facing the key, down to ~240.)
+            pro_display = true;
+            c = pro_unshoulder(c);
+        }
         // A broad directional reflection lobe gives brushed titanium a satin sweep.
         // Other materials keep the existing isotropic shading path.
         if (in.uv.y < 0.0) {
@@ -1442,9 +1579,9 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
         // unbroken sweep across the ring of cover glass and the opening inside it.
-        if (in.material > 5.5) {
+        if (in.material > 5.5 && !backlit) {
             // Frosted glass: a soft substrate beneath a separate dielectric coat.
-            let coat_f = fresnel(ndv, 0.04);
+            let coat_f = fresnel(ndv, 0.04) * select(1.0, PHONE_COAT, g.laptop_hinge.w < -0.5);
             // (Etched, the coat blurs the studio to a sheen. Smoother, it showed a softbox's
             // edge as a line across the back when the device faced the light.)
             let coat_rough = sqrt(0.36 * 0.36 + spec_aa);
@@ -1511,7 +1648,7 @@ fn phone_color(in: VOut) -> vec3<f32> {
     // A shoulder on the brightest tones: a pale device turned square to the key light went to
     // flat white over its whole back, the camera plateau lost in it. Below 0.6 nothing changes.
     let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
-    if (lum > 0.6) {
+    if (lum > 0.6 && !pro_display) {
         c *= (0.6 + 0.34 * (1.0 - exp(-(lum - 0.6) / 0.34))) / lum;
     }
     return c;
