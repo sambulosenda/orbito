@@ -477,7 +477,11 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let lid_bottom = -d.half_h - CHIN;
     let lid_half = Vec2::new(d.half_w, (d.half_h - lid_bottom) / 2.0);
     let lid_mid = (d.half_h + lid_bottom) / 2.0;
-    slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, aluminium, aluminium);
+    // The lid's back: the same aluminium, but rougher on silver. (At the base's 0.36 it mirrored
+    // the softbox as a hard diagonal band across the lid; a real one, and Matte's, is one soft
+    // gradient. Space black, rougher already, was soft.)
+    let lid_back: Part = (MAT_PBR, alu, if color == DeviceColor::Black { alu_pbr } else { [alu_pbr[0], 0.55] });
+    slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, lid_back, aluminium);
     // The notch: a black tab hanging into the top of the screen, over the picture.
     let notch_z = d.screen_z + 0.0006;
     // (It runs up into the bezel by more than its corners' radius, so only its lower corners
