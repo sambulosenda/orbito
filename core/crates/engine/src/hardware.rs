@@ -81,9 +81,39 @@ struct Palette {
     camera_control: Finish,
     /// The maker's mark: a mirror in the back glass's colour.
     logo: Finish,
+    /// The iPhone 17's camera pill: anodised aluminium a deeper shade of the glass's colour.
+    accent: [f32; 3],
 }
 
 impl Palette {
+    /// `color` as `model` has it: the iPhone 17's black and white are its own (a grey glass, a
+    /// warmer white), not the Pro's or the Galaxy's.
+    fn of_device(model: DeviceSize, color: DeviceColor) -> Self {
+        let mut pal = Palette::of(color);
+        // The 17's pill, from Matte's flat-on render of Apple's model: lavender reads 161,147,175
+        // over its top, sage 131,146,127, mist blue 132,152,173, white 170, black 100.
+        if model == DeviceSize::Iphone17 {
+            pal.accent = match color {
+                DeviceColor::Lavender => [0.172, 0.13, 0.215],
+                DeviceColor::Sage => [0.097, 0.134, 0.086],
+                DeviceColor::MistBlue => [0.088, 0.142, 0.205],
+                DeviceColor::White => [0.195, 0.195, 0.198],
+                _ => [0.02, 0.02, 0.02],
+            };
+        }
+        match (model, color) {
+            (DeviceSize::Iphone17, DeviceColor::Black) => pal.recolor([0.105, 0.11, 0.113], [0.063, 0.063, 0.063]),
+            (DeviceSize::Iphone17, DeviceColor::White) => pal.recolor([0.708, 0.715, 0.72], [0.899, 0.899, 0.908]),
+            _ => {}
+        }
+        pal
+    }
+
+    /// The same parts in other colours: `metal_c` for the frame and `glass_c` for the back glass.
+    fn recolor(&mut self, metal_c: [f32; 3], glass_c: [f32; 3]) {
+        *self = Palette { accent: self.accent, ..Palette::with(metal_c, glass_c) };
+    }
+
     fn of(color: DeviceColor) -> Self {
         // Linear colours: bead-blasted aluminium and iPhone 18 Pro's colour-matched frosted back glass.
         let (metal_c, glass_c): ([f32; 3], [f32; 3]) = match color {
@@ -103,7 +133,20 @@ impl Palette {
             DeviceColor::CobaltViolet => ([0.14, 0.12, 0.26], [0.097, 0.08, 0.216]),
             DeviceColor::SilverShadow => ([0.45, 0.46, 0.48], [0.40, 0.41, 0.43]),
             DeviceColor::White => ([0.62, 0.62, 0.62], [0.80, 0.80, 0.79]),
+            // iPhone 17's: an anodised frame a shade off its colour glass.
+            DeviceColor::Lavender => ([0.61, 0.55, 0.665], [0.899, 0.832, 0.923]),
+            DeviceColor::Sage => ([0.407, 0.479, 0.381], [0.561, 0.67, 0.561]),
+            DeviceColor::MistBlue => ([0.468, 0.571, 0.658], [0.485, 0.656, 0.847]),
+            // iPhone Air's: polished titanium round frosted glass.
+            DeviceColor::SkyBlue => ([0.515, 0.571, 0.61], [0.744, 0.806, 0.83]),
+            DeviceColor::LightGold => ([0.617, 0.584, 0.515], [0.806, 0.791, 0.751]),
+            DeviceColor::CloudWhite => ([0.617, 0.617, 0.61], [0.791, 0.798, 0.788]),
+            DeviceColor::SpaceBlack => ([0.184, 0.184, 0.178], [0.005, 0.005, 0.005]),
         };
+        Palette::with(metal_c, glass_c)
+    }
+
+    fn with(metal_c: [f32; 3], glass_c: [f32; 3]) -> Self {
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         // Antenna lines: plastic matched to the metal, a little duller and greyer.
         let grey = (metal_c[0] + metal_c[1] + metal_c[2]) / 3.0;
@@ -124,6 +167,7 @@ impl Palette {
             // Polished, not a mirror: a mirror is white facing the light and near black off
             // it, and either way the first thing on the back the eye goes to.
             logo: Finish { kind: MAT_PBR, color: glass_c.map(|c| (c * 1.2 + 0.03).min(1.0)), pbr: [0.4, 0.24], grain: 0.0 },
+            accent: glass_c.map(|c| c * 0.19 + 0.012),
         }
     }
 }
@@ -472,7 +516,7 @@ pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Me
 /// one's), as its width, height and middle from the top, each a share of the screen's (zeros:
 /// none). The pill grows to cover it, so there's one island, not one inside another.
 pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
-    let mut pal = Palette::of(d.model.fit(color));
+    let mut pal = Palette::of_device(d.model, d.model.fit(color));
     let tablet = is_tablet(d.screen.x / d.screen.y);
     let android = !tablet && d.model.android();
     if !tablet && !android {
@@ -485,6 +529,11 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         pal.back_glass.kind = MAT_COATED;
         pal.back_glass.pbr = [0.0, 0.40];
         pal.back_glass.grain = 0.0;
+        if d.model == DeviceSize::Air {
+            // The Air's frame and camera bar are polished titanium.
+            pal.body = metal(pal.body.color, 0.16);
+            pal.button = metal(pal.button.color, 0.14);
+        }
     }
     if android && d.model == DeviceSize::Galaxy {
         // Satin metal round frosted glass, a Galaxy Black darker than an iPhone's.
@@ -568,7 +617,11 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         b.at(translate(0.0, 0.0, -hd) * Mat4::from_rotation_y(PI), |b| {
             // Shrunk about the top edge, which the camera is set against.
             b.at(translate(0.0, 1.0, 0.0) * Mat4::from_scale(Vec3::splat(k)) * translate(0.0, -1.0, 0.0), |b| {
-                back_hardware(b, w / k, corner / k, 2.0 / k, logo);
+                match d.model {
+                    DeviceSize::Iphone17 => iphone17_back(b, w / k, corner / k, 2.0 / k, logo),
+                    DeviceSize::Air => air_back(b, w / k, corner / k, 2.0 / k, logo),
+                    _ => back_hardware(b, w / k, corner / k, 2.0 / k, logo),
+                }
             });
         });
 
@@ -580,8 +633,23 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         let sapphire = metal(pal.camera_control.color.map(|c| c * 0.55), 0.05);
         // Placed by their distance from the top edge, which is the same on every phone.
         let at = |y: f32, half_len: f32, height: f32, f: Finish| (1.0 - (1.0 - y) * k, half_len * k, height, f);
-        let right = [at(-0.33, 0.078, 0.0006, sapphire), at(0.36, 0.115, 0.0062, pal.button)];
-        let left = [at(0.25, 0.066, 0.0062, pal.button), at(0.43, 0.066, 0.0062, pal.button), at(0.615, 0.036, 0.0062, pal.button)];
+        // On the 17 and the Air, as Matte's renders of Apple's models measure them: (middle, length)
+        // in millimetres from the top edge.
+        let mm = |middle: f32, length: f32, height: f32, f: Finish| at(1.0 - middle / 75.0, length / 150.0, height, f);
+        let (right, left) = match d.model {
+            DeviceSize::Iphone17 => (
+                [mm(102.7, 18.6, 0.0006, sapphire), mm(56.2, 18.8, 0.0062, pal.button)],
+                [mm(64.1, 11.8, 0.0062, pal.button), mm(48.7, 11.8, 0.0062, pal.button), mm(33.25, 7.1, 0.0062, pal.button)],
+            ),
+            DeviceSize::Air => (
+                [mm(105.95, 17.1, 0.0006, sapphire), mm(54.15, 17.9, 0.0062, pal.button)],
+                [mm(61.55, 11.1, 0.0062, pal.button), mm(46.65, 11.1, 0.0062, pal.button), mm(31.9, 6.6, 0.0062, pal.button)],
+            ),
+            _ => (
+                [at(-0.33, 0.078, 0.0006, sapphire), at(0.36, 0.115, 0.0062, pal.button)],
+                [at(0.25, 0.066, 0.0062, pal.button), at(0.43, 0.066, 0.0062, pal.button), at(0.615, 0.036, 0.0062, pal.button)],
+            ),
+        };
         for (side, buttons) in [(1.0, &right[..]), (-1.0, &left[..])] {
             let frame = translate(side * w, 0.0, 0.0) * Mat4::from_rotation_y(side * FRAC_PI_2) * Mat4::from_rotation_z(FRAC_PI_2);
             // The frame scales local Z here (it's the phone's X), so undo it: buttons stand the
@@ -641,7 +709,9 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
             // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
-            let (mut half_w, mut half_h) = (0.205 * sw * k, 0.039 * sh * k);
+            // The 17 and the Air keep the 17 Pro's wider one.
+            let wide = if matches!(d.model, DeviceSize::Iphone17 | DeviceSize::Air) { 1.0 / 0.65 } else { 1.0 };
+            let (mut half_w, mut half_h) = (0.205 * sw * k * wide, 0.039 * sh * k);
             let mut mid = sh * (1.0 - 0.068 * k);
             if island[0] > 0.0 && island[1] > 0.0 {
                 // The recording's island, a touch over (its edge is soft), and this one, as one pill.
@@ -775,21 +845,7 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
     // Flash, microphone and enlarged LiDAR scanner in a column at the right.
     let aux_x = plat_w - 0.034 - lens_r * 0.62;
     let aux_trim = Finish { pbr: [pal.body.pbr[0], 0.46], ..pal.body };
-    b.at(translate(aux_x, plat_y + stack, plat_z), |b| {
-        let r = lens_r * 0.36;
-        let ring = circle(r, 64);
-        b.skirt(&ring, 0.0045, DECAL, pal.body, 0.16);
-        let z = 0.0006 + DECAL;
-        let rim = [(0.0, DECAL, 0.28, 0.96), (-r * 0.14, z, 0.0, 1.0)];
-        b.sweep_leaving_normals(&ring, &rim, aux_trim, &[]);
-        // Adaptive True Tone diffuser with moulded Fresnel rings over the dual-tone LED.
-        b.cap(&ring, -r * 0.14, z, FLASH_DIFFUSER);
-        for at in [0.30, 0.46, 0.60] {
-            b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.045), z + DECAL)], FLASH_RING);
-        }
-        b.cap(&ring, -r * 0.68, z + 2.0 * DECAL, FLASH_LED);
-        b.cap(&ring, -r * 0.84, z + 3.0 * DECAL, FLASH_CORE);
-    });
+    b.at(translate(aux_x, plat_y + stack, plat_z), |b| flash(b, lens_r * 0.36, aux_trim));
     b.at(translate(aux_x, plat_y - stack, plat_z), |b| {
         // LiDAR scanner: larger transmitter window flush in a smooth machined trim bezel, behind glass.
         let r = lens_r * 0.37;
@@ -803,13 +859,135 @@ fn back_hardware(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
         b.cap(&ring, -r * 0.56, z + DECAL, SENSOR_CORE);
         b.glazed = false;
     });
-    b.at(translate(aux_x, plat_y, plat_z), |b| {
-        // Rear acoustic microphone port with a subtle chamfered rim.
-        let r = 0.0078;
-        let ring = circle(r, 18);
-        b.sweep(&ring, &[(0.0022, DECAL), (0.0, DECAL)], pal.lens_ring);
-        b.cap(&ring, 0.0, DECAL, HOLE);
+    b.at(translate(aux_x, plat_y, plat_z), mic);
+}
+
+/// The flash, `r` across: an Adaptive True Tone diffuser with moulded Fresnel rings over the
+/// dual-tone LED, in a `trim` rim.
+fn flash(b: &mut Builder, r: f32, trim: Finish) {
+    let pal = b.pal;
+    let ring = circle(r, 64);
+    b.skirt(&ring, 0.0045, DECAL, pal.body, 0.16);
+    let z = 0.0006 + DECAL;
+    let rim = [(0.0, DECAL, 0.28, 0.96), (-r * 0.14, z, 0.0, 1.0)];
+    b.sweep_leaving_normals(&ring, &rim, trim, &[]);
+    b.cap(&ring, -r * 0.14, z, FLASH_DIFFUSER);
+    for at in [0.30, 0.46, 0.60] {
+        b.sweep(&ring, &[(-r * at, z + DECAL), (-r * (at + 0.045), z + DECAL)], FLASH_RING);
+    }
+    b.cap(&ring, -r * 0.68, z + 2.0 * DECAL, FLASH_LED);
+    b.cap(&ring, -r * 0.84, z + 3.0 * DECAL, FLASH_CORE);
+}
+
+/// The rear microphone: a hole with a subtle chamfered rim.
+fn mic(b: &mut Builder) {
+    let pal = b.pal;
+    let r = 0.0078;
+    let ring = circle(r, 18);
+    b.sweep(&ring, &[(0.0022, DECAL), (0.0, DECAL)], pal.lens_ring);
+    b.cap(&ring, 0.0, DECAL, HOLE);
+}
+
+/// A raised camera plateau `half_w` × `half_h` round its middle, its ends round (a pill),
+/// standing `z` off the back: a cove sweeping out of the surface it stands on and rolling over
+/// into its flat top.
+fn plateau(b: &mut Builder, half_w: f32, half_h: f32, z: f32, foot: f32, shoulder: f32, finish: Finish) {
+    let ring = outline(half_w, half_h, half_w.min(half_h) * 0.999, 40);
+    b.skirt(&ring, foot + z * 0.68, DECAL, finish, 0.32);
+    let steps = 16usize;
+    let s_curve: Vec<(f32, f32)> = (0..=steps)
+        .map(|k| {
+            let t = k as f32 / steps as f32;
+            let ease = t * t * (3.0 - 2.0 * t);
+            (foot * (1.0 - t).powf(1.85) - shoulder * t.powf(1.65), z * ease)
+        })
+        .collect();
+    b.sweep(&ring, &s_curve, finish);
+    b.cap(&ring, -shoulder, z, finish);
+}
+
+/// Colour glass over the whole back, `inset` in from the outline, with the maker's mark in its
+/// middle. `w` is the phone's half width, `corner` its corner and `tall` its height, its top edge
+/// at y = 1.
+fn glass_back(b: &mut Builder, w: f32, corner: f32, tall: f32, inset: f32, logo: bool) {
+    let pal = b.pal;
+    b.at(translate(0.0, 1.0 - tall * 0.5, 0.0), |b| {
+        let ring = squircle_outline(w - inset, tall * 0.5 - inset, (corner - inset).max(0.02), 64);
+        b.skirt(&ring, 0.0035, DECAL, pal.body, 0.16);
+        b.sweep(&ring, &[(0.0, DECAL), (-0.0024, 1.5 * DECAL)], pal.back_glass);
+        b.cap(&ring, -0.0024, 1.5 * DECAL, pal.back_glass);
+        if logo {
+            for outline in crate::logo::OUTLINES {
+                let points: Vec<Vec2> = outline.iter().map(|p| Vec2::from(*p) * 0.215).collect();
+                b.fill(&points, 2.5 * DECAL, pal.logo);
+            }
+        }
     });
+}
+
+/// iPhone 17's back, measured off Matte's render of Apple's model (millimetres from the
+/// viewer's left and from the top, looking at the back): colour glass to the frame, the wide
+/// and ultra-wide lenses one over the other in a pill 21.5 × 39 mm, the microphone between
+/// them at its edge and the flash on the glass beside it.
+fn iphone17_back(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
+    // The pill and the mark are the glass's colour, deeper: the pill's anodised aluminium about
+    // a third as bright and twice as saturated (Matte's lavender pill measures 133,121,145 on
+    // glass of 214,207,217), the mark the glass's shade a little more saturated.
+    let glass = b.pal.back_glass.color;
+    let mean = (glass[0] + glass[1] + glass[2]) / 3.0;
+    let saturated = glass.map(|c| (mean + (c - mean) * 1.4).max(0.0));
+    b.pal.logo = Finish { kind: MAT_COATED, color: saturated.map(|c| (c * 0.98 + 0.01).min(1.0)), pbr: [0.0, 0.3], grain: 0.0 };
+    let pal = b.pal;
+    let mm = 1.0 / 75.0;
+    let at = |x: f32, y: f32| (-w + x * mm, 1.0 - y * mm);
+    glass_back(b, w, corner, tall, 0.8 * mm, logo);
+    let top = 1.5 * DECAL;
+    let pill_z = 0.75 * mm;
+    let pill = Finish { kind: MAT_PBR, color: b.pal.accent, pbr: [0.3, 0.42], grain: 0.0 };
+    let (px, py) = at(13.75, 22.0);
+    b.at(translate(px, py, top), |b| plateau(b, 10.75 * mm, 19.5 * mm, pill_z, 0.5 * mm, 0.45 * mm, pill));
+    b.pal.body = Finish { kind: MAT_PBR, color: pill.color, pbr: [0.6, 0.36], grain: 0.0 };
+    // The lens rings are satin aluminium a light shade of the glass's colour (flat-on, polished
+    // metal would mirror the dark studio).
+    b.pal.lens_ring = Finish { kind: MAT_PBR, color: saturated.map(|c| c * 0.55), pbr: [0.25, 0.4], grain: 0.0 };
+    for (y, barrel, element) in [(12.8, 0.60, 0.34), (30.75, 0.52, 0.25)] {
+        let (x, y) = at(13.2, y);
+        b.at(translate(x, y, top + pill_z), |b| lens(b, 8.0 * mm, barrel, element, LensKind::Standard, pill));
+    }
+    b.pal = pal;
+    let (x, y) = at(20.6, 21.9);
+    b.at(translate(x, y, top + pill_z), mic);
+    let trim = Finish { pbr: [pal.body.pbr[0], 0.46], ..pal.body };
+    let (x, y) = at(30.4, 22.35);
+    b.at(translate(x, y, top), |b| flash(b, 3.0 * mm, trim));
+}
+
+/// iPhone Air's back, measured as the 17's: frosted glass to the frame and a polished bar across
+/// the top, 66.3 × 24.3 mm and 3 mm proud, with the lens at its left and the microphone and
+/// flash at its right.
+fn air_back(b: &mut Builder, w: f32, corner: f32, tall: f32, logo: bool) {
+    let pal = b.pal;
+    let mm = 1.0 / 75.0;
+    let at = |x: f32, y: f32| (-w + x * mm, 1.0 - y * mm);
+    glass_back(b, w, corner, tall, 0.8 * mm, logo);
+    let top = 1.5 * DECAL;
+    let bar_z = 3.0 * mm;
+    // The bar is satin, the frame's colour a little lighter than the glass; only the frame is
+    // polished.
+    let bar = Finish { kind: MAT_COATED, color: pal.back_glass.color.map(|c| (c * 1.25 + 0.012).min(1.0)), pbr: [0.0, 0.46], grain: 0.0 };
+    let (_, by) = at(0.0, 15.15);
+    b.at(translate(0.0, by, top), |b| plateau(b, w - 4.2 * mm, 12.15 * mm, bar_z, 1.0 * mm, 0.8 * mm, bar));
+    b.pal.body = Finish { kind: MAT_PBR, color: bar.color, pbr: [0.6, 0.36], grain: 0.0 };
+    // Its lens ring is the frame's polished titanium.
+    b.pal.lens_ring = metal(pal.body.color.map(|c| (c * 1.1).min(1.0)), 0.12);
+    let (x, y) = at(15.7, 15.3);
+    b.at(translate(x, y, top + bar_z), |b| lens(b, 7.8 * mm, 0.60, 0.34, LensKind::Standard, bar));
+    let (x, y) = at(51.3, 15.3);
+    b.at(translate(x, y, top + bar_z), mic);
+    let trim = Finish { pbr: [pal.body.pbr[0], 0.46], ..pal.body };
+    let (x, y) = at(58.5, 15.3);
+    b.at(translate(x, y, top + bar_z), |b| flash(b, 3.05 * mm, trim));
+    b.pal = pal;
 }
 
 /// A camera's cover glass and what's seen through it, drawn by the shader (`MAT_OPTIC`): a disc
@@ -1636,6 +1814,31 @@ mod tests {
             assert!((got - want).abs() < 0.05, "{got} mm thick, not {want}");
         }
         assert!((pixel.1 - xl.1).abs() < 0.05 && galaxy.1 < pixel.1 * 0.7, "corners {pixel:?} {xl:?} {galaxy:?}");
+    }
+
+    #[test]
+    fn iphone_17_and_air_are_true_to_size() {
+        for model in [DeviceSize::Iphone17, DeviceSize::Air] {
+            for color in [DeviceColor::Black, DeviceColor::Lavender, DeviceColor::SkyBlue] {
+                let d = PhoneDims::for_device(1206.0 / 2622.0, 0.134, false, model);
+                let m = detailed_body(&d, color, true);
+                assert_sound(&m);
+                let (lo, hi) = bounds(&m);
+                assert!(hi.y <= d.half_h + 0.01 && lo.y >= -d.half_h - 0.01, "{model:?}");
+                assert!(m.vertices.len() > detailed_body(&d, color, false).vertices.len() + 100, "{model:?}: no logo");
+            }
+        }
+        // 7.95 and 5.64 mm thick; the Air's camera bar stands about 3 mm off its back, its lens
+        // another 1.5 on top.
+        let thick = |model: DeviceSize, height: f32| {
+            let d = PhoneDims::for_device(0.46, 0.134, false, model);
+            (d.half_depth * height, d)
+        };
+        let ((t17, _), (tair, air)) = (thick(DeviceSize::Iphone17, 149.6), thick(DeviceSize::Air, 156.2));
+        assert!((t17 - 7.95).abs() < 0.05 && (tair - 5.64).abs() < 0.05, "{t17} {tair}");
+        let (lo, _) = bounds(&detailed_body(&air, DeviceColor::SkyBlue, true));
+        let proud = (-lo.z - air.half_depth) * 156.2 / 2.0;
+        assert!(proud > 4.0 && proud < 5.0, "the Air's camera stands {proud} mm proud");
     }
 
     #[test]
