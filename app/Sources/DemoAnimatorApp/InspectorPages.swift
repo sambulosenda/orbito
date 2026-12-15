@@ -1052,6 +1052,13 @@ extension DeviceColor {
         case .cobaltViolet: "Cobalt Violet"
         case .silverShadow: "Silver Shadow"
         case .white: "White"
+        case .lavender: "Lavender"
+        case .sage: "Sage"
+        case .mistBlue: "Mist Blue"
+        case .skyBlue: "Sky Blue"
+        case .lightGold: "Light Gold"
+        case .cloudWhite: "Cloud White"
+        case .spaceBlack: "Space Black"
         case .green: "Green"
         case .pink: "Pink"
         case .yellow: "Yellow"
@@ -1074,6 +1081,13 @@ extension DeviceColor {
         case .cobaltViolet: Color(red: 0.36, green: 0.32, blue: 0.53)
         case .silverShadow: Color(red: 0.67, green: 0.68, blue: 0.70)
         case .white: Color(red: 0.93, green: 0.93, blue: 0.92)
+        case .lavender: Color(red: 0.84, green: 0.81, blue: 0.85)
+        case .sage: Color(red: 0.69, green: 0.74, blue: 0.69)
+        case .mistBlue: Color(red: 0.65, green: 0.73, blue: 0.82)
+        case .skyBlue: Color(red: 0.78, green: 0.80, blue: 0.82)
+        case .lightGold: Color(red: 0.80, green: 0.79, blue: 0.76)
+        case .cloudWhite: Color(red: 0.92, green: 0.92, blue: 0.91)
+        case .spaceBlack: Color(red: 0.15, green: 0.15, blue: 0.15)
         case .green: Color(red: 0.45, green: 0.72, blue: 0.56)
         case .pink: Color(red: 0.94, green: 0.62, blue: 0.67)
         case .yellow: Color(red: 0.97, green: 0.81, blue: 0.38)

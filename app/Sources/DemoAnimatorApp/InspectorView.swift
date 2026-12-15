@@ -1468,6 +1468,8 @@ struct DeviceModelPicker: View {
     private static let phones: [(tag: String, name: String, size: DeviceSize)] = [
         ("pro", "iPhone 18 Pro", .pro),
         ("pro-max", "iPhone 18 Pro Max", .proMax),
+        ("iphone-17", "iPhone 17", .iphone17),
+        ("air", "iPhone Air", .air),
         ("duo", "iPhone Duo", .duo),
         ("android", "Pixel 10 Pro", .android),
         ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),
@@ -1525,7 +1527,7 @@ struct DeviceModelPicker: View {
                 Text("Studio Display").tag("monitor")
                 Text("Studio Display XDR").tag("monitor-xdr")
             } else if tablet {
-                Text("iPad Pro").tag("tablet")
+                Text(model.preview.tabletName).tag("tablet")
                 Text("iPhone Duo").tag("duo")
                 Text("Apple Watch").tag("watch")
                 Text("Apple Watch Ultra").tag("watch-ultra")
