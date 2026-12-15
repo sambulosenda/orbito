@@ -99,6 +99,7 @@ pub enum DeviceSize {
     /// in a column at the top left of the back.
     Galaxy,
     /// A laptop (see `laptop.rs`): the screen in its lid, a base with a keyboard and trackpad.
+    /// A 14-inch MacBook Pro.
     Laptop,
     /// Foldable iPhone Duo (see `duo.rs`): dual titanium halves, articulated hinge, curved inner
     /// 7.6" folding OLED display and 5.4" outer cover display.
@@ -113,12 +114,19 @@ pub enum DeviceSize {
     /// A 3D Studio Display XDR: a thinner panel on an arm and an upright plate (see
     /// `monitor_xdr.rs`).
     MonitorXdr,
+    /// A 16-inch MacBook Pro: the 14-inch's hardware, true to size, on a larger body.
+    Laptop16,
 }
 
 impl DeviceSize {
     /// Any of the Android phones.
     pub fn android(self) -> bool {
         matches!(self, DeviceSize::Android | DeviceSize::PixelXl | DeviceSize::Galaxy)
+    }
+
+    /// Either laptop: the 14-inch (`Laptop`) or the 16-inch.
+    pub fn laptop(self) -> bool {
+        matches!(self, DeviceSize::Laptop | DeviceSize::Laptop16)
     }
 
     /// Either of the displays on a stand.
@@ -134,7 +142,7 @@ impl DeviceSize {
             DeviceSize::Android => 150.0 / 152.8,
             DeviceSize::PixelXl => 150.0 / 162.8,
             DeviceSize::Galaxy => 150.0 / 163.6,
-            DeviceSize::Laptop => 1.0,
+            DeviceSize::Laptop | DeviceSize::Laptop16 => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
             DeviceSize::Monitor | DeviceSize::MonitorXdr => 1.0,
@@ -203,9 +211,9 @@ impl PhoneDims {
 
     /// As `for_screen_aspect`, for a given phone. A tablet or the flat look is the same whichever.
     pub fn for_device(screen_aspect: f32, corner_r: f32, flat: bool, size: DeviceSize) -> Self {
-        if size == DeviceSize::Laptop {
+        if size.laptop() {
             // The flat look: the lid alone, a plain slab.
-            let mut d = crate::laptop::dims(screen_aspect);
+            let mut d = crate::laptop::dims(screen_aspect, size);
             if flat {
                 d.flat = true;
                 d.base = None;
@@ -451,7 +459,7 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     if d.flat {
         return flat_body(d);
     }
-    if d.model == DeviceSize::Laptop {
+    if d.model.laptop() {
         return crate::laptop::body(d, color, logo);
     }
     if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
@@ -522,12 +530,12 @@ pub fn phone_screen(d: &PhoneDims) -> Mesh {
     let r = d.screen_corner_r();
     let mut ring: Vec<Vec2> = if d.model.monitor() {
         vec![Vec2::new(sh.x, sh.y), Vec2::new(-sh.x, sh.y), Vec2::new(-sh.x, -sh.y), Vec2::new(sh.x, -sh.y)]
-    } else if d.model == DeviceSize::Laptop {
+    } else if d.model.laptop() {
         outline(sh.x, sh.y, r, 32).into_iter().map(|(p, _)| p).collect()
     } else {
         squircle_outline(sh.x, sh.y, r, 64).into_iter().map(|(p, _)| p).collect()
     };
-    if d.model == DeviceSize::Laptop {
+    if d.model.laptop() {
         // A MacBook's display is rounded at the top only: its bottom corners run square into
         // the chin.
         for p in &mut ring {

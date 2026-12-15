@@ -573,7 +573,7 @@ extension AgentBridge {
         let choices = Self.deviceChoices
         if let name = args["device"] as? String {
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop, macbook-pro-16, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
             }
             parts.append("Device")
             changes.append {
@@ -718,7 +718,7 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "laptop", "laptop16": "macbook-pro-16", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
         if let scene = model.scene {
             r["scene"] = ["id": scene.id, "brightness": Double(scene.brightness), "screen": scene.mainScreen ?? "auto"] as [String: Any]
         }
@@ -728,14 +728,14 @@ extension AgentBridge {
             r["stage_mood"] = model.style.stageMood.id
             r["stage_prop_mask"] = Int(model.style.stagePropMask)
         }
-        if !model.style.screenOnly, ![.laptop, .duo].contains(model.style.deviceSize) {
+        if !model.style.screenOnly, ![.laptop, .laptop16, .duo].contains(model.style.deviceSize) {
             r["device_color"] = DeviceColor.names.first { $0.1 == model.style.deviceColor }?.0
         }
         if model.style.deviceSize == .duo {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
         }
-        if model.style.deviceSize == .laptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
+        if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         let st = model.style
         r["camera"] = ["orbit": Double(st.cameraYawDeg), "tilt": Double(st.cameraPitchDeg), "pan_x": Double(st.cameraPanX),
@@ -848,7 +848,7 @@ extension AgentBridge {
 extension AgentBridge {
     /// The devices an agent can name, for Device 1 (set_style) and the others (edit_devices).
     static let deviceChoices: [String: (size: DeviceSize?, screenOnly: Bool)] = [
-            "screen": (nil, true), "laptop": (.laptop, false), "monitor": (.monitor, false), "studio-display": (.monitor, false),
+            "screen": (nil, true), "laptop": (.laptop, false), "macbook-pro-14": (.laptop, false), "macbook-pro-16": (.laptop16, false), "laptop-16": (.laptop16, false), "monitor": (.monitor, false), "studio-display": (.monitor, false),
             "monitor-xdr": (.monitorXdr, false), "studio-display-xdr": (.monitorXdr, false),
             "iphone-pro": (.pro, false), "iphone-pro-max": (.proMax, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
             "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),

@@ -1487,7 +1487,7 @@ struct DeviceModelPicker: View {
         InspectorPicker("Model", selection: Binding(
             get: {
                 if let current { return "file:" + current.family.id }
-                if computer { return model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : "laptop" }
+                if computer { return model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : model.style.deviceSize == .laptop16 ? "laptop-16" : "laptop" }
                 if model.style.deviceSize == .duo { return "duo" }
                 if model.style.deviceSize == .watch { return "watch" }
                 if model.style.deviceSize == .watchUltra { return "watch-ultra" }
@@ -1496,10 +1496,11 @@ struct DeviceModelPicker: View {
                 return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
             },
             set: { tag in
-                if tag == "laptop" {
+                if tag == "laptop" || tag == "laptop-16" {
+                    let size: DeviceSize = tag == "laptop" ? .laptop : .laptop16
                     model.style.deviceModel = ""
-                    model.style.deviceSize = .laptop
-                    model.style.deviceColor = DeviceSize.laptop.fitting(model.style.deviceColor)
+                    model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
                 } else if tag == "monitor" || tag == "monitor-xdr" {
                     let size: DeviceSize = tag == "monitor" ? .monitor : .monitorXdr
                     model.style.deviceModel = ""
@@ -1519,7 +1520,8 @@ struct DeviceModelPicker: View {
                 }
             })) {
             if computer {
-                Text("MacBook Pro").tag("laptop")
+                Text("MacBook Pro 14\"").tag("laptop")
+                Text("MacBook Pro 16\"").tag("laptop-16")
                 Text("Studio Display").tag("monitor")
                 Text("Studio Display XDR").tag("monitor-xdr")
             } else if tablet {

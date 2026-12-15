@@ -411,6 +411,8 @@ pub enum DeviceSize {
     Monitor,
     /// A 3D Studio Display XDR on its arm and upright stand.
     MonitorXdr,
+    /// A 16-inch laptop.
+    Laptop16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -465,6 +467,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::PixelXl => engine::mesh::DeviceSize::PixelXl,
         DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
+        DeviceSize::Laptop16 => engine::mesh::DeviceSize::Laptop16,
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,

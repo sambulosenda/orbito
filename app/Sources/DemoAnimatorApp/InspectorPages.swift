@@ -1102,7 +1102,7 @@ struct DeviceLookSection: View {
             let screenOnly = model.style.screenOnly
             // A computer's screen (a Mac app, a website) goes on a laptop; a phone's or a tablet's
             // on the phone or tablet its shape says.
-            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || [.laptop, .monitor, .monitorXdr].contains(model.style.deviceSize)
+            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || [.laptop, .laptop16, .monitor, .monitorXdr].contains(model.style.deviceSize)
             // The Flat look shows the recording in a device frame: one of Bezelcut's own, or one the
             // user added (Settings › Device Frames).
             let bezel = Bezels.bezelID(deviceModel: model.style.deviceModel) != nil
@@ -1180,7 +1180,7 @@ struct DeviceLookSection: View {
                     model.style.screenOnly = kind == .screen
                     if kind != .screen {
                         model.style.flat = kind == .flat
-                        if computer && !model.style.deviceSize.isMonitor { model.style.deviceSize = .laptop }
+                        if computer && !model.style.deviceSize.isMonitor && !model.style.deviceSize.isLaptop { model.style.deviceSize = .laptop }
                     }
                     // Flat is a device picture where one of the recording's kind is added;
                     // the realistic device is drawn.
@@ -1218,7 +1218,7 @@ struct DeviceLookSection: View {
                 })
             }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && ![.laptop, .monitor, .monitorXdr, .watch, .watchUltra].contains(model.style.deviceSize) {
+                if !model.style.flat && !model.style.clay && ![.laptop, .laptop16, .monitor, .monitorXdr, .watch, .watchUltra].contains(model.style.deviceSize) {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help(model.style.deviceSize.isAndroid && preview.deviceName != "Tablet"
                               ? "The maker's mark on the back (Google's G, or SAMSUNG). It is the maker's trademark: turn it off for a plain back."
@@ -1586,7 +1586,7 @@ struct DeviceMotionSection: View {
                 ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier, default: resting.motionSpeed)
                 ValueSlider("Bounce", value: $model.style.motionBounce, in: 0...1, format: .bounce, default: resting.motionBounce)
             }
-            if model.style.deviceSize == .laptop && !model.style.flat && !model.style.screenOnly && model.style.deviceModel.isEmpty {
+            if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly && model.style.deviceModel.isEmpty {
                 Toggle("Open the Lid", isOn: $model.style.lidIntro)
                     .help("The laptop starts shut and its lid swings open as it enters")
                 HStack {

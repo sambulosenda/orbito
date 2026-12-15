@@ -35,7 +35,7 @@ extension AgentBridge {
                     throw Refusal("NOT_FOUND", "Say which lid key: id, from describe_project's lid_keys.")
                 }
             }
-            guard model.style.deviceSize == .laptop, !model.style.flat, !model.style.screenOnly else {
+            guard model.style.deviceSize.isLaptop, !model.style.flat, !model.style.screenOnly else {
                 throw Refusal("NOT_A_LAPTOP", "Only a Realistic laptop has a lid: set_style device laptop first.")
             }
             let t0 = model.preview.trimStart

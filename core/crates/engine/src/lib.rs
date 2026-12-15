@@ -2607,7 +2607,7 @@ impl Engine {
         // slower motion takes longer to come in).
         let speed = (st.motion_speed as f64).clamp(0.25, 4.0);
         let poses: Vec<_> = (0..=120)
-            .map(|i| self.cfg.preset.pose_on(st.device_size == mesh::DeviceSize::Laptop, (3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
+            .map(|i| self.cfg.preset.pose_on(st.device_size.laptop(), (3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
             .collect();
         // A motion that brings the device toward the camera frames it close on purpose.
         if poses.iter().map(|p| p.z as f64).sum::<f64>() / poses.len() as f64 > 0.05 {
@@ -2810,7 +2810,7 @@ impl Engine {
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let (rest_dist, lift) = self.rest_framing_for(aspect);
         let pose = self.cfg.preset.pose_on(
-            self.cfg.style.device_size == mesh::DeviceSize::Laptop,
+            self.cfg.style.device_size.laptop(),
             (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
             self.cfg.style.motion_speed as f64,
             self.cfg.style.motion_bounce as f64,
@@ -3244,7 +3244,7 @@ impl Engine {
             (m, tp_s)
         } else {
             let local_t = (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0);
-            let pose = cfg.preset.pose_on(cfg.device_size == mesh::DeviceSize::Laptop, local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+            let pose = cfg.preset.pose_on(cfg.device_size.laptop(), local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
             let tp = transition::pose_at(&cfg.transitions(), t);
             let dm = camera::offset_at(&cfg.device_moves, t);
             let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
@@ -4704,7 +4704,7 @@ pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> came
     let dh = 2.0 * half_h;
     let pose_at = |t: f64| {
         preset.pose_on(
-            st.device_size == mesh::DeviceSize::Laptop,
+            st.device_size.laptop(),
             (t - st.motion_delay.max(0.0) as f64).max(0.0),
             st.motion_speed as f64,
             st.motion_bounce as f64,

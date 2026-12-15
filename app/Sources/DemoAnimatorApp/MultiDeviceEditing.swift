@@ -255,7 +255,7 @@ extension AppModel {
         var track = DeviceTrack(url: url, duration: info.duration, start: 0)
         if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
            let px = try? await loaded.pixelSize() {
-            track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? .laptop : .matching(pixels: px)
+            track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? DeviceSize.laptop(pixels: px) : .matching(pixels: px)
         }
         let colors = track.deviceSize.isAndroid ? track.deviceSize.colors : [.black, .silver, .burgundy, .glacier]
         track.deviceColor = colors[index % colors.count]
@@ -656,7 +656,8 @@ struct DeviceTrackInspector: View {
                     Text("Pixel 10 Pro").tag(DeviceSize.android)
                     Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
                     Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
-                    Text("Laptop").tag(DeviceSize.laptop)
+                    Text("MacBook Pro 14\"").tag(DeviceSize.laptop)
+                    Text("MacBook Pro 16\"").tag(DeviceSize.laptop16)
                     Text("Studio Display").tag(DeviceSize.monitor)
                     Text("Studio Display XDR").tag(DeviceSize.monitorXdr)
                     Text("Apple Watch").tag(DeviceSize.watch)

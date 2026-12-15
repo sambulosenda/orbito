@@ -128,8 +128,18 @@ final class StyleCodingTests: XCTestCase {
         }
     }
 
+    func testA16InchMacBookProsRecordingPlaysOnThe16Inch() {
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3456, height: 2234)), .laptop16)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1728, height: 1117)), .laptop16)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 3024, height: 1964)), .laptop)
+        XCTAssertEqual(DeviceSize.laptop(pixels: CGSize(width: 1920, height: 1080)), .laptop)
+        XCTAssertTrue(DeviceSize.laptop16.isLaptop)
+        XCTAssertEqual(DeviceSize.laptop16.fitting(.white), .silver)
+        XCTAssertEqual(DeviceSize.laptop16.fitting(.black), .black)
+    }
+
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "duo", "watch", "watch-ultra", "monitor", "monitor-xdr"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "android", "pixel-xl", "galaxy", "laptop", "laptop-16", "duo", "watch", "watch-ultra", "monitor", "monitor-xdr"])
         XCTAssertEqual(Set(Stage.names.map(\.0)), ["none", "concrete", "walnut", "oak", "obsidian", "loft", "midnight"])
         XCTAssertEqual(Set(Stage.allCases), Set(Stage.names.map(\.1)))
         for (name, value) in Stage.names { XCTAssertEqual(Stage.named(name), value) }

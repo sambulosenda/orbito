@@ -188,7 +188,7 @@ extension AgentBridge {
         // Which device it is, and its finish (as set_style's are for Device 1).
         if let name = args["device"] as? String {
             guard let size = Self.deviceChoices[name]?.size else {
-                throw Refusal("BAD_REQUEST", "device is laptop, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
+                throw Refusal("BAD_REQUEST", "device is laptop, macbook-pro-16, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
             }
             guard !t.isFaceCam else { throw Refusal("BAD_REQUEST", "A face cam has no device round it.") }
             t.deviceSize = size
