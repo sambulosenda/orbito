@@ -1468,6 +1468,8 @@ struct DeviceModelPicker: View {
     private static let phones: [(tag: String, name: String, size: DeviceSize)] = [
         ("pro", "iPhone 18 Pro", .pro),
         ("pro-max", "iPhone 18 Pro Max", .proMax),
+        ("iphone-17", "iPhone 17", .iphone17),
+        ("air", "iPhone Air", .air),
         ("duo", "iPhone Duo", .duo),
         ("android", "Pixel 10 Pro", .android),
         ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),
@@ -1482,17 +1484,18 @@ struct DeviceModelPicker: View {
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
         let computer = genericName == "Computer"
-        // A computer's screen can use MacBook Pro, Studio Display or Studio Display XDR; a tablet-shaped recording can
+        // A computer's screen can use MacBook Pro, iMac, Studio Display or Studio Display XDR; a tablet-shaped recording can
         // be iPad Pro, the unfolded iPhone Duo or Apple Watch; a phone-shaped recording can be any phone.
         InspectorPicker("Model", selection: Binding(
             get: {
                 if let current { return "file:" + current.family.id }
-                if computer { return model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : model.style.deviceSize == .laptop16 ? "laptop-16" : "laptop" }
+                if computer { return model.style.deviceSize == .imac ? "imac" : model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : model.style.deviceSize == .laptop16 ? "laptop-16" : "laptop" }
                 if model.style.deviceSize == .duo { return "duo" }
                 if model.style.deviceSize == .watch { return "watch" }
                 if model.style.deviceSize == .watchUltra { return "watch-ultra" }
                 if model.style.deviceSize == .monitor { return "monitor" }
                 if model.style.deviceSize == .monitorXdr { return "monitor-xdr" }
+                if model.style.deviceSize == .imac { return "imac" }
                 return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
             },
             set: { tag in
@@ -1501,8 +1504,8 @@ struct DeviceModelPicker: View {
                     model.style.deviceModel = ""
                     model.style.deviceSize = size
                     model.style.deviceColor = size.fitting(model.style.deviceColor)
-                } else if tag == "monitor" || tag == "monitor-xdr" {
-                    let size: DeviceSize = tag == "monitor" ? .monitor : .monitorXdr
+                } else if tag == "monitor" || tag == "monitor-xdr" || tag == "imac" {
+                    let size: DeviceSize = tag == "monitor" ? .monitor : tag == "imac" ? .imac : .monitorXdr
                     model.style.deviceModel = ""
                     model.style.deviceSize = size
                     model.style.deviceColor = size.fitting(model.style.deviceColor)
@@ -1522,10 +1525,11 @@ struct DeviceModelPicker: View {
             if computer {
                 Text("MacBook Pro 14\"").tag("laptop")
                 Text("MacBook Pro 16\"").tag("laptop-16")
+                Text("iMac 24\"").tag("imac")
                 Text("Studio Display").tag("monitor")
                 Text("Studio Display XDR").tag("monitor-xdr")
             } else if tablet {
-                Text("iPad Pro").tag("tablet")
+                Text(model.preview.tabletName).tag("tablet")
                 Text("iPhone Duo").tag("duo")
                 Text("Apple Watch").tag("watch")
                 Text("Apple Watch Ultra").tag("watch-ultra")

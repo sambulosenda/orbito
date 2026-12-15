@@ -39,6 +39,20 @@ pub enum DeviceColor {
     CobaltViolet,
     SilverShadow,
     White,
+    /// iPhone 17's (it comes in `White` and `Black` too).
+    Lavender,
+    Sage,
+    MistBlue,
+    /// iPhone Air's.
+    SkyBlue,
+    LightGold,
+    CloudWhite,
+    SpaceBlack,
+    /// iMac 24's (it comes in `Silver`, `Blue` and `Orange` too).
+    Green,
+    Pink,
+    Yellow,
+    Purple,
 }
 
 impl DeviceColor {
@@ -49,7 +63,12 @@ impl DeviceColor {
             DeviceColor::Obsidian => DeviceColor::Black,
             DeviceColor::Porcelain | DeviceColor::SilverShadow | DeviceColor::White => DeviceColor::Silver,
             DeviceColor::Moonstone | DeviceColor::Jade => DeviceColor::Glacier,
-            DeviceColor::CobaltViolet => DeviceColor::Blue,
+            DeviceColor::CobaltViolet | DeviceColor::Purple => DeviceColor::Blue,
+            DeviceColor::Green => DeviceColor::Glacier,
+            DeviceColor::Pink | DeviceColor::Yellow => DeviceColor::Silver,
+            DeviceColor::Lavender | DeviceColor::Sage | DeviceColor::CloudWhite | DeviceColor::LightGold => DeviceColor::Silver,
+            DeviceColor::MistBlue | DeviceColor::SkyBlue => DeviceColor::Glacier,
+            DeviceColor::SpaceBlack => DeviceColor::Black,
             c => c,
         }
     }
@@ -61,7 +80,7 @@ impl DeviceSize {
     /// is a Pixel 10 Pro in Porcelain or Obsidian.) Mirrors `DeviceSize.fitting` in the app.
     pub fn fit(self, color: DeviceColor) -> DeviceColor {
         use DeviceColor::*;
-        let light = matches!(color, Silver | Porcelain | SilverShadow | White);
+        let light = matches!(color, Silver | Porcelain | SilverShadow | White | Lavender | Sage | MistBlue | SkyBlue | LightGold | CloudWhite);
         match self {
             DeviceSize::Android | DeviceSize::PixelXl => match color {
                 Obsidian | Porcelain | Moonstone | Jade => color,
@@ -74,6 +93,32 @@ impl DeviceSize {
                 Blue | Burgundy | Moonstone => CobaltViolet,
                 _ if light => SilverShadow,
                 _ => Black,
+            },
+            DeviceSize::Iphone17 => match color {
+                Lavender | Sage | MistBlue | White | Black => color,
+                Burgundy | Orange | CobaltViolet => Lavender,
+                Glacier | Blue | Moonstone | SkyBlue => MistBlue,
+                Jade | Green => Sage,
+                Purple | Pink => Lavender,
+                _ if light => White,
+                _ => Black,
+            },
+            DeviceSize::Air => match color {
+                SkyBlue | LightGold | CloudWhite | SpaceBlack => color,
+                Glacier | Blue | MistBlue | Moonstone | CobaltViolet => SkyBlue,
+                Orange | Porcelain | Burgundy | Lavender | Yellow | Pink => LightGold,
+                Purple => SkyBlue,
+                _ if light => CloudWhite,
+                _ => SpaceBlack,
+            },
+            DeviceSize::Imac => match color {
+                Silver | Blue | Green | Pink | Yellow | Orange | Purple => color,
+                Glacier | Moonstone | MistBlue | SkyBlue => Blue,
+                Jade | Sage => Green,
+                CobaltViolet | Lavender => Purple,
+                LightGold => Yellow,
+                Burgundy => Pink,
+                _ => Silver,
             },
             _ => color.nearest_apple(),
         }
@@ -89,6 +134,12 @@ pub enum DeviceSize {
     Pro,
     /// 163.4 mm tall: the same hardware on a larger body, so it all sits smaller on it.
     ProMax,
+    /// iPhone 17, 149.6 × 71.5 × 7.95 mm: an aluminium frame round colour glass, two lenses in a
+    /// pill at the top left of the back, the flash beside it.
+    Iphone17,
+    /// iPhone Air, 156.2 × 74.7 × 5.64 mm: a polished titanium frame, one lens, the mic and the
+    /// flash on a bar across the top of the back.
+    Air,
     /// Pixel 10 Pro, 152.8 × 72.0 × 8.6 mm: a camera bar across the back, both buttons on the
     /// right, a punch-hole front camera. (Kept under this name: projects from before there were
     /// other Android phones open as it.)
@@ -114,6 +165,9 @@ pub enum DeviceSize {
     /// A 3D Studio Display XDR: a thinner panel on an arm and an upright plate (see
     /// `monitor_xdr.rs`).
     MonitorXdr,
+    /// A 3D iMac 24: the screen in a thin coloured panel with a white border and a chin, on a
+    /// bent plate (see `imac.rs`).
+    Imac,
     /// A 16-inch MacBook Pro: the 14-inch's hardware, true to size, on a larger body.
     Laptop16,
 }
@@ -129,9 +183,14 @@ impl DeviceSize {
         matches!(self, DeviceSize::Laptop | DeviceSize::Laptop16)
     }
 
-    /// Either of the displays on a stand.
+    /// An iPhone: the Pro, the Pro Max, the 17 or the Air.
+    pub fn iphone(self) -> bool {
+        matches!(self, DeviceSize::Pro | DeviceSize::ProMax | DeviceSize::Iphone17 | DeviceSize::Air)
+    }
+
+    /// Any of the displays on a stand (the iMac being one).
     pub fn monitor(self) -> bool {
-        matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr)
+        matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac)
     }
 
     /// The size of the hardware against the body, the Pro being 1.
@@ -139,13 +198,15 @@ impl DeviceSize {
         match self {
             DeviceSize::Pro => 1.0,
             DeviceSize::ProMax => 150.0 / 163.4,
+            DeviceSize::Iphone17 => 150.0 / 149.6,
+            DeviceSize::Air => 150.0 / 156.2,
             DeviceSize::Android => 150.0 / 152.8,
             DeviceSize::PixelXl => 150.0 / 162.8,
             DeviceSize::Galaxy => 150.0 / 163.6,
             DeviceSize::Laptop | DeviceSize::Laptop16 => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
-            DeviceSize::Monitor | DeviceSize::MonitorXdr => 1.0,
+            DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac => 1.0,
         }
     }
 }
@@ -228,7 +289,11 @@ impl PhoneDims {
             return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
         if size.monitor() {
-            let mut d = if size == DeviceSize::MonitorXdr { crate::monitor_xdr::dims(screen_aspect) } else { crate::monitor::dims(screen_aspect) };
+            let mut d = match size {
+                DeviceSize::MonitorXdr => crate::monitor_xdr::dims(screen_aspect),
+                DeviceSize::Imac => crate::imac::dims(screen_aspect),
+                _ => crate::monitor::dims(screen_aspect),
+            };
             if flat {
                 d.flat = true;
                 d.centre_y = 0.0;
@@ -250,20 +315,33 @@ impl PhoneDims {
             DeviceSize::PixelXl => (2.9, 8.8, 4.25, 1.35),
             _ => (2.9, 8.8, 4.3, 1.35),
         }).map(|(border, corner, half_depth, edge): (f32, f32, f32, f32)| (border / 75.0 * k, corner / 75.0 * k, half_depth / 75.0 * k, edge / 75.0 * k));
-        let screen_inset = if tablet { if flat { 0.05 } else { 0.066 } } else if flat { 0.042 } else if let Some(a) = android { a.0 } else { 0.0355 * k };
+        // A tablet in millimetres: iPad Pro's 8.45 mm border and 11.9 mm corner, its edge rounded
+        // over 0.875 mm, 5.3 mm thick (the 13" 5.1), `mm` being a millimetre in units of half its
+        // height (whichever way round it's held). The 11" and 13" share all but thickness, so the
+        // larger's border and corners are smaller against it.
+        let tablet_mm = (tablet && !flat).then(|| {
+            let (long, border) = (tablet_long_mm(screen_aspect), 8.45);
+            let short = (long - 2.0 * border) * screen_aspect.min(1.0 / screen_aspect) + 2.0 * border;
+            1.0 / (if screen_aspect > 1.0 { short } else { long } * 0.5)
+        });
+        let screen_inset = if let Some(mm) = tablet_mm { 8.45 * mm } else if tablet { 0.05 } else if flat { 0.042 } else if let Some(a) = android { a.0 } else { 0.0355 * k };
         let screen_half_h = half_h - screen_inset;
         let screen_half_w = screen_aspect * screen_half_h;
         // Real iPhones keep the same physical corner radius in mm across Pro and Pro Max, so on a
         // taller body it is `k` times smaller; tablets carry a tighter ratio against their 250 mm height.
-        let corner_r = if tablet { corner_r * if flat { 0.52 } else { 0.71 } } else if let Some(a) = android { a.1 } else { corner_r * k };
-        // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height, a tablet 5.3 mm to 250.
-        let half_depth = if flat { 0.008 } else if tablet { 0.0212 } else if let Some(a) = android { a.2 } else { 0.05833 * k };
+        let corner_r = if let Some(mm) = tablet_mm { corner_r * 0.71 * 125.0 * mm } else if tablet { corner_r * 0.52 } else if let Some(a) = android { a.1 } else { corner_r * k };
+        // iPhone 18 Pro / Pro Max is 8.75 mm thick to its 150 mm of height (the 17 7.95 mm, the
+        // Air 5.64 mm), a tablet 5.3 mm to 250.
+        let iphone_depth = match size { DeviceSize::Iphone17 => 7.95 / 150.0, DeviceSize::Air => 5.64 / 150.0, _ => 0.05833 };
+        let half_depth = if flat { 0.008 } else if let Some(mm) = tablet_mm {
+            if tablet_long_mm(screen_aspect) > 260.0 { 2.55 * mm } else { 2.65 * mm }
+        } else if let Some(a) = android { a.2 } else { iphone_depth * k };
         PhoneDims {
             half_w: screen_half_w + screen_inset,
             half_h,
             corner_r: corner_r.max(screen_inset + 0.006),
             half_depth,
-            edge_r: if flat { 0.004 } else if tablet { 0.007 } else if let Some(a) = android { a.3 } else { IPHONE_EDGE * k },
+            edge_r: if flat { 0.004 } else if let Some(mm) = tablet_mm { 0.875 * mm } else if let Some(a) = android { a.3 } else { IPHONE_EDGE * k },
             screen_inset,
             screen: Vec2::new(screen_half_w, screen_half_h),
             // Just above the front glass, which on the detailed device stands proud of the frame.
@@ -306,7 +384,7 @@ impl PhoneDims {
     /// front shows: on an iPhone that's a millimetre, round a black border wider than it, while
     /// the side is rounded over nearly two.
     pub fn edge_z(&self) -> f32 {
-        let iphone = !self.flat && matches!(self.model, DeviceSize::Pro | DeviceSize::ProMax) && !is_tablet(self.screen.x / self.screen.y);
+        let iphone = !self.flat && self.model.iphone() && !is_tablet(self.screen.x / self.screen.y);
         if iphone { self.edge_r * (IPHONE_EDGE_Z / IPHONE_EDGE) } else { self.edge_r }
     }
 
@@ -326,6 +404,12 @@ const IPHONE_EDGE_Z: f32 = 0.025;
 
 pub fn is_tablet(screen_aspect: f32) -> bool {
     screen_aspect.max(1.0 / screen_aspect) < 1.7
+}
+
+/// The long side of the iPad Pro a tablet screen is, in millimetres: the 13" (2064 × 2752, 3:4)
+/// for a screen as square as 0.73 or more, the 11" (1668 × 2420) for a narrower one.
+pub fn tablet_long_mm(screen_aspect: f32) -> f32 {
+    if screen_aspect.min(1.0 / screen_aspect) >= 0.73 { 281.6 } else { 249.7 }
 }
 
 /// Continuous-corner exponent (superellipse) matching modern iPhone / iPad squircle corners:
@@ -470,6 +554,9 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     }
     if d.model == DeviceSize::MonitorXdr {
         return crate::monitor_xdr::body(d, color, logo);
+    }
+    if d.model == DeviceSize::Imac {
+        return crate::imac::body(d, color, logo);
     }
     crate::hardware::detailed_body_island(d, color, logo, island)
 }

@@ -139,9 +139,11 @@ fn main() {
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
-    // SIZE=max: the larger phone. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
+    // SIZE=max: the larger phone. SIZE=17: iPhone 17, SIZE=air: iPhone Air. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
+        Ok("17") => cfg.style.device_size = engine::mesh::DeviceSize::Iphone17,
+        Ok("air") => cfg.style.device_size = engine::mesh::DeviceSize::Air,
         Ok("android") => cfg.style.device_size = engine::mesh::DeviceSize::Android,
         Ok("pixel-xl") => cfg.style.device_size = engine::mesh::DeviceSize::PixelXl,
         Ok("galaxy") => cfg.style.device_size = engine::mesh::DeviceSize::Galaxy,
@@ -152,6 +154,7 @@ fn main() {
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
         Ok("monitor") => cfg.style.device_size = engine::mesh::DeviceSize::Monitor,
         Ok("monitor-xdr") => cfg.style.device_size = engine::mesh::DeviceSize::MonitorXdr,
+        Ok("imac") => cfg.style.device_size = engine::mesh::DeviceSize::Imac,
         _ => {}
     }
     match std::env::var("STAGE").as_deref() {
@@ -183,7 +186,7 @@ fn main() {
         }
     }
     if let Some(v) = knob("FOLD") { cfg.style.duo_fold_deg = v; }
-    // COLOR=silver|black|burgundy|glacier|blue|orange: the procedural phone's colour.
+    // COLOR=silver|black|burgundy|glacier|blue|orange|green|pink|yellow|purple: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
         cfg.style.device_color = match c.as_str() {
@@ -192,6 +195,18 @@ fn main() {
             "glacier" => Glacier,
             "blue" => Blue,
             "orange" => Orange,
+            "lavender" => Lavender,
+            "sage" => Sage,
+            "mist-blue" => MistBlue,
+            "white" => White,
+            "sky-blue" => SkyBlue,
+            "light-gold" => LightGold,
+            "cloud-white" => CloudWhite,
+            "space-black" => SpaceBlack,
+            "green" => Green,
+            "pink" => Pink,
+            "yellow" => Yellow,
+            "purple" => Purple,
             _ => Silver,
         };
     }

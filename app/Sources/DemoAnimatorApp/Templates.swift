@@ -646,7 +646,7 @@ extension AppModel {
 
     /// The device is wider than tall: a laptop, Studio Display, or a landscape recording floating alone.
     var deviceIsWide: Bool {
-        ([.laptop, .laptop16, .monitor, .monitorXdr].contains(style.deviceSize) && !style.screenOnly)
+        ([.laptop, .laptop16, .monitor, .monitorXdr, .imac].contains(style.deviceSize) && !style.screenOnly)
             || (preview.videoSize.width > preview.videoSize.height && DeviceSize.isComputerScreen(pixels: preview.videoSize))
             || (style.screenOnly && preview.videoSize.width > preview.videoSize.height)
     }

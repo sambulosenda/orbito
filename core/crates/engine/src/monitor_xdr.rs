@@ -302,11 +302,11 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
 
 /// What stands behind the panel, in the panel's x and y (each a rectangle's two corners), and
 /// how far behind.
-struct Occluders {
-    plate: (Vec2, Vec2),
-    opening: (Vec2, Vec2),
-    arm: (Vec2, Vec2),
-    gap: f32,
+pub(crate) struct Occluders {
+    pub plate: (Vec2, Vec2),
+    pub opening: (Vec2, Vec2),
+    pub arm: (Vec2, Vec2),
+    pub gap: f32,
 }
 
 /// How much of the light a point of the panel's back would get from behind is cut off by a
@@ -325,7 +325,7 @@ fn cover(at: Vec2, rect: (Vec2, Vec2), gap: f32) -> f32 {
 
 /// Takes the back face off the slab just made (the last thing in the mesh: a fan from its
 /// middle to its rim) and gives the rim, for a face made another way.
-fn take_back_face(mesh: &mut Mesh) -> Vec<Vec3> {
+pub(crate) fn take_back_face(mesh: &mut Mesh) -> Vec<Vec3> {
     let middle = mesh.indices[mesh.indices.len() - 3] as usize;
     let rim = mesh.vertices.len() - middle - 1;
     mesh.indices.truncate(mesh.indices.len() - rim * 3);
@@ -335,16 +335,19 @@ fn take_back_face(mesh: &mut Mesh) -> Vec<Vec3> {
 /// The panel's back face inside `rim`, darkened point by point where the stand keeps light off
 /// it (the shader's baked contact shadow): a fine sheet `margin` inside the rim, joined to the
 /// rim's own points so the face meets the sides with no gap.
-fn shaded_back(mesh: &mut Mesh, rim: &[Vec3], margin: f32, behind: &Occluders, part: Part) {
+pub(crate) fn shaded_back(mesh: &mut Mesh, rim: &[Vec3], margin: f32, behind: &Occluders, part: Part) {
     let z = rim[0].z;
-    let reach = rim.iter().fold(Vec2::ZERO, |m, p| m.max(p.truncate().abs()));
+    // (About the rim's middle, which is the origin but on a panel off centre, the iMac's.)
+    let (lo, hi) = rim.iter().fold((Vec2::INFINITY, Vec2::NEG_INFINITY), |(lo, hi), p| (lo.min(p.truncate()), hi.max(p.truncate())));
+    let mid = if (lo.y + hi.y).abs() < 1e-5 { Vec2::ZERO } else { Vec2::new(0.0, (lo.y + hi.y) * 0.5) };
+    let reach = rim.iter().fold(Vec2::ZERO, |m, p| m.max((p.truncate() - mid).abs()));
     let half = reach - Vec2::splat(margin);
     let cell = 5.0 * MM;
     let (nx, ny) = ((half.x * 2.0 / cell).ceil() as usize, (half.y * 2.0 / cell).ceil() as usize);
     let first = mesh.vertices.len() as u32;
     for j in 0..=ny {
         for i in 0..=nx {
-            let at = Vec2::new(-half.x + half.x * 2.0 * i as f32 / nx as f32, -half.y + half.y * 2.0 * j as f32 / ny as f32);
+            let at = mid + Vec2::new(-half.x + half.x * 2.0 * i as f32 / nx as f32, -half.y + half.y * 2.0 * j as f32 / ny as f32);
             // The upright (less its opening) is bright metal itself, lit from the far side: it
             // takes away most of what it covers, not all.
             let plate = cover(at, behind.plate, behind.gap) - cover(at, behind.opening, behind.gap);
@@ -355,7 +358,7 @@ fn shaded_back(mesh: &mut Mesh, rim: &[Vec3], margin: f32, behind: &Occluders, p
             let arm = 0.5 * (1.0 - out / (out * out + reach * reach).sqrt()) * (-out / (reach * 1.6)).exp();
             let shade = 1.0 - (1.0 - 0.78 * plate.max(0.0)) * (1.0 - 0.62 * arm);
             // (None at the sheet's edge: the strip between it and the rim is plain.)
-            let edge = (half - at.abs()).min_element();
+            let edge = (half - (at - mid).abs()).min_element();
             let mut v = vertex(at.extend(z), Vec3::NEG_Z, part);
             v.uv[0] = shade * (edge / (10.0 * MM)).clamp(0.0, 1.0);
             mesh.vertices.push(v);
@@ -387,7 +390,7 @@ fn shaded_back(mesh: &mut Mesh, rim: &[Vec3], margin: f32, behind: &Occluders, p
     let angle = |mesh: &Mesh, i: u32| {
         let p = mesh.vertices[i as usize].pos;
         let own = if i >= outer_first { reach } else { half };
-        (p[1] / own.y).atan2(p[0] / own.x)
+        ((p[1] - mid.y) / own.y).atan2(p[0] / own.x)
     };
     let around = |mesh: &Mesh, a: u32, b: u32, c: u32| {
         let p = |i: u32| Vec2::new(mesh.vertices[i as usize].pos[0], mesh.vertices[i as usize].pos[1]);
@@ -481,7 +484,7 @@ const BOLT: [[f32; 2]; 6] = [[0.2, 0.5], [-0.3, -0.06], [-0.02, -0.06], [-0.2, -
 
 /// A flat band `width` wide just inside `outline` (anticlockwise in `xf`'s x and y), facing
 /// along its z.
-fn band(mesh: &mut Mesh, xf: Mat4, outline: &[(Vec2, Vec2)], width: f32, part: Part) {
+pub(crate) fn band(mesh: &mut Mesh, xf: Mat4, outline: &[(Vec2, Vec2)], width: f32, part: Part) {
     let base = mesh.vertices.len() as u32;
     let normal = xf.transform_vector3(Vec3::Z);
     for (p, n) in outline {
@@ -498,7 +501,7 @@ fn band(mesh: &mut Mesh, xf: Mat4, outline: &[(Vec2, Vec2)], width: f32, part: P
 
 /// A ring about `xf`'s z, from (radius, height) `inner` to `outer`, facing along z: flat when
 /// the two heights match, a cone's cut otherwise.
-fn annulus(mesh: &mut Mesh, xf: Mat4, inner: (f32, f32), outer: (f32, f32), segs: u32, part: Part) {
+pub(crate) fn annulus(mesh: &mut Mesh, xf: Mat4, inner: (f32, f32), outer: (f32, f32), segs: u32, part: Part) {
     let base = mesh.vertices.len() as u32;
     let (run, rise) = (outer.0 - inner.0, outer.1 - inner.1);
     for i in 0..segs {
@@ -515,7 +518,7 @@ fn annulus(mesh: &mut Mesh, xf: Mat4, inner: (f32, f32), outer: (f32, f32), segs
 }
 
 /// A flat disc at `xf`'s origin, facing along its z.
-fn disc(mesh: &mut Mesh, xf: Mat4, radius: f32, segs: u32, part: Part) {
+pub(crate) fn disc(mesh: &mut Mesh, xf: Mat4, radius: f32, segs: u32, part: Part) {
     let base = mesh.vertices.len() as u32;
     let normal = xf.transform_vector3(Vec3::Z);
     mesh.vertices.push(vertex(xf.transform_point3(Vec3::ZERO), normal, part));
@@ -531,7 +534,7 @@ fn disc(mesh: &mut Mesh, xf: Mat4, radius: f32, segs: u32, part: Part) {
 /// A rectangle about the origin with its two top corners rounded to `r`, anticlockwise from its
 /// bottom right corner: (point, outward normal). The square bottom corners are each two points,
 /// one per side they join.
-fn tombstone(half_w: f32, half_h: f32, r: f32, steps: usize) -> Vec<(Vec2, Vec2)> {
+pub(crate) fn tombstone(half_w: f32, half_h: f32, r: f32, steps: usize) -> Vec<(Vec2, Vec2)> {
     let mut out = vec![(Vec2::new(half_w, -half_h), Vec2::X)];
     for (cx, start) in [(half_w - r, 0.0f32), (-half_w + r, FRAC_PI_2)] {
         for s in 0..=steps {
@@ -548,7 +551,7 @@ fn tombstone(half_w: f32, half_h: f32, r: f32, steps: usize) -> Vec<(Vec2, Vec2)
 
 /// An upright round-ended outline about `centre`, anticlockwise: (point, outward normal). Each
 /// end is a half circle of `steps` spans.
-fn stadium(half_w: f32, half_h: f32, centre: Vec2, steps: usize) -> Vec<(Vec2, Vec2)> {
+pub(crate) fn stadium(half_w: f32, half_h: f32, centre: Vec2, steps: usize) -> Vec<(Vec2, Vec2)> {
     let r = half_w.min(half_h);
     let lift = half_h - r;
     let mut out = Vec::with_capacity(2 * (steps + 1));
@@ -567,7 +570,7 @@ fn stadium(half_w: f32, half_h: f32, centre: Vec2, steps: usize) -> Vec<(Vec2, V
 /// widths of the cut round the outline and round the opening. Faces are `face`, the outline's
 /// wall and bevel `edge`, the opening's wall and bevel `cut`.
 #[allow(clippy::too_many_arguments)]
-fn holed_plate(
+pub(crate) fn holed_plate(
     mesh: &mut Mesh,
     outer: &[(Vec2, Vec2)],
     hole: &[(Vec2, Vec2)],

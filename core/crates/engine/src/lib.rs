@@ -7,6 +7,7 @@ pub mod camera;
 pub mod duo;
 pub mod envmap;
 pub mod frames;
+pub mod imac;
 mod hardware;
 mod keyfont;
 pub mod laptop;
@@ -1932,7 +1933,11 @@ impl Engine {
             return stage::PropLayout::None;
         }
         if dims.model.monitor() && !cfg.style.screen_only && !cfg.style.flat {
-            return if dims.model == mesh::DeviceSize::MonitorXdr { stage::PropLayout::DesktopXdr } else { stage::PropLayout::Desktop };
+            return match dims.model {
+                mesh::DeviceSize::MonitorXdr => stage::PropLayout::DesktopXdr,
+                mesh::DeviceSize::Imac => stage::PropLayout::DesktopImac,
+                _ => stage::PropLayout::Desktop,
+            };
         }
         if dims.base.is_some() {
             return stage::PropLayout::Laptop;
@@ -1975,7 +1980,8 @@ impl Engine {
             let is_portrait_phone = !dev.dims.flat
                 && !dev.cfg.screen_only
                 && dev.dims.base.is_none()
-                && !matches!(dev.dims.model, mesh::DeviceSize::Monitor | mesh::DeviceSize::MonitorXdr | mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
+                && !dev.dims.model.monitor()
+                && !matches!(dev.dims.model, mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
                 && dev.screen_aspect < 0.85;
             if is_portrait_phone {
                 let x = dev.cfg.pos_x * dh;

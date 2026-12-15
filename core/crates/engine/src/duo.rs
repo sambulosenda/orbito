@@ -434,10 +434,6 @@ struct Finish {
     grain: f32,
 }
 
-const fn satin(color: [f32; 3], rough: f32) -> Finish {
-    Finish { kind: MAT_PBR, color, pbr: [0.92, rough], grain: -0.65 }
-}
-
 const fn metal(color: [f32; 3], rough: f32) -> Finish {
     Finish { kind: MAT_PBR, color, pbr: [1.0, rough], grain: 0.0 }
 }

@@ -122,17 +122,20 @@ public enum Bezels {
             pool = pool.filter { !$0.name.contains("Duo") }
         }
         guard !pool.isEmpty else { return nil }
-        // An Android phone's frame is the phone picked, whichever was shown before. A display's is
+        // An Android phone's frame is the phone picked, whichever was shown before, as is an iPhone
+        // 17's or an Air's (a Pro's follows its size). A display's is
         // the display picked, unless a computer's frame (an iMac's) was chosen over it.
         let displays = [DeviceSize.monitor, .monitorXdr].compactMap(\.displayFrameName)
         let overDisplay = current.map { !displays.contains($0.device) } ?? false
-        let named = cat == .android ? size.androidFrameName : cat == .mac && !overDisplay ? size.displayFrameName : nil
+        // (The iMac's is its own whatever was shown: it is a computer, not a display.)
+        let named = cat == .android ? size.androidFrameName : cat == .iPhone ? size.phoneFrameName
+            : cat == .mac && (!overDisplay || size == .imac) ? size.displayFrameName : nil
         let own = named.flatMap { name in pool.first { $0.name == name } }
         if let current, let same = pool.first(where: { $0.name == current.device }), own == nil || own?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)
         }
         var chosen = own
-        if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) {
+        if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) && own == nil {
             let wantsMax = size == .proMax
             chosen = pool.reversed().first { $0.name.contains("Pro") && $0.name.contains("Pro Max") == wantsMax }
         }

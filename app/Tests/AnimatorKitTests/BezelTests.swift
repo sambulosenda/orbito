@@ -213,6 +213,12 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(1080, 2400, size: .android), "frame:pixel-10-pro/obsidian")
         XCTAssertEqual(model(1344, 2992, size: .pixelXl), "frame:pixel-10-pro-xl/obsidian")
         XCTAssertEqual(model(3120, 1440, size: .galaxy), "frame:galaxy-s26-ultra/black/landscape")
+        // iPhone 17 and iPhone Air are drawn as themselves, whichever iPhone frame was shown before.
+        XCTAssertEqual(model(1206, 2622, size: .iphone17), "frame:iphone-17/lavender")
+        XCTAssertEqual(model(2736, 1260, size: .air), "frame:iphone-air/sky-blue/landscape")
+        let wasPro = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices))
+        XCTAssertEqual(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices, current: wasPro,
+                                   size: .iphone17, color: "Sage").map(Bezels.modelID), "frame:iphone-17/sage")
         // Picking another Android phone changes the frame, in that phone's colour where it has it.
         let pixel = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1280, height: 2856), among: devices, size: .android, color: "Jade"))
         XCTAssertEqual(Bezels.modelID(pixel), "frame:pixel-10-pro/jade")
@@ -238,6 +244,10 @@ final class BezelTests: XCTestCase {
         let imac = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices)
         let stays = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: imac, size: .monitorXdr)
         XCTAssertEqual(stays.map(Bezels.modelID), "frame:imac-24/silver")
+        // The iMac picked as the device is shown in its frame, in its colour, whatever was shown.
+        XCTAssertEqual(model(1920, 1080, size: .imac), "frame:imac-24/silver")
+        let blue = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .imac, color: "Blue")
+        XCTAssertEqual(blue.map(Bezels.modelID), "frame:imac-24/blue")
         XCTAssertEqual(model(374, 446), "frame:apple-watch/jet-black")
         XCTAssertEqual(model(410, 502), "frame:apple-watch-ultra/natural")
 

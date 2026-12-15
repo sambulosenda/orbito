@@ -387,12 +387,30 @@ pub enum DeviceColor {
     CobaltViolet,
     SilverShadow,
     White,
+    /// iPhone 17's (with White and Black).
+    Lavender,
+    Sage,
+    MistBlue,
+    /// iPhone Air's.
+    SkyBlue,
+    LightGold,
+    CloudWhite,
+    SpaceBlack,
+    /// iMac 24's (with Silver, Blue and Orange).
+    Green,
+    Pink,
+    Yellow,
+    Purple,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceSize {
     Pro,
     ProMax,
+    /// iPhone 17.
+    Iphone17,
+    /// iPhone Air.
+    Air,
     /// Pixel 10 Pro (projects from before there were other Android phones open as it).
     Android,
     /// Pixel 10 Pro XL.
@@ -411,6 +429,8 @@ pub enum DeviceSize {
     Monitor,
     /// A 3D Studio Display XDR on its arm and upright stand.
     MonitorXdr,
+    /// A 3D iMac 24 on its bent-plate stand.
+    Imac,
     /// A 16-inch laptop.
     Laptop16,
 }
@@ -463,6 +483,8 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
     match s {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
+        DeviceSize::Iphone17 => engine::mesh::DeviceSize::Iphone17,
+        DeviceSize::Air => engine::mesh::DeviceSize::Air,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
         DeviceSize::PixelXl => engine::mesh::DeviceSize::PixelXl,
         DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
@@ -473,6 +495,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
         DeviceSize::Monitor => engine::mesh::DeviceSize::Monitor,
         DeviceSize::MonitorXdr => engine::mesh::DeviceSize::MonitorXdr,
+        DeviceSize::Imac => engine::mesh::DeviceSize::Imac,
     }
 }
 
@@ -533,6 +556,17 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::CobaltViolet => engine::mesh::DeviceColor::CobaltViolet,
         DeviceColor::SilverShadow => engine::mesh::DeviceColor::SilverShadow,
         DeviceColor::White => engine::mesh::DeviceColor::White,
+        DeviceColor::Lavender => engine::mesh::DeviceColor::Lavender,
+        DeviceColor::Sage => engine::mesh::DeviceColor::Sage,
+        DeviceColor::MistBlue => engine::mesh::DeviceColor::MistBlue,
+        DeviceColor::SkyBlue => engine::mesh::DeviceColor::SkyBlue,
+        DeviceColor::LightGold => engine::mesh::DeviceColor::LightGold,
+        DeviceColor::CloudWhite => engine::mesh::DeviceColor::CloudWhite,
+        DeviceColor::SpaceBlack => engine::mesh::DeviceColor::SpaceBlack,
+        DeviceColor::Green => engine::mesh::DeviceColor::Green,
+        DeviceColor::Pink => engine::mesh::DeviceColor::Pink,
+        DeviceColor::Yellow => engine::mesh::DeviceColor::Yellow,
+        DeviceColor::Purple => engine::mesh::DeviceColor::Purple,
     }
 }
 
