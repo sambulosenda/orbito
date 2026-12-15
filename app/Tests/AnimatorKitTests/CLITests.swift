@@ -58,8 +58,8 @@ final class CLITests: XCTestCase {
         try writePNG(testImage(width: 600, height: 1300), to: shot)
         let size = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-size", "huge"])
         XCTAssertEqual(size.status, 2)
-        XCTAssertTrue(size.output.contains("pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, monitor (Studio Display), monitor-xdr, watch or watch-ultra"), size.output)
-        let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "pink"])
+        XCTAssertTrue(size.output.contains("pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"), size.output)
+        let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "teal"])
         XCTAssertEqual(colour.status, 2)
         XCTAssertTrue(colour.output.contains("silver, black, glacier, burgundy, blue or orange"), colour.output)
     }

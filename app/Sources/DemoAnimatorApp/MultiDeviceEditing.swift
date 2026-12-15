@@ -659,6 +659,7 @@ struct DeviceTrackInspector: View {
                     Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
                     Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
                     Text("Laptop").tag(DeviceSize.laptop)
+                    Text("iMac 24\"").tag(DeviceSize.imac)
                     Text("Studio Display").tag(DeviceSize.monitor)
                     Text("Studio Display XDR").tag(DeviceSize.monitorXdr)
                     Text("Apple Watch").tag(DeviceSize.watch)

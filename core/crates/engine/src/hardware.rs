@@ -142,6 +142,8 @@ impl Palette {
             DeviceColor::LightGold => ([0.617, 0.584, 0.515], [0.806, 0.791, 0.751]),
             DeviceColor::CloudWhite => ([0.617, 0.617, 0.61], [0.791, 0.798, 0.788]),
             DeviceColor::SpaceBlack => ([0.184, 0.184, 0.178], [0.005, 0.005, 0.005]),
+            // iMac's, on a phone: the nearest of the iPhone's.
+            DeviceColor::Green | DeviceColor::Pink | DeviceColor::Yellow | DeviceColor::Purple => return Self::of(color.nearest_apple()),
         };
         Palette::with(metal_c, glass_c)
     }

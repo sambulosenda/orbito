@@ -70,11 +70,11 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
-    /// iPhone 17 or iPhone Air: an iPhone that comes in its own finishes.
-    public var hasOwnFinishes: Bool { isAndroid || [.iphone17, .air].contains(self) }
+    /// A device that comes in its own finishes: an Android, iPhone 17, iPhone Air or the iMac.
+    public var hasOwnFinishes: Bool { isAndroid || [.iphone17, .air, .imac].contains(self) }
 
-    /// Either display on a stand: Studio Display (`.monitor`) or Studio Display XDR.
-    public var isMonitor: Bool { [.monitor, .monitorXdr].contains(self) }
+    /// Any display on a stand: Studio Display (`.monitor`), Studio Display XDR, or the iMac.
+    public var isMonitor: Bool { [.monitor, .monitorXdr, .imac].contains(self) }
 
     /// The finishes it comes in, the first the one it starts in.
     public var colors: [DeviceColor] {
@@ -84,6 +84,7 @@ extension DeviceSize {
         case .iphone17: [.lavender, .sage, .mistBlue, .white, .black]
         case .air: [.skyBlue, .lightGold, .cloudWhite, .spaceBlack]
         case .laptop, .monitor, .monitorXdr: [.silver, .black]
+        case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
     }
@@ -113,6 +114,7 @@ extension DeviceSize {
         switch self {
         case .monitor: "Studio Display"
         case .monitorXdr: "Studio Display XDR"
+        case .imac: "iMac 24\""
         default: nil
         }
     }
@@ -141,13 +143,22 @@ extension DeviceSize {
             return light ? .cloudWhite : .spaceBlack
         case .laptop, .monitor, .monitorXdr:
             return light ? .silver : .black
+        case .imac:
+            if colors.contains(color) { return color }
+            switch color {
+            case .glacier, .moonstone: return .blue
+            case .jade: return .green
+            case .cobaltViolet: return .purple
+            case .burgundy: return .pink
+            default: return .silver
+            }
         default:
             // The iPhone's six.
             switch color {
             case .obsidian, .spaceBlack: return .black
-            case .porcelain, .silverShadow, .white, .lavender, .sage, .cloudWhite, .lightGold: return .silver
-            case .moonstone, .jade, .mistBlue, .skyBlue: return .glacier
-            case .cobaltViolet: return .blue
+            case .porcelain, .silverShadow, .white, .lavender, .sage, .cloudWhite, .lightGold, .pink, .yellow: return .silver
+            case .moonstone, .jade, .mistBlue, .skyBlue, .green: return .glacier
+            case .cobaltViolet, .purple: return .blue
             default: return color
             }
         }

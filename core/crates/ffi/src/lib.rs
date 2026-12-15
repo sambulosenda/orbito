@@ -396,6 +396,11 @@ pub enum DeviceColor {
     LightGold,
     CloudWhite,
     SpaceBlack,
+    /// iMac 24's (with Silver, Blue and Orange).
+    Green,
+    Pink,
+    Yellow,
+    Purple,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -424,6 +429,8 @@ pub enum DeviceSize {
     Monitor,
     /// A 3D Studio Display XDR on its arm and upright stand.
     MonitorXdr,
+    /// A 3D iMac 24 on its bent-plate stand.
+    Imac,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -485,6 +492,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
         DeviceSize::Monitor => engine::mesh::DeviceSize::Monitor,
         DeviceSize::MonitorXdr => engine::mesh::DeviceSize::MonitorXdr,
+        DeviceSize::Imac => engine::mesh::DeviceSize::Imac,
     }
 }
 
@@ -552,6 +560,10 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::LightGold => engine::mesh::DeviceColor::LightGold,
         DeviceColor::CloudWhite => engine::mesh::DeviceColor::CloudWhite,
         DeviceColor::SpaceBlack => engine::mesh::DeviceColor::SpaceBlack,
+        DeviceColor::Green => engine::mesh::DeviceColor::Green,
+        DeviceColor::Pink => engine::mesh::DeviceColor::Pink,
+        DeviceColor::Yellow => engine::mesh::DeviceColor::Yellow,
+        DeviceColor::Purple => engine::mesh::DeviceColor::Purple,
     }
 }
 

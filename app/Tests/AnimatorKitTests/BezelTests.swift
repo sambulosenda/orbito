@@ -244,6 +244,10 @@ final class BezelTests: XCTestCase {
         let imac = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices)
         let stays = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: imac, size: .monitorXdr)
         XCTAssertEqual(stays.map(Bezels.modelID), "frame:imac-24/silver")
+        // The iMac picked as the device is shown in its frame, in its colour, whatever was shown.
+        XCTAssertEqual(model(1920, 1080, size: .imac), "frame:imac-24/silver")
+        let blue = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .imac, color: "Blue")
+        XCTAssertEqual(blue.map(Bezels.modelID), "frame:imac-24/blue")
         XCTAssertEqual(model(374, 446), "frame:apple-watch/jet-black")
         XCTAssertEqual(model(410, 502), "frame:apple-watch-ultra/natural")
 

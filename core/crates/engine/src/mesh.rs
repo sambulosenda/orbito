@@ -48,6 +48,11 @@ pub enum DeviceColor {
     LightGold,
     CloudWhite,
     SpaceBlack,
+    /// iMac 24's (it comes in `Silver`, `Blue` and `Orange` too).
+    Green,
+    Pink,
+    Yellow,
+    Purple,
 }
 
 impl DeviceColor {
@@ -58,7 +63,9 @@ impl DeviceColor {
             DeviceColor::Obsidian => DeviceColor::Black,
             DeviceColor::Porcelain | DeviceColor::SilverShadow | DeviceColor::White => DeviceColor::Silver,
             DeviceColor::Moonstone | DeviceColor::Jade => DeviceColor::Glacier,
-            DeviceColor::CobaltViolet => DeviceColor::Blue,
+            DeviceColor::CobaltViolet | DeviceColor::Purple => DeviceColor::Blue,
+            DeviceColor::Green => DeviceColor::Glacier,
+            DeviceColor::Pink | DeviceColor::Yellow => DeviceColor::Silver,
             DeviceColor::Lavender | DeviceColor::Sage | DeviceColor::CloudWhite | DeviceColor::LightGold => DeviceColor::Silver,
             DeviceColor::MistBlue | DeviceColor::SkyBlue => DeviceColor::Glacier,
             DeviceColor::SpaceBlack => DeviceColor::Black,
@@ -91,16 +98,27 @@ impl DeviceSize {
                 Lavender | Sage | MistBlue | White | Black => color,
                 Burgundy | Orange | CobaltViolet => Lavender,
                 Glacier | Blue | Moonstone | SkyBlue => MistBlue,
-                Jade => Sage,
+                Jade | Green => Sage,
+                Purple | Pink => Lavender,
                 _ if light => White,
                 _ => Black,
             },
             DeviceSize::Air => match color {
                 SkyBlue | LightGold | CloudWhite | SpaceBlack => color,
                 Glacier | Blue | MistBlue | Moonstone | CobaltViolet => SkyBlue,
-                Orange | Porcelain | Burgundy | Lavender => LightGold,
+                Orange | Porcelain | Burgundy | Lavender | Yellow | Pink => LightGold,
+                Purple => SkyBlue,
                 _ if light => CloudWhite,
                 _ => SpaceBlack,
+            },
+            DeviceSize::Imac => match color {
+                Silver | Blue | Green | Pink | Yellow | Orange | Purple => color,
+                Glacier | Moonstone | MistBlue | SkyBlue => Blue,
+                Jade | Sage => Green,
+                CobaltViolet | Lavender => Purple,
+                LightGold => Yellow,
+                Burgundy => Pink,
+                _ => Silver,
             },
             _ => color.nearest_apple(),
         }
@@ -146,6 +164,9 @@ pub enum DeviceSize {
     /// A 3D Studio Display XDR: a thinner panel on an arm and an upright plate (see
     /// `monitor_xdr.rs`).
     MonitorXdr,
+    /// A 3D iMac 24: the screen in a thin coloured panel with a white border and a chin, on a
+    /// bent plate (see `imac.rs`).
+    Imac,
 }
 
 impl DeviceSize {
@@ -159,9 +180,9 @@ impl DeviceSize {
         matches!(self, DeviceSize::Pro | DeviceSize::ProMax | DeviceSize::Iphone17 | DeviceSize::Air)
     }
 
-    /// Either of the displays on a stand.
+    /// Any of the displays on a stand (the iMac being one).
     pub fn monitor(self) -> bool {
-        matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr)
+        matches!(self, DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac)
     }
 
     /// The size of the hardware against the body, the Pro being 1.
@@ -177,7 +198,7 @@ impl DeviceSize {
             DeviceSize::Laptop => 1.0,
             DeviceSize::Duo => 1.0,
             DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
-            DeviceSize::Monitor | DeviceSize::MonitorXdr => 1.0,
+            DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac => 1.0,
         }
     }
 }
@@ -260,7 +281,11 @@ impl PhoneDims {
             return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
         if size.monitor() {
-            let mut d = if size == DeviceSize::MonitorXdr { crate::monitor_xdr::dims(screen_aspect) } else { crate::monitor::dims(screen_aspect) };
+            let mut d = match size {
+                DeviceSize::MonitorXdr => crate::monitor_xdr::dims(screen_aspect),
+                DeviceSize::Imac => crate::imac::dims(screen_aspect),
+                _ => crate::monitor::dims(screen_aspect),
+            };
             if flat {
                 d.flat = true;
                 d.centre_y = 0.0;
@@ -521,6 +546,9 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     }
     if d.model == DeviceSize::MonitorXdr {
         return crate::monitor_xdr::body(d, color, logo);
+    }
+    if d.model == DeviceSize::Imac {
+        return crate::imac::body(d, color, logo);
     }
     crate::hardware::detailed_body_island(d, color, logo, island)
 }
