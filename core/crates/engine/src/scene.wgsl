@@ -216,8 +216,8 @@ fn pro_room(r: vec3<f32>) -> f32 {
 
 // A phone drawn from Apple's own model: how much of the backdrop's wash it takes, and how
 // strongly its back's frosted coat mirrors the studio (both measured against Matte's render).
-const PHONE_WASH: f32 = 0.05;
-const PHONE_COAT: f32 = 0.1;
+const PHONE_WASH: f32 = 0.06;
+const PHONE_COAT: f32 = 0.16;
 
 fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
     let light = env_sample(dir, lod) * g.env.x;
@@ -1610,19 +1610,23 @@ fn phone_color(in: VOut) -> vec3<f32> {
             var pane = normalize(g.model[2].xyz);
             if (dot(pane, v) < 0.0) { pane = -pane; }
             let ndp = max(dot(pane, v), 0.0);
-            let fp = 0.018 + 0.942 * pow(1.0 - ndp, 5.0);
+            let fp0 = select(0.018, 0.008, measured_phone);
+            let fp = fp0 + (0.96 - fp0) * pow(1.0 - ndp, 5.0);
             // The inside is lit only through the glass, so it sits darker than the open metal.
             // Taken in the same near room as the cover glass beside it, so the two join up.
             let rp = reflect(-v, pane);
             let bp = dot(at, rp);
             let near_p = normalize(at + rp * (sqrt(max(bp * bp - dot(at, at) + room * room, 0.0)) - bp));
-            c = c * 0.54 * (1.0 - fp) + env_lod_at(near_p, env_lod(0.032)) * fp;
+            let cover_wash = select(1.0, 0.12, measured_phone);
+            c = c * 0.54 * (1.0 - fp) + env_lod_tinted(near_p, env_lod(0.032), cover_wash) * fp;
             // Dual-stage optical AR coating reflections: a cool violet outer element sheen and a
-            // deeper curved emerald-cyan caustic from the internal glass group.
+            // deeper curved emerald-cyan caustic from the internal glass group. On measured phones
+            // restrict this to the glossy curved optical elements so matte dark baffles stay jet black.
+            let ar_k = select(1.0, smoothstep(0.30, 0.08, in.pbr.y), measured_phone);
             let inner1 = normalize(pane * 0.92 + n * 0.40);
             let inner2 = normalize(pane * 0.78 - n * 0.35);
-            c += env_lod_at(reflect(-v, inner1), env_lod(0.09)) * vec3<f32>(0.38, 0.48, 0.95) * 0.008;
-            c += env_lod_at(reflect(-v, inner2), env_lod(0.14)) * vec3<f32>(0.30, 0.85, 0.65) * 0.007;
+            c += env_lod_tinted(reflect(-v, inner1), env_lod(0.09), cover_wash) * vec3<f32>(0.38, 0.48, 0.95) * (0.008 * ar_k);
+            c += env_lod_tinted(reflect(-v, inner2), env_lod(0.14), cover_wash) * vec3<f32>(0.30, 0.85, 0.65) * (0.007 * ar_k);
         }
     } else if (in.material < 0.5) {
         // Brushed metal frame.

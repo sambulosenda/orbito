@@ -54,22 +54,17 @@ const FRONT_CAMERA: f32 = 0.08;
 /// The island's black (Matte's reads ~10/255 on a light app).
 const ISLAND: f32 = 0.002;
 
-/// How much brighter the flash's lens shows through its cover than its own colour.
-const FLASH_LIFT: f32 = 1.5;
-
-/// Added to a material: the shader lights it with the iPhone Pro's fitted finishes.
-pub(crate) const BACKLIT: f32 = 0.3;
-
-/// The finishes' metal and glass as the shader's fits take them (measured against Matte's render
-/// of Apple's model: silver is 1).
-fn finish(name: &str) -> (Vec3, Vec3) {
-    let (m, g) = match name {
-        "black" => ([0.00226, 0.00216, 0.00212], [0.00153, 0.00153, 0.00153]),
-        "glacier" => ([0.42091, 0.57542, 1.17834], [0.28688, 0.40476, 0.85493]),
-        "burgundy" => ([0.01476, 0.00397, 0.00528], [0.00839, 0.00345, 0.00397]),
-        _ => ([1.0, 1.0, 0.985], [1.0, 1.0, 1.0]),
+/// Studio PBR palettes per Apple finish: `(metal, back_glass, logo)` in linear RGB.
+/// Kept distinct and faithful across every pitch angle and studio preset without blowing out
+/// Silver/Glacier to pure white or washing out Space Black/Burgundy.
+fn finish(name: &str) -> (Vec3, Vec3, Vec3) {
+    let (m, g, l) = match name {
+        "black" => ([0.030, 0.030, 0.033], [0.018, 0.018, 0.021], [0.062, 0.062, 0.068]),
+        "glacier" => ([0.35, 0.44, 0.67], [0.34, 0.43, 0.65], [0.54, 0.66, 0.92]),
+        "burgundy" => ([0.095, 0.024, 0.034], [0.072, 0.016, 0.025], [0.17, 0.046, 0.062]),
+        _ => ([0.54, 0.545, 0.56], [0.64, 0.645, 0.66], [0.80, 0.80, 0.82]),
     };
-    (Vec3::from(m), Vec3::from(g))
+    (Vec3::from(m), Vec3::from(g), Vec3::from(l))
 }
 
 fn linear(c: u8) -> f32 {
@@ -166,10 +161,16 @@ impl PhoneModel {
         let c = self.colour(color);
         let class = |mi: u32| self.classes[mi as usize];
         let lin = |rgb: &[u8; 3]| Vec3::new(linear(rgb[0]), linear(rgb[1]), linear(rgb[2]));
-        // The finish's metal and glass take the shader's fitted finishes (see `pro_metal_light` in
-        // scene.wgsl): its colour sets the frame and plateau and the window, each other part kept
-        // in its own proportion to them.
-        let (metal, glass) = finish(&c.name);
+        // Studio PBR finishes: frame/plateau metal and frosted Ceramic Shield back glass respond
+        // naturally to every studio preset and pitch angle, preserving per-vertex variations
+        // (antenna bands, button grooves, glass gradient) in proportion to the finish.
+        let (metal, glass, mark) = finish(&c.name);
+        let (metal_pbr, ring_pbr, glass_pbr) = match c.name.as_str() {
+            "black" => ([0.64, 0.38], [0.80, 0.20], [0.55, 0.46]),
+            "burgundy" => ([0.58, 0.37], [0.78, 0.22], [0.52, 0.46]),
+            "glacier" => ([0.56, 0.36], [0.78, 0.22], [0.32, 0.44]),
+            _ => ([0.58, 0.35], [0.78, 0.20], [0.22, 0.44]),
+        };
         let median = |want: u32| {
             let mut v: Vec<Vec3> = self.vertex_materials.iter().zip(&c.rgb).filter(|(&mi, _)| class(mi) == want).map(|(_, rgb)| lin(rgb)).collect();
             if v.is_empty() {
@@ -191,35 +192,75 @@ impl PhoneModel {
             .map(|((v, &mi), rgb)| {
                 let pos = f.place(Vec3::new(v[0], v[1], v[2])).into();
                 let normal = f.turn(Vec3::new(v[3], v[4], v[5])).into();
+                let mut uv = [0.0f32; 2];
                 let (material, color, pbr) = match class(mi) {
                     // The front's black glass: the shader's deep black (as the drawn phone's).
                     4 => (MAT_GLASS, Vec3::new(1.0, 0.0, 0.0), [0.0; 2]),
-                    5 => (MAT_GLAZED, lin(rgb), c.pbr[mi as usize]),
-                    // The mark is the glass's own colour, polished (the shader knows it by its
-                    // metalness); without it, plain glass.
-                    6 => (MAT_COATED + BACKLIT, glass, if logo { [0.3, 0.42] } else { [0.0, 0.42] }),
-                    7 => (MAT_COATED + BACKLIT, lin(rgb) * glass_k, [0.0, 0.42]),
-                    8 | 9 => (MAT_PBR + BACKLIT, lin(rgb) * metal_k, [0.0, 0.39]),
-                    // Black glass mirroring the studio: the LiDAR window, the lenses' covers.
-                    10 => (MAT_PBR + BACKLIT, Vec3::ZERO, [1.0, 0.0]),
-                    // The rings round the lenses: the finish's metal, a little smoother.
-                    12 => (MAT_PBR + BACKLIT, metal, [0.0, 0.34]),
-                    // The lenses' covers: mirroring the studio, softly (as Matte draws them).
-                    13 => (MAT_PBR + BACKLIT, Vec3::ZERO, [1.0, 0.15]),
-                    // The flash's Fresnel lens, seen through its cover: a pale neutral grey by its
-                    // own shading, softened (its texture takes a tint from each finish, and rings
-                    // darker than Matte's show), lifted by what the cover adds.
-                    14 => (MAT_PBR + BACKLIT, Vec3::splat(((0.4 + 0.6 * lin(rgb).dot(Vec3::new(0.2126, 0.7152, 0.0722))) * FLASH_LIFT).min(1.0)), [0.0, 0.4]),
+                    // Multi-element camera optics & stepped barrels seen through the sapphire cover
+                    // pane (class 13 opaque cover discs are omitted from indices below so these
+                    // real 3D optical elements are visible). Internal baffles and aperture blades
+                    // use high-metalness near-black anodising (f0 ≈ albedo instead of dielectric
+                    // 0.04) so they stay deep light-absorbing black rather than grey/slate under
+                    // bright overhead studios, while the curved optical elements keep their AR sheen.
+                    5 => {
+                        let p = c.pbr[mi as usize];
+                        if p[1] > 0.9 {
+                            (MAT_GLAZED, Vec3::splat(0.003), [0.95, 0.82])
+                        } else if p[1] > 0.4 {
+                            let col = lin(rgb) * 0.35 + Vec3::splat(0.004);
+                            (MAT_GLAZED, col, [p[0].max(0.85), p[1].min(0.55)])
+                        } else {
+                            (MAT_GLAZED, lin(rgb), p)
+                        }
+                    }
+                    // The maker's mark: mirror-polished into the frosted back glass; without it,
+                    // seamless frosted back glass.
+                    6 if logo => (MAT_PBR, mark, [0.85, 0.12]),
+                    6 => (MAT_COATED, glass, glass_pbr),
+                    // Frosted Ceramic Shield back glass window.
+                    7 => (MAT_COATED, (lin(rgb) * glass_k).min(Vec3::splat(0.92)), glass_pbr),
+                    // Bead-blasted anodised aluminium unibody, plateau, buttons and antenna bands.
+                    8 | 9 => {
+                        uv[1] = 0.42;
+                        (MAT_PBR, (lin(rgb) * metal_k).min(Vec3::splat(0.95)), metal_pbr)
+                    }
+                    // LiDAR scanner: deep glossy infrared-black optical glass (softly rolled-off
+                    // reflection so it never flashes into flat grey under overhead softboxes).
+                    10 => (MAT_GLASS, Vec3::new(1.0, 0.0, 0.0), [0.0; 2]),
+                    // Machined polished rings round the camera lenses.
+                    12 => {
+                        let lift = if matches!(c.name.as_str(), "black" | "burgundy") { 1.15 } else { 1.04 };
+                        (MAT_PBR, (metal * lift).min(Vec3::splat(0.95)), ring_pbr)
+                    }
+                    // Lens cover discs (class 13) are omitted from indices so class 5 optics show.
+                    13 => (MAT_GLASS, Vec3::new(1.0, 0.0, 0.0), [0.0; 2]),
+                    // True Tone flash Fresnel lens behind clear glass: warm pearl-cream tint
+                    // lifted for `MAT_GLAZED`'s 0.54 interior transmission so the concentric rings
+                    // read crisply.
+                    14 => {
+                        let luma = lin(rgb).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+                        let tone = (0.55 + 0.55 * luma).min(1.0);
+                        (MAT_GLAZED, Vec3::new(1.0, 0.95, 0.86) * tone, [0.06, 0.34])
+                    }
                     // The island: the display's own absorbing black.
                     15 => (MAT_CUTOUT, Vec3::splat(ISLAND), [0.0, 0.09]),
                     // The front camera in it: the island's black with its lens a faint dark blue.
                     16 => (MAT_CUTOUT, Vec3::splat(ISLAND) + lin(rgb) * FRONT_CAMERA, [0.0, 0.09]),
                     _ => (MAT_PBR, lin(rgb), c.pbr[mi as usize]),
                 };
-                Vertex { pos, normal, uv: [0.0; 2], material, color: color.into(), pbr }
+                Vertex { pos, normal, uv, material, color: color.into(), pbr }
             })
             .collect();
-        Mesh { vertices, indices: self.indices.clone() }
+        // Drop the opaque lens-cover discs (class 13) so the multi-element 3D camera optics
+        // underneath (class 5, `MAT_GLAZED`) are visible instead of occluded behind grey discs.
+        let mut indices = Vec::with_capacity(self.indices.len());
+        for tri in self.indices.chunks_exact(3) {
+            if tri.iter().any(|&i| class(self.vertex_materials[i as usize]) == 13) {
+                continue;
+            }
+            indices.extend_from_slice(tri);
+        }
+        Mesh { vertices, indices }
     }
 
     pub fn screen(&self, d: &PhoneDims) -> Mesh {
@@ -264,6 +305,10 @@ mod tests {
         }
         // Each colour of Apple's own differs.
         let d = m.dims(0.46, DeviceSize::Pro);
+        // Opaque lens-cover discs (class 13) must be omitted so real 3D camera optics (class 5) show.
+        let silver = m.body(&d, DeviceColor::Silver, true);
+        assert!(silver.indices.iter().all(|&i| m.classes[m.vertex_materials[i as usize] as usize] != 13));
+        assert!(silver.indices.iter().any(|&i| m.classes[m.vertex_materials[i as usize] as usize] == 5));
         let back = |c| m.body(&d, c, true).vertices.iter().map(|v| v.color[0] + v.color[1] * 3.0 + v.color[2] * 7.0).sum::<f32>();
         let all = [DeviceColor::Silver, DeviceColor::Black, DeviceColor::Glacier, DeviceColor::Burgundy].map(back);
         for i in 0..4 {
