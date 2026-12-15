@@ -511,11 +511,11 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
 
     // The maker's mark, mirror-polished into the middle of the lid's back (a fifth of its height).
     if logo {
-        // (Dark, as polished metal is against blasted: the lid's own tone, it vanished whenever
-        // both faced the light.)
-        // (Much darker on silver: the softbox is bright enough that a mid-grey mirror of it is
-        // as white as the lid.)
-        let tone = if alu[0] < 0.3 { 0.17 } else { 0.07 };
+        // (Near black, as polished metal is against blasted, on either colour: it mirrors the
+        // studio's dark, so it reads as a crisp black mark from every side, as a real one does
+        // and Matte's. Mid-grey, it was the lid's own tone whenever both faced the light, and on
+        // space black it all but vanished turned a little away.)
+        let tone = 0.02;
         let mark: Part = (MAT_PBR, [tone, tone, tone * 1.03], [1.0, 0.1]);
         let z = -d.half_depth - 0.0003;
         for outline in crate::logo::OUTLINES {
