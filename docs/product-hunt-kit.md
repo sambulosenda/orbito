@@ -1,6 +1,6 @@
-# Bezelcut — Product Hunt Launch Kit (v1.5.0)
+# Bezelcut — Product Hunt Launch Kit (v1.6.1)
 
-Everything needed to submit, promote, and run Bezelcut's Product Hunt launch. Every claim and number is checked against Bezelcut 1.5.0 (`main`), in Bezelcut's voice (plain, concrete, specific, zero hype).
+Everything needed to submit, promote, and run Bezelcut's Product Hunt launch. Every claim and number is checked against Bezelcut 1.6.1 (tag `v1.6.1`), in Bezelcut's voice (plain, concrete, specific, zero hype).
 
 ---
 
@@ -53,7 +53,7 @@ Upload in this exact order on Product Hunt:
 1. **Thumbnail (240×240 px):**
    - `docs/product-hunt/thumbnail-240.png` (crisp static icon) or `docs/product-hunt/thumbnail-240.gif` (the icon with a slow glow behind it, < 2 MB)
 2. **Slide 1 — Launch Video (YouTube URL):**
-   - Render from `promo/out/bezelcut-ph-launch.mp4` (1920×1080, 60 fps, 47 s) and upload to YouTube as **Public** (or Unlisted while drafting, switch to Public before 12:01 AM PT).
+   - Use `promo/out/bezelcut-ph-launch-v3.mp4` (3840×2160, 60 fps, 28.5 s) and upload to YouTube as **Public** (or Unlisted while drafting, switch to Public before 12:01 AM PT).
    - Paste the YouTube URL as the first gallery item so hunters can play it inline.
 3. **Slide 2 — Hero / Before → After (`slide-1-hero.png`, 1270×760):**
    - Raw iPhone screen recording → Bezelcut 3D staged demo. "The first export is already good."
@@ -78,11 +78,11 @@ Upload in this exact order on Product Hunt:
 >
 > So I built **Bezelcut** — a native macOS app (SwiftUI + a Rust/Metal rendering engine) that runs 100% locally on Apple silicon.
 >
-> **What's inside Bezelcut 1.5:**
+> **What's inside Bezelcut 1.6:**
 > 1. **The first cut is done before you start.** Record an Xcode Simulator, a cabled iPhone/iPad, or any Mac window — or drop in any recording. Bezelcut trims long pauses, moves the camera in on every tap, blurs private test info (emails, keys, card numbers) on-device, and stages your app in its own colours. You can even point **Make Videos of My App (Beta)** at a running Simulator and let Bezelcut play your app and cut a Reel, App Store preview, and website video for you.
-> 2. **Procedural 3D hardware & studio desks.** iPhone 18 Pro/Pro Max, foldable iPhone Duo (folds mid-take), Pixel 10 Pro, Galaxy S26 Ultra, MacBook, Apple Watch, and Studio Display — plus 16 templates including 7 architectural 3D desks (Obsidian Desk, Warm Desk, Golden Loft, Ecosystem Desk) and looping animated backgrounds (Silk, Flow, Rays, Horizon). All rendered procedurally in Rust/Metal: a 12.5-second 1080p60 demo renders in 3.4 seconds on an M4 Pro.
+> 2. **Procedural 3D hardware & studio desks.** iPhone 18 Pro/Pro Max, foldable iPhone Duo (folds mid-take), Pixel 10 Pro, Galaxy S26 Ultra, MacBook (key the lid open or shut on the timeline), Apple Watch, and Studio Display — plus 16 templates including 7 architectural 3D desks (Obsidian Desk, Warm Desk, Golden Loft, Ecosystem Desk) and looping animated backgrounds (Silk, Flow, Rays, Horizon). All rendered procedurally in Rust/Metal: a 12.5-second 1080p60 demo renders in 3.4 seconds on an M4 Pro.
 > 3. **Every shape in one click.** Export App Store previews (886×1920 & 1080×1920, checked against Apple's 15–30 s rules before export), 16:9, 9:16, 4:5, 1:1, README GIFs, PNG stills, and ProRes 4444 with alpha from a single project.
-> 4. **Built-in 33-tool local MCP server (`bezelcut-mcp`).** Connect Claude Code, Cursor, Claude Desktop, ChatGPT, or VS Code in one line so your coding agent can record a Simulator, detect taps, write local captions, visually inspect rendered contact sheets, and export or open an editable project in Bezelcut.
+> 4. **Built-in 33-tool local MCP server (`bezelcut-mcp`).** Add it to Claude Code with one command, or to Claude Desktop and Cursor with one click in Settings (any other MCP client takes the JSON), so your coding agent can record a Simulator, detect taps, write local captions, visually inspect rendered contact sheets, and export or open an editable project in Bezelcut.
 > 5. **Private & $49 once.** Zero uploads, no account, no analytics. Every feature works free with no time limit (small corner mark on exports). Removing the mark is a one-time $49 licence for up to 3 Macs (commercial/client work included, 15-day refund).
 >
 > **Launch week offer:** Use code **`PRODUCTHUNT`** at checkout for **25% off** ($36.75 once).
@@ -124,20 +124,20 @@ Upload in this exact order on Product Hunt:
 ## 5. Pre-Launch & Launch-Day Playbook
 
 ### Phase A — Pre-Launch (T-5 to T-1 days)
-- [ ] **Cut & notarise Bezelcut 1.5.0:**
+- [x] **Cut & notarise Bezelcut 1.6.1** (live 2026-12-14). For a fix before launch:
   ```bash
-  VERSION=1.5.0 ./scripts/release.sh
+  VERSION=1.6.2 ./scripts/release.sh
   ```
   Verify Gatekeeper (`spctl --assess`), verify `samples/sample.mp4` is bundled so "Try Sample" works, and test-install the `.dmg` on a clean drag-to-Applications check.
 - [ ] **Create Polar Discount Code:**
   In Polar dashboard, create `PRODUCTHUNT` (25% off, 14-day window or until end of launch week) and verify it works at checkout (`https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa`).
-- [ ] **Deploy updated site + 1.5.0 DMG + Sparkle appcast:**
+- [ ] **Deploy updated site + DMG + Sparkle appcast:**
   ```bash
   ./scripts/deploy-site.sh
   ```
-  Verify `https://bezelcut.com/?ref=producthunt` displays the PH welcome banner and copies `PRODUCTHUNT`, `/Bezelcut.dmg` downloads 1.5.0, `/whats-new` shows 1.5, `/mcp-video-agent` shows all 33 tools, and `/tools/app-store-preview-checker` works cleanly.
+  Verify `https://bezelcut.com/?ref=producthunt` displays the PH welcome banner and copies `PRODUCTHUNT`, `/Bezelcut.dmg` downloads 1.6.1, `/whats-new` shows 1.6, `/mcp-video-agent` shows all 33 tools, and `/tools/app-store-preview-checker` works cleanly.
 - [ ] **Upload YouTube launch video:**
-  Upload `promo/out/bezelcut-ph-launch.mp4` (1080p60) to YouTube with a clean title (`Bezelcut — Turn any app screen recording into a 3D demo video on Mac`) and link to `https://bezelcut.com/?ref=producthunt` in the description.
+  Upload `promo/out/bezelcut-ph-launch-v3.mp4` (4K60, 28.5 s) to YouTube with a clean title (`Bezelcut — Turn any app screen recording into a 3D demo video on Mac`) and link to `https://bezelcut.com/?ref=producthunt` in the description.
 - [ ] **Publish Product Hunt Coming Soon (Teaser) page (3–5 days before launch):**
   Upload thumbnail, tagline, and 1–2 teaser slides. Share the teaser link once on X / indie dev Discords so early followers click "Notify me".
 - [ ] **Schedule the launch:**
@@ -149,14 +149,14 @@ Upload in this exact order on Product Hunt:
   - Immediately verify the listing renders cleanly (thumbnail, YouTube embed, all 5 gallery slides, `bezelcut.com/?ref=producthunt` link, `PRODUCTHUNT` promo offer).
   - Post the **Maker's First Comment** within 2 minutes.
 - **12:15 AM – 4:00 AM PT:** The crucial early-ranking window.
-  - Post the **X / Twitter launch thread** (native video upload of `bezelcut-ph-launch.mp4` in Tweet 1, PH link in the reply — remember X suppresses external links in Tweet 1!).
+  - Post the **X / Twitter launch thread** (native video upload of `bezelcut-ph-launch-v3.mp4` in Tweet 1, PH link in the reply — remember X suppresses external links in Tweet 1!).
   - Share in relevant indie/iOS/Mac communities you genuinely participate in (ask for **feedback**, never ask directly for upvotes — Product Hunt actively penalises upvote solicitation).
   - Reply to **every single comment** thoughtfully within 15–30 minutes.
 - **6:00 AM – 10:00 AM PT (US morning wave):**
   - Post a short follow-up on X sharing an interesting detail (e.g. a 15-second clip of the 3D Ecosystem Desk or a real Claude Code `bezelcut-mcp` session) and linking to the PH discussion.
   - Keep monitoring Polar checkout, download logs/Cloudflare analytics, and `support` email for any first-time Mac install or Gatekeeper questions.
 - **12:00 PM – 6:00 PM PT:**
-  - Share a mid-day update/thank-you tweet with one concrete piece of feedback you heard and already fixed or noted for 1.5.1.
+  - Share a mid-day update/thank-you tweet with one concrete piece of feedback you heard and already fixed or noted for the next update.
 
 ### Phase C — Staggered Launch-Week Rollout (Don't Burn Every Channel on Day 1)
 - **Day 1 (Launch Day):** Product Hunt + X Launch Thread

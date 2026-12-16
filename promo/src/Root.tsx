@@ -1,3 +1,5 @@
+import { PHTrim1Hero, PHTrim2MCP, PHTrim3Devices, PHTrim4Desks, PHTrim5Editor, PHTrim6Export, PHTrim7Pricing } from "./producthunt/PHSlidesTrim";
+import { PHSlideDevices, PHSlideEditor, PHSlideExport } from "./producthunt/PHSlides2";
 import React from "react";
 import { Composition, Still } from "remotion";
 import { Promo, PROMO_FRAMES } from "./Promo";
@@ -15,6 +17,8 @@ import {
   PHThumbnail,
 } from "./producthunt/PHSlides";
 import { PH_LAUNCH_FRAMES, PHLaunchVideo } from "./producthunt/PHLaunchVideo";
+import { PH_FILM_FRAMES, PHLaunchFilm } from "./producthunt/PHLaunchFilm";
+import { PH3_FRAMES, PHLaunchFilm3 } from "./producthunt/PHLaunchFilm3";
 
 export const RemotionRoot: React.FC = () => (
   <>
@@ -50,6 +54,16 @@ export const RemotionRoot: React.FC = () => (
     width={1920}
     height={1080}
   />
+  <Still id="PHTrim1Hero" component={PHTrim1Hero} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim2MCP" component={PHTrim2MCP} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim3Devices" component={PHTrim3Devices} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim4Desks" component={PHTrim4Desks} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim5Editor" component={PHTrim5Editor} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim6Export" component={PHTrim6Export} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHTrim7Pricing" component={PHTrim7Pricing} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHSlideDevices" component={PHSlideDevices} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHSlideEditor" component={PHSlideEditor} width={PH_SLIDE_W} height={PH_SLIDE_H} />
+  <Still id="PHSlideExport" component={PHSlideExport} width={PH_SLIDE_W} height={PH_SLIDE_H} />
   <Still id="PHSlide1Hero" component={PHSlide1Hero} width={PH_SLIDE_W} height={PH_SLIDE_H} />
   <Still id="PHSlide2Desks" component={PHSlide2Desks} width={PH_SLIDE_W} height={PH_SLIDE_H} />
   <Still id="PHSlide3Formats" component={PHSlide3Formats} width={PH_SLIDE_W} height={PH_SLIDE_H} />
@@ -62,6 +76,22 @@ export const RemotionRoot: React.FC = () => (
     fps={20}
     width={240}
     height={240}
+  />
+  <Composition
+    id="PHLaunchFilm3"
+    component={PHLaunchFilm3}
+    durationInFrames={PH3_FRAMES}
+    fps={60}
+    width={1920}
+    height={1080}
+  />
+  <Composition
+    id="PHLaunchFilm"
+    component={PHLaunchFilm}
+    durationInFrames={PH_FILM_FRAMES}
+    fps={60}
+    width={1920}
+    height={1080}
   />
   <Composition
     id="PHLaunchVideo"

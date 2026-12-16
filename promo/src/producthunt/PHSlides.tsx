@@ -198,7 +198,7 @@ export const PHSlide2Desks: React.FC = () => (
       color: colors.white,
     }}
   >
-    <BrandHeader dark badge="New in Bezelcut 1.5" />
+    <BrandHeader dark badge="Bezelcut 1.6" />
 
     <div style={{ display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginTop: 14 }}>
       <div>
@@ -499,7 +499,7 @@ export const PHSlide3Formats: React.FC = () => (
         "ProRes 4444 with Alpha",
         "GitHub README GIFs",
         "PNG Stills",
-        "10-bit HEVC & H.264",
+        "HEVC (10-bit) & H.264",
       ].map((chip) => (
         <div
           key={chip}
@@ -608,7 +608,7 @@ export const PHSlide4MCP: React.FC = () => (
         >
           {[
             ["make_videos_for_app", "Plays Simulator & cuts 3 videos"],
-            ["analyze_recording", "Finds taps, pauses & PII to blur"],
+            ["analyze_recording", "Finds taps, pauses & private details"],
             ["set_style", "3D desk, lighting mood & lens blur"],
             ["render_contact_sheet", "Visual QA before exporting"],
           ].map(([tool, desc]) => (
