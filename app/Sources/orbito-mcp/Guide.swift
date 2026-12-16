@@ -555,8 +555,11 @@ let guideSections: [(title: String, body: String)] = [
       stays 2-4 s. Start it once the shot has settled, not mid-move.
     - **Typefaces:** one family (SF Pro is Bezelcut's default), two at most.
     - **Captions:** `transcribe` from the recording's speech or the voice-overs, or `set_srt`.
-      Styles: boldPop, cleanPill, editorial, outline, minimal. In 9:16 they sit above the bottom
-      20%.
+      `style` with a preset: boldPop, cleanPill, editorial, outline, minimal, karaoke (a box
+      jumps to each spoken word), socialLines (a white box hugging each line), highlighter,
+      smokeGlass, gradientPill, subtitle, neon, mono, punchYellow, or a look the user saved
+      (by name; prefer theirs). Match the titles: a rounded, heavy title wants karaoke or boldPop,
+      a serif one editorial. In 9:16 they sit above the bottom 20%.
     - **Callouts** (`edit_callout`) point at a control rather than sit in the frame: an outline
       round it on the device's screen, its name on a label beside the device, and a line between,
       all pinned to the control as the device turns and the camera moves. Use one where the viewer

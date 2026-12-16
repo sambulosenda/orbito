@@ -402,7 +402,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_captions",
-        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (boldPop, cleanPill, editorial, outline, minimal), on, off, clear, list.",
+        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -411,7 +411,7 @@ let toolDefinitions: [[String: Any]] = [
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
                 "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
-                "preset": ["type": "string", "enum": ["boldPop", "cleanPill", "editorial", "outline", "minimal"]]
+                "preset": ["type": "string", "description": "A built-in look (boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow) or the name of one the user saved."]
             ],
             "required": ["project", "op"]
         ]
@@ -658,7 +658,7 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "object"]
                 ],
                 "captions_srt": ["type": "string", "description": "Optional raw SRT/VTT caption string."],
-                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal."],
+                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "music_path": ["type": "string", "description": "Optional background music file path."]
             ],
             "required": ["input_path", "output_project_path"]
@@ -769,7 +769,7 @@ let toolDefinitions: [[String: Any]] = [
                 "captions_srt": ["type": "string", "description": "Optional inline SRT/VTT captions."],
                 "captions_file": ["type": "string", "description": "Optional path to a .srt or .vtt caption file."],
                 "auto_captions": ["type": "boolean", "description": "Automatically transcribe spoken audio on-device into animated captions."],
-                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, or minimal."],
+                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "detect_taps": ["type": "boolean", "description": "Detect recorded touch indicators and render tap ripples."],
                 "auto_zoom": ["type": "number", "description": "Auto-zoom intensity toward detected taps (0..1)."],
                 "find_private_info": ["type": "boolean", "description": "Automatically blur detected PII (emails, phones, keys, cards) on-device."],
@@ -1420,7 +1420,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 "motions": motionPresets.map { ["name": $0.name, "title": $0.title, "summary": $0.summary] },
                 "looks": ["studio", "daylight", "dramatic", "floating", "mirror", "mockup"],
                 "multiDeviceLayouts": MultiDeviceLayout.allCases.map { ["id": $0.rawValue, "title": $0.title, "help": $0.help] },
-                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title] },
+                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title, "summary": $0.summary] },
                 "aspects": OutputAspect.allCases.map(\.rawValue),
                 "codecs": ["hevc", "h264", "prores4444"],
             ])

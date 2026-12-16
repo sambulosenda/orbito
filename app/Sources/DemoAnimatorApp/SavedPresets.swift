@@ -116,6 +116,7 @@ struct PresetLibrary: Codable {
     var brand: BrandKit? = nil
     /// Title styles you saved (nil in libraries saved before text presets).
     var texts: [TextPreset]? = nil
+    var captionLooks: [SavedCaptionLook]? = nil
 
     /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests).
     static var url: URL {
@@ -245,6 +246,10 @@ extension AppModel {
             for var l in lib.looks { l.id = UUID(); presets.looks.append(l); looks += 1 }
             for var m in lib.motions { m.id = UUID(); presets.motions.append(m); motions += 1 }
             for var t in lib.texts ?? [] { t.id = "mine-" + UUID().uuidString.lowercased(); presets.texts = (presets.texts ?? []) + [t] }
+            for var c in lib.captionLooks ?? [] {
+                c.id = "mine-" + UUID().uuidString.lowercased()
+                presets.captionLooks = (presets.captionLooks ?? []) + [c]
+            }
         }
         presets.save()
         refreshLookImages()
@@ -278,6 +283,56 @@ extension AppModel {
               let name = askName(title: "Rename Text Preset", message: "", suggestion: mine[i].name) else { return }
         mine[i].name = name
         presets.texts = mine
+        presets.save()
+    }
+
+    // MARK: Caption looks
+
+    /// Gives every caption a look (a built-in preset, or one you saved), keeping where they sit.
+    func applyCaptionLook(preset: CaptionPreset? = nil, saved: SavedCaptionLook? = nil) {
+        endCaptionPreview()
+        checkpoint()
+        var s = captions.style
+        if let preset { preset.apply(to: &s) } else if let saved { s.takeLook(saved.style) }
+        captions.style = s
+    }
+
+    /// Shows captions in a look on the canvas without changing them (hovering a preset); nil puts
+    /// them back.
+    func previewCaptionLook(preset: CaptionPreset? = nil, saved: SavedCaptionLook? = nil) {
+        var track = captions
+        if let preset { preset.apply(to: &track.style) } else if let saved { track.style.takeLook(saved.style) } else {
+            endCaptionPreview()
+            return
+        }
+        preview.setCaptions(track)
+    }
+
+    func endCaptionPreview() { preview.setCaptions(captions) }
+
+    @discardableResult
+    func saveCaptionLook(named given: String? = nil) -> SavedCaptionLook? {
+        let mine = presets.captionLooks ?? []
+        guard let name = given ?? askName(title: "Save Caption Style", message: "Name this caption style to use it in any project.",
+                                          suggestion: "My Captions \(mine.count + 1)") else { return nil }
+        let look = SavedCaptionLook(id: "mine-" + UUID().uuidString.lowercased(), name: name, style: captions.style)
+        presets.captionLooks = mine + [look]
+        presets.save()
+        return look
+    }
+
+    func rename(captionLook id: String) {
+        guard var mine = presets.captionLooks, let i = mine.firstIndex(where: { $0.id == id }),
+              let name = askName(title: "Rename Caption Style", message: "", suggestion: mine[i].name) else { return }
+        mine[i].name = name
+        presets.captionLooks = mine
+        presets.save()
+    }
+
+    func delete(captionLook id: String) {
+        guard let saved = presets.captionLooks?.first(where: { $0.id == id }),
+              confirmDeleting("caption style", named: saved.name) else { return }
+        presets.captionLooks?.removeAll { $0.id == id }
         presets.save()
     }
 
