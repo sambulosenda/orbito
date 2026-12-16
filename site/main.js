@@ -217,19 +217,30 @@
   const menuToggles = [...document.querySelectorAll('[data-menu-toggle]')];
   if (mobileMenu && menuToggles.length) {
     let lastToggle = null;
+    let closeTimer = 0;
     const getDrawerFocusables = () => [...mobileMenu.querySelectorAll('a[href], button:not([disabled])')];
 
     const setMenu = (open, trigger) => {
-      if (open) lastToggle = trigger || document.activeElement;
-      mobileMenu.hidden = !open;
-      document.body.style.overflow = open ? 'hidden' : '';
-      menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', String(open)));
+      clearTimeout(closeTimer);
       if (open) {
+        lastToggle = trigger || document.activeElement;
+        mobileMenu.hidden = false;
+        void mobileMenu.offsetWidth;
+        mobileMenu.classList.add('is-open');
+        document.body.style.overflow = 'hidden';
+        menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', 'true'));
         const closeControl = mobileMenu.querySelector('.menu-close') || getDrawerFocusables()[0];
         if (closeControl) closeControl.focus();
-      } else if (lastToggle && typeof lastToggle.focus === 'function') {
-        lastToggle.focus();
-        lastToggle = null;
+      } else {
+        mobileMenu.classList.remove('is-open');
+        document.body.style.overflow = '';
+        menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+        const delay = reducedMotion.matches ? 0 : 320;
+        closeTimer = setTimeout(() => { mobileMenu.hidden = true; }, delay);
+        if (lastToggle && typeof lastToggle.focus === 'function') {
+          lastToggle.focus();
+          lastToggle = null;
+        }
       }
     };
 

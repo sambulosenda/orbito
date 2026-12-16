@@ -11,15 +11,17 @@ export default {
     const head = request.method === 'HEAD';
     if (request.method !== 'GET' && !head) return env.ASSETS.fetch(request);
     const url = new URL(request.url);
+    const range = request.headers.get('Range');
 
     // The whole file, unencoded, so the bytes counted are the bytes on disk.
     const ask = new Headers(request.headers);
     ask.delete('Range');
     ask.delete('If-Range');
     ask.delete('Accept-Encoding');
-    const whole = await env.ASSETS.fetch(new Request(url, { method: 'GET', headers: ask }));
+    const whole = await env.ASSETS.fetch(new Request(url, { method: head && !range ? 'HEAD' : 'GET', headers: ask }));
 
     const headers = new Headers(whole.headers);
+    headers.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (whole.ok) headers.set('Accept-Ranges', 'bytes');
@@ -35,7 +37,6 @@ export default {
 
     // A part only for one plain range of an unencoded file, and (with If-Range) only if the file is
     // still the one the client holds the rest of.
-    const range = request.headers.get('Range');
     const since = request.headers.get('If-Range');
     const wantsPart = range && whole.status === 200 && !whole.headers.has('Content-Encoding')
       && (!since || since === whole.headers.get('ETag') || since === whole.headers.get('Last-Modified'));

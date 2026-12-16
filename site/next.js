@@ -166,6 +166,62 @@
     kick();
   }
 
+  // ── Scroll blur-rise reveals (once, non-blocking, respects reduced motion). ──
+  const reveals = [...document.querySelectorAll('.reveal')];
+  if (reveals.length && hasIO && !reducedMotion.matches) {
+    document.documentElement.classList.add('has-reveal');
+    const revIO = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        e.target.classList.add('is-in');
+        revIO.unobserve(e.target);
+      }
+    }, { rootMargin: '0px 0px -60px 0px', threshold: 0.08 });
+    reveals.forEach((el) => revIO.observe(el));
+  }
+
+  // ── Native Mac Studio switcher (Edit / 3D Stage / Style / Export). ──
+  const studioTabs = [...document.querySelectorAll('#studioTabs [role="tab"]')];
+  const studioShot = document.getElementById('studioShot');
+  const studioStage = document.getElementById('studioStage');
+  if (studioTabs.length && studioShot) {
+    const preloaded = new Set([studioShot.getAttribute('src')]);
+    const warm = (src) => {
+      if (!src || preloaded.has(src)) return;
+      preloaded.add(src);
+      const im = new Image();
+      im.src = src;
+    };
+    let swapToken = 0;
+    const selectStudio = (index) => {
+      const tab = studioTabs[index];
+      studioTabs.forEach((t, i) => {
+        t.setAttribute('aria-selected', String(i === index));
+        t.tabIndex = i === index ? 0 : -1;
+      });
+      if (studioStage && tab.id) studioStage.setAttribute('aria-labelledby', tab.id);
+      const src = tab.dataset.img;
+      if (!src || studioShot.getAttribute('src') === src) return;
+      const mine = ++swapToken;
+      const next = new Image();
+      next.src = src;
+      studioShot.classList.add('is-swapping');
+      const wait = reducedMotion.matches ? Promise.resolve() : new Promise((r) => setTimeout(r, 110));
+      wait.then(() => next.decode().catch(() => {})).then(() => {
+        if (mine !== swapToken) return;
+        studioShot.src = src;
+        studioShot.alt = tab.dataset.alt || '';
+        studioShot.classList.remove('is-swapping');
+      });
+    };
+    studioTabs.forEach((t, i) => {
+      t.addEventListener('click', () => selectStudio(i));
+      t.addEventListener('pointerenter', () => warm(t.dataset.img), { passive: true });
+      t.addEventListener('focus', () => warm(t.dataset.img), { passive: true });
+    });
+    rove(studioTabs, selectStudio);
+  }
+
   // ── Looping previews play only while on screen. ──
   const videos = [...document.querySelectorAll('video[data-auto]')];
   if (hasIO) {
@@ -329,18 +385,29 @@
   const menuToggles = [...document.querySelectorAll('[data-menu-toggle]')];
   if (mobileMenu && menuToggles.length) {
     let lastToggle = null;
+    let closeTimer = 0;
     const focusables = () => [...mobileMenu.querySelectorAll('a[href], button:not([disabled])')];
     const setMenu = (open, trigger) => {
-      if (open) lastToggle = trigger || document.activeElement;
-      mobileMenu.hidden = !open;
-      document.body.style.overflow = open ? 'hidden' : '';
-      menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', String(open)));
+      clearTimeout(closeTimer);
       if (open) {
+        lastToggle = trigger || document.activeElement;
+        mobileMenu.hidden = false;
+        void mobileMenu.offsetWidth;
+        mobileMenu.classList.add('is-open');
+        document.body.style.overflow = 'hidden';
+        menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', 'true'));
         const close = mobileMenu.querySelector('.menu-close') || focusables()[0];
         if (close) close.focus();
-      } else if (lastToggle && typeof lastToggle.focus === 'function') {
-        lastToggle.focus();
-        lastToggle = null;
+      } else {
+        mobileMenu.classList.remove('is-open');
+        document.body.style.overflow = '';
+        menuToggles.forEach((btn) => btn.setAttribute('aria-expanded', 'false'));
+        const delay = reducedMotion.matches ? 0 : 320;
+        closeTimer = setTimeout(() => { mobileMenu.hidden = true; }, delay);
+        if (lastToggle && typeof lastToggle.focus === 'function') {
+          lastToggle.focus();
+          lastToggle = null;
+        }
       }
     };
     menuToggles.forEach((btn) => btn.addEventListener('click', () => setMenu(mobileMenu.hidden, btn)));
@@ -357,37 +424,6 @@
       if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
     });
-  }
-
-  // ── How it works: three steps, one window. ──
-  const stepTabs = [...document.querySelectorAll('.tabs [role="tab"]')];
-  const howShot = document.getElementById('howShot');
-  const howPanel = document.getElementById('howPanel');
-  if (stepTabs.length && howShot) {
-    const selectStep = (index) => {
-      const tab = stepTabs[index];
-      stepTabs.forEach((t, i) => {
-        t.setAttribute('aria-selected', String(i === index));
-        t.tabIndex = i === index ? 0 : -1;
-      });
-      if (howPanel && tab.id) howPanel.setAttribute('aria-labelledby', tab.id);
-      const src = tab.dataset.img;
-      if (!src || howShot.getAttribute('src') === src) return;
-      const next = new Image();
-      next.src = src;
-      howShot.classList.add('is-swapping');
-      const wait = reducedMotion.matches ? Promise.resolve() : new Promise((r) => setTimeout(r, 140));
-      wait.then(() => next.decode().catch(() => {})).then(() => {
-        howShot.src = src;
-        howShot.alt = tab.dataset.alt || '';
-        howShot.classList.remove('is-swapping');
-      });
-    };
-    stepTabs.forEach((t, i) => {
-      t.tabIndex = t.getAttribute('aria-selected') === 'true' ? 0 : -1;
-      t.addEventListener('click', () => selectStep(i));
-    });
-    rove(stepTabs, selectStep);
   }
 
   // ── Copy the MCP command. ──
@@ -453,48 +489,6 @@
     video.play().catch(() => {});
     video.focus();
   });
-})();
-
-// ── The page timeline: one tick per section, a playhead that follows the scroll. ──
-(() => {
-  const bar = document.getElementById('tl');
-  const cam = document.getElementById('camera');
-  const foot = document.querySelector('footer');
-  if (!bar || !cam) return;
-  const fill = document.getElementById('tlFill');
-  const now = document.getElementById('tlNow');
-  const ticks = [...bar.querySelectorAll('.tl-track a')]
-    .map((a) => ({ a, el: document.querySelector(a.getAttribute('href')), name: a.textContent.trim() }))
-    .filter((t) => t.el);
-  let queued = false;
-  const draw = () => {
-    queued = false;
-    const y = window.scrollY;
-    const vh = window.innerHeight;
-    const max = Math.max(1, document.documentElement.scrollHeight - vh);
-    const start = cam.offsetTop + cam.offsetHeight - vh * 0.6;   // the bar picks up where the camera's scrubber ends
-    const span = Math.max(1, max - start);
-    const at = (px) => Math.min(1, Math.max(0, (px - start) / span));
-    const p = at(y);
-    fill.style.width = (p * 100).toFixed(2) + '%';
-    let current = ticks[0];
-    for (const t of ticks) {
-      const tp = at(t.el.getBoundingClientRect().top + y - vh * 0.35);
-      t.a.style.left = (tp * 100).toFixed(2) + '%';
-      const past = p >= tp - 0.0005;
-      t.a.classList.toggle('is-past', past);
-      if (past) current = t;
-    }
-    for (const t of ticks) t.a.classList.toggle('is-now', t === current);
-    if (now && current) now.textContent = current.name;
-    const footIn = foot ? foot.getBoundingClientRect().top < vh - 20 : false;
-    bar.classList.toggle('is-on', y > start && !footIn);
-  };
-  const ask = () => { if (!queued) { queued = true; requestAnimationFrame(draw); } };
-  window.addEventListener('scroll', ask, { passive: true });
-  window.addEventListener('resize', ask);
-  window.addEventListener('load', ask);
-  draw();
 })();
 
 // The Product Hunt banner shows only for visitors from Product Hunt (?ref=producthunt / ?ph).

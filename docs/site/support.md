@@ -6,7 +6,7 @@ Bezelcut turns a screen recording of your iOS, Android, iPad or Mac app into a d
 1. Drop a screen recording (MOV or MP4) or a screenshot onto the window, or choose File > Open.
 2. **Style**: pick a template, a motion and a look.
 3. **Edit**: add titles, zooms, cuts, music and blurs on the timeline.
-4. **Share**: choose where the video is going and export.
+4. **Export**: choose where the video is going and export.
 
 ## Common questions
 **Where do exports go?** Beside the recording, unless you choose another folder under "Save to". Recordings made from inside Bezelcut go to the Bezelcut folder in Movies.
