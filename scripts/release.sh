@@ -101,7 +101,9 @@ DMG="$REPO_ROOT/build/Bezelcut-$VERSION.dmg"
 mkdir "$WORK/Bezelcut"
 cp -R "$APP" "$WORK/Bezelcut/"
 ln -s /Applications "$WORK/Bezelcut/Applications"
-hdiutil create -volname "Bezelcut" -srcfolder "$WORK/Bezelcut" -ov -format UDZO "$DMG" >/dev/null
+# LZMA (ULMO, macOS 10.15+): Cloudflare Workers serves assets up to 25 MiB, and with Apple's
+# device models bundled the zlib image (UDZO) reached 27.7 MiB; LZMA makes it 19.
+hdiutil create -volname "Bezelcut" -srcfolder "$WORK/Bezelcut" -ov -format ULMO "$DMG" >/dev/null
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 notarise "$DMG"
 xcrun stapler staple "$DMG"
