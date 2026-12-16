@@ -279,9 +279,34 @@ struct ProjectCommands: Commands {
                     .keyboardShortcut("b")
                     .disabled(!(model?.canEdit ?? false))
             }
-            Button("Delete Clip at Playhead") { model?.deleteClipAtPlayhead() }
+            Button("Trim Start to Playhead") { model?.trimClipToPlayhead(start: true) }
+                .keyboardShortcut("[", modifiers: [.option])
+                .disabled(!(model?.canEdit ?? false))
+            Button("Trim End to Playhead") { model?.trimClipToPlayhead(start: false) }
+                .keyboardShortcut("]", modifiers: [.option])
+                .disabled(!(model?.canEdit ?? false))
+            Button("Nudge Left One Frame  (,)") { model?.nudgeSelection(frames: -1) }
+                .disabled(model?.input == nil)
+            Button("Nudge Right One Frame  (.)") { model?.nudgeSelection(frames: 1) }
+                .disabled(model?.input == nil)
+            Button("Previous Cut  (↑)") { model?.jumpToEditPoint(next: false) }
+                .disabled(model?.input == nil)
+            Button("Next Cut  (↓)") { model?.jumpToEditPoint(next: true) }
+                .disabled(model?.input == nil)
+            Button("Previous Tap  (⇧↑)") { model?.jumpToTap(next: false) }
+                .disabled(model?.tapTimes.isEmpty ?? true)
+            Button("Next Tap  (⇧↓)") { model?.jumpToTap(next: true) }
+                .disabled(model?.tapTimes.isEmpty ?? true)
+            Button("Split All Tracks at Playhead") { model?.splitAllTracks() }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(model?.input == nil)
+            Button("Ripple Delete Clip at Playhead") { model?.deleteClipAtPlayhead() }
                 .keyboardShortcut(.delete, modifiers: [.command])
                 .disabled(!(model?.canDeleteClip ?? false))
+            Button("Delete Clip, Leaving a Gap  (⌫)") { model?.deleteClipLeavingGap() }
+                .disabled(!(model?.canDeleteClip ?? false))
+            Button("Close Gaps in Track") { model?.closeGaps() }
+                .disabled(!(model?.hasGaps ?? false))
             Button("Cut Out In–Out Range") { model?.cutTrimmedRange() }
                 .keyboardShortcut("x", modifiers: [.command, .shift])
                 .disabled(!(model?.canEdit ?? false))

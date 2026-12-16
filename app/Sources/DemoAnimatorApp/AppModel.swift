@@ -980,9 +980,19 @@ final class AppModel {
         let shift = e.modifierFlags.contains(.shift)
         switch e.keyCode {
         case 123 where trayHasFocus, 124 where trayHasFocus: return false
-        case 49: preview.togglePlay()                           // space
+        case 49: endShuttle(); preview.togglePlay()             // space
         case 123: step(frames: shift ? -fpsForStepping : -1)    // left
         case 124: step(frames: shift ? fpsForStepping : 1)      // right
+        // Up and down: the previous and next cut. A list keeps them, to move through its rows.
+        case 125 where trayHasFocus || NSApp.keyWindow?.firstResponder is NSTableView,
+             126 where trayHasFocus || NSApp.keyWindow?.firstResponder is NSTableView:
+            return false
+        case 126 where shift: jumpToTap(next: false)            // ⇧↑, ⇧↓: taps
+        case 125 where shift: jumpToTap(next: true)
+        case 126: jumpToEditPoint(next: false)
+        case 125: jumpToEditPoint(next: true)
+        case 43: nudgeSelection(frames: shift ? -10 : -1)       // ,
+        case 47: nudgeSelection(frames: shift ? 10 : 1)         // .
         case 53 where timelineTool != .select && !(drawingZoom || drawingCensor || addingTaps):
             timelineTool = .select
         case 53:                                                // escape
@@ -992,12 +1002,13 @@ final class AppModel {
             switch e.charactersIgnoringModifiers?.lowercased() {
             case "i": setTrim(start: preview.time)
             case "o": setTrim(end: preview.time)
-            case "j": preview.pause(); preview.seek(to: max(0, preview.time - 1))
-            case "k": preview.pause()
-            case "l": if !preview.isPlaying { preview.play() }
+            case "j": shuttle(-1)
+            case "k": endShuttle(); preview.pause()
+            case "l": shuttle(1)
             case "v": timelineTool = .select
             case "b": timelineTool = timelineTool == .blade ? .select : .blade
             case "y": timelineTool = timelineTool == .slip ? .select : .slip
+            case "p": timelineTool = timelineTool == .position ? .select : .position
             case "n": toggleSnapping()
             case "s": toggleSkimming()
             default: return false
@@ -1006,13 +1017,123 @@ final class AppModel {
         return true
     }
 
-    private let fpsForStepping = 30
+    /// Frames in a second of the recording (Shift-arrow steps one second).
+    private var fpsForStepping: Int { max(1, Int(preview.frameRate.rounded())) }
+
+    // MARK: Keyboard editing
+
+    /// J/K/L: L plays, again for 2×, 4×, 8×; J the same backwards; K stops. The speed set in the
+    /// timeline's bar comes back when the shuttle stops.
+    private(set) var shuttleSpeed = 0
+    @ObservationIgnored private var shuttleBaseRate: Float?
+    @ObservationIgnored private var shuttleTimer: Timer?
+
+    func shuttle(_ direction: Int) {
+        if shuttleBaseRate == nil { shuttleBaseRate = preview.playbackRate }
+        let base = shuttleBaseRate ?? 1
+        if direction > 0 {
+            shuttleSpeed = shuttleSpeed > 0 ? min(shuttleSpeed * 2, 8) : 1
+            preview.playbackRate = base * Float(shuttleSpeed)
+            if !preview.isPlaying { preview.play() }
+        } else {
+            shuttleSpeed = shuttleSpeed < 0 ? max(shuttleSpeed * 2, -8) : -1
+            if preview.isPlaying { preview.pause() }
+            preview.playbackRate = base
+        }
+        if abs(shuttleSpeed) > 1 { notify(shuttleSpeed > 0 ? "▶▶ \(shuttleSpeed)×" : "◀◀ \(-shuttleSpeed)×") }
+        guard shuttleTimer == nil else { return }
+        // Backwards is a run of seeks (the player can't play an edited video in reverse); forwards
+        // only needs watching, to put the speed back when playback stops by itself.
+        shuttleTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.shuttleSpeed > 0 {
+                    if !self.preview.isPlaying { self.endShuttle() }
+                } else if self.shuttleSpeed < 0 {
+                    let back = Double(-self.shuttleSpeed) * Double(base) / 30
+                    let t = self.preview.time - back
+                    self.preview.seek(to: max(self.preview.timelineStart, t))
+                    if t <= self.preview.timelineStart { self.endShuttle() }
+                } else {
+                    self.endShuttle()
+                }
+            }
+        }
+    }
+
+    func endShuttle() {
+        shuttleTimer?.invalidate()
+        shuttleTimer = nil
+        if let base = shuttleBaseRate { preview.playbackRate = base }
+        shuttleBaseRate = nil
+        shuttleSpeed = 0
+    }
+
+    /// Every cut, the trim and the video's ends: where ↑ and ↓ take the playhead.
+    private var editPoints: [Double] {
+        var pts = [preview.timelineStart, 0, preview.duration, preview.timelineEnd, preview.trimStart, preview.trimEnd]
+        for c in clipSegments { pts += [c.start, c.start + c.duration] }
+        return pts
+    }
+
+    func jumpToEditPoint(next: Bool) {
+        endShuttle()
+        preview.pause()
+        let t = preview.time, pts = editPoints
+        let target = next ? pts.filter { $0 > t + 1e-3 }.min() : pts.filter { $0 < t - 1e-3 }.max()
+        guard let target else { NSSound.beep(); return }
+        preview.seek(to: target)
+    }
+
+    /// ⇧↑ / ⇧↓: the playhead to the previous or next tap, click or swipe.
+    func jumpToTap(next: Bool) {
+        endShuttle()
+        preview.pause()
+        let t = preview.time, taps = tapTimes
+        let target = next ? taps.filter { $0 > t + 1e-3 }.min() : taps.filter { $0 < t - 1e-3 }.max()
+        guard let target else { NSSound.beep(); return }
+        preview.seek(to: target)
+    }
+
+    /// , and . move what's selected on the timeline by a frame (Shift: ten).
+    func nudgeSelection(frames: Int) {
+        let items = allSelected
+        guard !items.isEmpty else { step(frames: frames); return }
+        let d = Double(frames) / preview.frameRate
+        let events = EventTrack.events(self, preview: preview).filter { items.contains(EventTrack.selection(for: $0)) && $0.movable }
+        let audioIDs = items.compactMap { if case .audio(let id) = $0 { id } else { nil } }
+        guard !events.isEmpty || !audioIDs.isEmpty else { NSSound.beep(); return }
+        // Keep the group inside the video.
+        let lo = events.map(\.start).min() ?? 0, hi = events.map(\.end).max() ?? 0
+        let shift = min(max(d, -lo), preview.duration - hi)
+        guard abs(shift) > 1e-6 else { NSSound.beep(); return }
+        checkpoint()
+        for e in events { EventTrack.setSpan(e, start: e.start + shift, end: e.end + shift, model: self, preview: preview) }
+        for id in audioIDs {
+            if let i = audio.clips.firstIndex(where: { $0.id == id }) { audio.clips[i].start = max(0, audio.clips[i].start + shift) }
+        }
+        checkpoint()
+    }
+
+    /// Cuts the clip under the playhead at the playhead and drops the part before it (start) or
+    /// after it (end); the clips after close up.
+    func trimClipToPlayhead(start: Bool) {
+        guard !refuseLocked(.video) else { return }
+        endShuttle()
+        preview.pause()
+        let t = preview.time
+        guard let e = edits, let i = e.segmentIndex(at: t) else { NSSound.beep(); return }
+        let s = e.starts[i], end = s + e.segments[i].duration
+        guard t > s + 0.02, t < end - 0.02 else { NSSound.beep(); return }
+        trimClip(i, leading: start, toEdited: t)
+        if start { preview.seek(to: s) }
+    }
 
     // MARK: Timeline tools
 
     /// What a click or drag on a video clip does: select and move it, cut it where clicked
     /// (Blade), or slide its footage under it (Slip).
-    enum TimelineTool: String, CaseIterable { case select, blade, slip }
+    enum TimelineTool: String, CaseIterable { case select, blade, slip, position }
     var timelineTool: TimelineTool = .select
 
     nonisolated static let snappingSetting = "timelineSnapping"
@@ -1961,6 +2082,123 @@ final class AppModel {
         }
     }
 
+    // MARK: Moving clips between Device 1 and the device rows
+
+    /// Why video clip `i` can't go to a device row, or nil if it can.
+    func cantMoveVideoClipToRow(_ i: Int) -> String? {
+        let e = workingEdits
+        guard e.segments.indices.contains(i) else { return "There's no such clip." }
+        let seg = e.segments[i]
+        if seg.freeze { return seg.isGap ? "A gap has nothing to move." : "A held frame can't move to another device." }
+        if e.clipCount < 2 { return "It's the only clip of Device 1: split it first." }
+        guard let k = recording(ofSegment: i), recordingIndex(atSource: seg.sourceEnd - 1e-4) == k else {
+            return "This clip runs across two recordings: split it where they meet first."
+        }
+        if let k = recording(ofSegment: i), isScreenshot(k) { return "Screenshots stay on Device 1." }
+        return nil
+    }
+
+    /// Moves video clip `i` onto a device row (nil: a new device of its own) at the same time.
+    /// Device 1 is left with a gap there (or ends sooner, for its last clip). Its sound goes along
+    /// as a Voice clip; its taps and blurs stay with Device 1's recording, so they're dropped.
+    func moveVideoClipToRow(_ i: Int, row: UUID?) {
+        if let why = cantMoveVideoClipToRow(i) { notify(why); return }
+        guard !refuseLocked(.video), let f = footage, let k = recording(ofSegment: i) else { return }
+        let e = workingEdits, seg = e.segments[i], start = e.starts[i]
+        let clip = f.clips[k], offset = Footage(f.clips).starts[k]
+        let fileStart = seg.sourceStart - offset + clip.sourceIn, fileEnd = seg.sourceEnd - offset + clip.sourceIn
+        let leader = row.flatMap { r in extraTracks.first { $0.id == r } ?? extraTracks.first { $0.row == r } }
+        if let leader, let hit = extraTracks.first(where: { $0.row == leader.row && $0.start < start + seg.duration - 0.01 && start < $0.start + $0.duration - 0.01 }) {
+            notify("\(trackTitle(hit)) plays there at the same time. Choose another track, or a new one.")
+            return
+        }
+        Task {
+            var track: DeviceTrack
+            if let leader {
+                track = DeviceTrack(url: clip.url, duration: seg.duration, start: start)
+                track.takeDevice(of: leader)
+                track.lane = leader.row
+            } else {
+                guard let made = try? await makeDeviceTrack(clip.url, index: deviceRows.count) else {
+                    notify("Couldn't read \(clip.url.lastPathComponent).")
+                    return
+                }
+                track = made
+                track.start = start
+                track.duration = seg.duration
+            }
+            // A clip at another speed keeps it: the track plays its stretch of the file through an edit.
+            if abs(seg.speed - 1) > 1e-4 {
+                var own = EditList(duration: fileEnd)
+                own.segments = [EditSegment(sourceStart: fileStart, sourceEnd: fileEnd, speed: seg.speed)]
+                track.edits = own
+                track.sourceIn = 0
+            } else {
+                track.sourceIn = fileStart
+            }
+            let hasSound = (try? await AVURLAsset(url: clip.url).loadTracks(withMediaType: .audio).isEmpty == false) ?? false
+            var left = workingEdits
+            guard left.segments.indices.contains(i), left.segments[i].id == seg.id else { return }
+            if !left.deleteLeavingGap(segment: i) { left.delete(segment: i) }
+            let step = beginOneStep()
+            let first = deviceTracks.isEmpty
+            extraTracks.append(track)
+            if hasSound, audio.recordingVolume > 0 {
+                var sound = AudioClip(url: clip.url, lane: .voice, start: start - preview.trimStart)
+                sound.sourceIn = fileStart
+                sound.duration = seg.duration
+                sound.speed = seg.speed
+                sound.volume = audio.recordingVolume
+                audio.clips.append(sound)
+                loadAudioInfo(clip.url)
+            }
+            if first, leader == nil { applyLayoutWithoutCheckpoint(.sideBySide) }
+            selectedClip = nil
+            await applyEdits(left)
+            endOneStep(from: step)
+            selection = .deviceTrack(track.id)
+            updateSummary()
+        }
+    }
+
+    /// Why a device-row clip can't go onto Device 1, or nil.
+    func cantMoveDeviceClipToVideo(_ id: UUID) -> String? {
+        guard let t = extraTracks.first(where: { $0.id == id }) else { return "There's no such clip." }
+        if t.isFaceCam { return "A face cam stays a bubble." }
+        if t.url.isStillImage { return "Add a screenshot to Device 1 with Import." }
+        if t.edits != nil { return "This clip has cuts of its own: it can't join Device 1's recording as it is." }
+        if footage == nil || !canEdit { return "Device 1 shows a screenshot: only recordings take more clips." }
+        return nil
+    }
+
+    /// Moves a device-row clip onto Device 1 at its time: Device 1's clips from there on move
+    /// later to make room. Only a recording of Device 1's shape fits.
+    func moveDeviceClipToVideo(_ id: UUID) {
+        if let why = cantMoveDeviceClipToVideo(id) { notify(why); return }
+        guard !refuseLocked(.video), let t = extraTracks.first(where: { $0.id == id }), let current = footage else { return }
+        let source = workingEdits.sourceTime(at: t.start)
+        Task {
+            do {
+                var added = try await checkedClips([t.url], matching: shapeReference(current))
+                guard sameFootage(current), !added.isEmpty else { return }
+                added[0] = FootageClip(url: t.url, duration: min(t.duration, added[0].duration - t.sourceIn), sourceIn: t.sourceIn)
+                let step = beginOneStep()
+                removeDeviceTrack(id)
+                _ = place(added, atSource: source)
+                endOneStep(from: step)
+                notify("Moved onto Device 1")
+            } catch let problem as ClipCheck.Problem {
+                if case .differentShape = problem {
+                    notify("That recording is a different shape from Device 1's, so it stays on its own device.")
+                } else {
+                    showClipProblem(problem, count: 1)
+                }
+            } catch {
+                showClipProblem(error, count: 1)
+            }
+        }
+    }
+
     /// Adds a take's taps, pointer and keycaps, its times moved on by `start` (recording seconds).
     private func mergeTake(_ take: TouchSet?, keys: [Keystroke], at start: Double) {
         if let take, !take.tracks.isEmpty || take.pointer != nil {
@@ -2140,7 +2378,7 @@ final class AppModel {
     var clipSegments: [(id: UUID, start: Double, duration: Double, label: String?)] {
         guard let edits else { return [] }
         return zip(edits.segments, edits.starts).map { s, start in
-            let label: String? = s.freeze ? "Freeze" : s.speed != 1 ? String(format: s.speed < 1 ? "%.2g×" : "%g×", s.speed) : nil
+            let label: String? = s.isGap ? "Gap" : s.freeze ? "Freeze" : s.speed != 1 ? String(format: s.speed < 1 ? "%.2g×" : "%g×", s.speed) : nil
             return (s.id, start, s.duration, label)
         }
     }
@@ -2285,12 +2523,71 @@ final class AppModel {
         }
         checkpoint()
         var e = workingEdits
-        guard let i = targetClip(in: e), e.segments.count > 1 else {
+        if let i = targetClip(in: e), e.segments[i].isGap { deleteGap(i); return }
+        guard let i = targetClip(in: e), e.clipCount > 1 else {
             notify("There's only one clip, so there's nothing to delete. Split it first (⌘B), then delete a part.")
             return
         }
         e.delete(segment: i)
+        selectedClip = nil
         apply(e)
+    }
+
+    // MARK: Gaps
+
+    /// ⌫: deletes the picked clip (else the one under the playhead) but leaves its time as a gap,
+    /// where the background shows, so nothing after it moves. On a gap, closes it.
+    func deleteClipLeavingGap() {
+        if editableDeviceTrack != nil { deleteClipAtPlayhead(); return }
+        guard !refuseLocked(.video) else { return }
+        var e = workingEdits
+        guard let i = targetClip(in: e) else { return }
+        if e.segments[i].isGap { deleteGap(i); return }
+        guard e.deleteLeavingGap(segment: i) else {
+            notify(i == e.segments.count - 1 && e.clipCount > 1
+                   ? "Nothing comes after the last clip, so there's no gap to keep: use Ripple Delete (⇧⌫)."
+                   : "There's only one clip, so there's nothing to delete. Split it first (⌘B), then delete a part.")
+            return
+        }
+        apply(e)
+    }
+
+    /// Removes gap `i`: what follows moves up.
+    func deleteGap(_ i: Int) {
+        guard !refuseLocked(.video) else { return }
+        var e = workingEdits
+        guard e.deleteGap(segment: i) else { return }
+        selectedClip = nil
+        apply(e)
+    }
+
+    var hasGaps: Bool { edits?.hasGaps ?? false }
+
+    /// The Position tool's drop: clip `i` moved `d` seconds in time, leaving or closing gaps;
+    /// ⇧ (`rippleLater`) takes everything after it along.
+    func positionClip(_ i: Int, by d: Double, rippleLater: Bool) {
+        guard !refuseLocked(.video) else { return }
+        var e = workingEdits
+        let moved = e.position(segment: i, by: d, rippleLater: rippleLater)
+        guard abs(moved) > 1e-3 else {
+            if abs(d) > 0.05 {
+                notify(d < 0 ? "There's no gap before this clip to move into." : "The next clip is in the way: ⇧-drag to move it along too.")
+            }
+            return
+        }
+        if abs(moved - d) > 0.05 { notify("Moved as far as the gap goes") }
+        selectedClip = nil
+        apply(e)
+    }
+
+    /// Removes every gap on the video track.
+    func closeGaps() {
+        guard !refuseLocked(.video) else { return }
+        var e = workingEdits
+        guard e.closeGaps() else { notify("There are no gaps on the video track."); return }
+        selectedClip = nil
+        apply(e)
+        notify("Gaps closed")
     }
 
     /// Removes the trimmed-in range [in, out) from the middle of the video.

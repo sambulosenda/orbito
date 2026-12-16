@@ -934,6 +934,9 @@ pub struct Engine {
     /// When the main device first shows (output seconds): an intro card on the scene's own
     /// background keeps it out of the frame until the card leaves.
     primary_visible_start: Option<f64>,
+    /// Output-time ranges `[start, end)` where the main device is out of the frame: gaps left
+    /// on its track by a deleted clip, where the background shows.
+    primary_hidden: Vec<(f64, f64)>,
     /// Additional 3D devices composited in the same scene.
     extra_devices: Vec<GpuExtraDevice>,
 }
@@ -1883,6 +1886,7 @@ impl Engine {
             primary_placement: PrimaryPlacement::default(),
             primary_visible_end: None,
             primary_visible_start: None,
+            primary_hidden: Vec::new(),
             extra_devices: Vec::new(),
         }
     }
@@ -2416,6 +2420,11 @@ impl Engine {
         self.primary_visible_end = end;
     }
 
+    /// Ranges of output time (`[start, end)`) where the main device is out of the frame.
+    pub fn set_primary_hidden(&mut self, ranges: Vec<(f64, f64)>) {
+        self.primary_hidden = ranges.into_iter().filter(|(a, b)| a.is_finite() && b.is_finite() && b > a).collect();
+    }
+
     /// Replaces the additional 3D devices composited into the scene.
     pub fn set_extra_devices(&mut self, configs: Vec<ExtraDeviceConfig>) {
         self.extra_devices = configs
@@ -2803,6 +2812,7 @@ impl Engine {
     fn primary_visible(&self, t: f64) -> bool {
         self.primary_visible_start.map_or(true, |start| t >= start - 1e-4)
             && self.primary_visible_end.map_or(true, |end| t <= end + 1e-4)
+            && !self.primary_hidden.iter().any(|&(a, b)| t >= a - 1e-4 && t < b - 1e-4)
     }
 
     /// Computes primary device globals, the shared group transform (for linked secondary devices),
@@ -4976,6 +4986,23 @@ mod multi_device_tests {
         let width = |o: &[[f32; 2]; 8]| o[5][0] - o[4][0];
         assert!(width(&tall) > 2.0 * width(&own), "wide {} tall {}", width(&own), width(&tall));
         assert!(engine.device_outline(1.0, 0.0).is_none());
+    }
+
+    /// A gap on the main track takes the device out of the frame for its time only.
+    #[test]
+    fn primary_hidden_ranges_take_the_device_out() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_primary_hidden(vec![(2.0, 3.0), (f64::NAN, 4.0), (5.0, 5.0)]);
+        assert!(engine.primary_visible(1.99));
+        assert!(!engine.primary_visible(2.0) && !engine.primary_visible(2.9));
+        assert!(engine.primary_visible(3.0));
+        assert!(engine.primary_visible(5.0), "empty and broken ranges are dropped");
+        assert!(engine.device_outline(2.5, 320.0 / 180.0).is_none());
+        engine.set_primary_hidden(Vec::new());
+        assert!(engine.primary_visible(2.5));
     }
 
     #[test]

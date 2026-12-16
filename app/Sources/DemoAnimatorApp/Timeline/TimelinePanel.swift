@@ -11,6 +11,8 @@ struct TimelinePanel: View {
     @State private var pinchBase: CGFloat = 1
     @State private var resizeOrigin: Double?
     @State private var scrollBox = ScrollViewBox()
+    /// ⌥ + scroll over the timeline zooms it.
+    @State private var wheelMonitor: Any?
     /// While playing zoomed in, how often to check the playhead is still in view.
     private let follow = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
 
@@ -94,6 +96,21 @@ struct TimelinePanel: View {
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
         }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
+        .onAppear {
+            guard wheelMonitor == nil else { return }
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [scrollBox] e in
+                guard e.modifierFlags.contains(.option), let sv = scrollBox.view, e.window === sv.window,
+                      sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return e }
+                let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 8
+                guard dy != 0 else { return nil }
+                model.zoomTimeline(by: exp(dy * 0.01))
+                return nil
+            }
+        }
+        .onDisappear {
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+            wheelMonitor = nil
+        }
     }
 
     private func grip(min lo: CGFloat, max hi: CGFloat, current: CGFloat) -> some View {
@@ -948,6 +965,7 @@ struct ToolModes: View {
             mode(.select, "cursorarrow", "Select (V): click to select, drag to move clips")
             mode(.blade, "scissors.badge.ellipsis", "Blade (B): click a clip to cut it there")
             mode(.slip, "arrow.left.and.right.square", "Slip (Y): drag a clip to slide its footage under it")
+            mode(.position, "arrow.left.and.right", "Position (P): drag a clip in time, leaving a gap; ⇧ moves the clips after it too")
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))

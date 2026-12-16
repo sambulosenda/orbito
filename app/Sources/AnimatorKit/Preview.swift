@@ -345,7 +345,8 @@ public final class PreviewController {
                 self.filmstrip = [image]
                 self.lastInput = makeIOSurfaceBuffer(from: image)
             case .video(let asset, let track):
-                let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+                let (size, transform, fps) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+                self.frameRate = fps > 1 ? Double(fps) : 30
                 let shown = size.applying(transform)
                 self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
                 // After an edit, keep the old frames on screen until the new ones are ready.
@@ -479,6 +480,8 @@ public final class PreviewController {
             list.append(handoff)
         }
         renderer?.setTransitions(transitions: list)
+        let hidden = edits?.hiddenRanges(trimStart: trimStart, lead: introLead) ?? (starts: [], ends: [])
+        renderer?.setPrimaryHidden(starts: hidden.starts, ends: hidden.ends)
     }
 
     public func setCameraShots(_ shots: [CameraShot]) {
@@ -1014,6 +1017,9 @@ public final class PreviewController {
     }
 
     /// How fast the preview plays (0.5 = half speed). Only the preview: exports play at 1.
+    /// The recording's frame rate, for stepping one frame at a time.
+    public private(set) var frameRate: Double = 30
+
     public var playbackRate: Float = 1 {
         didSet {
             guard playbackRate != oldValue else { return }

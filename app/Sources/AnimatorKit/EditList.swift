@@ -16,6 +16,19 @@ public struct EditSegment: Equatable, Sendable, Identifiable, Codable {
     public var transition: TransitionKind?
     /// Whole length of that transition, centred on the cut (nil: `defaultTransitionDuration`).
     public var transitionDuration: Double?
+    /// A gap: `hold` seconds with the device out of the frame and the background showing,
+    /// where a clip was deleted without closing up. Stored as a freeze, so a build that predates
+    /// gaps shows a held frame there (nil: not a gap, as saved before gaps existed).
+    public var gap: Bool?
+
+    public var isGap: Bool { gap == true }
+
+    /// A gap of `length` seconds; `source` keeps the recording order (the frame is never shown).
+    public static func gap(at source: Double, length: Double) -> EditSegment {
+        var s = EditSegment(sourceStart: source, sourceEnd: source, freeze: true, hold: max(0.05, length))
+        s.gap = true
+        return s
+    }
 
     public static let defaultTransitionDuration = 0.8
 
@@ -168,6 +181,102 @@ public struct EditList: Equatable, Sendable, Codable {
     public mutating func delete(segment i: Int) {
         guard segments.indices.contains(i), segments.count > 1 else { return }
         segments.remove(at: i)
+        normalizeGaps()
+    }
+
+    // MARK: Gaps
+
+    /// Clips that show something (not gaps).
+    public var clipCount: Int { segments.filter { !$0.isGap }.count }
+    public var hasGaps: Bool { segments.contains { $0.isGap } }
+
+    /// Deletes a clip but leaves its time as a gap, so nothing after it moves. False if it's a gap
+    /// already or the only clip.
+    @discardableResult
+    public mutating func deleteLeavingGap(segment i: Int) -> Bool {
+        guard segments.indices.contains(i), !segments[i].isGap, clipCount > 1 else { return false }
+        let old = segments[i]
+        var g = EditSegment.gap(at: old.sourceStart, length: old.duration)
+        g.id = old.id // the same stretch of time: effects pinned to it stay where they are
+        segments[i] = g
+        normalizeGaps()
+        return true
+    }
+
+    /// Removes a gap; what follows moves up to fill it.
+    @discardableResult
+    public mutating func deleteGap(segment i: Int) -> Bool {
+        guard segments.indices.contains(i), segments[i].isGap else { return false }
+        segments.remove(at: i)
+        return true
+    }
+
+    /// Removes every gap.
+    @discardableResult
+    public mutating func closeGaps() -> Bool {
+        let before = segments.count
+        segments.removeAll { $0.isGap }
+        return segments.count != before
+    }
+
+    /// Moves clip `i` `d` seconds in time, opening or closing the gaps either side of it, as Final
+    /// Cut's Position tool does. It never covers another clip: earlier only as far as the gap
+    /// before it, later only as far as the gap after (unless `rippleLater`, where what follows
+    /// moves with it; the last clip can always go later). Returns how far it moved.
+    @discardableResult
+    public mutating func position(segment i: Int, by d: Double, rippleLater: Bool = false) -> Double {
+        guard segments.indices.contains(i), !segments[i].isGap, abs(d) > 1e-6 else { return 0 }
+        let before = i > 0 && segments[i - 1].isGap ? segments[i - 1].hold : 0
+        let last = i == segments.count - 1
+        let after = !last && segments[i + 1].isGap ? segments[i + 1].hold : 0
+        var move = max(d, -before)
+        if move > 0, !rippleLater, !last { move = min(move, after) }
+        guard abs(move) > 1e-6 else { return 0 }
+        var at = i
+        // The gap before: grows or shrinks (made when there's none).
+        if i > 0, segments[i - 1].isGap {
+            segments[i - 1].hold += move
+            if segments[i - 1].hold < 1e-3 { segments.remove(at: i - 1); at -= 1 }
+        } else if move > 0 {
+            segments.insert(.gap(at: segments[i].sourceStart, length: move), at: i)
+            at += 1
+        }
+        // The gap after: the other way, so what follows stays put (not when it all ripples).
+        if !rippleLater, at < segments.count - 1 {
+            if segments[at + 1].isGap {
+                segments[at + 1].hold -= move
+                if segments[at + 1].hold < 1e-3 { segments.remove(at: at + 1) }
+            } else if move < 0 {
+                segments.insert(.gap(at: segments[at].sourceEnd, length: -move), at: at + 1)
+            }
+        }
+        normalizeGaps()
+        return move
+    }
+
+    /// Adjacent gaps become one; a gap at the very end goes (the video just ends there).
+    public mutating func normalizeGaps() {
+        var out: [EditSegment] = []
+        for s in segments {
+            if s.isGap, let last = out.last, last.isGap {
+                out[out.count - 1].hold += s.hold
+            } else {
+                out.append(s)
+            }
+        }
+        while out.count > 1, out.last?.isGap == true { out.removeLast() }
+        segments = out
+    }
+
+    /// Output-time ranges where the device is out of the frame for a gap: edited time moved by
+    /// the in point and the intro's lead, as `deviceTransitions` does.
+    public func hiddenRanges(trimStart: Double, lead: Double = 0) -> (starts: [Double], ends: [Double]) {
+        var starts: [Double] = [], ends: [Double] = []
+        for (s, start) in zip(segments, self.starts) where s.isGap {
+            starts.append(lead + start - trimStart)
+            ends.append(lead + start + s.duration - trimStart)
+        }
+        return (starts, ends)
     }
 
     /// Moves a clip's start and/or end (recording seconds). A clip can grow only into recording

@@ -550,6 +550,8 @@ public final class Exporter: @unchecked Sendable {
                 return s.move
             }
             renderer.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
+            let hidden = options.edits?.hiddenRanges(trimStart: start, lead: lead) ?? (starts: [], ends: [])
+            renderer.setPrimaryHidden(starts: hidden.starts, ends: hidden.ends)
             var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds, lead: lead) ?? []
             if var handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
                                                                  trimStart: start, trimEnd: start + seconds) {

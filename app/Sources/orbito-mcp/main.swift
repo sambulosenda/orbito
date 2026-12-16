@@ -296,14 +296,14 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_timeline",
-        "description": "Cut and arrange the recording of a project open in Bezelcut, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; list (the clips, and the folds). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "description": "Cut and arrange the recording of a project open in Bezelcut, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time (split_all: the video and every device clip there); delete_range from-to (closing the gap); delete_clip (closing up; with gap true it leaves the clip's time as a gap, where the device leaves the frame and the background shows, and nothing after it moves; on a gap it closes the gap); close_gaps; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; list (the clips, and the folds). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "list"]],
+"op": ["type": "string", "enum": ["split", "split_all", "delete_range", "delete_clip", "close_gaps", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "list"]],
                 "lid_deg": ["type": "number", "description": "lid (a Realistic laptop): the angle its lid eases to from `time`, degrees from shut: 0 shut, 92 as it rests open, up to 135 leaning back; `seconds` is how long it takes (1.2). Keys take over from the lid's own opening (set_style lid_opens) at the first one. A slow reveal: time 0 lid_deg 0 seconds 0.1, then time 0.4 lid_deg 101 seconds 2.5. A close to end on: lid_deg 0 seconds 2, about 2.5 s before the end. With id it changes a key; delete_fold with its id removes it (ids: describe_project's lid_keys)."],
                 "lid_open": ["type": "number", "description": "lid: the same as a share, 0 shut to 1 at rest."],
                 "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
@@ -312,6 +312,7 @@ let toolDefinitions: [[String: Any]] = [
                 "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
                 "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut. fold, delete_fold: the fold (describe_project's folds)."],
                 "time": ["type": "number", "description": "split, freeze: where. fold: when the phone starts to move."],
+                "gap": ["type": "boolean", "description": "delete_clip: leave the clip's time empty (the background shows) instead of closing up."],
                 "from": ["type": "number"], "to": ["type": "number", "description": "delete_range: the stretch to cut; roll: where the cut goes."],
                 "ranges": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "keep: [[start, end], …] in the recording's seconds, played in this order."],
                 "rate": ["type": "number", "description": "speed: 0.1-8 (2 is twice as fast)."],
@@ -325,14 +326,14 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_devices",
-        "description": "The extra devices of a project open in Bezelcut (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip or (whole_device) the device; reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
+        "description": "The extra devices of a project open in Bezelcut (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip (its time on the device stays empty) or (whole_device) the device; ripple_delete a clip (the device's later clips move up); close_gaps (a device's clips back to back); split_clip at a time (two clips on the device, each to delete, move or trim); move_to_row (a clip onto another device, row: the id of any clip there, taking that device's look; or row \"new\", a device of its own); reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
-                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
+                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "ripple_delete", "close_gaps", "split_clip", "move_to_row", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
                 "id": ["type": "string", "description": "The device clip (ids from list). move: the device to move (none: Device 1)."],
                 "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
                 "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
@@ -351,6 +352,7 @@ let toolDefinitions: [[String: Any]] = [
                 "start": ["type": "number", "description": "set, add: when the clip appears. move: when the move starts."],
                 "duration": ["type": "number", "description": "set: how long the clip shows. move: how long the move takes (2)."],
                 "whole_device": ["type": "boolean", "description": "delete: the device and all its clips, not only this clip."],
+                "row": ["type": "string", "description": "move_to_row: the id of a clip on the device to move onto, or \"new\" for a device of its own."],
                 "by": ["type": "integer", "description": "reorder: -1 up, 1 down."],
                 "time": ["type": "number", "description": "split, delete_part, speed, freeze: where, on the clip's span."],
                 "rate": ["type": "number", "description": "speed: 0.1-8."],
@@ -1069,7 +1071,8 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
             var c: [String: Any] = ["id": seg.id.uuidString, "start": secs(a), "end": secs(b),
                                     "source_start": secs(seg.sourceStart), "source_end": secs(seg.sourceEnd)]
             if abs(seg.speed - 1) > 1e-4 { c["speed"] = secs(seg.speed) }
-            if seg.freeze { c["freeze"] = secs(seg.hold) }
+            if seg.isGap { c = ["id": seg.id.uuidString, "start": secs(a), "end": secs(b), "gap": true] }
+            else if seg.freeze { c["freeze"] = secs(seg.hold) }
             return c
         }
         if let exit = e.exit { d["exit"] = "\(exit)" }

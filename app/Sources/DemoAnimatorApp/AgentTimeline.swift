@@ -157,6 +157,13 @@ extension AgentBridge {
             }
             return describe(model).merging(["exit": model.exitMove.map { k in TransitionKind.names.first { $0.1 == k }?.0 ?? "" } ?? "hold"]) { $1 }
         }
+        if op == "split_all" {
+            guard let at = Self.number(args["time"]) else { throw Refusal("BAD_REQUEST", "time is needed (seconds of the video from its in point)") }
+            let t = model.preview.trimStart + at
+            guard model.canSplitAllTracks(at: t) else { throw Refusal("BAD_REQUEST", "No clip on any track is under \(at) s (away from its ends).") }
+            _ = try await model.agentStep("Split All Tracks", agent: agent, group: group(args)) { await model.splitAllTracks(at: t) }
+            return describe(model).merging(["clips": clips(model)]) { $1 }
+        }
         guard model.canEdit else { throw Refusal("NOT_A_RECORDING", "A screenshot has no timeline to cut; only recordings do.") }
         var e = model.workingEdits
         let starts = e.starts
@@ -187,9 +194,22 @@ extension AgentBridge {
             name = "Cut"
         case "delete_clip":
             let i = try clip(args)
-            guard e.segments.count > 1 else { throw Refusal("BAD_REQUEST", "That's the only clip: delete_range takes a part of it.") }
-            e.delete(segment: i)
-            name = "Delete Clip"
+            if e.segments[i].isGap {
+                e.deleteGap(segment: i)
+                name = "Delete Gap"
+            } else if (args["gap"] as? Bool) == true {
+                guard e.deleteLeavingGap(segment: i) else {
+                    throw Refusal("BAD_REQUEST", "No gap to leave: it's the only clip or the last one (delete it without gap).")
+                }
+                name = "Delete Clip"
+            } else {
+                guard e.clipCount > 1 else { throw Refusal("BAD_REQUEST", "That's the only clip: delete_range takes a part of it.") }
+                e.delete(segment: i)
+                name = "Ripple Delete"
+            }
+        case "close_gaps":
+            guard e.closeGaps() else { throw Refusal("BAD_REQUEST", "There are no gaps on the video track.") }
+            name = "Close Gaps"
         case "keep":
             guard let ranges = args["ranges"] as? [[NSNumber]], !ranges.isEmpty,
                   ranges.allSatisfy({ $0.count == 2 && $0[1].doubleValue - $0[0].doubleValue >= 0.1 && $0[0].doubleValue >= 0
@@ -226,7 +246,7 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, close_gaps, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
@@ -241,7 +261,8 @@ extension AgentBridge {
             guard b > 0, a < content else { return nil }
             var c: [String: Any] = ["id": seg.id.uuidString, "start": a, "end": b, "source_start": seg.sourceStart, "source_end": seg.sourceEnd]
             if abs(seg.speed - 1) > 1e-4 { c["speed"] = seg.speed }
-            if seg.freeze { c["freeze"] = seg.hold }
+            if seg.isGap { c["gap"] = true; c.removeValue(forKey: "source_start"); c.removeValue(forKey: "source_end") }
+            else if seg.freeze { c["freeze"] = seg.hold }
             return c
         }
     }

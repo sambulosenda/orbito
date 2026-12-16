@@ -80,7 +80,7 @@ public extension EditList {
     /// Edited-timeline spans showing recording time [start, end).
     func editedSpans(sourceStart: Double, sourceEnd: Double) -> [(Double, Double)] {
         var out: [(Double, Double)] = []
-        for (s, at) in zip(segments, starts) {
+        for (s, at) in zip(segments, starts) where !s.isGap { // nothing shows in a gap
             if s.freeze {
                 if s.sourceStart >= sourceStart && s.sourceStart < sourceEnd { out.append((at, at + s.duration)) }
                 continue

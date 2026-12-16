@@ -15,6 +15,8 @@ struct VideoTrack: View {
     /// While a clip's edge is dragged: where it snapped (for the guide line), and the playhead
     /// before the drag (the drag moves the playhead with it, so that's what to snap to).
     @State private var edgeSnapAt: Double?
+    /// The Position tool: the clip being dragged in time, and how far.
+    @State private var posDrag: (index: Int, dx: CGFloat)?
     @State private var dragPlayhead: Double?
     /// A clip being dragged to a new place: which, where the pointer is, and where on the clip it was grabbed.
     @State private var moveDrag: (index: Int, x: CGFloat, grab: CGFloat)?
@@ -123,7 +125,9 @@ struct VideoTrack: View {
                     // The others slide aside with a spring; the lifted one sticks to the pointer.
                     .animation(lifted ? nil : .spring(response: 0.28, dampingFraction: 0.85), value: live?.xs[i])
                     .animation(.spring(response: 0.2, dampingFraction: 0.8), value: lifted)
-                    .gesture(segs.count > 1 && !model.isLocked(.video) ? moveGesture(i, segs: segs) : nil)
+                    .offset(x: posDrag?.index == i ? posDrag?.dx ?? 0 : 0)
+                    .gesture(!model.isLocked(.video) && seg.label != "Gap" && (segs.count > 1 || model.timelineTool == .position)
+                             ? moveGesture(i, segs: segs) : nil)
             }
             // Clip edges at the cuts (plus the trailing edge of a final freeze frame).
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
@@ -269,6 +273,10 @@ struct VideoTrack: View {
         DragGesture(minimumDistance: 8, coordinateSpace: .named("videoTrack"))
             .onChanged { v in
                 preview.pause()
+                if model.timelineTool == .position || posDrag != nil {
+                    posDrag = (i, v.translation.width)
+                    return
+                }
                 if slipDrag != nil || (moveDrag == nil && (NSEvent.modifierFlags.contains(.option) || model.timelineTool == .slip) && segs[i].label != "Freeze") {
                     slipDrag = (i, v.translation.width)
                 } else {
@@ -276,6 +284,11 @@ struct VideoTrack: View {
                 }
             }
             .onEnded { v in
+                if let p = posDrag {
+                    posDrag = nil
+                    model.positionClip(i, by: scale.t(p.dx) - scale.t(0), rippleLater: NSEvent.modifierFlags.contains(.shift))
+                    return
+                }
                 if let s = slipDrag {
                     slipDrag = nil
                     model.slipClip(i, by: slipSeconds(i, dx: s.dx))
@@ -554,6 +567,39 @@ struct ClipCell: View {
     let height: CGFloat
 
     var body: some View {
+        if label == "Gap" { gap } else { clip }
+    }
+
+    /// A gap: the frames under it never show (the device is out of the frame), so it covers them.
+    private var gap: some View {
+        GapFill()
+            .overlay {
+                if model.selectedClip == index {
+                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                        .strokeBorder(Color.accentColor, lineWidth: 2)
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                ClipChip(name: "Gap", seconds: seconds, speed: nil, symbol: "square.dashed")
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                model.commitSkim()
+                guard !model.refuseLocked(.video) else { return }
+                model.selectedClip = index
+            }
+            .contextMenu {
+                Button("Delete Gap") { model.deleteGap(index) }
+                Button("Close Gaps in Track") { model.closeGaps() }
+            }
+            .help("A gap: the background shows, with the device out of the frame. ⌫ closes it")
+            .accessibilityElement()
+            .accessibilityLabel(String(format: "Gap, %.1f seconds", seconds))
+            .accessibilityAction(named: "Delete Gap") { model.deleteGap(index) }
+            .accessibilityAddTraits(model.selectedClip == index ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var clip: some View {
         Rectangle()
             .fill(Color.clear)
             .contentShape(Rectangle())
@@ -623,11 +669,28 @@ struct ClipCell: View {
                     }
                     .help("Show an earlier or later moment of the recording in this clip, without moving anything (⌥-drag the clip)")
                 }
-                Button("Delete Clip", role: .destructive) {
+                Menu("Move to Track") {
+                    ForEach(model.deviceRows.filter { !$0[0].isFaceCam }, id: \.[0].row) { row in
+                        Button("Device \(model.deviceNumber(row[0].id)): \(model.trackTitle(model.rowLeader(row[0].id) ?? row[0]))") {
+                            model.moveVideoClipToRow(index, row: row[0].row)
+                        }
+                    }
+                    Divider()
+                    Button("New Track") { model.moveVideoClipToRow(index, row: nil) }
+                }
+                .disabled(model.cantMoveVideoClipToRow(index) != nil)
+                .help(model.cantMoveVideoClipToRow(index) ?? "Play this clip on another device, at the same time; Device 1 leaves a gap")
+                Button("Delete, Leaving a Gap  (⌫)", role: .destructive) {
+                    model.selectedClip = index
+                    model.deleteClipLeavingGap()
+                }
+                .disabled(!model.canDeleteClip)
+                Button("Ripple Delete  (⇧⌫)", role: .destructive) {
                     model.selectedClip = index
                     model.deleteClipAtPlayhead()
                 }
                 .disabled(!model.canDeleteClip)
+                if model.hasGaps { Button("Close Gaps in Track") { model.closeGaps() } }
                 if let k = model.recording(ofSegment: index) {
                     Divider()
                     Section("Recording: \(model.recordingName(k))") {
@@ -660,6 +723,31 @@ struct ClipCell: View {
     private var badges: some View {
         ClipChip(name: recording ?? (split ? "Clip \(index + 1)" : model.input?.deletingPathExtension().lastPathComponent),
                  seconds: seconds, speed: label)
+    }
+}
+
+/// Diagonal hatching on the track's own colour: empty time.
+struct GapFill: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+            .fill(Color(nsColor: .controlBackgroundColor))
+            .overlay {
+                Canvas { ctx, size in
+                    var p = Path()
+                    var x = -size.height
+                    while x < size.width {
+                        p.move(to: CGPoint(x: x, y: size.height))
+                        p.addLine(to: CGPoint(x: x + size.height, y: 0))
+                        x += 8
+                    }
+                    ctx.stroke(p, with: .color(.secondary.opacity(0.35)), lineWidth: 1)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                    .strokeBorder(Color.secondary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
     }
 }
 

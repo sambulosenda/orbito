@@ -1621,6 +1621,13 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_visible_end(end);
     }
 
+    /// Takes the main device out of the frame over each `[starts[i], ends[i])` of output time
+    /// (gaps on its track); empty shows it throughout.
+    pub fn set_primary_hidden(&self, starts: Vec<f64>, ends: Vec<f64>) {
+        let ranges = starts.into_iter().zip(ends).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_hidden(ranges);
+    }
+
     /// Keeps the main device out of the frame until output time `start` (an intro card on the
     /// scene's own background); None shows it from the first frame.
     pub fn set_primary_visible_start(&self, start: Option<f64>) {
