@@ -87,7 +87,11 @@ let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "A project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status."],
-                "project_path": ["type": "string", "description": "Or an absolute path to a saved .orbito project."]
+                "project_path": ["type": "string", "description": "Or an absolute path to a saved .orbito project."],
+                "include": ["type": "array", "items": ["type": "string", "enum": ["motion"]], "description": "motion: how the picture moves, read off the renderer 30 times a second (camera, device moves and blends together): each move with its timing, peak speed, travel and whether it eases in and out, the holds between, and what to look at (moves that start or stop dead, camera moves that overlap, ones that barely change the picture, rests too short to read, jumps). Speed is reported, not judged. Read it after adding or changing motion."],
+                "start": ["type": "number", "description": "motion: from here (video seconds). Default: the start."],
+                "end": ["type": "number", "description": "motion: to here. Default: the end."],
+                "curves": ["type": "boolean", "description": "motion: also the speed ten times a second."]
             ],
             "required": []
         ]
@@ -1080,6 +1084,51 @@ func ensureOrbitoRunning() async throws {
 }
 
 /// What's in a project, with ids, for an agent about to change it.
+/// How the picture moves (describe_project include motion): the device's screen in the frame,
+/// sampled 30 times a second as the renderer draws it, read as moves, holds and what to fix.
+func motionReport(_ p: OpenedProject, _ args: [String: Any]) async throws -> [String: Any] {
+    let f = p.file
+    let content = f.content
+    let lo = max(0, (args["start"] as? NSNumber)?.doubleValue ?? 0)
+    let hi = min(content, (args["end"] as? NSNumber)?.doubleValue ?? content)
+    guard hi - lo >= 0.2 else { return ["error": "start to end is too short to read motion in."] }
+    let step = 1.0 / 30
+    let times = stride(from: lo, through: hi, by: step).map { $0 }
+    let scene = try await stills(for: p)
+    let samples = try scene.deviceSamples(at: times, aspect: f.aspect)
+    guard samples.count >= 3 else { return ["error": "The device isn't on screen in that stretch."] }
+    let size = f.aspect.size(.hd1080)
+    let r = MotionReport.analyze(samples, aspect: Double(size.width / size.height), shots: f.liveShots, step: step)
+    var d: [String: Any] = [
+        "range": [secs(lo), secs(hi)],
+        "units": "speed and travel in frame heights (a second); size_change is the screen's size at the end over the start",
+        "moves": r.moves.map { m -> [String: Any] in
+            ["start": secs(m.start), "end": secs(m.end), "peak_speed": secs(m.peakSpeed), "peak_at": secs(m.peakAt),
+             "travel": secs(m.travel), "size_change": secs(m.sizeChange), "eases_in": m.easesIn, "eases_out": m.easesOut,
+             "camera_move_ids": m.shotIDs.map(\.uuidString)]
+                .merging(m.fromOffFrame ? ["enters_from_off_frame": true] : [:]) { $1 }
+                .merging(m.toOffFrame ? ["leaves_the_frame": true] : [:]) { $1 }
+        },
+        "holds": r.holds.map { [secs($0.start), secs($0.end)] },
+        "to_look_at": r.issues.map { i -> [String: Any] in
+            var x: [String: Any] = ["kind": i.kind.rawValue, "time": secs(i.time), "message": i.message]
+            if let e = i.end { x["end"] = secs(e) }
+            if !i.shotIDs.isEmpty { x["camera_move_ids"] = i.shotIDs.map(\.uuidString) }
+            return x
+        },
+    ]
+    if (args["curves"] as? Bool) == true {
+        // Speed ten times a second.
+        var last = -1.0
+        d["speed_curve"] = r.speeds.compactMap { s -> [Double]? in
+            guard s.time - last >= 0.099 else { return nil }
+            last = s.time
+            return [Double(truncating: secs(s.time)), Double(truncating: secs(s.speed))]
+        }
+    }
+    return d
+}
+
 func describeProject(_ p: OpenedProject) -> [String: Any] {
     let f = p.file
     let t0 = f.trimStart, content = f.content
@@ -1383,7 +1432,11 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
 
         case "describe_project":
             let p = try project(args)
-            return toolResult(describeProject(p))
+            var d = describeProject(p)
+            if (args["include"] as? [String] ?? []).contains("motion") {
+                d["motion"] = try await motionReport(p, args)
+            }
+            return toolResult(d)
 
         case "undo":
             guard let name = args["project"] as? String else { return toolResult("missing required parameter: project", isError: true) }
