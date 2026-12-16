@@ -24,6 +24,8 @@ struct DeviceTracksView: View {
             VStack(alignment: .leading, spacing: TimelineMetrics.eventGap) {
                 ForEach(model.deviceRows, id: \.[0].row) { clips in
                     DeviceRow(clips: clips, preview: preview, scale: scale)
+                        // The row of the clip in hand draws over the others, so it shows as it's dragged across them.
+                        .zIndex(clips.contains { model.isSelected(.deviceTrack($0.id)) } ? 1 : 0)
                 }
             }
             .frame(width: scale.width, alignment: .topLeading)
@@ -66,6 +68,8 @@ private struct DeviceTrackRow: View {
     let scale: TimelineScale
 
     @State private var moveOrigin: Double?
+    /// How far the clip is dragged up or down: a row's height or more moves it to that row.
+    @State private var dragY: CGFloat = 0
     @State private var trimEdge: (leading: Bool, start: Double, duration: Double, sourceIn: Double)?
 
     /// A screenshot has no frames to trim into: its leading edge only changes when it appears.
@@ -151,8 +155,13 @@ private struct DeviceTrackRow: View {
                         + [prevEnd, nextStart.map { $0 - track.duration }].compactMap { $0 })
                     let hi = nextStart.map { $0 - track.duration } ?? .infinity
                     model.extraTracks[i].start = max(prevEnd ?? 0, min(hi, snapped))
+                    dragY = track.isFaceCam ? 0 : v.translation.height
                 }
-                .onEnded { _ in moveOrigin = nil })
+                .onEnded { v in
+                    moveOrigin = nil
+                    dragY = 0
+                    dropOnRow(by: v.translation.height)
+                })
             .contextMenu {
                 Button(track.linked ? "Unlink from Device Group" : "Link to Device Group") {
                     model.toggleDeviceTrackLinked(track.id)
@@ -170,15 +179,53 @@ private struct DeviceTrackRow: View {
                 Button("Duplicate Device Track") {
                     model.duplicateDeviceTrack(track.id)
                 }
-                Button(model.clipsInRow(of: track.id) > 1 ? "Delete Clip" : "Delete Device Track", role: .destructive) {
-                    model.removeDeviceTrack(track.id)
+                if !track.isFaceCam {
+                    Menu("Move to Track") {
+                        ForEach(model.rowsToMoveTo(track.id), id: \.id) { row in
+                            Button(row.title) { model.moveDeviceClip(track.id, toRow: row.id) }
+                        }
+                        Button("Device 1") { model.moveDeviceClipToVideo(track.id) }
+                            .disabled(model.cantMoveDeviceClipToVideo(track.id) != nil)
+                        if model.clipsInRow(of: track.id) > 1 {
+                            Divider()
+                            Button("New Track") { model.moveDeviceClipToNewTrack(track.id) }
+                        }
+                    }
+
+                    Button("Insert Clip at Playhead…") { model.chooseClipsToInsert(row: track.id) }
+                    Button("Split Clip at Playhead") { model.splitDeviceClip(track.id, at: preview.time) }
+                        .disabled(preview.time <= track.start + 0.05 || preview.time >= track.start + track.duration - 0.05)
+                }
+                if model.clipsInRow(of: track.id) > 1 {
+                    Button("Delete, Leaving a Gap  (⌫)", role: .destructive) { model.removeDeviceTrack(track.id) }
+                    Button("Ripple Delete  (⇧⌫)", role: .destructive) { model.rippleDeleteDeviceClip(track.id) }
+                    if model.rowHasGaps(track.id) { Button("Close Gaps in Track") { model.closeGapsInRow(track.id) } }
+                } else {
+                    Button("Delete Device Track", role: .destructive) { model.removeDeviceTrack(track.id) }
                 }
             }
-            .offset(x: x0)
+            .offset(x: x0, y: dragY)
+            .shadow(color: .black.opacity(abs(dragY) > 4 ? 0.45 : 0), radius: 8, y: 4)
             // Locked: not to be selected, moved, trimmed or right-clicked until unlocked.
             .allowsHitTesting(!model.isLocked(deviceTrack: track.id))
         }
         .frame(width: scale.width, height: height, alignment: .topLeading)
+    }
+
+    /// Dropped a row or more up or down: onto that device's row; below the last, a new track.
+    private func dropOnRow(by dy: CGFloat) {
+        guard !track.isFaceCam else { return }
+        let pitch = DeviceTracksView.rowHeight + TimelineMetrics.eventGap
+        let steps = Int((dy / pitch).rounded())
+        guard steps != 0 else { return }
+        let rows = model.deviceRows.map { $0[0].row }
+        guard let here = rows.firstIndex(of: track.row) else { return }
+        let to = here + steps
+        if to >= rows.count {
+            model.moveDeviceClipToNewTrack(track.id)
+        } else if to >= 0, !(model.extraTracks.first { $0.row == rows[to] }?.isFaceCam ?? true) {
+            model.moveDeviceClip(track.id, toRow: rows[to])
+        }
     }
 
     private func edgeHandle(leading: Bool) -> some View {

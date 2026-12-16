@@ -589,7 +589,8 @@ let guideSections: [(title: String, body: String)] = [
     - **keep** takes the stretches of the recording to play, by the recording's own seconds, in
       order: [[2.0, 5.5], [9.0, 12.4]]. One step for a whole rough cut; describe_project gives
       each clip's recording seconds, and analyze_recording where the taps and pauses are.
-    - **split** at a time; **delete_range** from-to (the gap closes); **delete_clip** by id.
+    - **split** at a time; **delete_range** from-to (the gap closes); **delete_clip** by id (gap true leaves its time empty, the device out of the frame;
+      on a gap it closes it); **close_gaps**.
     - **speed** a clip (0.1-8): for waits only.
     - **freeze** a frame for some seconds: to let a result be read.
     - **slip** a clip by recording seconds: the same place in the video shows earlier or later

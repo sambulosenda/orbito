@@ -335,7 +335,9 @@ struct EventTrack: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: events.map(\.id))
     }
 
-    private func selection(for e: TimelineEvent) -> Selection {
+    private func selection(for e: TimelineEvent) -> Selection { Self.selection(for: e) }
+
+    static func selection(for e: TimelineEvent) -> Selection {
         switch e.kind {
         case .title: return .title(e.modelID)
         case .callout: return .callout(e.modelID)
@@ -451,6 +453,11 @@ struct EventTrack: View {
     }
 
     private func apply(_ e: TimelineEvent, start s: Double, end en: Double) {
+        Self.setSpan(e, start: s, end: en, model: model, preview: preview)
+    }
+
+    /// Puts the thing a bar stands for at `s`...`en` (timeline seconds).
+    static func setSpan(_ e: TimelineEvent, start s: Double, end en: Double, model: AppModel, preview: PreviewController) {
         let t0 = preview.trimStart
         switch e.kind {
         case .title:
@@ -464,14 +471,14 @@ struct EventTrack: View {
         case .caption:
             guard let i = model.captions.cues.firstIndex(where: { $0.id == e.modelID }) else { return }
             let oldStart = model.captions.cues[i].start
+            let oldEnd = model.captions.cues[i].end
             let newStart = max(0, s)
             let newEnd = max(newStart + 0.15, en)
-            let shift = newStart - oldStart
             model.captions.cues[i].start = newStart
             model.captions.cues[i].end = newEnd
             if !model.captions.cues[i].words.isEmpty {
-                let oldDur = max(0.1, model.captions.cues[i].words.last!.end - oldStart)
-                let scaleFactor = (newEnd - newStart) / oldDur
+                // By the cue's own length: a plain move shifts the words, a resize stretches them.
+                let scaleFactor = (newEnd - newStart) / max(0.1, oldEnd - oldStart)
                 model.captions.cues[i].words = model.captions.cues[i].words.map { w in
                     CaptionWord(
                         text: w.text,
@@ -480,7 +487,6 @@ struct EventTrack: View {
                     )
                 }
             }
-            _ = shift
         case .camera, .device:
             guard let i = model.shots.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.shots[i].start = max(0, s - t0)

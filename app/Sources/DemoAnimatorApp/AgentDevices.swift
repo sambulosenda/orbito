@@ -105,6 +105,37 @@ extension AgentBridge {
             _ = try await model.agentStep(whole ? "Delete Device Track" : "Delete Clip", agent: agent, group: group(args)) {
                 if whole { model.removeDeviceRow(t.id) } else { model.removeDeviceTrack(t.id) }
             }
+        case "ripple_delete":
+            let t = try track()
+            _ = try await model.agentStep("Ripple Delete", agent: agent, group: group(args)) { model.rippleDeleteDeviceClip(t.id) }
+        case "move_to_row":
+            let t = try track()
+            let target = args["row"] as? String ?? "new"
+            if target == "new" {
+                guard model.clipsInRow(of: t.id) > 1 else { throw Refusal("BAD_REQUEST", "That clip is alone on its device already.") }
+                _ = try await model.agentStep("Move to New Track", agent: agent, group: group(args)) { model.moveDeviceClipToNewTrack(t.id) }
+            } else {
+                guard let other = UUID(uuidString: target), let row = model.extraTracks.first(where: { $0.id == other })?.row,
+                      model.rowsToMoveTo(t.id).contains(where: { $0.id == row }) else {
+                    throw Refusal("NOT_FOUND", "row is the id of a clip on another device (list), or \"new\".")
+                }
+                let before = model.extraTracks.first { $0.id == t.id }?.row
+                _ = try await model.agentStep("Move to Track", agent: agent, group: group(args)) { model.moveDeviceClip(t.id, toRow: row) }
+                guard model.extraTracks.first(where: { $0.id == t.id })?.row != before else {
+                    throw Refusal("BAD_REQUEST", "A clip on that device plays at the same time: move this one in time first.")
+                }
+            }
+        case "close_gaps":
+            let t = try track()
+            guard model.rowHasGaps(t.id) else { throw Refusal("BAD_REQUEST", "That device's clips already play back to back.") }
+            _ = try await model.agentStep("Close Gaps", agent: agent, group: group(args)) { model.closeGapsInRow(t.id) }
+        case "split_clip":
+            let t = try track(), at = try time()
+            _ = try await model.agentStep("Split Clip", agent: agent, group: group(args)) {
+                guard model.splitDeviceClip(t.id, at: at) != nil else {
+                    throw Refusal("BAD_REQUEST", "time is inside the clip, away from its ends.")
+                }
+            }
         case "reorder":
             let t = try track()
             let by = Int(Self.number(args["by"]) ?? 0)
