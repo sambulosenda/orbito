@@ -405,10 +405,18 @@ extension AgentBridge {
                 model.captions.enabled = true
             }
         case "style":
-            guard let name = args["preset"] as? String, let preset = CaptionPreset(rawValue: name) else {
-                throw Refusal("BAD_REQUEST", "preset is one of \(CaptionPreset.allCases.map(\.rawValue).joined(separator: ", "))")
+            let name = (args["preset"] as? String) ?? ""
+            let saved = model.presets.captionLooks ?? []
+            let builtIn = CaptionPreset(rawValue: name)
+                ?? CaptionPreset.allCases.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+            let mine = saved.first { $0.id == name || $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            guard builtIn != nil || mine != nil else {
+                let ids = CaptionPreset.allCases.map(\.rawValue) + saved.map { "\($0.name) (\($0.id))" }
+                throw Refusal("NOT_FOUND", "preset is one of \(ids.joined(separator: ", "))")
             }
-            _ = try await model.agentStep("Caption Style", agent: agent, group: group(args)) { preset.apply(to: &model.captions.style) }
+            _ = try await model.agentStep("Caption Style", agent: agent, group: group(args)) {
+                if let builtIn { builtIn.apply(to: &model.captions.style) } else if let mine { model.captions.style.takeLook(mine.style) }
+            }
         case "on", "off":
             _ = try await model.agentStep(op == "on" ? "Show Captions" : "Hide Captions", agent: agent, group: group(args)) {
                 model.captions.enabled = op == "on"

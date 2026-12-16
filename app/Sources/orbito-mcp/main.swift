@@ -114,8 +114,11 @@ let toolDefinitions: [[String: Any]] = [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["add", "set", "delete", "list"]],
+"op": ["type": "string", "enum": ["add", "set", "match_style", "delete", "list", "presets"], "description": "presets lists the text presets (Bezelcut's and the user's saved ones); match_style copies from_id's look onto id/ids or all."],
                 "id": ["type": "string", "description": "The title to set or delete (ids from describe_project)."],
+                "all": ["type": "boolean", "description": "set / match_style: every title with words."],
+                "from_id": ["type": "string", "description": "match_style: the title whose look to copy."],
+                "preset": ["type": "string", "description": "add / set: a text preset's id or name (op presets lists them): font, size, colours, background and animation in one go. Other settings in the same call change it."],
                 "ids": ["type": "array", "items": ["type": "string"], "description": "Several titles to set or delete at once."],
                 "text": ["type": "string", "description": "The words (\\n breaks a line)."],
                 "picture": ["type": "string", "description": "add: an absolute path to a picture to show instead of words."],
@@ -131,8 +134,18 @@ let toolDefinitions: [[String: Any]] = [
                 "italic": ["type": "boolean"],
                 "color": ["type": "string", "description": "#RRGGBB."],
                 "gradient_color": ["type": "string", "description": "#RRGGBB to fill the letters with a gradient from color, or none."],
-                "backing": ["type": "string", "enum": ["none", "pill", "box"], "description": "A shape behind the words, so they read over anything."],
+                "gradient_angle": ["type": "number", "description": "The letters' gradient direction in degrees, as in CSS: 180 top to bottom (default), 90 left to right."],
+                "uppercase": ["type": "boolean", "description": "Show the words in capitals."],
+                "tracking": ["type": "number", "description": "Extra letter spacing as a fraction of the font size (-0.1 to 0.5; 0.15 for spaced capitals)."],
+                "line_height": ["type": "number", "description": "Line height as a multiple of the font's (0.6-1.8, default 0.95)."],
+                "backing": ["type": "string", "enum": ["none", "pill", "box", "lines"], "description": "A shape behind the words, so they read over anything. lines: a box hugging each line (social captions, highlighter)."],
                 "backing_color": ["type": "string", "description": "#RRGGBB."],
+                "backing_gradient_color": ["type": "string", "description": "#RRGGBB to fill the backing with a gradient from backing_color, or none."],
+                "backing_gradient_angle": ["type": "number", "description": "The backing gradient's direction in degrees (default 90, left to right)."],
+                "backing_opacity": ["type": "number", "description": "0-1. 0 with backing_border gives an outline badge."],
+                "backing_corner": ["type": "number", "description": "Box or lines corner radius as a fraction of the font size (0-1, default 0.28)."],
+                "backing_border": ["type": "number", "description": "A border inside the backing, as a fraction of the font size (0-0.2)."],
+                "backing_border_color": ["type": "string", "description": "#RRGGBB."],
                 "outline": ["type": "boolean"], "outline_color": ["type": "string"],
                 "shadow": ["type": "boolean"],
                 "rotation": ["type": "number", "description": "Degrees."],
@@ -389,7 +402,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_captions",
-        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (boldPop, cleanPill, editorial, outline, minimal), on, off, clear, list.",
+        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -398,7 +411,7 @@ let toolDefinitions: [[String: Any]] = [
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
                 "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
-                "preset": ["type": "string", "enum": ["boldPop", "cleanPill", "editorial", "outline", "minimal"]]
+                "preset": ["type": "string", "description": "A built-in look (boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow) or the name of one the user saved."]
             ],
             "required": ["project", "op"]
         ]
@@ -645,7 +658,7 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "object"]
                 ],
                 "captions_srt": ["type": "string", "description": "Optional raw SRT/VTT caption string."],
-                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal."],
+                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "music_path": ["type": "string", "description": "Optional background music file path."]
             ],
             "required": ["input_path", "output_project_path"]
@@ -756,7 +769,7 @@ let toolDefinitions: [[String: Any]] = [
                 "captions_srt": ["type": "string", "description": "Optional inline SRT/VTT captions."],
                 "captions_file": ["type": "string", "description": "Optional path to a .srt or .vtt caption file."],
                 "auto_captions": ["type": "boolean", "description": "Automatically transcribe spoken audio on-device into animated captions."],
-                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, or minimal."],
+                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "detect_taps": ["type": "boolean", "description": "Detect recorded touch indicators and render tap ripples."],
                 "auto_zoom": ["type": "number", "description": "Auto-zoom intensity toward detected taps (0..1)."],
                 "find_private_info": ["type": "boolean", "description": "Automatically blur detected PII (emails, phones, keys, cards) on-device."],
@@ -1407,7 +1420,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 "motions": motionPresets.map { ["name": $0.name, "title": $0.title, "summary": $0.summary] },
                 "looks": ["studio", "daylight", "dramatic", "floating", "mirror", "mockup"],
                 "multiDeviceLayouts": MultiDeviceLayout.allCases.map { ["id": $0.rawValue, "title": $0.title, "help": $0.help] },
-                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title] },
+                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title, "summary": $0.summary] },
                 "aspects": OutputAspect.allCases.map(\.rawValue),
                 "codecs": ["hevc", "h264", "prores4444"],
             ])

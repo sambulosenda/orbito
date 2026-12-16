@@ -539,7 +539,15 @@ let guideSections: [(title: String, body: String)] = [
       (the device can hide it: keep the camera off it while it shows); `3d` is in the scene and
       moves with the camera.
     - **Backing:** `pill` or `box` behind the words, so they read over anything: needed whenever
-      a title sits over the app's screen.
+      a title sits over the app's screen. `lines` hugs each line (social captions, a highlighter);
+      `backing_gradient_color`, `backing_opacity`, `backing_border` and `backing_corner` make
+      badges (opacity 0 with a border is an outline badge).
+    - **Presets:** `edit_title` op `presets` lists whole looks (Bezelcut's and the user's own):
+      font, size, colours, background and animation together. Pass `preset` with add or set
+      (other settings in the same call adjust it); `all` styles every title at once, and op
+      `match_style` copies one title's look (`from_id`) onto others. Keep one look per role:
+      every headline alike, every label alike. The user's saved presets are their house style:
+      prefer them when there are any.
     - **Animation:** in and out (`animation_in`, `animation_out`): rise and fade are calm;
       pop-words, words and cascade build a line word by word; typewriter for something typed.
       The arrival lands on a beat.
@@ -547,8 +555,11 @@ let guideSections: [(title: String, body: String)] = [
       stays 2-4 s. Start it once the shot has settled, not mid-move.
     - **Typefaces:** one family (SF Pro is Bezelcut's default), two at most.
     - **Captions:** `transcribe` from the recording's speech or the voice-overs, or `set_srt`.
-      Styles: boldPop, cleanPill, editorial, outline, minimal. In 9:16 they sit above the bottom
-      20%.
+      `style` with a preset: boldPop, cleanPill, editorial, outline, minimal, karaoke (a box
+      jumps to each spoken word), socialLines (a white box hugging each line), highlighter,
+      smokeGlass, gradientPill, subtitle, neon, mono, punchYellow, or a look the user saved
+      (by name; prefer theirs). Match the titles: a rounded, heavy title wants karaoke or boldPop,
+      a serif one editorial. In 9:16 they sit above the bottom 20%.
     - **Callouts** (`edit_callout`) point at a control rather than sit in the frame: an outline
       round it on the device's screen, its name on a label beside the device, and a line between,
       all pinned to the control as the device turns and the camera moves. Use one where the viewer

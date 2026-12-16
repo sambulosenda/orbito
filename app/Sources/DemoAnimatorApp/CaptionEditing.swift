@@ -265,31 +265,181 @@ struct CaptionsCanvasSection: View {
 
 struct CaptionStyleControls: View {
     @Environment(AppModel.self) private var model
+    @State private var showPresets = false
 
     var body: some View {
         @Bindable var model = model
-        InspectorPicker("Style", selection: Binding(
-            get: { model.captions.style.preset },
-            set: { preset in
-                model.checkpoint()
-                var s = model.captions.style
-                preset.apply(to: &s)
-                model.captions.style = s
+        let style = model.captions.style
+        Button {
+            showPresets.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.grid.2x2")
+                Text("Caption Presets")
+                Spacer(minLength: 4)
+                Text(CaptionPresetGrid.currentName(model)).foregroundStyle(.secondary)
             }
-        )) {
-            ForEach(CaptionPreset.allCases) { Text($0.title).tag($0) }
         }
+        .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
+        .help("A whole caption look in one click: font, colours, background and the spoken-word highlight")
+        .popover(isPresented: $showPresets, arrowEdge: .leading) { CaptionPresetGrid().environment(model) }
+
         InspectorPicker("Position", selection: $model.captions.style.position) {
             ForEach(CaptionPosition.allCases) { Text($0.title).tag($0) }
         }
         ValueSlider("Size", value: $model.captions.style.size, in: 0.025...0.085, format: .points)
-        Toggle("Highlight Active Word", isOn: $model.captions.style.highlightWords)
-            .help("Highlights each spoken word at its exact timestamp")
-        if model.captions.style.highlightWords {
-            SwatchRow("Highlight", selection: $model.captions.style.highlightColor)
-        }
         SwatchRow("Text", selection: $model.captions.style.textColor)
         Toggle("Uppercase", isOn: $model.captions.style.uppercase)
+        Toggle("Highlight Active Word", isOn: $model.captions.style.highlightWords)
+            .help("Highlights each spoken word at its exact timestamp")
+        if style.highlightWords {
+            SwatchRow("Highlight", selection: $model.captions.style.highlightColor)
+            Toggle("Box the Spoken Word", isOn: $model.captions.style.highlightBox)
+                .help("The spoken word sits on a box of its own, karaoke style")
+            if style.highlightBox {
+                SwatchRow("Word Box", spoken: "Spoken word box colour", selection: $model.captions.style.highlightBoxColor)
+            }
+        }
+        Toggle("Outline", isOn: $model.captions.style.stroke)
+        if style.stroke {
+            SwatchRow("Outline", spoken: "Outline colour", selection: $model.captions.style.strokeColor)
+        }
+        Toggle("Shadow", isOn: $model.captions.style.shadow)
+        Toggle("Glow", isOn: $model.captions.style.glow)
+        if style.glow {
+            SwatchRow("Glow", spoken: "Glow colour", selection: $model.captions.style.glowColor)
+        }
+
+        InspectorSegmented(nil, selection: $model.captions.style.background, items: [
+            SegmentItem(TitleBackground.none, "None"), SegmentItem(TitleBackground.pill, "Pill"),
+            SegmentItem(TitleBackground.box, "Box"), SegmentItem(TitleBackground.lines, "Lines"),
+        ])
+        .help("Lines: a box hugging each line, the social-caption look")
+        if style.background != .none {
+            InspectorSegmented(nil, selection: $model.captions.style.backgroundGradient,
+                               items: [SegmentItem(false, "Solid"), SegmentItem(true, "Gradient")])
+            SwatchRow(style.backgroundGradient ? "From" : "Fill",
+                      spoken: style.backgroundGradient ? "Caption background gradient start colour" : "Caption background colour",
+                      selection: $model.captions.style.backgroundColor)
+            if style.backgroundGradient {
+                SwatchRow("To", spoken: "Caption background gradient end colour", selection: $model.captions.style.backgroundColor2)
+            }
+            ValueSlider("Opacity", value: $model.captions.style.backgroundOpacity, in: 0...1, format: .percent, default: 0.78)
+            if style.background != .pill {
+                ValueSlider("Corners", value: $model.captions.style.backgroundCorner, in: 0...1, format: .percent, default: 0.25)
+            }
+            ValueSlider("Border", value: $model.captions.style.backgroundBorder, in: 0...0.2, format: .percent, default: 0)
+            if style.backgroundBorder > 0 {
+                SwatchRow("Border", spoken: "Caption background border colour", selection: $model.captions.style.backgroundBorderColor)
+            }
+        }
+    }
+}
+
+/// Every caption look as a thumbnail; hovering one shows it on the canvas, clicking applies it.
+struct CaptionPresetGrid: View {
+    @Environment(AppModel.self) private var model
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 180), spacing: 8)]
+
+    /// The preset (or saved look) the captions are in, or Custom.
+    @MainActor static func currentName(_ model: AppModel) -> String {
+        let look = model.captions.style.look
+        if let p = CaptionPreset.allCases.first(where: { var s = CaptionStyle(); $0.apply(to: &s); return s.look == look }) { return p.title }
+        return model.presets.captionLooks?.first { $0.style == look }?.name ?? "Custom"
+    }
+
+    var body: some View {
+        let look = model.captions.style.look
+        let saved = model.presets.captionLooks ?? []
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Captions").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                    ForEach(CaptionPreset.allCases) { preset in
+                        let style: CaptionStyle = { var s = CaptionStyle(); preset.apply(to: &s); return s }()
+                        CaptionTile(name: preset.title, help: preset.summary, style: style, selected: style.look == look) {
+                            model.applyCaptionLook(preset: preset)
+                        }
+                        .onHover { model.previewCaptionLook(preset: $0 ? preset : nil) }
+                    }
+                }
+                if !saved.isEmpty {
+                    Text("Yours").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                        ForEach(saved) { item in
+                            CaptionTile(name: item.name, help: item.name, style: item.style, selected: item.style == look) {
+                                model.applyCaptionLook(saved: item)
+                            }
+                            .onHover { model.previewCaptionLook(saved: $0 ? item : nil) }
+                            .contextMenu {
+                                Button("Rename…") { model.rename(captionLook: item.id) }
+                                Button("Delete…", role: .destructive) { model.delete(captionLook: item.id) }
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Button {
+                    model.saveCaptionLook()
+                } label: {
+                    Label("Save Style as Preset…", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("Keeps these captions' look to use in any project")
+            }
+            .padding(12)
+        }
+        .frame(width: 360, height: 460)
+        .onDisappear { model.endCaptionPreview() }
+    }
+}
+
+private struct CaptionTile: View {
+    let name: String
+    let help: String
+    let style: CaptionStyle
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(red: 0.11, green: 0.115, blue: 0.15))
+                    if let image = Self.image(style) {
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: min(CGFloat(image.width) / 2, 140), maxHeight: min(CGFloat(image.height) / 2, 50))
+                    }
+                }
+                .frame(height: 62)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: selected ? 2 : 1))
+                Text(name).font(.caption2).lineLimit(1).foregroundStyle(selected ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(name)
+        .accessibilityHint(help)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @MainActor private static var cache: [Data: CGImage] = [:]
+
+    /// "Say it like this", the second word spoken, at a size that reads on the tile.
+    @MainActor static func image(_ style: CaptionStyle) -> CGImage? {
+        var s = style.look
+        s.size = 0.05 * (s.size / 0.05).squareRoot()
+        let key = (try? JSONEncoder().encode(s)) ?? Data()
+        if let hit = cache[key] { return hit }
+        let image = CaptionRenderer.image(style: s, words: ["Say", "it", "like", "this"], highlight: s.highlightWords ? 1 : nil,
+                                          shortSide: 520, maxWidth: 280)
+        cache[key] = image
+        return image
     }
 }
 

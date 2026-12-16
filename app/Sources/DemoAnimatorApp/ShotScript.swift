@@ -429,7 +429,7 @@ enum ShotScript {
             model.addTitle()
             if env["DEMO_ANIMATOR_TITLE_TWO"] != nil, let i = model.titles.indices.last {
                 model.titles[i].text = "Ship demos\nin minutes"; model.titles[i].align = .left
-                TitlePreset.all[3].apply(&model.titles[i])
+                TextPreset.named("caption")?.style.apply(to: &model.titles[i])
                 model.titles[i].size = 0.06
             }
             if let len = env["DEMO_ANIMATOR_STILL_LEN"].flatMap(Double.init) {

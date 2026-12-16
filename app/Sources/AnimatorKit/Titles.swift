@@ -19,7 +19,8 @@ public enum TitleWeight: String, CaseIterable, Sendable, Codable {
 }
 
 public enum TitleBackground: String, CaseIterable, Sendable, Codable {
-    case none, pill, box
+    /// `lines`: a box hugging each line on its own, the social-caption look.
+    case none, pill, box, lines
 }
 
 /// How the lines of a title line up with each other.
@@ -75,8 +76,32 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
     /// the picture's height as a fraction of the frame's shorter side; the text settings are kept
     /// but not drawn.
     public var image: URL? = nil
+    /// The text gradient's direction, degrees as in CSS: 180 runs top to bottom, 90 left to right.
+    public var gradientAngle: Float = 180
+    /// Shows the words in capitals (the text itself keeps its own case).
+    public var uppercase = false
+    /// The background's opacity, 0 (clear) to 1.
+    public var backgroundOpacity: Float = 1
+    /// A box's (or each line's) corner radius, as a fraction of the font size; a pill is always round.
+    public var backgroundCorner: Float = 0.28
+    /// A border drawn just inside the background, as a fraction of the font size (0: none).
+    public var backgroundBorder: Float = 0
+    public var backgroundBorderColor = Rgb(r: 1, g: 1, b: 1)
+    /// Fills the background with a gradient from `backgroundColor` to `backgroundColor2`.
+    public var backgroundGradient = false
+    public var backgroundColor2 = Rgb(r: 0.42, g: 0.3, b: 0.95)
+    /// The background gradient's direction, degrees as in CSS.
+    public var backgroundGradientAngle: Float = 90
 
     public init() {}
+
+    /// The words as drawn.
+    public var shownText: String { uppercase ? text.uppercased() : text }
+
+    /// A background with none of the newer options, drawn exactly as before they existed.
+    public var plainBackground: Bool {
+        (background == .pill || background == .box) && backgroundOpacity >= 1 && backgroundBorder == 0 && !backgroundGradient
+    }
 
     /// A picture layer rather than words.
     public var isPicture: Bool { image != nil }
@@ -97,7 +122,8 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         case id, text, font, weight, size, color, background, backgroundColor, stroke, strokeColor, shadow,
              x, y, depth, start, duration, animIn, animOut, align,
              italic, tracking, lineHeight, gradient, color2, strokeWidth, shadowColor, shadowStrength, shadowBlur,
-             shadowX, shadowY, rotation, image
+             shadowX, shadowY, rotation, image, gradientAngle, uppercase, backgroundOpacity, backgroundCorner,
+             backgroundBorder, backgroundBorderColor, backgroundGradient, backgroundColor2, backgroundGradientAngle
     }
 
     /// Reads titles saved before a setting existed with its default.
@@ -136,6 +162,15 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         shadowY = try c.decodeIfPresent(Float.self, forKey: .shadowY) ?? base.shadowY
         rotation = try c.decodeIfPresent(Float.self, forKey: .rotation) ?? base.rotation
         image = try c.decodeIfPresent(URL.self, forKey: .image)
+        gradientAngle = try c.decodeIfPresent(Float.self, forKey: .gradientAngle) ?? base.gradientAngle
+        uppercase = try c.decodeIfPresent(Bool.self, forKey: .uppercase) ?? base.uppercase
+        backgroundOpacity = try c.decodeIfPresent(Float.self, forKey: .backgroundOpacity) ?? base.backgroundOpacity
+        backgroundCorner = try c.decodeIfPresent(Float.self, forKey: .backgroundCorner) ?? base.backgroundCorner
+        backgroundBorder = try c.decodeIfPresent(Float.self, forKey: .backgroundBorder) ?? base.backgroundBorder
+        backgroundBorderColor = try c.decodeIfPresent(Rgb.self, forKey: .backgroundBorderColor) ?? base.backgroundBorderColor
+        backgroundGradient = try c.decodeIfPresent(Bool.self, forKey: .backgroundGradient) ?? base.backgroundGradient
+        backgroundColor2 = try c.decodeIfPresent(Rgb.self, forKey: .backgroundColor2) ?? base.backgroundColor2
+        backgroundGradientAngle = try c.decodeIfPresent(Float.self, forKey: .backgroundGradientAngle) ?? base.backgroundGradientAngle
         clampNumbers()
     }
 
@@ -160,6 +195,11 @@ public struct Title: Identifiable, Equatable, @unchecked Sendable, Codable {
         shadowX = bound(shadowX, -0.3...0.3, base.shadowX)
         shadowY = bound(shadowY, -0.3...0.3, base.shadowY)
         rotation = bound(rotation, -180...180, base.rotation)
+        gradientAngle = bound(gradientAngle, -360...360, base.gradientAngle)
+        backgroundOpacity = bound(backgroundOpacity, 0...1, base.backgroundOpacity)
+        backgroundCorner = bound(backgroundCorner, 0...1, base.backgroundCorner)
+        backgroundBorder = bound(backgroundBorder, 0...0.2, base.backgroundBorder)
+        backgroundGradientAngle = bound(backgroundGradientAngle, -360...360, base.backgroundGradientAngle)
     }
 }
 
@@ -1071,7 +1111,7 @@ public enum TitleRenderer {
     /// shadows and strokes go with the nearest letter and nothing is drawn twice.
     static func pieces(_ t: Title, shortSide: CGFloat, maxWidth: CGFloat, picture size: (Int, Int)) -> [OverlayPiece] {
         let m = metrics(t, shortSide: shortSide, maxWidth: maxWidth)
-        let storage = NSTextStorage(attributedString: NSAttributedString(string: t.text, attributes: m.attrs))
+        let storage = NSTextStorage(attributedString: NSAttributedString(string: t.shownText, attributes: m.attrs))
         let manager = NSLayoutManager()
         let container = NSTextContainer(size: CGSize(width: m.textW, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -1089,7 +1129,7 @@ public enum TitleRenderer {
         struct Letter { var rect: CGRect; var letter: UInt32; var word: UInt32; var line: Int }
         var letters: [Letter] = []
         var letterIndex: UInt32 = 0, wordIndex: UInt32 = 0, inWord = false
-        let text = t.text as NSString
+        let text = t.shownText as NSString
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) { sub, range, _, _ in
             guard let sub else { return }
             if sub.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1170,11 +1210,11 @@ public enum TitleRenderer {
         let attrs: [NSAttributedString.Key: Any] = [.font: font(t.font, size: px, weight: t.weight, italic: t.italic),
                                                     .foregroundColor: nsColor(t.color), .paragraphStyle: para,
                                                     .kern: px * (-0.01 + CGFloat(t.tracking))]
-        let bounds = NSAttributedString(string: t.text, attributes: attrs)
+        let bounds = NSAttributedString(string: t.shownText, attributes: attrs)
             .boundingRect(with: CGSize(width: maxWidth, height: .greatestFiniteMagnitude),
                           options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let padX: CGFloat = t.background == .none ? px * 0.08 : px * 0.55
-        let padY: CGFloat = t.background == .none ? px * 0.08 : px * 0.28
+        let padX: CGFloat = t.background == .none ? px * 0.08 : t.background == .lines ? px * lineBoxPad.x : px * 0.55
+        let padY: CGFloat = t.background == .none ? px * 0.08 : t.background == .lines ? px * lineBoxPad.y : px * 0.28
         // Room around the box for what spills out of it: the shadow, and a wide outline.
         let shadowRoom = t.shadow ? px * (0.3 * CGFloat(max(1, t.shadowBlur)) + CGFloat(max(abs(t.shadowX), abs(t.shadowY)))) : 2
         let strokeRoom = t.stroke ? px * CGFloat(t.strokeWidth) * 0.5 : 0
@@ -1219,17 +1259,22 @@ public enum TitleRenderer {
             ctx.translateBy(x: 0, y: CGFloat(h))
             ctx.scaleBy(x: 1, y: -1)
             let box = CGRect(x: margin, y: margin, width: textW + 2 * padX, height: textH + 2 * padY)
+            let textRect = CGRect(x: margin + padX, y: margin + padY, width: textW, height: textH)
             if t.background != .none && drawBox {
-                let radius = t.background == .pill ? box.height / 2 : px * 0.28
-                let path = NSBezierPath(roundedRect: box, xRadius: min(radius, box.height / 2), yRadius: min(radius, box.height / 2))
-                if t.shadow { shadow(t, px: px, alpha: 0.3, blur: 0.25, drop: 0.06).set() }
-                nsColor(t.backgroundColor).setFill()
-                path.fill()
-                NSShadow().set()
+                if t.plainBackground {
+                    // The original drawing, kept as it was so titles made before the newer options look the same.
+                    let radius = t.background == .pill ? box.height / 2 : px * CGFloat(t.backgroundCorner)
+                    let path = NSBezierPath(roundedRect: box, xRadius: min(radius, box.height / 2), yRadius: min(radius, box.height / 2))
+                    if t.shadow { shadow(t, px: px, alpha: 0.3, blur: 0.25, drop: 0.06).set() }
+                    nsColor(t.backgroundColor).setFill()
+                    path.fill()
+                    NSShadow().set()
+                } else {
+                    drawBackground(t, ctx: ctx, path: backgroundPath(t, box: box, textRect: textRect, px: px, attrs: attrs), px: px)
+                }
             } else if t.shadow {
                 attrs[.shadow] = shadow(t, px: px, alpha: 0.45, blur: 0.12, drop: 0.03)
             }
-            let textRect = CGRect(x: margin + padX, y: margin + padY, width: textW, height: textH)
             if !drawText {
                 NSGraphicsContext.restoreGraphicsState()
                 return true
@@ -1238,7 +1283,7 @@ public enum TitleRenderer {
                 var strokeAttrs = attrs
                 strokeAttrs[.strokeColor] = nsColor(t.strokeColor)
                 strokeAttrs[.strokeWidth] = Double(t.strokeWidth) * 100 // percent of the font size, positive: stroke only
-                NSAttributedString(string: t.text, attributes: strokeAttrs)
+                NSAttributedString(string: t.shownText, attributes: strokeAttrs)
                     .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
                 attrs[.shadow] = nil
             }
@@ -1249,25 +1294,138 @@ public enum TitleRenderer {
                 ctx.saveGState()
                 cast?.set()
                 ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-                NSAttributedString(string: t.text, attributes: attrs)
+                NSAttributedString(string: t.shownText, attributes: attrs)
                     .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
                 ctx.setBlendMode(.sourceIn)
                 if let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
                                       colors: [nsColor(t.color).cgColor, nsColor(t.color2).cgColor] as CFArray,
                                       locations: [0, 1]) {
-                    ctx.drawLinearGradient(g, start: CGPoint(x: 0, y: textRect.minY), end: CGPoint(x: 0, y: textRect.maxY),
-                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                    let (from, to) = gradientEnds(textRect, angle: t.gradientAngle)
+                    ctx.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
                 }
                 ctx.endTransparencyLayer()
                 ctx.restoreGState()
             } else {
-                NSAttributedString(string: t.text, attributes: attrs)
+                NSAttributedString(string: t.shownText, attributes: attrs)
                     .draw(with: textRect, options: [.usesLineFragmentOrigin, .usesFontLeading])
             }
             NSGraphicsContext.restoreGraphicsState()
             return true
         }
         return ok ? (data, w, h) : nil
+    }
+
+    /// A title drawn on its own (transparent around it), as for a frame whose shorter side is
+    /// `shortSide` pixels: for preset thumbnails.
+    public static func image(_ t: Title, shortSide: CGFloat = 540, maxWidth: CGFloat = 480) -> CGImage? {
+        guard let pic = picture(t, shortSide: shortSide, maxWidth: maxWidth),
+              let provider = CGDataProvider(data: pic.data as CFData) else { return nil }
+        return CGImage(width: pic.width, height: pic.height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: pic.width * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// Where a linear gradient across `rect` starts and ends, for a CSS-style angle (180: top to
+    /// bottom, 90: left to right) in a y-down context, reaching the rect's corners.
+    static func gradientEnds(_ rect: CGRect, angle: Float) -> (CGPoint, CGPoint) {
+        if angle == 180 { return (CGPoint(x: 0, y: rect.minY), CGPoint(x: 0, y: rect.maxY)) } // as drawn before angles
+        let a = CGFloat(angle) * .pi / 180
+        let dir = CGPoint(x: sin(a), y: -cos(a))
+        let half = abs(rect.width / 2 * dir.x) + abs(rect.height / 2 * dir.y)
+        return (CGPoint(x: rect.midX - dir.x * half, y: rect.midY - dir.y * half),
+                CGPoint(x: rect.midX + dir.x * half, y: rect.midY + dir.y * half))
+    }
+
+    /// The background's outline: one rounded box or pill round the text, or (`lines`) a box
+    /// hugging each line, merged where they touch.
+    static func backgroundPath(_ t: Title, box: CGRect, textRect: CGRect, px: CGFloat,
+                               attrs: [NSAttributedString.Key: Any]) -> CGPath {
+        func rounded(_ r: CGRect, _ radius: CGFloat) -> CGPath {
+            let c = min(radius, r.height / 2, r.width / 2)
+            return CGPath(roundedRect: r, cornerWidth: c, cornerHeight: c, transform: nil)
+        }
+        guard t.background == .lines else {
+            return rounded(box, t.background == .pill ? box.height / 2 : px * CGFloat(t.backgroundCorner))
+        }
+        let rects = lineRects(NSAttributedString(string: t.shownText, attributes: attrs), width: textRect.width)
+        guard !rects.isEmpty else { return rounded(box, px * CGFloat(t.backgroundCorner)) }
+        let padX = px * lineBoxPad.x, padY = px * lineBoxPad.y
+        var path: CGPath?
+        for r in rects {
+            let one = rounded(r.offsetBy(dx: textRect.minX, dy: textRect.minY).insetBy(dx: -padX, dy: -padY),
+                              px * CGFloat(t.backgroundCorner))
+            path = path.map { $0.union(one) } ?? one
+        }
+        return path ?? rounded(box, px * CGFloat(t.backgroundCorner))
+    }
+
+    /// The room a `lines` background leaves round each line, as fractions of the font size.
+    static let lineBoxPad = CGPoint(x: 0.32, y: 0.1)
+
+    /// Each line's inked extent (trailing spaces left out), y down from the top of the text.
+    static func lineRects(_ s: NSAttributedString, width: CGFloat) -> [CGRect] {
+        let storage = NSTextStorage(attributedString: s)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        manager.ensureLayout(for: container)
+        let text = s.string as NSString
+        var out: [CGRect] = []
+        manager.enumerateLineFragments(forGlyphRange: manager.glyphRange(for: container)) { frag, _, _, glyphs, _ in
+            var chars = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            while chars.length > 0, let u = UnicodeScalar(text.character(at: chars.location + chars.length - 1)),
+                  CharacterSet.whitespacesAndNewlines.contains(u) {
+                chars.length -= 1
+            }
+            guard chars.length > 0 else { return }
+            let ink = manager.boundingRect(forGlyphRange: manager.glyphRange(forCharacterRange: chars, actualCharacterRange: nil),
+                                           in: container)
+            out.append(CGRect(x: ink.minX, y: frag.minY, width: ink.width, height: frag.height))
+        }
+        return out
+    }
+
+    /// Fills (solid or gradient, at the background's opacity) and borders the background,
+    /// casting the title's shadow from the whole of it.
+    static func drawBackground(_ t: Title, ctx: CGContext, path: CGPath, px: CGFloat) {
+        let alpha = CGFloat(t.backgroundOpacity)
+        ctx.saveGState()
+        if t.shadow {
+            let sh = shadow(t, px: px, alpha: 0.3, blur: 0.25, drop: 0.06)
+            // Shadow offsets are in the bitmap's own space (y up), as NSShadow's are.
+            ctx.setShadow(offset: sh.shadowOffset, blur: sh.shadowBlurRadius, color: (sh.shadowColor ?? .black).cgColor)
+        }
+        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let bounds = path.boundingBoxOfPath
+        if alpha > 0 {
+            if t.backgroundGradient,
+               let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                                  colors: [nsColor(t.backgroundColor, alpha: alpha).cgColor,
+                                           nsColor(t.backgroundColor2, alpha: alpha).cgColor] as CFArray,
+                                  locations: [0, 1]) {
+                let (from, to) = gradientEnds(bounds, angle: t.backgroundGradientAngle)
+                ctx.drawLinearGradient(g, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            } else {
+                ctx.setFillColor(nsColor(t.backgroundColor, alpha: alpha).cgColor)
+                ctx.fill(bounds)
+            }
+        }
+        if t.backgroundBorder > 0 {
+            // Twice the width, clipped to the inside: the border sits just inside the edge.
+            ctx.addPath(path)
+            ctx.setLineWidth(2 * px * CGFloat(t.backgroundBorder))
+            ctx.setStrokeColor(nsColor(t.backgroundBorderColor).cgColor)
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
+        ctx.endTransparencyLayer()
+        ctx.restoreGState()
     }
 
     /// The title's shadow: the usual one for text or for a box (`alpha`, `blur` and `drop` as

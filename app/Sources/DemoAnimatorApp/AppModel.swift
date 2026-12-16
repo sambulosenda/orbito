@@ -538,6 +538,35 @@ final class AppModel {
         }
     }
 
+    /// Plays title `id` arriving in `preset`'s look (its animation too), without changing the
+    /// project; nil puts the project's titles back and the playhead where it was.
+    func previewTextPreset(_ preset: TextPreset?, title id: UUID) {
+        if let preset, let t = titles.first(where: { $0.id == id }), !t.isPicture {
+            if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
+            livePreviewName = preset.name
+            let shown = liveTitles.map { u -> Title in
+                guard u.id == id else { return u }
+                var v = u
+                preset.style.apply(to: &v, keepLayer: true)
+                return v
+            }
+            preview.setTitles(shown, cards: cards)
+            if preview.reduceMotion { preview.showSettled(); return }
+            preview.seek(to: preview.trimStart + max(0, t.start - 0.15))
+            preview.play()
+        } else {
+            livePreviewName = nil
+            pushTitles()
+            restorePlayback()
+        }
+    }
+
+    /// A previewed text preset is being applied: hold the playhead on the title, not where it was.
+    func endTextPresetPreview() {
+        hoverResume = nil
+        livePreviewName = nil
+    }
+
     private func restorePlayback() {
         guard let r = hoverResume else { return }
         hoverResume = nil
