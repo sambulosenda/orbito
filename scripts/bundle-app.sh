@@ -165,17 +165,20 @@ PLIST
 # SANDBOX=1 puts this copy in the App Store's sandbox (still ad-hoc signed, for this Mac only):
 # the way to try what that copy can and can't reach before one is built for the store.
 # Inside out, never --deep: Sparkle's helpers and its framework first, then the app.
+# DEV_SIGN_IDENTITY (a certificate in the keychain) signs with it instead of ad hoc: macOS then
+# keeps Screen Recording and Accessibility across rebuilds, which it ties to the signature.
+SIGN="${DEV_SIGN_IDENTITY:--}"
 if [ -d "$APP/Contents/Frameworks/Sparkle.framework" ]; then
     F="$APP/Contents/Frameworks/Sparkle.framework"
-    codesign --force --sign - "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F" >/dev/null
+    codesign --force --sign "$SIGN" "$F/Versions/B/Autoupdate" "$F/Versions/B/Updater.app" "$F" >/dev/null
 fi
 if [ -f "$APP/Contents/MacOS/bezelcut-mcp" ]; then
-    codesign --force --sign - "$APP/Contents/MacOS/bezelcut-mcp" >/dev/null
+    codesign --force --sign "$SIGN" "$APP/Contents/MacOS/bezelcut-mcp" >/dev/null
 fi
 if [ "${SANDBOX:-0}" = 1 ]; then
     codesign --force --sign - --entitlements "$REPO_ROOT/app/Resources/Orbito-AppStore.entitlements" "$APP" >/dev/null
     echo "==> $APP (sandboxed)"
 else
-    codesign --force --sign - "$APP" >/dev/null
+    codesign --force --sign "$SIGN" "$APP" >/dev/null
     echo "==> $APP"
 fi

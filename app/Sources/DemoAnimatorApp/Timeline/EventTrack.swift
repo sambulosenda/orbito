@@ -693,6 +693,7 @@ struct KeyActions {
 /// A draggable bar: drag the middle to move, the ends to resize. Snaps while dragging. A custom
 /// move's keyframes are diamonds you can click, drag, ⌥-click to add, or right-click to delete.
 struct EventPill: View {
+    @Environment(AppModel.self) private var model
     let event: TimelineEvent
     let selected: Bool
     let scale: TimelineScale
@@ -710,6 +711,8 @@ struct EventPill: View {
     @State private var snapped = false
     /// The time an edge has snapped to, for the guide line.
     @State private var snapAt: Double?
+    /// Where this drag's undo step began: the whole drag is one step, however long it pauses.
+    @State private var oneStep: Int?
     @State private var hovering = false
     /// The keyframe being dragged and where it started (0...1).
     @State private var keyDrag: (id: UUID, at: Double, moved: Bool)?
@@ -845,6 +848,7 @@ struct EventPill: View {
                 .onChanged { v in
                     let o = keyDrag ?? (m.id, m.at, false)
                     let moved = o.moved || abs(v.translation.width) > 2
+                    if moved, oneStep == nil { oneStep = model.beginOneStep() }
                     keyDrag = (m.id, o.at, moved)
                     guard moved, let keys else { return }
                     let length = event.end - event.start
@@ -857,6 +861,7 @@ struct EventPill: View {
                 .onEnded { _ in
                     if keyDrag?.moved != true { keys?.select(m.id) }
                     keyDrag = nil
+                    if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
                     snapped = false; snapAt = nil
                 })
             .contextMenu {
@@ -876,7 +881,7 @@ struct EventPill: View {
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { v in
-                if dragOrigin == nil { onMoveBegan() }
+                if dragOrigin == nil { oneStep = model.beginOneStep(); onMoveBegan() }
                 let o = dragOrigin ?? (event.start, event.end)
                 dragOrigin = o
                 let length = o.end - o.start
@@ -891,7 +896,10 @@ struct EventPill: View {
                 snapAt = endSnapped ? s + length : startSnapped ? s : nil
                 onChange(s, s + length, true)
             }
-            .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() }
+            .onEnded { _ in
+                dragOrigin = nil; snapped = false; snapAt = nil; onEnded()
+                if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
+            }
     }
 
     private func edgeHandle(left: Bool) -> some View {
@@ -902,6 +910,7 @@ struct EventPill: View {
             .hoverCursor(.resizeLeftRight)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
+                    if dragOrigin == nil { oneStep = model.beginOneStep() }
                     let o = dragOrigin ?? (event.start, event.end)
                     dragOrigin = o
                     let dt = scale.seconds(v.translation.width)
@@ -917,6 +926,9 @@ struct EventPill: View {
                         onChange(o.start, min(scale.duration, max(e, o.start + minLength)), false)
                     }
                 }
-                .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() })
+                .onEnded { _ in
+                dragOrigin = nil; snapped = false; snapAt = nil; onEnded()
+                if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
+            })
     }
 }

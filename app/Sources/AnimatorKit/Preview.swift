@@ -2,8 +2,11 @@ import AVFoundation
 import AnimatorBindings
 import AppKit
 import CoreImage
+import os
 import QuartzCore
 import SwiftUI
+
+private let previewLog = Logger(subsystem: "com.sambulosenda.orbito", category: "preview")
 
 /// Live preview: AVPlayer supplies frames, the Rust core renders them with the same
 /// `renderFrame(t:)` the exporter uses, and the result (an IOSurface) is shown in a CALayer.
@@ -111,8 +114,7 @@ public final class PreviewController {
         let media: MediaInput
         var player: AVPlayer?
         var videoOutput: AVPlayerItemVideoOutput?
-        var frameGenerator: AVAssetImageGenerator?
-        var pausedFetch = 0
+        var frameFetcher: PausedFrameFetcher?
         var lastInput: CVPixelBuffer?
 
         init(url: URL, media: MediaInput) {
@@ -310,9 +312,11 @@ public final class PreviewController {
         let oldTrim = (start: trimStart, end: trimEnd, duration: duration)
         pause()
         error = nil
+        let began = CACurrentMediaTime()
         let media: MediaInput
         do {
             media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            previewLog.info("load: \(footage.clips.count) clips joined in \(Int((CACurrentMediaTime() - began) * 1000)) ms")
         } catch {
             self.error = describeError(error)
             return false
@@ -378,6 +382,7 @@ public final class PreviewController {
             }
             self.time = 0
             try makeRenderer()
+            previewLog.info("load: ready in \(Int((CACurrentMediaTime() - began) * 1000)) ms, \(Int(self.videoSize.width))×\(Int(self.videoSize.height))")
             scheduleMusicRebuild(delay: 0)
             if let resume {
                 seek(to: resume)
@@ -906,21 +911,11 @@ public final class PreviewController {
                   case .video(let asset, _) = state.media.kind else { continue }
             // Just short of the end, as for the main recording (fetchPausedFrame).
             let local = max(0, min(time - track.start + track.sourceIn, state.media.duration - 1.0 / 120))
-            if state.frameGenerator == nil {
-                let gen = AVAssetImageGenerator(asset: asset)
-                gen.appliesPreferredTrackTransform = false
-                gen.requestedTimeToleranceBefore = .zero
-                gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
-                state.frameGenerator = gen
-            }
-            guard let gen = state.frameGenerator else { continue }
-            state.pausedFetch += 1
-            let req = state.pausedFetch
+            if state.frameFetcher == nil { state.frameFetcher = PausedFrameFetcher(asset: asset) }
+            guard let fetcher = state.frameFetcher else { continue }
             let t = CMTime(seconds: local, preferredTimescale: 600)
-            Task {
-                guard let image = try? await gen.image(at: t).image,
-                      req == state.pausedFetch, !self.isPlaying,
-                      let pb = makeIOSurfaceBuffer(from: image) else { return }
+            fetcher.fetch(t) { [weak self, weak state] image in
+                guard let self, let state, !self.isPlaying, let pb = makeIOSurfaceBuffer(from: image) else { return }
                 state.lastInput = pb
                 self.renderCurrent()
             }
@@ -1124,30 +1119,19 @@ public final class PreviewController {
         syncMusic()
     }
 
-    private var frameGenerator: AVAssetImageGenerator?
-    private var pausedFetch = 0
+    private var frameFetcher: PausedFrameFetcher?
 
     /// The player's video output does not hand over frames for seeks made while paused, so when
-    /// scrubbing decode the frame at the playhead directly. Only the latest request is applied.
+    /// scrubbing decode the frame at the playhead directly. Only the newest request is decoded.
     private func fetchPausedFrame() {
         guard case .video(let asset, _)? = media?.kind else { return }
-        if frameGenerator?.asset !== asset {
-            let gen = AVAssetImageGenerator(asset: asset)
-            gen.appliesPreferredTrackTransform = false // the renderer applies the rotation itself
-            gen.requestedTimeToleranceBefore = .zero
-            gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
-            frameGenerator = gen
-        }
-        guard let gen = frameGenerator else { return }
-        pausedFetch += 1
-        let request = pausedFetch
+        if frameFetcher?.generator.asset !== asset { frameFetcher = PausedFrameFetcher(asset: asset) }
+        guard let fetcher = frameFetcher else { return }
         // Past the recording's end (device tracks run on), its last frame, as export holds it:
         // asked for a later time, an edited recording gives a black frame and a plain one none.
         let t = CMTime(seconds: min(videoTime(at: time), max(0, primaryDuration - 1.0 / 120)), preferredTimescale: 600)
-        Task {
-            guard let image = try? await gen.image(at: t).image,
-                  request == self.pausedFetch, !self.isPlaying,
-                  let pb = makeIOSurfaceBuffer(from: image) else { return }
+        fetcher.fetch(t) { [weak self] image in
+            guard let self, !self.isPlaying, let pb = makeIOSurfaceBuffer(from: image) else { return }
             self.lastInput = pb
             self.renderCurrent()
         }
@@ -1296,6 +1280,7 @@ public final class PreviewController {
             if isPlaying, videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
                let pb = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
                 lastInput = pb
+                frameFetcher?.invalidate()
             }
         }
         guard let input = lastInput else { return }
@@ -1310,6 +1295,7 @@ public final class PreviewController {
                     if isPlaying, out.hasNewPixelBuffer(forItemTime: it),
                        let pb = out.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: nil) {
                         st.lastInput = pb
+                        st.frameFetcher?.invalidate()
                     }
                 }
                 guard time >= track.start - 0.02, time <= track.start + track.duration + 0.02 else { return nil }
@@ -1492,4 +1478,56 @@ public struct PreviewView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+
+/// Decodes paused frames one at a time, newest first. Every seek asked for a frame and the
+/// generator works through its requests in order, so a drag (dozens of seeks a second, most
+/// to the same moment) left the preview tens of seconds behind on large recordings.
+@MainActor
+final class PausedFrameFetcher {
+    let generator: AVAssetImageGenerator
+    private var busy = false
+    private var wanted: CMTime?
+    /// The time of the frame last handed over: asking for it again does nothing.
+    private var shown: CMTime?
+
+    init(asset: AVAsset) {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = false // the renderer applies the rotation itself
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+        generator = gen
+    }
+
+    /// Forgets the frame shown (it was replaced, say by playback), so the next ask decodes.
+    func invalidate() { shown = nil }
+
+    /// Asks for the frame at `t`; `deliver` gets it unless a newer ask came in meanwhile.
+    func fetch(_ t: CMTime, deliver: @escaping @MainActor (CGImage) -> Void) {
+        if !busy, t == shown { return }
+        wanted = t
+        guard !busy else { return }
+        run(deliver)
+    }
+
+    private func run(_ deliver: @escaping @MainActor (CGImage) -> Void) {
+        guard let t = wanted else { return }
+        wanted = nil
+        busy = true
+        let asked = CACurrentMediaTime()
+        let gen = generator
+        Task { @MainActor in
+            let image = try? await gen.image(at: t).image
+            let ms = Int((CACurrentMediaTime() - asked) * 1000)
+            if ms > 150 { previewLog.info("paused frame at \(t.seconds) s took \(ms) ms") }
+            busy = false
+            if let next = wanted, next != t {
+                run(deliver) // overtaken: skip this one, decode the newest
+            } else {
+                wanted = nil
+                if let image { shown = t; deliver(image) }
+            }
+        }
+    }
 }
