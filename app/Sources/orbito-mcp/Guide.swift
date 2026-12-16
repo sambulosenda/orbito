@@ -650,7 +650,17 @@ let guideSections: [(title: String, body: String)] = [
     - **Every change reports `changed`:** false means it was already so.
     - **Locked rows** refuse changes (LOCKED).
     - **Save only when asked.** Bezelcut saves as it goes; saving as a new file is the user's call.
-    - **Say what you're doing** as you go, in a line, so they can stop you.
+    - **"This" and "here" mean what they're on.** `user_context` gives their selection (with
+      ids), the playhead, the timeline in view and whether they're busy (playing, typing,
+      dragging). Read it when they point at something; while they're busy, keep changes small.
+    - **Their changes come to you.** Results carry `user_changes_since_last_read` (the steps they
+      made since your last call) when there are any: take them in before going on, and never
+      redo what they undid.
+    - **Take them to it.** `navigate` moves their playhead and selects what you mean (or what you
+      just changed), opening it in the inspector. It changes nothing.
+    - **Say what you're doing** as you go: a line in chat, and `progress` in their window for
+      stretches without Bezelcut calls (reading their code, planning shots), `done: true` at the
+      end, so they can see you working and stop you.
     """),
     ("How Bezelcut counts, and reporting", """
     - **Time:** seconds of the video from its in point, the intro card not counted, as

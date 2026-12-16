@@ -613,6 +613,12 @@ final class AppModel {
 
     /// Timeline zoom, 1 = whole video fits. Shared so the View menu can zoom too.
     var timelineZoom: CGFloat = 1
+    /// The stretch of the timeline in view (timeline seconds), kept by the timeline as it scrolls.
+    @ObservationIgnored var timelineSeen: (start: Double, end: Double)?
+    /// A time an agent asked to show (navigate): the timeline scrolls it into view, then clears it.
+    var revealTime: Double?
+    /// What an agent says it's doing between its calls (progress), shown in the toolbar.
+    var agentProgress: AgentProgress?
     func zoomTimeline(by factor: CGFloat) { timelineZoom = min(12, max(1, timelineZoom * factor)) }
     var showExport = false
 
@@ -1645,6 +1651,26 @@ final class AppModel {
         let title = undoTitle
         undo()
         return title
+    }
+
+    /// Where the project stands now, as an agent sees it at the end of a call (see `userSteps`).
+    func agentMark() -> Snapshot {
+        checkpoint()
+        return history[historyIndex]
+    }
+
+    /// The steps someone other than an agent made since `mark`, by name ("Undo <step>" for ones
+    /// undone); nil when the history no longer reaches back to it.
+    func userSteps(since mark: Snapshot) -> [String]? {
+        checkpoint()
+        guard history.indices.contains(historyIndex) else { return nil }
+        if mark == history[historyIndex] { return [] }
+        guard let i = history.lastIndex(of: mark) else { return nil }
+        func agents(_ k: Int) -> Bool { agentSteps.contains { $0.from == history[k - 1] && $0.to == history[k] } }
+        if i < historyIndex {
+            return (i + 1...historyIndex).filter { !agents($0) }.map { stepName(from: history[$0 - 1], to: history[$0]) }
+        }
+        return (historyIndex + 1...i).reversed().map { "Undo " + stepName(from: history[$0 - 1], to: history[$0]) }
     }
 
     /// Makes again the agents' step last undone. Refuses when the step Redo would make is the user's.
