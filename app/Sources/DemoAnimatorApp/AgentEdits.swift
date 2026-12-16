@@ -834,8 +834,10 @@ extension AgentBridge {
         ["title": .title, "features": .features, "stat": .stat, "end_card": .endCard, "endCard": .endCard][name]
     }
 
+    /// A number given, finite only ("nan" or "inf" in a string is no number).
     static func number(_ value: Any?) -> Double? {
-        (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        guard let v = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init), v.isFinite else { return nil }
+        return v
     }
 
     static func brandKit(_ k: BrandKit) -> [String: Any] {

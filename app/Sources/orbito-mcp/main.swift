@@ -1444,6 +1444,11 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
         if args["save_brand"] as? Bool == true {
             return toolResult("The brand kit is changed in Settings, not from Bezelcut's Notes; brand_* without save_brand changes this video only.", isError: true)
         }
+        // Nor un-blurring: words read off the recording reach the agent, and a blur taken away
+        // shows what the user hid. Adding blurs is fine; removing or moving one is the app's.
+        if name == "edit_recording", ["blur_delete", "blur_set", "blur_find"].contains(args["op"] as? String ?? "") {
+            return toolResult("Blurs are removed, moved or re-found with the app's own buttons, not from Bezelcut's Notes; blur_add can add one.", isError: true)
+        }
         if !["bezelcut_guide", "bezelcut_status", "list_presets"].contains(name) { args["project"] = notesProject }
     }
     do {

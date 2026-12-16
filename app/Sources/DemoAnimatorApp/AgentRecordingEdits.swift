@@ -80,7 +80,7 @@ extension AgentBridge {
                     if let v = Self.number(args[key]) { crop[keyPath: path] = Float(min(max(v, 0), 0.45)); any = true }
                 }
                 if let turn = args["rotate"] {
-                    guard let deg = Self.number(turn), [0, 90, 180, 270].contains(Int(deg)) else {
+                    guard let deg = Self.number(turn), [0.0, 90, 180, 270].contains(deg) else {
                         throw Refusal("BAD_REQUEST", "rotate is 0, 90, 180 or 270 (degrees clockwise).")
                     }
                     let turns = UInt32(Int(deg) / 90)
@@ -103,7 +103,10 @@ extension AgentBridge {
 
         case "tap", "swipe", "pinch":
             try unlocked(model, .taps)
-            guard let t = Self.number(args["time"]) else { throw Refusal("BAD_REQUEST", "time is needed: when it happens, in seconds of the video.") }
+            let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
+            guard let t = Self.number(args["time"]), (0...content).contains(t) else {
+                throw Refusal("BAD_REQUEST", "time is needed: when it happens, 0-\(Int(content.rounded(.up))) seconds of the video.")
+            }
             guard let x = Self.number(args["x"]), let y = Self.number(args["y"]), (0...1).contains(x), (0...1).contains(y) else {
                 throw Refusal("BAD_REQUEST", "x and y are needed: where on the recorded screen, 0-1 from its top left.")
             }
@@ -147,7 +150,7 @@ extension AgentBridge {
         case "delete_touches":
             try unlocked(model, .taps)
             let all = model.touches.tracks.count
-            guard let indices = (args["indices"] as? [Any])?.compactMap({ Self.number($0).map(Int.init) }), !indices.isEmpty else {
+            guard let indices = (args["indices"] as? [Any])?.compactMap({ Self.number($0).flatMap { abs($0) < 1e6 ? Int($0) : nil } }), !indices.isEmpty else {
                 throw Refusal("BAD_REQUEST", "indices is needed: which touches, by index from list.")
             }
             guard indices.allSatisfy({ (0..<all).contains($0) }) else {
@@ -277,7 +280,7 @@ extension AgentBridge {
 
     /// A finger from `a` to `b` over recording seconds start...end, eased, 60 points a second.
     static func path(from a: (Double, Double), to b: (Double, Double), start: Double, end: Double) -> TouchTrack {
-        let n = max(2, Int((end - start) * 60))
+        let n = max(2, Int(min(max(end - start, 0), 10) * 60))
         let points = (0...n).map { i -> TouchPoint in
             let u = Double(i) / Double(n)
             let e = u * u * (3 - 2 * u)
