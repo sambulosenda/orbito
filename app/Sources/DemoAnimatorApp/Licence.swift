@@ -194,52 +194,114 @@ final class Licence {
     }
 }
 
-/// The Licence part of Settings: the key in use, or a place to enter one.
+/// Settings › Licence: status, key details, and activation.
 struct LicenceSettings: View {
     @State private var entered = ""
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         let licence = Licence.shared
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Licence").font(.headline)
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(
+                        systemImage: licence.isLicensed ? "checkmark.seal.fill" : "key.fill",
+                        tint: licence.isLicensed ? .green : .secondary,
+                        size: 36
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(licence.isLicensed ? "Bezelcut is Licensed" : "Free Mode")
+                            .font(.headline)
+                        Text(licence.isLicensed
+                             ? "All exports are clean and carry no watermark."
+                             : "Everything works; exports carry a small “\(Watermark.text)” mark.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    SettingsStatusPill(
+                        title: licence.isLicensed ? "Active" : "Free",
+                        tint: licence.isLicensed ? .green : .secondary,
+                        showDot: licence.isLicensed
+                    )
+                }
+                .padding(.vertical, 2)
+            }
+
             if licence.isLicensed {
-                Label("Licensed. Exports carry no mark.", systemImage: "checkmark.seal.fill")
-                HStack {
-                    Text("Key \(licence.shownKey)").foregroundStyle(.secondary).monospacedDigit()
-                    Spacer()
-                    Button("Remove from This Mac") { Task { await licence.remove() } }
-                        .help("Frees the key to be used on another Mac")
-                        .disabled(licence.working)
+                Section("Activation") {
+                    LabeledContent("Licence Key") {
+                        Text(licence.shownKey)
+                            .font(.body.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    LabeledContent {
+                        HStack(spacing: 8) {
+                            if licence.working {
+                                ProgressView().controlSize(.small)
+                            }
+                            Button("Remove from This Mac", role: .destructive) {
+                                Task { await licence.remove() }
+                            }
+                            .help("Frees the key to be used on another Mac")
+                            .disabled(licence.working)
+                        }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("This Mac")
+                            Text("Frees this key so it can be activated on another Mac.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                 }
             } else {
-                Text("Bezelcut is free to use. Exports carry a small “\(Watermark.text)” mark; a licence takes it off.")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    TextField("Licence key", text: $entered)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit(activate)
-                        .disabled(licence.working)
-                    Button("Activate", action: activate)
-                        .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || licence.working)
-                }
-                if let url = Polar.checkoutURL {
-                    Button("Buy a Licence…") { openURL(url) }
-                        .buttonStyle(.link)
+                Section("Activate a Licence Key") {
+                    HStack(spacing: 8) {
+                        TextField("Licence Key", text: $entered, prompt: Text("Paste your licence key…"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .font(.body.monospaced())
+                            .onSubmit(activate)
+                            .disabled(licence.working)
+                        if licence.working {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button("Activate", action: activate)
+                            .disabled(entered.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || licence.working)
+                    }
+                    if let url = Polar.checkoutURL {
+                        LabeledContent {
+                            Button {
+                                openURL(url)
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Buy a Licence")
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption2.weight(.semibold))
+                                }
+                            }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Need a licence?")
+                                Text("Removes the “\(Watermark.text)” mark from every export.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
                 }
             }
-            if licence.working {
-                ProgressView().controlSize(.small)
-            }
+
             if let problem = licence.problem {
-                Label(problem, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Section {
+                    SettingsFeedbackRow(message: problem, isError: true)
+                }
             }
         }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func activate() {
@@ -262,7 +324,7 @@ struct WatermarkNotice: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                Button("Remove It…") { openSettings() }
+                Button("Remove It…") { SettingsNavigation.shared.open(.licence, using: openSettings) }
                     .buttonStyle(.link)
                     .help("Enter a licence key in Settings")
             }

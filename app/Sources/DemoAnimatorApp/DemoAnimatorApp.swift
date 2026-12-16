@@ -326,34 +326,6 @@ struct ProjectCommands: Commands {
     }
 }
 
-/// Settings (⌘,): what the app does on its own.
-struct SettingsView: View {
-    @AppStorage(AppModel.firstPassSetting) private var firstPass = true
-
-    var body: some View {
-        // Plain stacked views of a fixed width: nothing here scrolls or sizes itself to the window.
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Edit new recordings automatically", isOn: $firstPass)
-            Text("When a recording opens, long pauses are shortened, zooms are added where things happen and the device leaves at the end. One Undo brings back the plain recording. Projects you saved open as you left them.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider().padding(.vertical, 8)
-            BezelSettings()
-            if Licence.offered {
-                Divider().padding(.vertical, 8)
-                LicenceSettings()
-            }
-            #if !APP_STORE
-            Divider().padding(.vertical, 8)
-            MCPSettings()
-            #endif
-        }
-        .padding(20)
-        .frame(width: 460, alignment: .leading)
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// What a launch opens is decided once (see `startUp`).
     private var startedUp = false

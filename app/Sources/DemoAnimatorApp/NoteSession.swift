@@ -755,6 +755,7 @@ struct NoteSetup: View {
     let why: String
     /// Changes to look again.
     @State private var checked = 0
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         let missing = NoteSession.claude == nil
@@ -774,7 +775,7 @@ struct NoteSetup: View {
                         Button("Get Claude Code") { NSWorkspace.shared.open(URL(string: "https://claude.com/claude-code")!) }
                             .buttonStyle(.borderedProminent)
                     } else {
-                        SettingsLink { Text("Open Settings") }
+                        Button("Open Settings") { SettingsNavigation.shared.open(.mcp, using: openSettings) }
                             .buttonStyle(.borderedProminent)
                     }
                     Button("Check Again") { checked += 1 }
