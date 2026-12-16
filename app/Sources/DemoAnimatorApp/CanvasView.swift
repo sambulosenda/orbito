@@ -408,6 +408,17 @@ struct RecordScreenButton: View {
                 .help("Stop recording \(recording.deviceName) and open the video (⌘., or ⌘⇧2 from any app)")
             } else if model.startingRecording {
                 Button("Starting…") {}.disabled(true)
+            } else if !sources.contains(where: \.isDevice) {
+                // Only this Mac to record: straight to pointing at a window.
+                Button {
+                    model.pickWindowToRecord()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "record.circle")
+                        Text("Record")
+                    }
+                }
+                .help("Record a window or the whole screen: click Record, then click what to record (⌘⇧R)")
             } else if sources.count > 1 || !MacWindowRecorder.allowed {
                 Menu {
                     RecordingSourceItems(sources: sources)
@@ -453,6 +464,8 @@ struct RecordScreenButton: View {
 struct RecordingSourceItems: View {
     @Environment(AppModel.self) private var model
     let sources: [RecordingSource]
+    /// Leaves out this Mac (the File menu has its own items for it).
+    var devicesOnly = false
     /// Mac windows: shortcuts pressed are shown as keycaps (MacWindowRecording.recordsShortcuts).
     @AppStorage("recordKeyboardShortcuts") private var shortcuts = false
 
@@ -470,12 +483,12 @@ struct RecordingSourceItems: View {
                 ForEach(devices) { source in Button(source.name) { model.record(source) } }
             }
         }
-        Section("This Mac") {
-            if !MacWindowRecorder.allowed {
-                Button("Mac Window…") { model.askToRecordWindows() }
-            } else if windows.isEmpty {
+        if !devicesOnly { Section("This Mac") {
+            Button("Window or Screen…") { model.pickWindowToRecord() }
+                .help("Click a window to record it, or press Space for the whole screen")
+            if MacWindowRecorder.allowed, windows.isEmpty {
                 Button("No Windows Open") {}.disabled(true)
-            } else {
+            } else if MacWindowRecorder.allowed {
                 Menu("Mac Window") {
                     ForEach(windows) { source in Button(source.name) { model.record(source) } }
                 }
@@ -490,7 +503,7 @@ struct RecordingSourceItems: View {
                 }))
                 .help("Shows the shortcuts pressed in a recorded Mac window (⌘K, ↩) as keycaps. Never what's typed.")
             }
-        }
+        } }
     }
 }
 

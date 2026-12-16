@@ -216,9 +216,15 @@ struct SelectionKeys: ViewModifier {
             model.select(nil)
             return nil // Esc
         case 51, 117:
-            guard model.selection != nil else { return e }
-            model.deleteAllSelected()
-            return nil // ⌫, ⌦
+            // ⌫, ⌦: what's selected; else the clip picked in the timeline.
+            if model.selection != nil {
+                model.deleteAllSelected()
+            } else if model.selectedClip != nil, model.canDeleteClip {
+                model.deleteClipAtPlayhead()
+            } else {
+                return e
+            }
+            return nil
         default:
             return e
         }

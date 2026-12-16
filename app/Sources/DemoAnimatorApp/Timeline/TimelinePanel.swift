@@ -11,6 +11,8 @@ struct TimelinePanel: View {
     @State private var pinchBase: CGFloat = 1
     @State private var resizeOrigin: Double?
     @State private var scrollBox = ScrollViewBox()
+    /// While playing zoomed in, how often to check the playhead is still in view.
+    private let follow = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
@@ -51,6 +53,21 @@ struct TimelinePanel: View {
                         .background(EnclosingScrollView(box: scrollBox))
                 }
                 .scrollDisabled(model.timelineZoom <= 1.01)
+                // Playing zoomed in: when the playhead nears the right edge (or is out of view), page on
+                // so it sits a little in from the left, as Final Cut does.
+                .onReceive(follow) { _ in
+                    guard preview.isPlaying, model.timelineZoom > 1.01, let sv = scrollBox.view else { return }
+                    let x = scale.x(preview.time) + scale.leadingPad + TimelineMetrics.horizontalInset
+                    let seen = sv.contentView.bounds
+                    guard x > seen.maxX - seen.width * 0.08 || x < seen.minX else { return }
+                    let maxOffset = max(0, width + TimelineMetrics.horizontalInset * 2 - geo.size.width)
+                    let target = min(max(0, x - seen.width * 0.1), maxOffset)
+                    NSAnimationContext.runAnimationGroup { c in
+                        c.duration = 0.25
+                        sv.contentView.animator().setBoundsOrigin(NSPoint(x: target, y: seen.origin.y))
+                    }
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
                 // Zoom around the playhead, not the left edge. SwiftUI's scrollTo ignores its anchor
                 // on macOS, so set the NSScrollView's offset directly, after the wider layout lands.
                 .onChange(of: width) { _, w in

@@ -547,9 +547,22 @@ final class AppModel {
 
     // MARK: Skimming
 
-    /// Shows the frame at `t` without moving the playhead; nil goes back to the playhead.
+    /// Whether hovering over the filmstrip shows the frame there (S turns it off and on).
+    var skimming: Bool = UserDefaults.standard.object(forKey: "timelineSkimming") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(skimming, forKey: "timelineSkimming") }
+    }
+
+    func toggleSkimming() {
+        skimming.toggle()
+        if !skimming { skim(to: nil) }
+        notify(skimming ? "Skimming on: hover the filmstrip to see each frame" : "Skimming off")
+    }
+
+    /// Shows the frame at `t` without moving the playhead; nil goes back to the playhead. Not while
+    /// playing: hovering must not stop the video.
     func skim(to t: Double?) {
         if let t {
+            guard skimming, skimAnchor != nil || !preview.isPlaying else { return }
             if skimAnchor == nil {
                 skimAnchor = preview.time
                 skimWasPlaying = preview.isPlaying
@@ -986,6 +999,7 @@ final class AppModel {
             case "b": timelineTool = timelineTool == .blade ? .select : .blade
             case "y": timelineTool = timelineTool == .slip ? .select : .slip
             case "n": toggleSnapping()
+            case "s": toggleSkimming()
             default: return false
             }
         }
@@ -1881,25 +1895,7 @@ final class AppModel {
         Task {
             do {
                 let added = try await checkedClips(urls, matching: shapeReference(current))
-                guard sameFootage(current), var clips = footage?.clips, let k = recordingIndex(atSource: source) else { return }
-                checkpoint()
-                let local = source - Footage(clips).starts[k]
-                var at = k
-                if local > 0.1 && local < clips[k].duration - 0.1 {
-                    // Split the clip at the playhead; recording time doesn't move, so nothing else changes.
-                    let c = clips[k]
-                    clips.replaceSubrange(k...k, with: [
-                        FootageClip(url: c.url, duration: local, sourceIn: c.sourceIn),
-                        FootageClip(url: c.url, duration: c.duration - local, sourceIn: c.sourceIn + local),
-                    ])
-                    footage = Footage(clips)
-                    at = k + 1
-                } else if local >= clips[k].duration - 0.1 {
-                    at = k + 1
-                }
-                let sources: [Int?] = Array(clips.indices[..<at]).map { $0 } + added.map { _ in nil } + Array(clips.indices[at...]).map { $0 }
-                let newClips = Array(clips[..<at]) + added + Array(clips[at...])
-                rearrange(newClips, sources: sources, checkpointFirst: false)
+                guard sameFootage(current), place(added, atSource: source) != nil else { return }
                 if touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
             } catch let problem as ClipCheck.Problem {
                 if case .differentShape = problem {
@@ -1909,6 +1905,88 @@ final class AppModel {
                 }
             } catch {
                 showClipProblem(error, count: urls.count)
+            }
+        }
+    }
+
+    /// Puts `added` at recording time `source` (splitting the clip there if it's mid-clip), as one
+    /// undo step; everything after moves along. Returns where the first added clip now starts.
+    private func place(_ added: [FootageClip], atSource source: Double) -> Double? {
+        guard var clips = footage?.clips, let k = recordingIndex(atSource: source) else { return nil }
+        checkpoint()
+        let local = source - Footage(clips).starts[k]
+        var at = k
+        if local > 0.1 && local < clips[k].duration - 0.1 {
+            // Split the clip at the playhead; recording time doesn't move, so nothing else changes.
+            let c = clips[k]
+            clips.replaceSubrange(k...k, with: [
+                FootageClip(url: c.url, duration: local, sourceIn: c.sourceIn),
+                FootageClip(url: c.url, duration: c.duration - local, sourceIn: c.sourceIn + local),
+            ])
+            footage = Footage(clips)
+            at = k + 1
+        } else if local >= clips[k].duration - 0.1 {
+            at = k + 1
+        }
+        let sources: [Int?] = Array(clips.indices[..<at]).map { $0 } + added.map { _ in nil } + Array(clips.indices[at...]).map { $0 }
+        let newClips = Array(clips[..<at]) + added + Array(clips[at...])
+        rearrange(newClips, sources: sources, checkpointFirst: false)
+        return Footage(newClips).starts[at]
+    }
+
+    /// A take just recorded, into this project at the playhead (one undo step), with what it
+    /// recorded of itself moved to where it lands: a Mac window's clicks and pointer, an agent's
+    /// gestures, shortcuts as keycaps. A take of another shape is offered as a device track.
+    func insertTake(_ url: URL, touches take: TouchSet?, keys: [Keystroke]) {
+        guard let current = footage else { return }
+        let source = workingEdits.sourceTime(at: preview.time)
+        Task {
+            do {
+                let added = try await checkedClips([url], matching: shapeReference(current))
+                guard sameFootage(current), let start = place(added, atSource: source) else { return }
+                let knowsItself = take.map { !$0.tracks.isEmpty || $0.pointer != nil } ?? false
+                mergeTake(take, keys: keys, at: start)
+                documentLog.info("take placed at \(start) s: \(take?.tracks.count ?? 0) taps, pointer \(take?.pointer != nil), \(keys.count) keys")
+                // Its own clicks are its taps; looking for drawn ones would replace them.
+                if !knowsItself, touches.source == .detected || touches.source == .none { detectTaps(amendStep: true) }
+            } catch let problem as ClipCheck.Problem {
+                if case .differentShape = problem {
+                    offerDifferentShapeAsDeviceTrack([url], problem: problem)
+                } else {
+                    showClipProblem(problem, count: 1)
+                }
+            } catch {
+                showClipProblem(error, count: 1)
+            }
+        }
+    }
+
+    /// Adds a take's taps, pointer and keycaps, its times moved on by `start` (recording seconds).
+    private func mergeTake(_ take: TouchSet?, keys: [Keystroke], at start: Double) {
+        if let take, !take.tracks.isEmpty || take.pointer != nil {
+            let shift = Float(start)
+            var merged = touches
+            merged.tracks += take.tracks.map { TouchTrack(points: $0.points.map { TouchPoint(t: $0.t + shift, x: $0.x, y: $0.y) }) }
+            merged.tracks.sort { $0.begin < $1.begin }
+            if let p = take.pointer?.remapped({ $0 + start }) {
+                if var have = merged.pointer {
+                    have.path = TouchTrack(points: (have.path.points + p.path.points).sorted { $0.t < $1.t })
+                    merged.pointer = have
+                } else {
+                    merged.pointer = p
+                }
+            }
+            if !take.tracks.isEmpty, merged.source == .none { merged.source = take.source }
+            touches = merged
+        }
+        if !keys.isEmpty {
+            // Keycaps are titles, in the edited video's time.
+            let t0 = preview.trimStart
+            let moved = keys.map { Keystroke(t: $0.t + start, keys: $0.keys) }
+            titles += Keystrokes.titles(moved).map { title in
+                var t = title
+                t.start = max(0, (workingEdits.editedTime(ofSource: title.start) ?? title.start) - t0)
+                return t
             }
         }
     }
@@ -2631,22 +2709,59 @@ final class AppModel {
         }
     }
 
-    /// Mac › Record a Window… before recording the screen is allowed: asks, and if the answer
-    /// has to be given in System Settings (or Bezelcut reopened first), says how.
+    /// Opens the window picker, or asks to be allowed to record the screen first.
+    func pickWindowToRecord() {
+        guard MacWindowRecorder.allowed else { askToRecordWindows(); return }
+        WindowPicker.present(for: self)
+    }
+
+    /// Records the last picked window (or screen) again, straight to the countdown.
+    func recordAgain() {
+        guard MacWindowRecorder.allowed else { askToRecordWindows(); return }
+        WindowPicker.recordAgain(for: self)
+    }
+
+    /// Records the window or display chosen in the picker. `excluding` is the picker's own
+    /// frame, kept out of a display's movie; `hideDesktopIcons` keeps the icons out of it too.
+    func recordPicked(_ target: MacWindow, excluding: [CGWindowID], hideDesktopIcons: Bool) {
+        startRecording(named: target.appName) {
+            try await MacWindowRecording.start(target, to: $0, excluding: excluding, hideDesktopIcons: hideDesktopIcons)
+        }
+    }
+
+    /// Recording a window before recording the screen is allowed: asks (the system's question,
+    /// the first time); otherwise walks through turning it on in System Settings, then offers to
+    /// reopen Bezelcut, as a new permission only counts once it has.
     func askToRecordWindows() {
         if MacWindowRecorder.requestAccess() {
             refreshRecordingSources()
             return
         }
         let alert = NSAlert()
-        alert.messageText = "Allow Bezelcut to record a window"
-        alert.informativeText = "Turn on Bezelcut under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Bezelcut. Your windows will then be listed under Record."
+        alert.messageText = "Let Bezelcut record your screen"
+        alert.informativeText = "1. Click Open System Settings.\n2. Turn on Bezelcut under Screen & System Audio Recording.\n3. Come back here and click Reopen Bezelcut."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Cancel")
-        if alert.runModal() == .alertFirstButtonReturn,
-           let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-            NSWorkspace.shared.open(settings)
-        }
+        guard alert.runModal() == .alertFirstButtonReturn,
+              let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") else { return }
+        NSWorkspace.shared.open(settings)
+        let reopen = NSAlert()
+        reopen.messageText = "Turned Bezelcut on?"
+        reopen.informativeText = "Bezelcut reopens to start using it. Unsaved projects ask to be saved first."
+        reopen.addButton(withTitle: "Reopen Bezelcut")
+        reopen.addButton(withTitle: "Not Now")
+        if reopen.runModal() == .alertFirstButtonReturn { Self.relaunch() }
+    }
+
+    /// Quits and opens Bezelcut again (once it has quit; given up after a minute, if quitting was
+    /// cancelled).
+    static func relaunch() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/sh")
+        task.arguments = ["-c", "for i in $(seq 1 300); do kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null || exec open \"$0\"; sleep 0.2; done",
+                          Bundle.main.bundleURL.path]
+        try? task.run()
+        NSApp.terminate(nil)
     }
 
 
@@ -2696,21 +2811,22 @@ final class AppModel {
                 let url = try await recording.stop()
                 // Read once stopped, so the last click is in.
                 if let touches = recording.recordedTouches { Self.recordedTouches[url] = touches }
-                if recording is MacWindowRecording { Self.recordedWindows.insert(url) }
+                // A window floats as itself; a whole display plays on a laptop.
+                if let mac = recording as? MacWindowRecording, mac.window.display == nil { Self.recordedWindows.insert(url) }
                 let keys = recording.recordedKeys
                 if !keys.isEmpty { Self.recordedKeys[url] = keys }
                 if let outer = recording.outerURL { Self.recordedDuoOuter[url] = outer }
                 let folds = recording.recordedFolds
                 if !folds.isEmpty { Self.recordedDuoFolds[url] = folds }
                 // Like Matte: a take recorded from a project with footage goes on its timeline,
-                // at the playhead. A take that knows its own touches, keys or folds (a Mac
-                // window's, an agent's, a Duo's) still opens on its own: those only apply to a
-                // project of one clip.
-                let plain = recording.recordedTouches == nil && keys.isEmpty && folds.isEmpty
-                    && recording.outerURL == nil && !(recording is MacWindowRecording)
-                if footage != nil, plain, !Self.harness {
+                // at the playhead, bringing its clicks, pointer and shortcuts with it. A Duo's
+                // (two screens, its folds) still opens on its own.
+                if footage != nil, recording.outerURL == nil, folds.isEmpty, !Self.harness {
                     documentLog.info("recording added to timeline \(url.lastPathComponent, privacy: .public)")
-                    insertClips([url])
+                    let take = Self.recordedTouches.removeValue(forKey: url)
+                    Self.recordedKeys.removeValue(forKey: url)
+                    Self.recordedWindows.remove(url)
+                    insertTake(url, touches: take, keys: keys)
                 } else {
                     open(url)
                 }
@@ -3687,6 +3803,9 @@ enum RecordingSource: Identifiable {
         case .window(let w): return w.name
         }
     }
+
+    /// A Simulator or a device on a cable, not a Mac window.
+    var isDevice: Bool { if case .window = self { false } else { true } }
 
     /// "Simulator", "iPhone", "iPad" or "Window", for labels.
     var kind: String {

@@ -91,17 +91,20 @@ struct ProjectCommands: Commands {
                 if model.screenRecording != nil {
                     Button("Stop Recording and Open") { model.stopRecording() }
                         .keyboardShortcut("r", modifiers: [.command, .shift])
-                } else if model.recordingSources.count > 1 || !MacWindowRecorder.allowed {
-                    Menu("Record") {
-                        RecordingSourceItems(sources: model.recordingSources)
-                            .environment(model)
-                    }
                 } else {
-                    Button(model.recordingSources.first.map { "Record \($0.kind)" } ?? "Record") {
-                        if let source = model.recordingSources.first { model.record(source) }
+                    // A window or the screen: point at it. Simulators and iPhones from their own menu.
+                    Button("Record Window or Screen…") { model.pickWindowToRecord() }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                        .disabled(model.startingRecording)
+                    Button("Record Again") { model.recordAgain() }
+                        .keyboardShortcut("r", modifiers: [.command, .option])
+                        .disabled(model.startingRecording)
+                    if model.recordingSources.contains(where: \.isDevice) {
+                        Menu("Record Simulator or iPhone") {
+                            RecordingSourceItems(sources: model.recordingSources, devicesOnly: true)
+                                .environment(model)
+                        }
                     }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(model.recordingSources.isEmpty || model.startingRecording)
                 }
             }
             Divider()
