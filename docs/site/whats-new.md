@@ -4,6 +4,16 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.7, 16 December 2026
+
+- **Click a window to record it**: Record Window or Screen (⇧⌘R) puts brackets over the window under your pointer: click it, and recording starts after a two-second countdown you can cancel. A red outline and a REC chip with Stop show what's being recorded. Space records the whole screen, with your desktop icons hidden if you like, and Record Again (⌥⌘R) goes straight back to the last window.
+- **New takes join the project you have open**: A recording stopped while a project is open goes onto its timeline at the playhead, with its clicks, pointer and keystrokes, instead of opening a new project.
+- **Apple's own iPhone 18 Pro and OLED MacBook Pro**: both drawn from Apple's 3D models, in every finish, with the camera glass and the keyboard as Apple shows them.
+- **More devices**: iPhone 17 and iPhone Air, iPad Pro 11" and 13" at their true sizes, iMac 24" in seven colours and MacBook Pro 16"; the iPhone Duo's back, hinge and frame rebuilt to Apple's launch film.
+- **Smoother timeline editing**: clips slide apart as you drag one, ⌫ deletes the picked clip, the timeline follows the playhead when zoomed in, hovering no longer stops playback (S turns skimming off), and trimming a clip snaps to the playhead, cuts, taps and titles.
+- **A sharper, quicker preview**: paused frames are drawn at the stage's size, and scrubbing a large recording keeps up instead of lagging behind.
+- **Settings, reworked**: a cleaner window for your licence, the agent connection and device frames.
+
 ## 1.6.1, 14 December 2026
 
 - **Motion blur on the iPhone Duo's fold**: with Motion Blur on, the half that swings now blurs as it turns, as a laptop's lid already did. Before, a fold stayed sharp however fast it moved.
