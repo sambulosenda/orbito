@@ -82,6 +82,26 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
+                } else if let p = model.agentProgress {
+                    // What an agent says it's doing between its calls (its progress tool).
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("\(p.agent): \(p.step)").font(.callout).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: 300, alignment: .leading)
+                            .help("\(p.agent): \(p.step)")
+                        Button {
+                            model.agentProgress = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Hide")
+                        .accessibilityLabel("Hide what \(p.agent) is doing")
+                    }
+                    .padding(.horizontal, 10)
+                    .accessibilityElement(children: .contain)
                 } else if let done = model.directedSummary {
                     // What opening the recording (or Polish Whole Video) did on its own, with a way back.
                     HStack(spacing: 8) {

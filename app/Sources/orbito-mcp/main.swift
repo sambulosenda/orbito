@@ -106,6 +106,44 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "user_context",
+        "description": "What the user is doing in a project open in Bezelcut: what they have selected (clips, titles, callouts, camera moves, captions, sounds, with ids and times), the playhead, the stretch of timeline in view, the mode and inspector tab, and whether they're busy (playing, typing, dragging, exporting). Use it when the user says \"this\", \"here\" or \"the selected one\". Every result on a project open in Bezelcut also carries user_changes_since_last_read when the user changed it since your last call there: read it before editing over their work.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "navigate",
+        "description": "Take the user to something in a project open in Bezelcut: moves the playhead (time), selects things by id (clips, titles, callouts, camera moves, captions, sounds, blurs, devices; selecting one opens its settings in the inspector) and scrolls the timeline to them. Changes nothing in the project and is no undo step. Use it to show the user what you're talking about, or what you just changed.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
+                "time": ["type": "number", "description": "Where to put the playhead: seconds of the video from its in point."],
+                "ids": ["type": "array", "items": ["type": "string"], "description": "What to select, ids from describe_project."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "progress",
+        "description": "One short line in the Bezelcut window's toolbar about what you're doing when it isn't a Bezelcut call: reading the user's code or design, planning the shots, writing captions. Say it at the start of each stage and before any long stretch without calls; done: true on your last. Changes nothing and is no undo step; clears itself after 3 minutes without a new line.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
+                "step": ["type": "string", "description": "What you're doing now, one short line (up to 120 characters)."],
+                "phase": ["type": "string", "enum": ["plan", "edit", "review", "export"]],
+                "done": ["type": "boolean", "description": "Your last line: clears it."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
         "name": "edit_title",
         "description": "Titles on a project open in Bezelcut: every word on screen that isn't spoken (headlines, labels, callouts), and pictures (a logo, a sticker). add puts one at `time`; set changes words, timing, place, size, colour, backing, layer or animation; delete removes; list lists. Each call is one step in the window's Undo, named for you. Positions are fractions of the frame (x, y of the title's centre, from the top left); size is the letters' height as a fraction of the frame's shorter side (0.075 is a headline; font_size takes points on a 1080 frame). layer front stays put while the camera moves, back sits behind the device, 3d is in the scene. Check placement with render_frame, and review_project for titles on the device, too small or too brief.",
         "inputSchema": [
@@ -1266,7 +1304,7 @@ let notesProject = ProcessInfo.processInfo.environment["ORBITO_NOTES_PROJECT"].f
 let notesTools: Set<String> = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
                                "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
                                "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
-                               "polish_project", "generate_captions", "undo"]
+                               "polish_project", "generate_captions", "undo", "user_context", "navigate"]
 
 /// Arguments that name a file or folder, in any tool: refused outright in Notes mode, whatever
 /// their value (deny by name, as well as by value below).
@@ -1384,6 +1422,10 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
         case "make_video":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
+
+        case "user_context", "navigate", "progress":
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
+            return toolResult(try AgentLink.call(name, args: args, agent: agentName))
 
         case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }

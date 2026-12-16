@@ -17,6 +17,8 @@ final class AgentBridge {
     private var server: AgentLink.Server?
     /// The hands on each simulator an agent has touched, by its UDID (see AgentRecording).
     var hands: [String: SimulatorHands] = [:]
+    /// Where each agent last saw each window's project (see AgentContext).
+    var marks: [Mark: AppModel.Snapshot] = [:]
 
     /// Listens while agents may work on open projects, and stops when they may not.
     func update() {
@@ -62,7 +64,14 @@ final class AgentBridge {
                   let op = request["op"] as? String else { throw Refusal("BAD_REQUEST", "not a request") }
             let args = request["args"] as? [String: Any] ?? [:]
             let agent = (request["agent"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) } ?? "Agent"
-            reply = ["ok": true, "result": try await perform(op, args: args, agent: agent)]
+            // A call on a named window reports what the user changed there since this agent's
+            // last call on it, and is where it last saw it from then on.
+            let model = args["project"] is String ? try? window(args) : nil
+            let changes = model.flatMap { userChanges(in: $0, agent: agent) }
+            var result = try await perform(op, args: args, agent: agent)
+            if let changes { result.merge(changes) { $1 } }
+            if let model { remember(model, agent: agent) }
+            reply = ["ok": true, "result": result]
         } catch let refusal as Refusal {
             reply = ["ok": false, "code": refusal.code, "error": refusal.message]
         } catch let error as AppModel.AgentStepError {
@@ -122,6 +131,17 @@ final class AgentBridge {
                 },
                 "total": model.preview.cardTiming.total,
             ]) { $1 }
+        case "user_context":
+            let model = try window(args)
+            return describe(model).merging(userContext(model)) { $1 }
+        case "navigate":
+            let model = try window(args)
+            try navigate(model, args)
+            return describe(model).merging(userContext(model)) { $1 }
+        case "progress":
+            let model = try window(args)
+            try progress(model, args, agent: agent)
+            return describe(model)
         case "record":
             return try await record(args)
         case "gesture":

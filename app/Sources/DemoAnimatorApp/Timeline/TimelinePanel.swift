@@ -58,6 +58,11 @@ struct TimelinePanel: View {
                 // Playing zoomed in: when the playhead nears the right edge (or is out of view), page on
                 // so it sits a little in from the left, as Final Cut does.
                 .onReceive(follow) { _ in
+                    // What's in view, for an agent asking what the user is looking at.
+                    if let sv = scrollBox.view {
+                        let seen = sv.contentView.bounds, off = scale.leadingPad + TimelineMetrics.horizontalInset
+                        model.timelineSeen = (scale.t(seen.minX - off), scale.t(seen.maxX - off))
+                    }
                     guard preview.isPlaying, model.timelineZoom > 1.01, let sv = scrollBox.view else { return }
                     let x = scale.x(preview.time) + scale.leadingPad + TimelineMetrics.horizontalInset
                     let seen = sv.contentView.bounds
@@ -67,6 +72,22 @@ struct TimelinePanel: View {
                     NSAnimationContext.runAnimationGroup { c in
                         c.duration = 0.25
                         sv.contentView.animator().setBoundsOrigin(NSPoint(x: target, y: seen.origin.y))
+                    }
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+                // An agent taking the user to something (navigate): bring it into view, centred,
+                // when it's out of view.
+                .onChange(of: model.revealTime) { _, t in
+                    guard let t else { return }
+                    model.revealTime = nil
+                    guard model.timelineZoom > 1.01, let sv = scrollBox.view else { return }
+                    let x = scale.x(t) + scale.leadingPad + TimelineMetrics.horizontalInset
+                    let seen = sv.contentView.bounds
+                    guard x < seen.minX + seen.width * 0.05 || x > seen.maxX - seen.width * 0.05 else { return }
+                    let maxOffset = max(0, width + TimelineMetrics.horizontalInset * 2 - geo.size.width)
+                    NSAnimationContext.runAnimationGroup { c in
+                        c.duration = 0.3
+                        sv.contentView.animator().setBoundsOrigin(NSPoint(x: min(max(0, x - seen.width / 2), maxOffset), y: seen.origin.y))
                     }
                     sv.reflectScrolledClipView(sv.contentView)
                 }
