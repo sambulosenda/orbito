@@ -1,4 +1,5 @@
 @testable import AnimatorKit
+import AVFoundation
 import XCTest
 
 /// Gaps on the main track: a deleted clip's time left empty, the device out of the frame.
@@ -104,5 +105,50 @@ final class GapTests: XCTestCase {
         XCTAssertEqual(e.starts[1], 2.5, accuracy: 1e-9)
         XCTAssertTrue(e.segments[2].isGap)
         XCTAssertEqual(e.starts[3], third, accuracy: 1e-9)
+    }
+}
+
+/// An export with a gap: the device leaves the frame for the gap's time, then comes back.
+final class GapExportTests: XCTestCase {
+    func testTheDeviceIsOutOfTheFrameInAGap() async throws {
+        let folder = try scratchFolder(self)
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try await writeVideo(width: 600, height: 1300, seconds: 3, to: clip)
+        var edits = EditList(duration: 3)
+        edits.segments = [EditSegment(sourceStart: 0, sourceEnd: 1), EditSegment(sourceStart: 1, sourceEnd: 2),
+                          EditSegment(sourceStart: 2, sourceEnd: 3)]
+        XCTAssertTrue(edits.deleteLeavingGap(segment: 1))
+        var options = ExportOptions()
+        options.preset = .hd1080
+        options.motion = .static
+        options.background = .solid(Rgb(r: 0.2, g: 0.4, b: 0.6))
+        options.edits = edits
+        let out = folder.appendingPathComponent("gap.mp4")
+        _ = try await Exporter().export(input: clip, output: out, options: options)
+
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: out))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        /// The share of the frame that isn't the background colour.
+        func covered(at seconds: Double) async throws -> Double {
+            let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+            let url = folder.appendingPathComponent("f\(seconds).png")
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, image, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            let p = try pixels(of: url)
+            let bg = (p.bytes[0], p.bytes[1], p.bytes[2])
+            var off = 0
+            for i in stride(from: 0, to: p.bytes.count, by: 4) {
+                let d = abs(Int(p.bytes[i]) - Int(bg.0)) + abs(Int(p.bytes[i + 1]) - Int(bg.1)) + abs(Int(p.bytes[i + 2]) - Int(bg.2))
+                if d > 24 { off += 1 }
+            }
+            return Double(off) / Double(p.width * p.height)
+        }
+        let before = try await covered(at: 0.5), inGap = try await covered(at: 1.5), after = try await covered(at: 2.5)
+        print("gap export coverage before \(before) gap \(inGap) after \(after)")
+        XCTAssertGreaterThan(before, 0.05, "the device is in the first clip")
+        XCTAssertLessThan(inGap, 0.005, "nothing but the background in the gap")
+        XCTAssertGreaterThan(after, 0.05, "the device is back after the gap")
     }
 }
