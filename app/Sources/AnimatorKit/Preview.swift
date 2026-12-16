@@ -46,6 +46,8 @@ public final class PreviewController {
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var media: MediaInput?
+    /// `media` before the crop's turn.
+    private var unturned: MediaInput?
     /// For stills there is no player: playback runs on this clock.
     @ObservationIgnored private var stillClockStart: CFTimeInterval?
     @ObservationIgnored private var stillClockOrigin: Double = 0
@@ -315,7 +317,9 @@ public final class PreviewController {
         let began = CACurrentMediaTime()
         let media: MediaInput
         do {
-            media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            let loaded = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            unturned = loaded
+            media = loaded.turned(crop.turns)
             previewLog.info("load: \(footage.clips.count) clips joined in \(Int((CACurrentMediaTime() - began) * 1000)) ms")
         } catch {
             self.error = describeError(error)
@@ -342,16 +346,17 @@ public final class PreviewController {
             self.videoOutput = nil
             switch media.kind {
             case .still(let image):
-                self.filmstrip = [image]
+                self.filmstrip = [CropSettings.turn(image, by: media.extraTurns)]
                 self.lastInput = makeIOSurfaceBuffer(from: image)
             case .video(let asset, let track):
                 let (size, transform, fps) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
                 self.frameRate = fps > 1 ? Double(fps) : 30
                 let shown = size.applying(transform)
-                self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
+                self.videoSize = media.extraTurns % 2 == 1 ? CGSize(width: abs(shown.height), height: abs(shown.width))
+                    : CGSize(width: abs(shown.width), height: abs(shown.height))
                 // After an edit, keep the old frames on screen until the new ones are ready.
                 if resume == nil { self.filmstrip = [] }
-                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration) }
+                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration).map { CropSettings.turn($0, by: media.extraTurns) } }
                 let item = AVPlayerItem(asset: asset)
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
                 item.add(output)
@@ -423,7 +428,17 @@ public final class PreviewController {
 
     public func setCrop(_ crop: CropSettings) {
         guard crop != self.crop else { return }
+        let turned = crop.turns != self.crop.turns
         self.crop = crop
+        if turned, let unturned, let old = media {
+            // Footage recorded sideways, turned: the picture and everything about its shape.
+            let new = unturned.turned(crop.turns)
+            media = new
+            poster = new.poster
+            if (new.extraTurns + old.extraTurns) % 2 == 1 { videoSize = CGSize(width: videoSize.height, height: videoSize.width) }
+            let by = (new.extraTurns + 4 - old.extraTurns) % 4
+            filmstrip = filmstrip.map { CropSettings.turn($0, by: by) }
+        }
         try? makeRenderer()
         renderCurrent()
     }
@@ -677,7 +692,8 @@ public final class PreviewController {
     public func videoFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
         switch media?.kind {
         case .still(let image)?:
-            return times.map { _ in image }
+            let turned = CropSettings.turn(image, by: media?.extraTurns ?? 0)
+            return times.map { _ in turned }
         case .video(let asset, _)?:
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -691,7 +707,8 @@ public final class PreviewController {
             for await result in gen.images(for: requests) {
                 if let img = try? result.image { byTime[key(result.requestedTime)] = img }
             }
-            return requests.map { byTime[key($0)] }
+            let turns = media?.extraTurns ?? 0
+            return requests.map { byTime[key($0)].map { CropSettings.turn($0, by: turns) } }
         case nil:
             return times.map { _ in nil }
         }
@@ -964,6 +981,7 @@ public final class PreviewController {
         let rippleChanged = newStyle.rippleSize != style.rippleSize
             || newStyle.rippleColor != style.rippleColor
             || newStyle.rippleAutoColor != style.rippleAutoColor
+            || newStyle.rippleShape != style.rippleShape || newStyle.rippleOpacity != style.rippleOpacity
             || newStyle.hideIndicators != style.hideIndicators
         // An outro over the app places its words by where the device rests.
         let sideChanged = cards.background == .product && cards.outro && newStyle.deviceX != style.deviceX

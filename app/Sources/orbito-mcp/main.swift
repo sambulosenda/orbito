@@ -420,6 +420,43 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
+        "name": "edit_recording",
+        "description": "The recording itself, on a project open in Bezelcut, each call one undo step named for you. Blur areas: blur_add an area (whole video, or time to end), blur_set, blur_delete, blur_find (finds emails, phone, card and bank numbers, keys; names, addresses and passwords aren't looked for). crop: keep an area, or trim top/bottom/left/right; rotate turns footage recorded sideways; reset. Touches: tap, swipe or pinch add them to footage recorded without them (drawn as the tap style shows them, and zoomed to like recorded ones); delete_touches by index. tap_style: shape (ripple, dot, ring), size (0 hides them), opacity, color, hide_recorded (paint over indicators recorded into the video), pointer_scale (Mac recordings). list shows all of it. Positions are fractions of the recording, 0-1 from its top left (before any crop); times are seconds of the video.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+                "op": ["type": "string", "enum": ["blur_add", "blur_set", "blur_delete", "blur_find", "crop", "tap", "swipe", "pinch", "delete_touches", "tap_style", "list"]],
+                "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
+                "area": ["type": "array", "items": ["type": "number"], "description": "blur_add, blur_set: [x, y, w, h] to blur. crop: [x, y, w, h] to keep."],
+                "label": ["type": "string", "description": "blur_add: what it hides (\"Email\"). Default Area."],
+                "whole_video": ["type": "boolean", "description": "Blur for the whole video (blur_add's default when no time is given)."],
+                "time": ["type": "number", "description": "Seconds of the video: when a blur starts, or when a touch happens."],
+                "end": ["type": "number", "description": "Blur: when it ends."],
+                "duration": ["type": "number", "description": "Touch: how long the finger is down (tap 0.12, swipe 0.35, pinch 0.6 s). Blur: length when end isn't given."],
+                "x": ["type": "number", "description": "Touch: where it starts on the recording, 0-1 from the left."],
+                "y": ["type": "number", "description": "0-1 from the top."],
+                "to_x": ["type": "number", "description": "Swipe: where the finger lifts."],
+                "to_y": ["type": "number"],
+                "direction": ["type": "string", "enum": ["out", "in"], "description": "Pinch: out spreads the fingers (zoom in), in closes them. Default out."],
+                "indices": ["type": "array", "items": ["type": "integer"], "description": "delete_touches: which, by index from list."],
+                "top": ["type": "number", "description": "crop: share of the recording to trim off the top (0-0.45)."],
+                "bottom": ["type": "number"], "left": ["type": "number"], "right": ["type": "number"],
+                "rotate": ["type": "integer", "enum": [0, 90, 180, 270], "description": "crop: turn the recording clockwise, for footage recorded sideways."],
+                "reset": ["type": "boolean", "description": "crop: remove the crop and any turn."],
+                "shape": ["type": "string", "enum": ["ripple", "dot", "ring"], "description": "tap_style: ripple a dot with a ring spreading from it; dot and ring stay while the finger is down."],
+                "size": ["type": "number", "description": "tap_style: 0-1; 0 hides them."],
+                "opacity": ["type": "number", "description": "tap_style: 0.05-1."],
+                "color": ["type": "string", "description": "tap_style: #RRGGBB, or auto (from the background)."],
+                "hide_recorded": ["type": "boolean", "description": "tap_style: paint over touch indicators recorded into the video."],
+                "pointer_scale": ["type": "number", "description": "tap_style: a Mac recording's pointer size, 0 hides it (1.5 default)."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
         "name": "edit_audio",
         "description": "Music, voice-over and sounds on a project open in Bezelcut, each call one undo step named for you. recording sets the volume of the recording's own sound (0 mutes it). add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Bezelcut adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
         "inputSchema": [
@@ -1353,7 +1390,7 @@ let notesProject = ProcessInfo.processInfo.environment["ORBITO_NOTES_PROJECT"].f
 let notesTools: Set<String> = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
                                "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
                                "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
-                               "polish_project", "generate_captions", "undo", "user_context", "navigate"]
+                               "polish_project", "generate_captions", "undo", "user_context", "navigate", "edit_recording"]
 
 /// Arguments that name a file or folder, in any tool: refused outright in Notes mode, whatever
 /// their value (deny by name, as well as by value below).
@@ -1480,7 +1517,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             return toolResult(try AgentLink.call(name, args: args, agent: agentName))
 
-        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
+        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "edit_recording", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
             return toolResult(try AgentLink.call(op, args: args, agent: agentName))

@@ -34,6 +34,10 @@ pub struct Style {
     pub ripple_color: Rgb,
     /// Tint ripples from the background palette instead of `ripple_color`.
     pub ripple_auto_color: bool,
+    /// How a touch is drawn: 0 a dot with a ring spreading from it, 1 a solid dot, 2 a ring.
+    pub ripple_shape: u32,
+    /// How strongly touches show, 0..1.
+    pub ripple_opacity: f32,
     /// Paint over touch indicators recorded in the video.
     pub hide_indicators: bool,
     /// Zoom towards taps, 0 (off) ..1.
@@ -931,6 +935,8 @@ impl From<Style> for engine::Style {
             ripple_size: s.ripple_size,
             ripple_color: [s.ripple_color.r, s.ripple_color.g, s.ripple_color.b],
             ripple_auto_color: s.ripple_auto_color,
+            ripple_shape: s.ripple_shape.min(2),
+            ripple_opacity: if s.ripple_opacity.is_finite() { s.ripple_opacity.clamp(0.0, 1.0) } else { 1.0 },
             hide_indicators: s.hide_indicators,
             auto_zoom: s.auto_zoom,
             zoom_hold: s.zoom_hold,
@@ -1296,6 +1302,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 ripple_size: d.ripple_size,
                 ripple_color: Rgb { r: d.ripple_color[0], g: d.ripple_color[1], b: d.ripple_color[2] },
                 ripple_auto_color: d.ripple_auto_color,
+                ripple_shape: d.ripple_shape,
+                ripple_opacity: d.ripple_opacity,
                 hide_indicators: d.hide_indicators,
                 auto_zoom: d.auto_zoom,
                 zoom_hold: d.zoom_hold,

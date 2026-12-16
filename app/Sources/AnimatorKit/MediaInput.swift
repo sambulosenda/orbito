@@ -18,6 +18,21 @@ public struct MediaInput: @unchecked Sendable {
     public let duration: Double
     /// A representative frame, right way up (palette, thumbnails).
     public let poster: CGImage
+    /// Quarter turns clockwise added to the file's own (a crop's `turns`): included in
+    /// `quarterTurns`, `displayAspect` and `poster`.
+    public var extraTurns: UInt32 = 0
+
+    /// The recording turned `turns` quarter turns clockwise (footage recorded sideways).
+    public func turned(_ turns: UInt32) -> MediaInput {
+        let k = turns % 4
+        guard k != extraTurns else { return self }
+        let undo = (4 - extraTurns) % 4, by = (k + undo) % 4
+        var m = MediaInput(kind: kind, displayAspect: by % 2 == 1 ? 1 / displayAspect : displayAspect,
+                           quarterTurns: (quarterTurns + by) % 4, duration: duration,
+                           poster: CropSettings.turn(poster, by: by))
+        m.extraTurns = k
+        return m
+    }
 
     public var isStill: Bool { if case .still = kind { return true }; return false }
 
@@ -44,7 +59,8 @@ public struct MediaInput: @unchecked Sendable {
         case .video(_, let track):
             let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
             let shown = size.applying(transform)
-            return CGSize(width: abs(shown.width), height: abs(shown.height))
+            return extraTurns % 2 == 1 ? CGSize(width: abs(shown.height), height: abs(shown.width))
+                : CGSize(width: abs(shown.width), height: abs(shown.height))
         }
     }
 

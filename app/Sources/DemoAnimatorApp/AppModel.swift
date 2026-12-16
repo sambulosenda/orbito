@@ -1466,6 +1466,7 @@ final class AppModel {
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),
             (a.rippleSize != b.rippleSize || a.rippleColor != b.rippleColor || a.rippleAutoColor != b.rippleAutoColor
+                || a.rippleShape != b.rippleShape || a.rippleOpacity != b.rippleOpacity
                 || a.autoZoom != b.autoZoom || a.zoomHold != b.zoomHold || a.hideIndicators != b.hideIndicators, "Tap Effects"),
             (a.scrollScreen != b.scrollScreen || a.scrollTravel != b.scrollTravel || a.scrollStart != b.scrollStart
                 || a.scrollDuration != b.scrollDuration, "Screenshot Scroll"),
@@ -2894,7 +2895,8 @@ final class AppModel {
                     tapStatus = "No recorded touch indicators found"
                 } else {
                     let firstScan = history.count == 1
-                    touches = found
+                    // Found on the file as recorded: turned as the recording is.
+                    touches = CropSettings.turn(found, by: crop.turns)
                     // Recorded clicks drew nothing into the video to paint over.
                     style.hideIndicators = !found.isEmpty && recorded == nil
                     let n = found.tracks.count
@@ -3258,6 +3260,38 @@ final class AppModel {
         pauses = nil
     }
 
+    /// Every touch at once (agents adding taps, swipes and pinches).
+    func setTouches(_ set: TouchSet) {
+        touches = set.tracks.isEmpty ? TouchSet.pointerOnly(set.pointer) : set
+        pauses = nil
+    }
+
+    /// Turns the recording `quarters` quarter turns clockwise, its crop edges with it: one step.
+    func turnRecording(by quarters: UInt32) {
+        guard !refuseLocked(.video) else { return }
+        checkpoint()
+        var new = crop
+        let r = CropSettings.turn(crop.rect, by: quarters)
+        new.left = r[0]; new.top = r[1]; new.right = max(0, 1 - r[0] - r[2]); new.bottom = max(0, 1 - r[1] - r[3])
+        new.turns = (crop.turns + quarters) % 4
+        setCrop(new)
+    }
+
+    /// A new crop. A new turn turns what's placed on the recording with it: taps, blurred areas.
+    func setCrop(_ new: CropSettings) {
+        let by = (new.turns % 4 + 4 - crop.turns % 4) % 4
+        if by != 0 {
+            touches = CropSettings.turn(touches, by: by)
+            censors = censors.map { c in
+                var c = c
+                c.rect = CropSettings.turn(c.rect, by: by)
+                return c
+            }
+            tapTargets = []
+        }
+        crop = new
+    }
+
     func removeTap(at index: Int) {
         removeTaps(at: [index])
     }
@@ -3411,7 +3445,11 @@ final class AppModel {
                 try Task.checkCancellation()
                 guard self.sameFootage(footage) else { return }
                 censors.removeAll { $0.label != "Area" }
-                censors += found
+                censors += found.map { c in
+                    var c = c
+                    c.rect = CropSettings.turn(c.rect, by: crop.turns)
+                    return c
+                }
                 // Says what was looked for, so "nothing found" isn't read as "nothing private here".
                 let names = ["Card": "card numbers", "Email": "emails", "IBAN": "bank account numbers", "Key": "keys", "Phone": "phone numbers"]
                 let kinds = Set(found.map(\.label)).sorted().map { names[$0] ?? $0.lowercased() }.joined(separator: ", ")
