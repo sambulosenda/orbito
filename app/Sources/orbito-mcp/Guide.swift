@@ -539,7 +539,15 @@ let guideSections: [(title: String, body: String)] = [
       (the device can hide it: keep the camera off it while it shows); `3d` is in the scene and
       moves with the camera.
     - **Backing:** `pill` or `box` behind the words, so they read over anything: needed whenever
-      a title sits over the app's screen.
+      a title sits over the app's screen. `lines` hugs each line (social captions, a highlighter);
+      `backing_gradient_color`, `backing_opacity`, `backing_border` and `backing_corner` make
+      badges (opacity 0 with a border is an outline badge).
+    - **Presets:** `edit_title` op `presets` lists whole looks (Bezelcut's and the user's own):
+      font, size, colours, background and animation together. Pass `preset` with add or set
+      (other settings in the same call adjust it); `all` styles every title at once, and op
+      `match_style` copies one title's look (`from_id`) onto others. Keep one look per role:
+      every headline alike, every label alike. The user's saved presets are their house style:
+      prefer them when there are any.
     - **Animation:** in and out (`animation_in`, `animation_out`): rise and fade are calm;
       pop-words, words and cascade build a line word by word; typewriter for something typed.
       The arrival lands on a beat.

@@ -2,67 +2,6 @@ import AnimatorKit
 import AppKit
 import SwiftUI
 
-/// A title's look without its words, place or timing: what Copy Style carries.
-struct TitleStyle: Codable {
-    var font: String
-    var weight: TitleWeight
-    var size: Float
-    var color: Rgb
-    var background: TitleBackground
-    var backgroundColor: Rgb
-    var stroke: Bool
-    var strokeColor: Rgb
-    var shadow: Bool
-    var depth: LayerDepth
-    var animIn: TextAnim
-    var animOut: TextAnim
-    var align: TitleAlign?
-    // Added with the Matte-style text inspector; absent from styles copied before it.
-    var italic: Bool?
-    var tracking: Float?
-    var lineHeight: Float?
-    var gradient: Bool?
-    var color2: Rgb?
-    var strokeWidth: Float?
-    var shadowColor: Rgb?
-    var shadowStrength: Float?
-    var shadowBlur: Float?
-    var shadowX: Float?
-    var shadowY: Float?
-
-    init(_ t: Title) {
-        font = t.font; weight = t.weight; size = t.size; color = t.color
-        background = t.background; backgroundColor = t.backgroundColor
-        stroke = t.stroke; strokeColor = t.strokeColor; shadow = t.shadow
-        depth = t.depth; animIn = t.animIn; animOut = t.animOut; align = t.align
-        italic = t.italic; tracking = t.tracking; lineHeight = t.lineHeight
-        gradient = t.gradient; color2 = t.color2; strokeWidth = t.strokeWidth
-        shadowColor = t.shadowColor; shadowStrength = t.shadowStrength; shadowBlur = t.shadowBlur
-        shadowX = t.shadowX; shadowY = t.shadowY
-    }
-
-    func apply(to t: inout Title) {
-        t.font = font; t.weight = weight; t.size = size; t.color = color
-        t.background = background; t.backgroundColor = backgroundColor
-        t.stroke = stroke; t.strokeColor = strokeColor; t.shadow = shadow
-        t.depth = depth; t.animIn = animIn; t.animOut = animOut
-        if let align { t.align = align }
-        let base = Title()
-        t.italic = italic ?? base.italic
-        t.tracking = tracking ?? base.tracking
-        t.lineHeight = lineHeight ?? base.lineHeight
-        t.gradient = gradient ?? base.gradient
-        t.color2 = color2 ?? base.color2
-        t.strokeWidth = strokeWidth ?? base.strokeWidth
-        t.shadowColor = shadowColor ?? base.shadowColor
-        t.shadowStrength = shadowStrength ?? base.shadowStrength
-        t.shadowBlur = shadowBlur ?? base.shadowBlur
-        t.shadowX = shadowX ?? base.shadowX
-        t.shadowY = shadowY ?? base.shadowY
-        t.clampNumbers() // the pasteboard can hold anything another app put there
-    }
-}
-
 /// A project's look: device style (including placement), background and motion preset.
 /// Copy Look in one project, Paste Look in another, for a series that matches.
 struct ProjectLook: Codable {

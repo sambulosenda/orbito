@@ -60,6 +60,12 @@ public extension Rgb {
         guard h.count == 6, let v = UInt32(h, radix: 16) else { return nil }
         self.init(r: Float((v >> 16) & 0xff) / 255, g: Float((v >> 8) & 0xff) / 255, b: Float(v & 0xff) / 255)
     }
+
+    /// "#RRGGBB".
+    var hexString: String {
+        func byte(_ c: Float) -> Int { Int((min(1, max(0, c.isFinite ? c : 0)) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(r), byte(g), byte(b))
+    }
 }
 
 /// Draws `image` into a tightly packed RGBA8 sRGB buffer, scaled so the long edge is at most `maxEdge`.

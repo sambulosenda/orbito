@@ -22,6 +22,10 @@ extension AgentBridge {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
         if op == "list" { return describe(model).merging(["titles": model.titles.map(Self.title)]) { $1 } }
+        if op == "presets" {
+            return ["presets": model.allTextPresets.map(Self.preset),
+                    "note": "A preset sets font, size, weight, colours, outline, shadow, background and animation; never the words, place, timing or layer. Apply one with op set and preset (or add with preset); match_style copies one title's look onto others."]
+        }
         try unlocked(model, .titles)
         let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
         var touched: UUID?
@@ -60,18 +64,31 @@ extension AgentBridge {
                 model.titles.append(made)
             }
         case "set":
-            let ids = try targets(args, in: model.titles.map(\.id))
+            let ids = args["all"] as? Bool == true ? model.titles.filter { !$0.isPicture }.map(\.id)
+                : try targets(args, in: model.titles.map(\.id))
             name = ids.count == 1 && model.titles.first(where: { $0.id == ids[0] })?.isPicture == true ? "Picture Change" : "Title Change"
             var changed = model.titles
             for i in changed.indices where ids.contains(changed[i].id) { try apply(args, to: &changed[i], content: content) }
             touched = ids.count == 1 ? ids[0] : nil
             _ = try await model.agentStep(name, agent: agent, group: group(args)) { model.titles = changed }
+        case "match_style":
+            guard let from = (args["from_id"] as? String).flatMap(UUID.init(uuidString:)),
+                  let source = model.titles.first(where: { $0.id == from }), !source.isPicture else {
+                throw Refusal("BAD_REQUEST", "match_style needs from_id: a title with words, from list.")
+            }
+            let words = model.titles.filter { !$0.isPicture && $0.id != from }.map(\.id)
+            let ids = args["all"] as? Bool == true ? words : try targets(args, in: words)
+            name = "Match Title Style"
+            let style = TitleStyle(source)
+            _ = try await model.agentStep(name, agent: agent, group: group(args)) {
+                for i in model.titles.indices where ids.contains(model.titles[i].id) { style.apply(to: &model.titles[i], keepLayer: true) }
+            }
         case "delete":
             let ids = try targets(args, in: model.titles.map(\.id))
             name = ids.count == 1 ? "Delete Title" : "Delete \(ids.count) Titles"
             _ = try await model.agentStep(name, agent: agent, group: group(args)) { model.titles.removeAll { ids.contains($0.id) } }
         default:
-            throw Refusal("BAD_REQUEST", "op is add, set, delete or list")
+            throw Refusal("BAD_REQUEST", "op is add, set, match_style, delete, list or presets")
         }
         var r = describe(model)
         if let touched, let t = model.titles.first(where: { $0.id == touched }) { r["title"] = Self.title(t) }
@@ -79,8 +96,17 @@ extension AgentBridge {
         return r
     }
 
-    /// The title's settings named in `args`, onto `t`.
+    /// The title's settings named in `args`, onto `t`. A preset goes first, so settings named
+    /// with it change the preset's look.
     private func apply(_ args: [String: Any], to t: inout Title, content: Double) throws {
+        if let key = args["preset"] as? String, !t.isPicture {
+            let all = TextPreset.builtIn + (AppWide.shared.presets.texts ?? [])
+            let k = key.lowercased()
+            guard let preset = all.first(where: { $0.id == k || $0.name.lowercased() == k || $0.id == TextPreset.slug(key) }) else {
+                throw Refusal("NOT_FOUND", "No text preset \(key). edit_title op presets lists them: \(all.map(\.id).joined(separator: ", ")).")
+            }
+            preset.style.apply(to: &t, keepLayer: true)
+        }
         if let text = args["text"] as? String, !t.isPicture { t.text = text }
         if let start = Self.number(args["start"] ?? args["time"]) {
             t.start = min(max(0, start), max(0, content - 0.3))
@@ -113,11 +139,23 @@ extension AgentBridge {
         if let c = args["gradient_color"] as? String {
             if c == "none" { t.gradient = false } else { t.gradient = true; t.color2 = try Self.rgb(c) }
         }
+        if let a = Self.number(args["gradient_angle"]) { t.gradientAngle = Float(a) }
+        if let u = args["uppercase"] as? Bool { t.uppercase = u }
+        if let v = Self.number(args["tracking"]) { t.tracking = Float(v) }
+        if let v = Self.number(args["line_height"]) { t.lineHeight = Float(v) }
         if let b = args["backing"] as? String {
-            guard let backing = TitleBackground(rawValue: b) else { throw Refusal("BAD_REQUEST", "backing is none, pill or box") }
+            guard let backing = TitleBackground(rawValue: b) else { throw Refusal("BAD_REQUEST", "backing is none, pill, box or lines") }
             t.background = backing
         }
         if let c = args["backing_color"] as? String { t.backgroundColor = try Self.rgb(c) }
+        if let c = args["backing_gradient_color"] as? String {
+            if c == "none" { t.backgroundGradient = false } else { t.backgroundGradient = true; t.backgroundColor2 = try Self.rgb(c) }
+        }
+        if let a = Self.number(args["backing_gradient_angle"]) { t.backgroundGradientAngle = Float(a) }
+        if let v = Self.number(args["backing_opacity"]) { t.backgroundOpacity = Float(v) }
+        if let v = Self.number(args["backing_corner"]) { t.backgroundCorner = Float(v) }
+        if let v = Self.number(args["backing_border"]) { t.backgroundBorder = Float(v) }
+        if let c = args["backing_border_color"] as? String { t.backgroundBorderColor = try Self.rgb(c) }
         if let s = args["outline"] as? Bool { t.stroke = s }
         if let c = args["outline_color"] as? String { t.strokeColor = try Self.rgb(c) }
         if let s = args["shadow"] as? Bool { t.shadow = s }
@@ -134,6 +172,17 @@ extension AgentBridge {
                 t[keyPath: keyPath] = anim
             }
         }
+        t.clampNumbers()
+    }
+
+    static func preset(_ p: TextPreset) -> [String: Any] {
+        let s = p.style
+        var d: [String: Any] = ["id": p.id, "name": p.name, "group": p.group.rawValue, "font": s.font, "weight": s.weight.rawValue,
+                                "size": s.size, "color": s.color.hexString, "backing": s.background.rawValue,
+                                "animation_in": "\(s.animIn)", "animation_out": "\(s.animOut)", "yours": p.group == .yours]
+        if !p.summary.isEmpty { d["summary"] = p.summary }
+        if s.gradient == true, let c2 = s.color2 { d["gradient_color"] = c2.hexString }
+        return d
     }
 
     static func title(_ t: Title) -> [String: Any] {
