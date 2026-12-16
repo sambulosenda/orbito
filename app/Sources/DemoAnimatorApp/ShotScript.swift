@@ -27,6 +27,39 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
+        // DEMO_ANIMATOR_SETTINGS=1: captures every Settings tab in dark and light mode.
+        if env["DEMO_ANIMATOR_SETTINGS"] != nil {
+            if let item = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.keyEquivalent == "," }),
+               let action = item.action {
+                NSApp.sendAction(action, to: item.target, from: item)
+            } else {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            }
+            await wait(0.8)
+            func saveSettings(_ name: String) {
+                guard let w = NSApp.windows.first(where: { $0.isVisible && $0 != mainWindow() && $0.frame.width >= 360 }),
+                      let fv = w.contentView?.superview,
+                      let rep = fv.bitmapImageRepForCachingDisplay(in: fv.bounds) else {
+                    print("MISS \(name) windows=\(NSApp.windows.map { ($0.title, $0.isVisible, $0.frame.size) })")
+                    return
+                }
+                fv.cacheDisplay(in: fv.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
+                print("shot \(name) size=\(Int(w.frame.width))x\(Int(w.frame.height)) title=\(w.title)")
+                fflush(stdout)
+            }
+            for (mode, dark) in [("dark", true), ("light", false)] {
+                await appearance(dark)
+                for tab in SettingsTab.allCases {
+                    if tab == .licence && !Licence.offered { continue }
+                    SettingsNavigation.shared.selectedTab = tab
+                    await wait(0.5)
+                    saveSettings("settings-\(mode)-\(tab.rawValue)")
+                }
+            }
+            NSApp.terminate(nil)
+            return
+        }
         // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for bezelcut.com.
         if let video = env["DEMO_ANIMATOR_SITE_STEPS"] {
             await appearance(true)

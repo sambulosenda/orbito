@@ -97,6 +97,22 @@ for name, (full_title, crumb_name, page_type) in PAGES.items():
         ],
     }
     schema_json = f'<script type="application/ld+json">\n{json.dumps(schema_data, indent=2)}\n</script>\n'
+    nav_items = [
+        ("/#features", "Features"),
+        ("/#price", "Pricing"),
+        ("/whats-new", "What's new"),
+        ("/support", "Support"),
+    ]
+    cur_path = f"/{name}"
+    desktop_nav = "".join(
+        f'<a href="{href}"{" aria-current=\"page\"" if href == cur_path else ""}>{label}</a>'
+        for href, label in nav_items
+    )
+    mobile_items = nav_items + [("/tools/app-store-preview-checker", "Preview Checker")]
+    mobile_nav = "\n      ".join(
+        f'<a href="{href}"{" aria-current=\"page\"" if href == cur_path else ""} data-menu-close>{label}</a>'
+        for href, label in mobile_items
+    )
     (ROOT / "site" / f"{name}.html").write_text(f"""<!doctype html>
 <html lang="en">
 <head>
@@ -140,23 +156,17 @@ for name, (full_title, crumb_name, page_type) in PAGES.items():
       </button>
     </div>
     <nav class="mobile-menu-links" aria-label="Mobile navigation">
-      <a href="/" data-menu-close>Home</a>
-      <a href="/whats-new" data-menu-close>What's new</a>
-      <a href="/tools/app-store-preview-checker" data-menu-close>Preview checker</a>
-      <a href="/app-store-preview-video" data-menu-close>App Store previews</a>
-      <a href="/mcp-video-agent" data-menu-close>MCP agent</a>
-      <a href="/support" data-menu-close>Support</a>
-      <a href="/privacy" data-menu-close>Privacy</a>
+      {mobile_nav}
     </nav>
     <div class="mobile-menu-actions">
-      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download free for Mac</a>
+      <a class="btn-primary btn-card" href="/start?dl" data-get data-menu-close>Download for Mac</a>
     </div>
   </div>
 </div>
 <header class="top">
   <div class="wrap">
     <a class="brand" href="/" aria-label="Bezelcut, home"><img src="/media/icon-60.webp" width="30" height="30" alt="">Bezelcut</a>
-    <nav aria-label="Site"><a href="/">Home</a><a href="/whats-new">What's new</a><a href="/support">Support</a><a href="/privacy">Privacy</a></nav>
+    <nav aria-label="Site">{desktop_nav}</nav>
     <div class="end">
       <a class="btn primary sm" href="/start?dl" data-get data-away="Send to Mac">Download</a>
       <button class="menu-btn menu-btn-ink" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">

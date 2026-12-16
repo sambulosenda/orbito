@@ -2685,7 +2685,8 @@ final class AppModel {
         }
     }
 
-    /// Stops the recording and opens it: in this window if it's empty, otherwise in a new one.
+    /// Stops the recording: it fills this window if it's empty, otherwise goes on the timeline at
+    /// the playhead.
     func stopRecording() {
         guard let recording = screenRecording else { return }
         screenRecording = nil
@@ -2701,7 +2702,18 @@ final class AppModel {
                 if let outer = recording.outerURL { Self.recordedDuoOuter[url] = outer }
                 let folds = recording.recordedFolds
                 if !folds.isEmpty { Self.recordedDuoFolds[url] = folds }
-                open(url)
+                // Like Matte: a take recorded from a project with footage goes on its timeline,
+                // at the playhead. A take that knows its own touches, keys or folds (a Mac
+                // window's, an agent's, a Duo's) still opens on its own: those only apply to a
+                // project of one clip.
+                let plain = recording.recordedTouches == nil && keys.isEmpty && folds.isEmpty
+                    && recording.outerURL == nil && !(recording is MacWindowRecording)
+                if footage != nil, plain, !Self.harness {
+                    documentLog.info("recording added to timeline \(url.lastPathComponent, privacy: .public)")
+                    insertClips([url])
+                } else {
+                    open(url)
+                }
             } catch {
                 recordingStatus = "\(error)"
             }

@@ -216,8 +216,8 @@ fn pro_room(r: vec3<f32>) -> f32 {
 
 // A phone drawn from Apple's own model: how much of the backdrop's wash it takes, and how
 // strongly its back's frosted coat mirrors the studio (both measured against Matte's render).
-const PHONE_WASH: f32 = 0.05;
-const PHONE_COAT: f32 = 0.1;
+const PHONE_WASH: f32 = 0.06;
+const PHONE_COAT: f32 = 0.16;
 
 fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
     let light = env_sample(dir, lod) * g.env.x;
@@ -289,13 +289,21 @@ fn vs_bg(@builtin(vertex_index) i: u32) -> BgOut {
 // Where the device is in the frame, for the glow behind it: its middle in output uv (y down),
 // raised a little, and its size relative to resting (half a frame tall), 0.6..1.8.
 fn device_glow_centre() -> vec3<f32> {
-    let c = g.view_proj * g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0);
-    let t = g.view_proj * g.model * vec4<f32>(0.0, g.phone.y, 0.0, 1.0);
+    var local_mid = vec3<f32>(0.0, 0.0, 0.0);
+    if (g.laptop_hinge.z > 0.5) {
+        // As a laptop lid shuts, shift the backdrop glow down from the upright lid to the closed base.
+        let open = clamp(g.lid_slide.z, 0.0, 1.0);
+        let base_mid = vec3<f32>(0.0, g.laptop_hinge.x - g.laptop.x * g.laptop.z * 0.5, g.laptop_hinge.y + g.laptop.y * g.laptop.z * 0.5);
+        local_mid = mix(base_mid, vec3<f32>(0.0), open);
+    }
+    let c = g.view_proj * g.model * vec4<f32>(local_mid, 1.0);
+    let t = g.view_proj * g.model * vec4<f32>(local_mid + vec3<f32>(0.0, g.phone.y, 0.0), 1.0);
     if (c.w <= 1e-4 || t.w <= 1e-4) { return vec3<f32>(0.5, 0.42, 1.0); }
     let cu = vec2<f32>(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5);
     let tu = vec2<f32>(t.x / t.w * 0.5 + 0.5, 0.5 - t.y / t.w * 0.5);
     let half_h = length((tu - cu) * vec2<f32>(g.shadow.w, 1.0));
-    return vec3<f32>(cu - vec2<f32>(0.0, 0.16 * half_h), clamp(half_h / 0.5, 0.6, 1.8));
+    let lift = select(0.16, 0.16 * clamp(g.lid_slide.z, 0.0, 1.0), g.laptop_hinge.z > 0.5);
+    return vec3<f32>(cu - vec2<f32>(0.0, lift * half_h), clamp(half_h / 0.5, 0.6, 1.8));
 }
 
 // The glow round the device at `uv`: a soft band of light hugging its outline as drawn (its
@@ -629,9 +637,14 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
             c = mix(g.bg_top.rgb, g.bg_bottom.rgb, smoothstep(0.0, 1.0, t_grad));
             // Soft glow behind the phone, wherever it is in the frame (to one side beside a headline,
             // moving with the camera), a little above its middle and as wide as it is tall.
+            // Tempered on bright backdrops so a light studio never clips to a harsh white disc,
+            // and softened when a laptop lid is shut.
             let glow = device_glow_centre();
             let q = (uv - glow.xy) * vec2<f32>(g.shadow.w, 1.0) / glow.z;
-            c += g.bg_top.rgb * 0.35 * exp(-dot(q, q) * 4.0);
+            let bg_lum = dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            let lid_k = select(1.0, mix(0.35, 1.0, clamp(g.lid_slide.z, 0.0, 1.0)), g.laptop_hinge.z > 0.5);
+            let glow_k = 0.35 * (1.0 - smoothstep(0.25, 0.85, bg_lum) * 0.82) * lid_k;
+            c += g.bg_top.rgb * glow_k * exp(-dot(q, q) * 4.0);
         }
     }
     // The studio as the backdrop: what lights the device, seen behind it.
@@ -1568,6 +1581,12 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // Contact shadows baked into the mesh where parts meet.
         c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        // Printed laptop key legends: soften peak white once strokes drop below a pixel so small
+        // glyphs stay smooth at full-frame distance while remaining crisp bright white up close.
+        if (g.laptop_hinge.z > 0.5 && metal < 0.05 && min(in.color.r, min(in.color.g, in.color.b)) > 0.5) {
+            let far = smoothstep(2.0, 9.0, grain_step);
+            c *= mix(1.0, 0.52, far);
+        }
         // Round holes through the sheet, one per pitch, dark inside. Finer than a pixel they
         // become the tone they average to, so a far-off vent is an even grey and never shimmers.
         if (perforated) {
@@ -1591,19 +1610,23 @@ fn phone_color(in: VOut) -> vec3<f32> {
             var pane = normalize(g.model[2].xyz);
             if (dot(pane, v) < 0.0) { pane = -pane; }
             let ndp = max(dot(pane, v), 0.0);
-            let fp = 0.018 + 0.942 * pow(1.0 - ndp, 5.0);
+            let fp0 = select(0.018, 0.008, measured_phone);
+            let fp = fp0 + (0.96 - fp0) * pow(1.0 - ndp, 5.0);
             // The inside is lit only through the glass, so it sits darker than the open metal.
             // Taken in the same near room as the cover glass beside it, so the two join up.
             let rp = reflect(-v, pane);
             let bp = dot(at, rp);
             let near_p = normalize(at + rp * (sqrt(max(bp * bp - dot(at, at) + room * room, 0.0)) - bp));
-            c = c * 0.54 * (1.0 - fp) + env_lod_at(near_p, env_lod(0.032)) * fp;
+            let cover_wash = select(1.0, 0.12, measured_phone);
+            c = c * 0.54 * (1.0 - fp) + env_lod_tinted(near_p, env_lod(0.032), cover_wash) * fp;
             // Dual-stage optical AR coating reflections: a cool violet outer element sheen and a
-            // deeper curved emerald-cyan caustic from the internal glass group.
+            // deeper curved emerald-cyan caustic from the internal glass group. On measured phones
+            // restrict this to the glossy curved optical elements so matte dark baffles stay jet black.
+            let ar_k = select(1.0, smoothstep(0.30, 0.08, in.pbr.y), measured_phone);
             let inner1 = normalize(pane * 0.92 + n * 0.40);
             let inner2 = normalize(pane * 0.78 - n * 0.35);
-            c += env_lod_at(reflect(-v, inner1), env_lod(0.09)) * vec3<f32>(0.38, 0.48, 0.95) * 0.008;
-            c += env_lod_at(reflect(-v, inner2), env_lod(0.14)) * vec3<f32>(0.30, 0.85, 0.65) * 0.007;
+            c += env_lod_tinted(reflect(-v, inner1), env_lod(0.09), cover_wash) * vec3<f32>(0.38, 0.48, 0.95) * (0.008 * ar_k);
+            c += env_lod_tinted(reflect(-v, inner2), env_lod(0.14), cover_wash) * vec3<f32>(0.30, 0.85, 0.65) * (0.007 * ar_k);
         }
     } else if (in.material < 0.5) {
         // Brushed metal frame.

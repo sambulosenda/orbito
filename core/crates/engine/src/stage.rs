@@ -323,9 +323,9 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
         PropLayout::Laptop => {
             if show_periph {
                 if companion.is_none() {
-                    add_trackpad(&mut mesh, Vec3::new(2.04, surface_y(2.04, 0.30, with_mat), 0.30), 1.24);
+                    add_trackpad(&mut mesh, Vec3::new(2.18, surface_y(2.18, 0.22, with_mat), 0.22), 1.24);
                 }
-                add_ceramic_cup(&mut mesh, Vec3::new(-1.98, surface_y(-1.98, 0.04, with_mat), 0.04), 1.18);
+                add_ceramic_cup(&mut mesh, Vec3::new(-2.26, surface_y(-2.26, -0.18, with_mat), -0.18), 1.18);
             }
             if show_lamp {
                 add_architectural_lamp(&mut mesh, Vec3::new(-2.46, surface_y(-2.46, -1.18, with_mat), -1.18), 1.06);

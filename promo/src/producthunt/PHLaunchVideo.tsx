@@ -311,7 +311,7 @@ const SceneHeroMotion: React.FC = () => {
   );
 };
 
-/** 4. New in 1.5: Architectural 3D Studio Desks (470 frames) */
+/** 4. Architectural 3D Studio Desks (470 frames) */
 const SceneDesks: React.FC = () => {
   const frame = useCurrentFrame();
   const desks = [
@@ -371,7 +371,7 @@ const SceneDesks: React.FC = () => {
             color: colors.white,
           }}
         >
-          New in 1.5 — Architectural 3D Studio Desks
+          Architectural 3D Studio Desks
         </div>
         <div
           style={{
