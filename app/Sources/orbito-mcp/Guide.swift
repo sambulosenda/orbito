@@ -299,6 +299,9 @@ let guideSections: [(title: String, body: String)] = [
     - Does every shot earn its time? Where does it drag; where does it rush?
     - Is anything hard to read: too small, too brief, over the app's screen, behind the device?
     - Does the camera move for a reason each time, and land somewhere worth looking at?
+      `describe_project` with include ["motion"] reads how the picture actually moves: each move
+      with its speed and whether it eases, the holds between, and moves that start or stop dead,
+      overlap, barely change the picture or leave too short a rest. Read it after camera work.
     - Does it end, or just stop?
 
     Then fix, look again, and critique again: at least two passes. The first pass always has
