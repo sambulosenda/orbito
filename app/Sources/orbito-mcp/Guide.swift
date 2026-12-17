@@ -227,6 +227,15 @@ let guideSections: [(title: String, body: String)] = [
       director's closest (about 3x on a wide recording).
     - **Orbit, push-in, pull-back, sweep** (edit_camera op add, kind ...): whole-scene moves for
       a reveal or an ending. Use them sparingly: one per moment that deserves it.
+    - **Custom moves** (edit_camera op add, kind custom): your own keyframes, when no preset is
+      the shot. `keys` in seconds of the video, each naming only the values it sets (yaw, pitch,
+      roll, zoom, pan_x, pan_y, lens, blur, focus); the rest glide past it. Shape the timing with
+      `easing` or a `curve` (a cubic bezier: [0.05, 0.9, 0.3, 1] launches fast and lands soft),
+      per key or for the whole move. `hold` keeps the last pose until the next custom move;
+      without it the camera blends back to rest over `blend_out`. `target device` moves a device
+      instead (yaw, pitch, roll, scale, x, y, depth), on top of its pose: a turn to show its side,
+      a lift as a feature lands. A preset is a starting point too: set `custom` true on an orbit
+      or a push-in, then `shift` it or change its keys. Look at it with render_contact_sheet.
 
     Bezelcut's **director** (edit_camera op direct) makes one flowing move in shots: it holds a
     framing, moves fast and lands soft a moment before each tap, framing the control tapped (read
@@ -565,7 +574,9 @@ let guideSections: [(title: String, body: String)] = [
       jumps to each spoken word), socialLines (a white box hugging each line), highlighter,
       smokeGlass, gradientPill, subtitle, neon, mono, punchYellow, or a look the user saved
       (by name; prefer theirs). Match the titles: a rounded, heavy title wants karaoke or boldPop,
-      a serif one editorial. In 9:16 they sit above the bottom 20%.
+      a serif one editorial. In 9:16 they sit above the bottom 20%. Read what transcribing heard
+      (`list`) and fix misheard words with `edit` (index, text); `density` splits the lines again,
+      3 words a line for punchy Reels, 8 or more for a walkthrough.
     - **Callouts** (`edit_callout`) point at a control rather than sit in the frame: an outline
       round it on the device's screen, its name on a label beside the device, and a line between,
       all pinned to the control as the device turns and the camera moves. Use one where the viewer
@@ -642,6 +653,10 @@ let guideSections: [(title: String, body: String)] = [
       at 1080p or 4K. It refuses while a template's stand-in words remain, and an App Store
       preview outside 15-30 s. Run review_project (for every shape it goes out in) and look at
       it before exporting, not after. A copy of Bezelcut without a licence marks the video.
+      `start` and `end` export part of it (a clip of one moment, a GIF of one gesture).
+    - **A preview to watch:** `export_project` with `preview` true writes a quick 1080p 30 fps
+      file (no path needed) and returns a contact sheet of it. Give the user its path when they
+      should see the motion before you go on, and pass `start`/`end` to preview one stretch.
     """),
     ("Working in the user's open project", """
     - **Name the project:** "live" while only one window has a recording, else its own

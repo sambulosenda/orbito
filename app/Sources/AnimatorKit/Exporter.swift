@@ -13,8 +13,10 @@ import Foundation
 public enum OutputPreset: String, CaseIterable, Sendable, Codable {
     case uhd4k = "4k"
     case hd1080 = "1080p"
+    /// 2560x1440 at 16:9: for agents' exports (the Share sheet offers 4K and 1080p).
+    case qhd1440 = "1440p"
 
-    var shortEdge: Int { self == .uhd4k ? 2160 : 1080 }
+    var shortEdge: Int { self == .uhd4k ? 2160 : self == .qhd1440 ? 1440 : 1080 }
 }
 
 /// Output shape. App Store preview sizes are fixed and ignore the quality tier.
@@ -223,6 +225,13 @@ public struct ExportOptions: Sendable {
     public var stillDuration: Double = MediaInput.defaultStillDuration
     /// Draws the "Made with Bezelcut" mark over the output (see `Watermark`).
     public var watermark = false
+    /// Only this stretch of the output (seconds from its start, cards included), for a preview of
+    /// part of the video: the motion, cards and moves keep their own clock (unlike `start`/`end`,
+    /// the trim, which restart it). nil: the whole output.
+    public var window: ClosedRange<Double>? = nil
+    /// The most the video may average, in bits per second (H.264 and HEVC), for small web files.
+    /// nil: Bezelcut's own rate for the size.
+    public var maxBitrate: Int? = nil
     /// World-space offset and scale of the primary device in multi-device scenes.
     public var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device (edited timeline seconds).
@@ -459,6 +468,15 @@ public final class Exporter: @unchecked Sendable {
             try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead)
         }
 
+        /// The output's frames at `fps` that are written: all of them, or those in `options.window`.
+        func frames(fps: Int) -> Range<Int> {
+            let all = Int((timing.total * Double(fps)).rounded(.down))
+            guard let w = options.window else { return 0..<all }
+            let a = min(max(0, Int((w.lowerBound * Double(fps)).rounded(.down))), all)
+            let b = min(max(a, Int((w.upperBound * Double(fps)).rounded(.down))), all)
+            return a..<b
+        }
+
         /// The recording's time (from the trim start) shown at output time `t`: held at the
         /// video's first frame under the intro and its last under the outro.
         func videoTime(_ t: Double) -> Double {
@@ -631,7 +649,7 @@ public final class Exporter: @unchecked Sendable {
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         // A photographed-looking scene has detail everywhere, where a studio backdrop is mostly flat.
         let bitsPerPixel = (isHEVC ? 0.08 : 0.14) * (job.playback != nil ? 2.5 : 1)
-        let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
+        let bitrate = min(Int(Double(w * h * options.fps) * bitsPerPixel), options.maxBitrate ?? .max)
         var settings: [String: Any] = [
             AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,
@@ -661,7 +679,7 @@ public final class Exporter: @unchecked Sendable {
         attrs[kCVPixelBufferHeightKey as String] = h
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: attrs)
         writer.add(writerInput)
-        let audioWriter = try job.audio.map { try AudioWriter(mix: $0) }
+        let audioWriter = try job.audio.map { try AudioWriter(mix: $0, window: options.window) }
         if let audioWriter { writer.add(audioWriter.input) }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start failed") }
         // Leaving early (stopped, or anything below failing) stops the writer and the audio feeding it.
@@ -678,8 +696,9 @@ public final class Exporter: @unchecked Sendable {
 
         var stats = ExportStats()
         let wallStart = ContinuousClock.now
-        let frameCount = Int((job.timing.total * Double(options.fps)).rounded(.down))
-        for i in 0..<frameCount {
+        let frames = job.frames(fps: options.fps)
+        let frameCount = frames.count
+        for i in frames {
             try checkCancelled()
             let t = Double(i) / Double(options.fps)
             var mark = ContinuousClock.now
@@ -707,12 +726,12 @@ public final class Exporter: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 0.0002)
             }
             stats.encodeWaitSeconds += Self.elapsed(mark)
-            let pts = CMTime(value: CMTimeValue(i), timescale: CMTimeScale(options.fps))
+            let pts = CMTime(value: CMTimeValue(i - frames.lowerBound), timescale: CMTimeScale(options.fps))
             guard adaptor.append(outBuffer, withPresentationTime: pts) else {
                 throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
             }
             stats.frames += 1
-            if i % 30 == 0 { job.progress?(Double(i) / Double(frameCount)) }
+            if i % 30 == 0 { job.progress?(Double(i - frames.lowerBound) / Double(max(1, frameCount))) }
         }
 
         let mark = ContinuousClock.now
@@ -777,7 +796,7 @@ public final class Exporter: @unchecked Sendable {
             defer { extraSources.finish() }
             guard let out = makeIOSurfaceBuffer(width: width, height: height),
                   let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
-                                                             Int(job.timing.total * Double(fps)), nil) else {
+                                                             job.frames(fps: fps).count, nil) else {
                 throw ExportError.writer("cannot create GIF")
             }
             CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
@@ -785,14 +804,15 @@ public final class Exporter: @unchecked Sendable {
                 kCGImagePropertyGIFDelayTime: 1.0 / Double(fps),
                 kCGImagePropertyGIFUnclampedDelayTime: 1.0 / Double(fps),
             ]] as CFDictionary
-            let frameCount = Int((job.timing.total * Double(fps)).rounded(.down))
-            for i in 0..<frameCount {
+            let frames = job.frames(fps: fps)
+            let frameCount = frames.count
+            for i in frames {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
                 try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: job.videoTime(t)), extras: try extraSources.frames(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
-                job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
+                job.progress?((Double(attempt) + Double(i - frames.lowerBound) / Double(max(1, frameCount))) / Double(attempt + 1) * 0.98)
             }
             guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("GIF encoding failed") }
             stats.frames = frameCount
@@ -800,7 +820,7 @@ public final class Exporter: @unchecked Sendable {
             if size <= options.gifMaxBytes || width <= 320 { break }
             width = max(320, Int(Double(width) * 0.75) / 2 * 2)
         }
-        stats.outputSeconds = job.timing.total
+        stats.outputSeconds = Double(job.frames(fps: fps).count) / Double(fps)
         stats.wallSeconds = Self.elapsed(wallStart)
         job.progress?(1)
         return stats

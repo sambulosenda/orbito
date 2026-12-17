@@ -22,17 +22,7 @@ extension AppModel {
                         cue.words = moved.words
                     }
                     // If the text was edited by hand, redistribute word timings evenly across the cue.
-                    if cue.text != old.text {
-                        let tokens = cue.text.split { $0.isWhitespace }.map(String.init)
-                        let span = max(0.1, cue.end - cue.start)
-                        cue.words = tokens.enumerated().map { idx, w in
-                            CaptionWord(
-                                text: w,
-                                start: cue.start + span * Double(idx) / Double(max(1, tokens.count)),
-                                end: cue.start + span * Double(idx + 1) / Double(max(1, tokens.count))
-                            )
-                        }
-                    }
+                    if cue.text != old.text { cue.setText(cue.text) }
                     self.captions.cues[i] = cue
                 }
             }

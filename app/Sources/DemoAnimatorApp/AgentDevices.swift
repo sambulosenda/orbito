@@ -189,7 +189,7 @@ extension AgentBridge {
                 model.shots.append(made)
             }
             var r = describe(model)
-            r["device_move"] = Self.move(made).merging(["device": target.map { id in model.extraTracks.first { $0.id == id }.map(model.trackTitle) ?? "" } ?? "Device 1"]) { $1 }
+            r["device_move"] = Self.move(made, model)
             return r
         default:
             throw Refusal("BAD_REQUEST", "op is add, set, layout, delete, reorder, split, delete_part, speed, freeze, move or list")
@@ -277,7 +277,7 @@ extension AgentBridge {
                 return clip
             }
             let moves = model.shots.filter { s in clips.contains { s.moves(track: $0.id) } }
-            if !moves.isEmpty { d["moves"] = moves.map(Self.move) }
+            if !moves.isEmpty { d["moves"] = moves.map { Self.move($0, model) } }
             return d
         }
     }

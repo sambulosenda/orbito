@@ -1,6 +1,7 @@
 import AnimatorKit
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What agents change in a window's project (see AgentBridge): titles, camera moves and the look.
 /// Each call is one undo step named for the agent, made through the same model the window edits.
@@ -202,16 +203,37 @@ extension AgentBridge {
     private func editCamera(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["camera_moves": model.shots.map(Self.move)]) { $1 } }
-        try unlocked(model, .camera)
+        if op == "list" { return describe(model).merging(["camera_moves": model.shots.map { Self.move($0, model) }]) { $1 } }
         let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
         var touched: UUID?
         var waited: String?
         switch op {
+        case "add" where (args["kind"] as? String ?? (args["keys"] != nil ? "custom" : "zoom")) == "custom":
+            // A custom move: keyframes in timeline seconds, on the camera or a device.
+            var s = CameraShot(kind: .keyframes, start: 0, duration: 1)
+            s.keys = []
+            if args["target"] as? String == "device" {
+                try unlocked(model, .device)
+                s.target = .device
+                s.deviceTrack = try Self.movedTrack(args, model)
+            } else {
+                try unlocked(model, .camera)
+            }
+            guard let raw = args["keys"] as? [[String: Any]], raw.count >= 2 else {
+                throw Refusal("BAD_REQUEST", "A custom move needs keys: two or more [{\"time\": seconds, values…}], e.g. [{\"time\": 2, \"yaw\": 0}, {\"time\": 4, \"yaw\": 20, \"zoom\": 1.4}].")
+            }
+            try Self.place(raw, in: &s, replace: true, content: content)
+            try Self.applyCustom(args, to: &s)
+            let made = s
+            touched = made.id
+            _ = try await model.agentStep(made.isDevice ? "Add \(model.deviceMoveTitle(made))" : "Add Custom Move", agent: agent, group: group(args)) {
+                model.shots.append(made)
+            }
         case "add":
+            try unlocked(model, .camera)
             let kindName = args["kind"] as? String ?? "zoom"
             guard let kind = CameraMoveKind.named(kindName), kind != .keyframes else {
-                throw Refusal("BAD_REQUEST", "kind is zoom, orbit, push-in, pull-back or sweep")
+                throw Refusal("BAD_REQUEST", "kind is zoom, orbit, push-in, pull-back, sweep or custom")
             }
             var s = CameraShot(kind: kind, start: min(max(0, Self.number(args["time"]) ?? 0), max(0, content - 0.5)))
             s.duration = min(3, max(0.5, content - s.start))
@@ -230,17 +252,34 @@ extension AgentBridge {
             let ids = try targets(args, in: model.shots.map(\.id))
             var changed = model.shots
             for i in changed.indices where ids.contains(changed[i].id) {
-                try apply(args, to: &changed[i], content: content)
-                if let w = Self.waitForPointer(&changed[i], model) { waited = w }
+                try unlocked(model, changed[i].isDevice ? .device : .camera)
+                if args["custom"] as? Bool == true, changed[i].kind != .keyframes {
+                    // A preset as keyframes of the same shape, to change from there.
+                    guard changed[i].canEditAsKeyframes else {
+                        throw Refusal("BAD_REQUEST", "A zoom frames an area of the screen, which keyframes don't describe: delete it and add a custom move instead.")
+                    }
+                    changed[i] = changed[i].asKeyframes()
+                }
+                if changed[i].kind == .keyframes {
+                    try Self.editCustom(args, &changed[i], content: content)
+                } else {
+                    for key in Self.customOnly where args[key] != nil {
+                        throw Refusal("BAD_REQUEST", "\(key) is for a custom move, and this one is a preset (\(CameraMoveKind.names.first { $0.1 == changed[i].kind }?.0 ?? "zoom")). Pass custom: true to turn it into keyframes first.")
+                    }
+                    try apply(args, to: &changed[i], content: content)
+                    if let w = Self.waitForPointer(&changed[i], model) { waited = w }
+                }
             }
             touched = ids.count == 1 ? ids[0] : nil
             _ = try await model.agentStep("Camera Move Change", agent: agent, group: group(args)) { model.shots = changed }
         case "delete":
             let ids = try targets(args, in: model.shots.map(\.id))
+            for s in model.shots where ids.contains(s.id) { try unlocked(model, s.isDevice ? .device : .camera) }
             _ = try await model.agentStep(ids.count == 1 ? "Delete Camera Move" : "Delete \(ids.count) Camera Moves", agent: agent, group: group(args)) {
                 model.shots.removeAll { ids.contains($0.id) }
             }
         case "direct":
+            try unlocked(model, .camera)
             // Bezelcut's director: one move that follows every tap, in place of the camera moves.
             // What each tap is on, read first (as a video's first pass does): without it a tap on
             // a blank canvas is framed like any other, ahead of the pointer.
@@ -252,9 +291,209 @@ extension AgentBridge {
             throw Refusal("BAD_REQUEST", "op is add, set, delete, direct or list")
         }
         var r = describe(model)
-        if let touched, let s = model.shots.first(where: { $0.id == touched }) { r["camera_move"] = Self.move(s) }
+        if let touched, let s = model.shots.first(where: { $0.id == touched }) { r["camera_move"] = Self.move(s, model) }
         if let waited { r["note"] = waited }
         return r
+    }
+
+    // MARK: Custom moves
+
+    /// Arguments only a custom move takes.
+    static let customOnly = ["keys", "replace", "shift", "easing", "curve", "blend_in", "blend_out"]
+
+    /// A value of a custom move's keyframe, by the name agents use for it. A device move reads
+    /// the same values as the device's pose, so some go by other names there.
+    private static func channel(_ name: String, device: Bool) -> CameraChannel? {
+        switch name {
+        case "yaw": return .yaw
+        case "pitch": return .pitch
+        case "roll": return .roll
+        case "zoom": return .zoom
+        case "pan_x": return .panX
+        case "pan_y": return .panY
+        case "scale": return device ? .zoom : nil
+        case "x": return device ? .panX : nil
+        case "y": return device ? .panY : nil
+        case "depth": return device ? .lens : nil
+        case "lens": return device ? nil : .lens
+        case "focus": return device ? nil : .focus
+        case "blur": return device ? nil : .blur
+        default: return nil
+        }
+    }
+
+    private static func channelName(_ c: CameraChannel, device: Bool) -> String {
+        switch c {
+        case .zoom: return device ? "scale" : "zoom"
+        case .panX: return device ? "x" : "pan_x"
+        case .panY: return device ? "y" : "pan_y"
+        case .lens: return device ? "depth" : "lens"
+        default: return "\(c)"
+        }
+    }
+
+    /// An agent's value as stored, kept within what the engine draws well. A device's depth is
+    /// stored as a lens (`50 * e^depth`), as its inspector does.
+    private static func stored(_ c: CameraChannel, _ v: Double, device: Bool) -> Float {
+        let v = Float(v)
+        switch c {
+        case .yaw, .roll: return min(max(v, device ? -720 : -180), device ? 720 : 180)
+        case .pitch: return min(max(v, device ? -180 : -89), device ? 180 : 89)
+        case .zoom: return device ? min(max(v, 0.1), 5) : min(max(v, 0.2), 10)
+        case .panX, .panY: return min(max(v, -3), 3)
+        case .lens: return device ? 50 * exp(min(max(v, -4), 2)) : min(max(v, 10), 300)
+        case .focus: return min(max(v, -2), 2)
+        case .blur: return min(max(v, 0), 1)
+        }
+    }
+
+    private static func shown(_ c: CameraChannel, _ v: Float, device: Bool) -> Double {
+        c == .lens && device ? Double(log(max(v, 1e-3) / 50)) : Double(v)
+    }
+
+    private static let easings: [(String, CameraEasing)] = [
+        ("linear", .linear), ("ease", .ease), ("ease-in", .easeIn), ("ease-out", .easeOut),
+        ("ease-in-out", .easeInOut), ("smooth", .smooth), ("spring", .spring), ("custom", .custom),
+    ]
+
+    /// An easing named in `d` (`easing`, or `curve` for a cubic bezier), if any.
+    private static func easing(_ d: [String: Any]) throws -> (CameraEasing, [Float]?)? {
+        if let raw = d["curve"] {
+            guard let a = raw as? [Any], a.count == 4 else {
+                throw Refusal("BAD_REQUEST", "curve is [x1, y1, x2, y2], a cubic bezier as in CSS cubic-bezier (x in 0-1).")
+            }
+            let v = try a.map { n -> Float in
+                guard let x = number(n) else { throw Refusal("BAD_REQUEST", "curve's four numbers must be finite.") }
+                return Float(x)
+            }
+            return (.custom, [min(max(v[0], 0), 1), min(max(v[1], -2), 3), min(max(v[2], 0), 1), min(max(v[3], -2), 3)])
+        }
+        guard let name = d["easing"] as? String else { return nil }
+        guard let e = easings.first(where: { $0.0 == name })?.1, e != .custom else {
+            throw Refusal("BAD_REQUEST", "easing is linear, ease, ease-in, ease-out, ease-in-out, smooth or spring (or give curve [x1, y1, x2, y2]).")
+        }
+        return (e, nil)
+    }
+
+    /// The extra device a device move moves (`device`: one of its clips' ids), or nil for Device 1.
+    static func movedTrack(_ args: [String: Any], _ model: AppModel) throws -> UUID? {
+        guard let name = args["device"] as? String else { return nil }
+        guard let id = UUID(uuidString: name), let t = model.extraTracks.first(where: { $0.id == id }) else {
+            throw Refusal("NOT_FOUND", "device is one of a device's clip ids, from edit_devices list (leave it out for Device 1).")
+        }
+        guard !t.isFaceCam else { throw Refusal("BAD_REQUEST", "A face cam doesn't turn: give a device's clip id.") }
+        guard !model.isLocked(deviceTrack: t.id) else {
+            throw Refusal("LOCKED", "\(model.trackTitle(t)) is locked. The user can unlock it beside its name on the timeline.")
+        }
+        return t.id
+    }
+
+    /// Puts keyframes given in timeline seconds into a custom move: each sets the values it names
+    /// (the others pass through it, as in the keyframe editor). Merged into the move's keyframes,
+    /// a key within a frame of an existing one (or naming one by `from_time`) changes that one;
+    /// `replace` starts again from these. The move then spans its first key to its last.
+    static func place(_ raw: [[String: Any]], in s: inout CameraShot, replace: Bool, content: Double) throws {
+        let device = s.isDevice
+        let frame = 1.0 / 60
+        var timed: [(t: Double, key: CameraKeyframe)] = replace ? [] : s.keys.map { (s.start + $0.at * s.duration, $0) }
+        let allowed = CameraChannel.allCases.filter { !device || CameraChannel.device.contains($0) }.map { channelName($0, device: device) }
+        for d in raw {
+            guard let t = number(d["time"]) else {
+                throw Refusal("BAD_REQUEST", "Each key needs time: seconds of the video from its in point.")
+            }
+            let time = min(max(0, t), content)
+            var named: [(CameraChannel, Float)] = []
+            for (k, v) in d where !["time", "from_time", "easing", "curve"].contains(k) {
+                guard let c = channel(k, device: device) else {
+                    throw Refusal("BAD_REQUEST", "A \(device ? "device" : "camera") move's key takes time, \(allowed.joined(separator: ", ")), easing or curve; not \(k).")
+                }
+                guard let x = number(v) else { throw Refusal("BAD_REQUEST", "\(k) must be a finite number.") }
+                named.append((c, stored(c, x, device: device)))
+            }
+            let ease = try easing(d)
+            var i: Int?
+            if let from = number(d["from_time"]) {
+                guard let j = timed.indices.min(by: { abs(timed[$0].t - from) < abs(timed[$1].t - from) }),
+                      abs(timed[j].t - from) <= frame else {
+                    throw Refusal("NOT_FOUND", String(format: "No key at %.2f s to move: list gives the keys' times.", from))
+                }
+                timed[j].t = time
+                i = j
+            } else if let j = timed.indices.first(where: { abs(timed[$0].t - time) <= frame }) {
+                i = j
+            }
+            guard !named.isEmpty || i != nil else {
+                throw Refusal("BAD_REQUEST", String(format: "The key at %.2f s sets nothing: give it values (%@).", time, allowed.joined(separator: ", ")))
+            }
+            if i == nil {
+                var k = CameraKeyframe(at: 0)
+                k.keyed = 0
+                timed.append((time, k))
+                i = timed.count - 1
+            }
+            for (c, v) in named {
+                timed[i!].key[keyPath: c.keyPath] = v
+                timed[i!].key.keyed |= c.bit
+            }
+            if let (e, curve) = ease {
+                timed[i!].key.easing = e
+                if let curve { timed[i!].key.curve = curve }
+            }
+        }
+        guard let lo = timed.map(\.t).min(), let hi = timed.map(\.t).max(), hi - lo >= 0.2 else {
+            throw Refusal("BAD_REQUEST", "A custom move's keys span at least 0.2 s: give two or more at different times.")
+        }
+        s.start = lo
+        s.duration = hi - lo
+        s.keys = timed.sorted { $0.t < $1.t }.map { var k = $0.key; k.at = ($0.t - lo) / (hi - lo); return k }
+        s.settle()
+    }
+
+    /// A custom move's own settings: the easing of every key (when the keys don't give theirs),
+    /// holding the last pose, and how long it takes to come from rest and go back.
+    static func applyCustom(_ args: [String: Any], to s: inout CameraShot) throws {
+        if let (e, curve) = try easing(args) {
+            for i in s.keys.indices {
+                s.keys[i].easing = e
+                if let curve { s.keys[i].curve = curve }
+            }
+        }
+        if let hold = args["hold"] as? Bool { s.hold = hold }
+        if let b = number(args["blend_in"]) { s.blend = min(max(b, 0), 5) }
+        if let b = number(args["blend_out"]) { s.blendOut = min(max(b, 0), 5) }
+    }
+
+    /// set on a custom move: keys merged (or replaced), every key shifted by `shift`, moved
+    /// (`start`), stretched (`duration` or `end`, from its first key), and its own settings.
+    static func editCustom(_ args: [String: Any], _ s: inout CameraShot, content: Double) throws {
+        if let raw = args["keys"] {
+            guard let keys = raw as? [[String: Any]], !keys.isEmpty else {
+                throw Refusal("BAD_REQUEST", "keys is a list of keys: [{\"time\": seconds, values…}].")
+            }
+            let replace = args["replace"] as? Bool ?? false
+            if replace, keys.count < 2 { throw Refusal("BAD_REQUEST", "With replace, give two or more keys.") }
+            try place(keys, in: &s, replace: replace, content: content)
+        }
+        if let shift = args["shift"] {
+            guard let d = shift as? [String: Any], !d.isEmpty else {
+                throw Refusal("BAD_REQUEST", "shift is the amounts to add to every key, by value: {\"yaw\": 10, \"pan_x\": 0.1}.")
+            }
+            for (k, v) in d {
+                guard let c = channel(k, device: s.isDevice) else { throw Refusal("BAD_REQUEST", "shift can't move \(k) on this move.") }
+                guard let x = number(v) else { throw Refusal("BAD_REQUEST", "shift's \(k) must be a finite number.") }
+                for i in s.keys.indices where s.keys[i].sets(c) {
+                    let now = shown(c, s.keys[i][keyPath: c.keyPath], device: s.isDevice)
+                    s.keys[i][keyPath: c.keyPath] = stored(c, now + x, device: s.isDevice)
+                }
+            }
+            s.settle()
+        }
+        if let start = number(args["start"] ?? args["time"]) { s.start = min(max(0, start), max(0, content - 0.2)) }
+        if let d = number(args["duration"]) { s.duration = d }
+        if let end = number(args["end"]) { s.duration = end - s.start }
+        guard s.duration >= 0.2 else { throw Refusal("BAD_REQUEST", "A custom move lasts at least 0.2 s.") }
+        s.duration = min(s.duration, max(0.2, content - s.start))
+        try applyCustom(args, to: &s)
     }
 
     /// A zoom onto a tap with nothing round it beforehand starts as the pointer gets there (it
@@ -287,12 +526,35 @@ extension AgentBridge {
         }
     }
 
-    static func move(_ s: CameraShot) -> [String: Any] {
+    static func move(_ s: CameraShot, _ model: AppModel? = nil) -> [String: Any] {
         var d: [String: Any] = ["id": s.id.uuidString, "kind": CameraMoveKind.names.first { $0.1 == s.kind }?.0 ?? "",
-                                "on": s.isDevice ? "device" : "camera", "start": s.start, "end": s.start + s.duration,
-                                "amount": Double(s.amount)]
+                                "on": s.isDevice ? "device" : "camera", "start": s.start, "end": s.start + s.duration]
+        if s.kind != .keyframes { d["amount"] = Double(s.amount) }
         if s.kind == .zoomToArea { d["area"] = s.rect.map(Double.init) }
         if s.hold { d["hold"] = true }
+        if s.isDevice {
+            if let id = s.deviceTrack {
+                d["device"] = id.uuidString
+                if let model, let t = model.extraTracks.first(where: { $0.id == id }) { d["device_name"] = model.trackTitle(t) }
+            } else {
+                d["device_name"] = "Device 1"
+            }
+        }
+        if s.kind == .keyframes {
+            // Each key in timeline seconds with the values it sets (the others pass through it).
+            let channels = CameraChannel.allCases.filter { !s.isDevice || CameraChannel.device.contains($0) }
+            d["keys"] = s.keys.sorted { $0.at < $1.at }.map { k -> [String: Any] in
+                var kd: [String: Any] = ["time": s.start + k.at * s.duration]
+                for c in channels where k.sets(c) {
+                    kd[channelName(c, device: s.isDevice)] = (shown(c, k[keyPath: c.keyPath], device: s.isDevice) * 1000).rounded() / 1000
+                }
+                kd["easing"] = easings.first { $0.1 == k.easing }?.0 ?? "smooth"
+                if k.easing == .custom { kd["curve"] = k.curve.map { (Double($0) * 1000).rounded() / 1000 } }
+                return kd
+            }
+            d["blend_in"] = s.blend
+            d["blend_out"] = s.blendOut ?? s.blend
+        }
         return d
     }
 
@@ -391,9 +653,25 @@ extension AgentBridge {
         let turn = Self.number(args["light_turn"]).map { Style.wrappedYaw(Float($0)) }
         let lightTilt = Self.number(args["light_tilt"]).map { Float(min(max($0, -90), 90)) }
         let asBackground = args["light_as_background"] as? Bool
-        if studio != nil || brightness != nil || contrast != nil || turn != nil || lightTilt != nil || asBackground != nil {
+        // A picture of your own lighting the device (a panorama: HDR, EXR, JPEG or PNG); "" for the studio again.
+        var picture: URL??
+        if let path = args["light_picture"] as? String {
+            if path.isEmpty { picture = .some(nil) } else {
+                let url = URL(fileURLWithPath: path)
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: url.path) else {
+                    throw Refusal("NOT_FOUND", "light_picture is the absolute path of a picture on this Mac (\"\" goes back to the studio).")
+                }
+                guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else {
+                    throw Refusal("BAD_REQUEST", "light_picture is a picture: an HDR or EXR panorama, or a JPEG or PNG.")
+                }
+                guard studio == nil else { throw Refusal("BAD_REQUEST", "Give studio or light_picture, not both.") }
+                picture = .some(url)
+            }
+        }
+        if studio != nil || brightness != nil || contrast != nil || turn != nil || lightTilt != nil || asBackground != nil || picture != nil {
             parts.append("Studio Light")
             changes.append {
+                if let picture { model.environmentImage = picture }
                 if let studio {
                     model.environmentImage = nil
                     model.style.studio = studio
@@ -404,6 +682,22 @@ extension AgentBridge {
                 if let lightTilt { model.style.envPitchDeg = lightTilt }
                 if let asBackground { model.style.envBackground = asBackground }
             }
+        }
+        // Bloom (a glow round the bright parts of the screen) and motion blur.
+        let bloom = Self.number(args["bloom"]).map { Float(min(max($0, 0), 1)) }
+        let bloomThreshold = Self.number(args["bloom_threshold"]).map { Float(min(max($0, 0.5), 1.5)) }
+        let bloomSpread = Self.number(args["bloom_spread"]).map { Float(min(max($0, 0), 1)) }
+        if bloom != nil || bloomThreshold != nil || bloomSpread != nil {
+            parts.append("Bloom")
+            changes.append {
+                if let bloom { model.style.bloom = bloom }
+                if let bloomThreshold { model.style.bloomThreshold = bloomThreshold }
+                if let bloomSpread { model.style.bloomSpread = bloomSpread }
+            }
+        }
+        if let blur = Self.number(args["motion_blur"]).map({ Float(min(max($0, 0), 1)) }) {
+            parts.append("Motion Blur")
+            changes.append { model.style.motionBlur = blur }
         }
         // The vignette.
         let vignette = Self.number(args["vignette"]).map { Float(min(max($0, 0), 1)) }
@@ -794,6 +1088,10 @@ extension AgentBridge {
         r["focus"] = Double(st.focusOffset)
         r["grain"] = Double(st.bgGrain)
         if st.bgGrain > 0 { r["grain_whole_frame"] = st.grainWholeFrame }
+        let r3 = { (v: Float) in (Double(v) * 1000).rounded() / 1000 }
+        r["bloom"] = r3(st.bloom)
+        if st.bloom > 0 { r["bloom_threshold"] = r3(st.bloomThreshold); r["bloom_spread"] = r3(st.bloomSpread) }
+        r["motion_blur"] = r3(st.motionBlur)
         r["vignette"] = Double(st.vignette)
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),

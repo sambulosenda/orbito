@@ -226,7 +226,8 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_camera",
-        "description": "Camera moves on a project open in Bezelcut. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; set changes one; delete removes; direct replaces the camera moves with Bezelcut's director, one move that follows every tap; list lists. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Each call is one undo step, named for you.",
+        "description": "Camera moves on a project open in Bezelcut. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; or kind custom: your own keyframed move of the camera (target camera) or of a device (target device), keys in seconds of the video, each setting the values it names (the others pass through it), with easing per key or for the whole move (curve: your own cubic bezier). The move blends in from rest over blend_in before its first key and back over blend_out after its last, or holds its last pose until the next custom move (hold). set changes one: for a custom move, keys merge into its keys (a key within a frame of one changes it; from_time moves one) or replace them all (replace), shift adds to every key's values keeping the shape, duration stretches it from its first key, start moves it whole; custom true turns an orbit, push-in, pull-back or sweep into keys to change from there. delete removes; direct replaces the camera moves (custom ones too, not device moves) with Bezelcut's director, one move that follows every tap; list lists, with each custom move's keys. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Two camera moves at once fight, as do two moves of one device: end one before the next starts (describe_project include motion checks). Each call is one undo step, named for you.",
+
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -235,7 +236,17 @@ let toolDefinitions: [[String: Any]] = [
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["add", "set", "delete", "direct", "list"]],
                 "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
-                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep"], "description": "add: default zoom."],
+                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep", "custom"], "description": "add: default zoom (custom when keys are given)."],
+                "target": ["type": "string", "enum": ["camera", "device"], "description": "add custom: what moves. camera (default) moves the view of the whole scene; device moves one device, added to its pose."],
+                "device": ["type": "string", "description": "target device: one of the device's clip ids from edit_devices list; leave it out for Device 1."],
+                "keys": ["type": "array", "items": ["type": "object"], "description": "Custom move: [{\"time\": seconds of the video, values…, \"easing\"?, \"curve\"?}, …], two or more to add. Camera values: yaw (degrees, positive goes round from the device's right), pitch (positive looks down from above), roll, zoom (1 rest, 2 twice as close), pan_x/pan_y (where it looks, device heights, x right, y down), lens (mm, 50 neutral; longer is flatter, the framing kept), blur (0-1 lens blur added), focus (-1 nearer ... 1 further). Device values: yaw (positive turns the screen to face right), pitch (positive tips it back), roll (clockwise), scale (1 its size), x, y (device heights, right and down), depth (device heights toward the camera). A key's easing shapes the stretch it starts. set: from_time moves the key at that time to time."],
+                "replace": ["type": "boolean", "description": "set with keys: they replace all the move's keys instead of merging."],
+                "shift": ["type": "object", "description": "set on a custom move: added to every key that sets the value, keeping the move's shape: {\"yaw\": 10, \"pan_x\": 0.1}."],
+                "easing": ["type": "string", "enum": ["linear", "ease", "ease-in", "ease-out", "ease-in-out", "smooth", "spring"], "description": "Custom move: the easing of every key (a key's own easing in keys wins for it). Default smooth."],
+                "curve": ["type": "array", "items": ["type": "number"], "description": "Custom move: your own easing for every key, a cubic bezier [x1, y1, x2, y2] as in CSS cubic-bezier (x 0-1; y past 0-1 overshoots). [0.05, 0.9, 0.3, 1] launches fast and lands softly."],
+                "blend_in": ["type": "number", "description": "Custom move: seconds to come from the resting view into the first key (0 cuts to it; default 0.8)."],
+                "blend_out": ["type": "number", "description": "Custom move: seconds to go back to rest after the last key (default: blend_in)."],
+                "custom": ["type": "boolean", "description": "set: turn an orbit, push-in, pull-back or sweep into a custom move of the same shape first."],
                 "time": ["type": "number", "description": "When it starts (seconds of the video from its in point)."],
                 "duration": ["type": "number", "description": "How long, moving in and out included (at least 0.5 s; default 3)."],
                 "end": ["type": "number"],
@@ -244,7 +255,7 @@ let toolDefinitions: [[String: Any]] = [
                 "target_y": ["type": "number"],
                 "size": ["type": "number", "description": "With a target: how much of the screen's width the zoom shows (default 0.5; smaller is closer)."],
                 "amount": ["type": "number", "description": "How strong the move is, 0-1 (default 0.5)."],
-                "hold": ["type": "boolean", "description": "Stay zoomed until the next move instead of easing out."]
+                "hold": ["type": "boolean", "description": "Stay zoomed (a custom move: on its last key) until the next move instead of easing out."]
             ],
             "required": ["project", "op"]
         ]
@@ -279,6 +290,10 @@ let toolDefinitions: [[String: Any]] = [
                 "grain": ["type": "number", "description": "0-1: fine moving film grain over the background."],
                 "grain_whole_frame": ["type": "boolean", "description": "The grain over the whole picture (device and titles too), as film has; false: the background only."],
                 "vignette": ["type": "number", "description": "0-1: darkens the picture towards its corners, under titles in front (0 off; 0.3-0.5 is a gentle frame). Not on transparent exports."],
+                "bloom": ["type": "number", "description": "0-1: a soft glow round the bright parts of the screen and highlights (0 off; 0.2-0.4 is gentle, dark stages suit it)."],
+                "bloom_threshold": ["type": "number", "description": "0.5-1.5: how bright a part must be to glow (default about 1)."],
+                "bloom_spread": ["type": "number", "description": "0-1: how far the glow reaches."],
+                "motion_blur": ["type": "number", "description": "0-1: smears fast moves as a camera's shutter does (0 off; 0.5 the default)."],
                 "vignette_softness": ["type": "number", "description": "0-1: how gradually the vignette sets in (0 a tight edge, 1 from near the middle; 0.5 by default)."],
                 "face_cam": ["type": "string", "description": "Absolute path to a video of the presenter: shown as a face cam, a bubble in a corner over everything (the cards too), unmoved by the camera, from the video's start; its sound goes on the Voice row. Replaces a face cam there was; \"\" removes it."],
                 "face_cam_corner": ["type": "string", "enum": ["bottom_right", "bottom_left", "top_right", "top_left"], "description": "Its corner: the one farthest from the device and the titles."],
@@ -311,6 +326,7 @@ let toolDefinitions: [[String: Any]] = [
                 "light_turn": ["type": "number", "description": "-180 to 180: turns the studio round the device, degrees."],
                 "light_tilt": ["type": "number", "description": "-90 to 90: tilts the studio, degrees."],
                 "light_as_background": ["type": "boolean", "description": "The studio itself behind the devices, in place of the background: it swings round as the camera orbits."],
+                "light_picture": ["type": "string", "description": "Your own lighting for 3D devices: the absolute path of a panorama (HDR or EXR best; JPEG or PNG work) in place of the studio; light_turn and light_tilt turn it, light_as_background shows it. \"\" goes back to the studio."],
                 "apply_brand": ["type": "boolean", "description": "Put the video in the user's brand kit (bezelcut_status shows it): words in its font, cards and background in its colours with its logo, callouts, taps and highlighted caption words in its accent. brand_* given here override the kit for this video."],
                 "save_brand": ["type": "boolean", "description": "Keep the brand_* given as the user's brand kit, for every project. Only when the user asks to set up or change their brand."],
                 "brand_name": ["type": "string"],
@@ -351,14 +367,17 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_timeline",
-        "description": "Cut and arrange the recording of a project open in Bezelcut, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time (split_all: the video and every device clip there); delete_range from-to (closing the gap); delete_clip (closing up; with gap true it leaves the clip's time as a gap, where the device leaves the frame and the background shows, and nothing after it moves; on a gap it closes the gap); close_gaps; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; list (the clips, and the folds). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "description": "Cut and arrange the recording of a project open in Bezelcut, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time (split_all: the video and every device clip there); delete_range from-to (closing the gap); delete_clip (closing up; with gap true it leaves the clip's time as a gap, where the device leaves the frame and the background shows, and nothing after it moves; on a gap it closes the gap); close_gaps; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; row (switch a timeline row off or on, or lock it: only the user unlocks); list (the clips, the folds, and each row's on and locked). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "split_all", "delete_range", "delete_clip", "close_gaps", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "list"]],
+"op": ["type": "string", "enum": ["split", "split_all", "delete_range", "delete_clip", "close_gaps", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "row", "list"]],
+                "row": ["type": "string", "enum": ["titles", "captions", "camera", "device", "rotation", "blur", "video", "taps", "music", "voice", "effects", "cover"], "description": "row: the timeline row. list gives each row's on and locked."],
+                "on": ["type": "boolean", "description": "row: false leaves the row out of the preview and export (its things stay, to switch back on); true plays it again. Blurs and the video can't be switched off."],
+                "locked": ["type": "boolean", "description": "row: true locks it, so neither the user's drags nor agents change it. Only the user unlocks."],
                 "lid_deg": ["type": "number", "description": "lid (a Realistic laptop): the angle its lid eases to from `time`, degrees from shut: 0 shut, 92 as it rests open, up to 135 leaning back; `seconds` is how long it takes (1.2). Keys take over from the lid's own opening (set_style lid_opens) at the first one. A slow reveal: time 0 lid_deg 0 seconds 0.1, then time 0.4 lid_deg 101 seconds 2.5. A close to end on: lid_deg 0 seconds 2, about 2.5 s before the end. With id it changes a key; delete_fold with its id removes it (ids: describe_project's lid_keys)."],
                 "lid_open": ["type": "number", "description": "lid: the same as a share, 0 shut to 1 at rest."],
                 "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
@@ -481,15 +500,22 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_captions",
-        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list.",
+        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), lines (every line as JSON, replacing all), edit (one line's words or times, by index or id), delete (one line), density (split the same words into lines again, words_per_line), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list (every line, numbered, with times in seconds of the video).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
+"op": ["type": "string", "enum": ["transcribe", "set_srt", "lines", "edit", "delete", "density", "style", "on", "off", "clear", "list"]],
                 "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
+                "index": ["type": "integer", "description": "edit, delete: the line's number from list (1 is the first)."],
+                "id": ["type": "string", "description": "edit, delete: the line's id from list, in place of index."],
+                "text": ["type": "string", "description": "edit: the line's new words (their highlight timings spread evenly over it)."],
+                "start": ["type": "number", "description": "edit: when the line shows, in seconds of the video (its words move with it)."],
+                "end": ["type": "number", "description": "edit: when it goes."],
+                "lines": ["type": "array", "items": ["type": "object"], "description": "lines: every line, replacing all: [{\"text\": …, \"start\": seconds, \"end\": seconds}, …]."],
+                "words_per_line": ["type": "integer", "description": "density: the most words to a line, 1-12: 3 for punchy social captions, 5 the default, 8 or more for full sentences. Lines also break at pauses."],
                 "preset": ["type": "string", "description": "A built-in look (boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow) or the name of one the user saved."]
             ],
             "required": ["project", "op"]
@@ -557,20 +583,25 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "export_project",
-        "description": "Write a project open in Bezelcut to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. Unlicensed copies of Bezelcut mark the video (watermarked: true).",
+        "description": "Write a project open in Bezelcut to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. start and end export part of the video (the motion and moves play as they do there). preview true makes a quick 1080p 30 fps H.264 for the user to watch (path optional) and returns a contact sheet of it to look at. Unlicensed copies of Bezelcut mark the video (watermarked: true).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
-                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format."],
+                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format (optional with preview)."],
                 "replace": ["type": "boolean", "description": "Write over a file already there (default false)."],
                 "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): titles and the device are refitted as in the app. Check it first with review_project export_shapes."],
-                "quality": ["type": "string", "enum": ["1080p", "4k"], "description": "Default: the project's export setting."],
+                "quality": ["type": "string", "enum": ["1080p", "1440p", "4k"], "description": "The shorter side: 1080, 1440 or 2160 px. Default: the project's export setting."],
+                "codec": ["type": "string", "enum": ["hevc", "h264"], "description": ".mp4: HEVC (default, smaller) or H.264 (plays everywhere, older browsers and social uploads)."],
+                "max_mbps": ["type": "number", "description": ".mp4: the most the video averages, in megabits a second, for a small web file: about 4-8 for a 1080p hero, 10-16 for 4K. Default: Bezelcut's own (about 40 for 4K60 HEVC)."],
                 "fps": ["type": "integer", "description": "24, 25, 30, 50 or 60 (App Store previews are always 30)."],
                 "time": ["type": "number", "description": ".png: the moment, in seconds of the video from its in point (default its final pose)."],
-                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."]
+                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."],
+                "start": ["type": "number", "description": "Export from here: seconds of the video from its in point (an intro card plays before 0; leave start out to begin with it)."],
+                "end": ["type": "number", "description": "Export up to here (leave it out to run to the end, end card included)."],
+                "preview": ["type": "boolean", "description": "A quick preview for the user: 1080p, 30 fps, H.264, written over the last preview unless you give path; a contact sheet of it comes back too."]
             ],
-            "required": ["project", "path"]
+            "required": ["project"]
         ]
     ],
     [
@@ -1525,7 +1556,19 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
         case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "edit_recording", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
-            return toolResult(try AgentLink.call(op, args: args, agent: agentName))
+            var result = toolResult(try AgentLink.call(op, args: args, agent: agentName, timeout: name == "export_project" ? 1800 : 300))
+            if name == "export_project", args["preview"] as? Bool == true {
+                // A preview comes with a contact sheet of the same stretch, to see as the user watches.
+                var sheet: [String: Any] = ["project": args["project"] as Any, "count": 8, "include_cards": args["start"] == nil, "inline": true]
+                if let a = args["start"] { sheet["from"] = a }
+                if let b = args["end"] { sheet["to"] = b }
+                if let shape = args["aspect"] { sheet["aspect"] = shape }
+                let made = await callTool(name: "render_contact_sheet", args: sheet)
+                if made["isError"] == nil, let image = (made["content"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "image" }) {
+                    result["content"] = [image] + (result["content"] as? [[String: Any]] ?? [])
+                }
+            }
+            return result
 
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }

@@ -51,6 +51,26 @@ public struct CaptionCue: Identifiable, Equatable, Sendable, Codable {
         start = newStart
         end = newEnd
     }
+
+    /// New words for the cue, their timings spread evenly across it (a hand edit has no word times).
+    public mutating func setText(_ newText: String) {
+        text = newText
+        let tokens = newText.split { $0.isWhitespace }.map(String.init)
+        let span = max(0.1, end - start)
+        words = tokens.enumerated().map { i, w in
+            CaptionWord(text: w,
+                        start: start + span * Double(i) / Double(max(1, tokens.count)),
+                        end: start + span * Double(i + 1) / Double(max(1, tokens.count)))
+        }
+    }
+
+    /// Its words with times: the recognised ones, else its text spread evenly over it.
+    public var timedWords: [CaptionWord] {
+        guard words.isEmpty else { return words }
+        var spread = self
+        spread.setText(text)
+        return spread.words
+    }
 }
 
 public enum CaptionPreset: String, CaseIterable, Identifiable, Sendable, Codable {
@@ -476,6 +496,19 @@ public enum CaptionSRT {
         return sorted.enumerated().map { i, cue in
             "\(i + 1)\n\(formatTimestamp(cue.start)) --> \(formatTimestamp(cue.end))\n\(cue.text)"
         }.joined(separator: "\n\n") + (sorted.isEmpty ? "" : "\n")
+    }
+
+    /// The same words split into lines again, `maxWords` at most to a line (and breaking at
+    /// pauses, as transcribing does). Longer lines may run to two rows. A gap between two lines
+    /// stays a break: typed lines have no pauses in their words to break at.
+    public static func regroup(_ cues: [CaptionCue], maxWords: Int, lineGap: Double = 0.15) -> [CaptionCue] {
+        var runs: [[CaptionCue]] = []
+        for cue in cues.sorted(by: { $0.start < $1.start }) {
+            if let last = runs.last?.last, cue.start - last.end < lineGap { runs[runs.count - 1].append(cue) } else { runs.append([cue]) }
+        }
+        return runs.flatMap { run in
+            groupWords(run.flatMap(\.timedWords), maxWords: maxWords, maxChars: max(34, min(12, maxWords) * 7))
+        }
     }
 
     /// Groups word-level timestamps into readable, tightly paced caption cues.
