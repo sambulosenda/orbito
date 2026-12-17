@@ -827,7 +827,22 @@ extension AgentBridge {
             guard let s = OutputAspect(rawValue: a) else { throw Refusal("BAD_REQUEST", "aspect is one of \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))") }
             shape = s
         }
-        let quality = (args["quality"] as? String).flatMap(OutputPreset.init(rawValue:))
+        var quality: OutputPreset?
+        if let q = args["quality"] as? String {
+            guard let p = OutputPreset(rawValue: q) else { throw Refusal("BAD_REQUEST", "quality is 1080p, 1440p or 4k.") }
+            quality = p
+        }
+        var codec: OutputCodec?
+        if let c = args["codec"] as? String {
+            guard c == "h264" || c == "hevc" else { throw Refusal("BAD_REQUEST", "codec is h264 or hevc (a .mov is ProRes 4444).") }
+            guard ext == "mp4" || ext == "m4v" else { throw Refusal("BAD_REQUEST", "codec is for an .mp4: a .mov is always ProRes 4444.") }
+            codec = OutputCodec(rawValue: c)
+        }
+        var cap: Int?
+        if let mbps = Self.number(args["max_mbps"]) {
+            guard mbps >= 0.5, mbps <= 200 else { throw Refusal("BAD_REQUEST", "max_mbps is 0.5-200 megabits a second (about 4-8 for a 1080p web hero, 10-16 for 4K).") }
+            cap = Int(mbps * 1_000_000)
+        }
         let fps = Self.number(args["fps"]).map { Int($0) }
         let still = Self.number(args["time"])
         let lead = model.preview.cardTiming.lead
@@ -844,6 +859,8 @@ extension AgentBridge {
                 if let quality { o.preset = quality }
                 if let fps, [24, 25, 30, 50, 60].contains(fps) { o.fps = fps }
                 if ext == "mov" { o.codec = .prores4444 } else if o.codec == .prores4444 { o.codec = .hevc }
+                if let codec { o.codec = codec }
+                o.maxBitrate = cap
                 if o.aspect.isAppStore { o.codec = .h264; o.fps = 30; o.tenBit = false }
                 if ext == "png" { o.stillTime = still.map { $0 + lead } }
                 if let gifWidth { o.gifWidth = min(max(gifWidth, 240), 1920) }

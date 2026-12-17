@@ -13,8 +13,10 @@ import Foundation
 public enum OutputPreset: String, CaseIterable, Sendable, Codable {
     case uhd4k = "4k"
     case hd1080 = "1080p"
+    /// 2560x1440 at 16:9: for agents' exports (the Share sheet offers 4K and 1080p).
+    case qhd1440 = "1440p"
 
-    var shortEdge: Int { self == .uhd4k ? 2160 : 1080 }
+    var shortEdge: Int { self == .uhd4k ? 2160 : self == .qhd1440 ? 1440 : 1080 }
 }
 
 /// Output shape. App Store preview sizes are fixed and ignore the quality tier.
@@ -227,6 +229,9 @@ public struct ExportOptions: Sendable {
     /// part of the video: the motion, cards and moves keep their own clock (unlike `start`/`end`,
     /// the trim, which restart it). nil: the whole output.
     public var window: ClosedRange<Double>? = nil
+    /// The most the video may average, in bits per second (H.264 and HEVC), for small web files.
+    /// nil: Bezelcut's own rate for the size.
+    public var maxBitrate: Int? = nil
     /// World-space offset and scale of the primary device in multi-device scenes.
     public var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device (edited timeline seconds).
@@ -644,7 +649,7 @@ public final class Exporter: @unchecked Sendable {
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
         // A photographed-looking scene has detail everywhere, where a studio backdrop is mostly flat.
         let bitsPerPixel = (isHEVC ? 0.08 : 0.14) * (job.playback != nil ? 2.5 : 1)
-        let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
+        let bitrate = min(Int(Double(w * h * options.fps) * bitsPerPixel), options.maxBitrate ?? .max)
         var settings: [String: Any] = [
             AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,
