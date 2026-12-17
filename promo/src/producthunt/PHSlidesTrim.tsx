@@ -281,7 +281,7 @@ export const PHTrim6Export: React.FC = () => (
         <Headline dark size={54}>
           One edit. Every format.
         </Headline>
-        <Sub dark>App Store rules checked first.</Sub>
+        <Sub dark>YouTube, Reels, web and GIF, in one go.</Sub>
       </div>
     </div>
   </Dark>
