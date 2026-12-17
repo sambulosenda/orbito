@@ -1,6 +1,7 @@
 import AnimatorKit
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// What agents change in a window's project (see AgentBridge): titles, camera moves and the look.
 /// Each call is one undo step named for the agent, made through the same model the window edits.
@@ -652,9 +653,25 @@ extension AgentBridge {
         let turn = Self.number(args["light_turn"]).map { Style.wrappedYaw(Float($0)) }
         let lightTilt = Self.number(args["light_tilt"]).map { Float(min(max($0, -90), 90)) }
         let asBackground = args["light_as_background"] as? Bool
-        if studio != nil || brightness != nil || contrast != nil || turn != nil || lightTilt != nil || asBackground != nil {
+        // A picture of your own lighting the device (a panorama: HDR, EXR, JPEG or PNG); "" for the studio again.
+        var picture: URL??
+        if let path = args["light_picture"] as? String {
+            if path.isEmpty { picture = .some(nil) } else {
+                let url = URL(fileURLWithPath: path)
+                guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: url.path) else {
+                    throw Refusal("NOT_FOUND", "light_picture is the absolute path of a picture on this Mac (\"\" goes back to the studio).")
+                }
+                guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else {
+                    throw Refusal("BAD_REQUEST", "light_picture is a picture: an HDR or EXR panorama, or a JPEG or PNG.")
+                }
+                guard studio == nil else { throw Refusal("BAD_REQUEST", "Give studio or light_picture, not both.") }
+                picture = .some(url)
+            }
+        }
+        if studio != nil || brightness != nil || contrast != nil || turn != nil || lightTilt != nil || asBackground != nil || picture != nil {
             parts.append("Studio Light")
             changes.append {
+                if let picture { model.environmentImage = picture }
                 if let studio {
                     model.environmentImage = nil
                     model.style.studio = studio
@@ -665,6 +682,22 @@ extension AgentBridge {
                 if let lightTilt { model.style.envPitchDeg = lightTilt }
                 if let asBackground { model.style.envBackground = asBackground }
             }
+        }
+        // Bloom (a glow round the bright parts of the screen) and motion blur.
+        let bloom = Self.number(args["bloom"]).map { Float(min(max($0, 0), 1)) }
+        let bloomThreshold = Self.number(args["bloom_threshold"]).map { Float(min(max($0, 0.5), 1.5)) }
+        let bloomSpread = Self.number(args["bloom_spread"]).map { Float(min(max($0, 0), 1)) }
+        if bloom != nil || bloomThreshold != nil || bloomSpread != nil {
+            parts.append("Bloom")
+            changes.append {
+                if let bloom { model.style.bloom = bloom }
+                if let bloomThreshold { model.style.bloomThreshold = bloomThreshold }
+                if let bloomSpread { model.style.bloomSpread = bloomSpread }
+            }
+        }
+        if let blur = Self.number(args["motion_blur"]).map({ Float(min(max($0, 0), 1)) }) {
+            parts.append("Motion Blur")
+            changes.append { model.style.motionBlur = blur }
         }
         // The vignette.
         let vignette = Self.number(args["vignette"]).map { Float(min(max($0, 0), 1)) }
@@ -1055,6 +1088,10 @@ extension AgentBridge {
         r["focus"] = Double(st.focusOffset)
         r["grain"] = Double(st.bgGrain)
         if st.bgGrain > 0 { r["grain_whole_frame"] = st.grainWholeFrame }
+        let r3 = { (v: Float) in (Double(v) * 1000).rounded() / 1000 }
+        r["bloom"] = r3(st.bloom)
+        if st.bloom > 0 { r["bloom_threshold"] = r3(st.bloomThreshold); r["bloom_spread"] = r3(st.bloomSpread) }
+        r["motion_blur"] = r3(st.motionBlur)
         r["vignette"] = Double(st.vignette)
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
