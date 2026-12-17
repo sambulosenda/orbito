@@ -25,7 +25,35 @@ extension AgentBridge {
     private func editTimeline(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model), "lid_keys": lidKeys(model)]) { $1 } }
+        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model), "lid_keys": lidKeys(model), "rows": rows(model)]) { $1 } }
+        if op == "row" {
+            // A timeline row: switched off (left out of the preview and export) or locked.
+            let name = args["row"] as? String ?? ""
+            guard let lane = TrackLane(rawValue: name) else {
+                throw Refusal("BAD_REQUEST", "row is \(TrackLane.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
+            let on = args["on"] as? Bool
+            let locked = args["locked"] as? Bool
+            guard on != nil || locked != nil else { throw Refusal("BAD_REQUEST", "Give on (true or false) or locked (true).") }
+            if locked == false, model.isLocked(lane) {
+                // The user's lock keeps a row from changing, agents included: theirs to lift.
+                throw Refusal("LOCKED", "Only the user unlocks a row: ask them to click the lock beside \(lane.title) on the timeline.")
+            }
+            if let on {
+                guard lane.canSwitchOff else {
+                    throw Refusal("BAD_REQUEST", lane == .blur ? "Blurs can't be switched off: they hide private things. Delete one instead (edit_recording)." : "The video can't be switched off.")
+                }
+                try unlocked(model, lane)
+                if model.isOff(lane) == on {
+                    _ = try await model.agentStep(on ? "Show \(lane.title)" : "Hide \(lane.title)", agent: agent, group: group(args)) {
+                        model.setOff(lane, !on)
+                    }
+                }
+            }
+            // A lock is how the timeline behaves, not part of the video: no undo step (as in the app).
+            if locked == true { model.setLocked(lane, true) }
+            return describe(model).merging(["rows": rows(model)]) { $1 }
+        }
         if op == "lid" {
             // A laptop's lid: each key eases it to an angle from its time on.
             try unlocked(model, .rotation)
@@ -246,11 +274,20 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, close_gaps, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, close_gaps, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid, row or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
         return describe(model).merging(["clips": clips(model)]) { $1 }
+    }
+
+    /// Every row of the timeline: whether it plays and whether the user locked it.
+    func rows(_ model: AppModel) -> [[String: Any]] {
+        TrackLane.allCases.map { lane in
+            var d: [String: Any] = ["row": lane.rawValue, "locked": model.isLocked(lane)]
+            if lane.canSwitchOff { d["on"] = !model.isOff(lane) }
+            return d
+        }
     }
 
     /// The clips as they play: where each is in the video and what part of the recording it shows.
