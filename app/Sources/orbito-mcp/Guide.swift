@@ -227,6 +227,15 @@ let guideSections: [(title: String, body: String)] = [
       director's closest (about 3x on a wide recording).
     - **Orbit, push-in, pull-back, sweep** (edit_camera op add, kind ...): whole-scene moves for
       a reveal or an ending. Use them sparingly: one per moment that deserves it.
+    - **Custom moves** (edit_camera op add, kind custom): your own keyframes, when no preset is
+      the shot. `keys` in seconds of the video, each naming only the values it sets (yaw, pitch,
+      roll, zoom, pan_x, pan_y, lens, blur, focus); the rest glide past it. Shape the timing with
+      `easing` or a `curve` (a cubic bezier: [0.05, 0.9, 0.3, 1] launches fast and lands soft),
+      per key or for the whole move. `hold` keeps the last pose until the next custom move;
+      without it the camera blends back to rest over `blend_out`. `target device` moves a device
+      instead (yaw, pitch, roll, scale, x, y, depth), on top of its pose: a turn to show its side,
+      a lift as a feature lands. A preset is a starting point too: set `custom` true on an orbit
+      or a push-in, then `shift` it or change its keys. Look at it with render_contact_sheet.
 
     Bezelcut's **director** (edit_camera op direct) makes one flowing move in shots: it holds a
     framing, moves fast and lands soft a moment before each tap, framing the control tapped (read

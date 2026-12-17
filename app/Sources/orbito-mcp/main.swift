@@ -226,7 +226,8 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_camera",
-        "description": "Camera moves on a project open in Bezelcut. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; set changes one; delete removes; direct replaces the camera moves with Bezelcut's director, one move that follows every tap; list lists. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Each call is one undo step, named for you.",
+        "description": "Camera moves on a project open in Bezelcut. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; or kind custom: your own keyframed move of the camera (target camera) or of a device (target device), keys in seconds of the video, each setting the values it names (the others pass through it), with easing per key or for the whole move (curve: your own cubic bezier). The move blends in from rest over blend_in before its first key and back over blend_out after its last, or holds its last pose until the next custom move (hold). set changes one: for a custom move, keys merge into its keys (a key within a frame of one changes it; from_time moves one) or replace them all (replace), shift adds to every key's values keeping the shape, duration stretches it from its first key, start moves it whole; custom true turns an orbit, push-in, pull-back or sweep into keys to change from there. delete removes; direct replaces the camera moves (custom ones too, not device moves) with Bezelcut's director, one move that follows every tap; list lists, with each custom move's keys. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Two camera moves at once fight, as do two moves of one device: end one before the next starts (describe_project include motion checks). Each call is one undo step, named for you.",
+
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -235,7 +236,17 @@ let toolDefinitions: [[String: Any]] = [
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["add", "set", "delete", "direct", "list"]],
                 "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
-                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep"], "description": "add: default zoom."],
+                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep", "custom"], "description": "add: default zoom (custom when keys are given)."],
+                "target": ["type": "string", "enum": ["camera", "device"], "description": "add custom: what moves. camera (default) moves the view of the whole scene; device moves one device, added to its pose."],
+                "device": ["type": "string", "description": "target device: one of the device's clip ids from edit_devices list; leave it out for Device 1."],
+                "keys": ["type": "array", "items": ["type": "object"], "description": "Custom move: [{\"time\": seconds of the video, values…, \"easing\"?, \"curve\"?}, …], two or more to add. Camera values: yaw (degrees, positive goes round from the device's right), pitch (positive looks down from above), roll, zoom (1 rest, 2 twice as close), pan_x/pan_y (where it looks, device heights, x right, y down), lens (mm, 50 neutral; longer is flatter, the framing kept), blur (0-1 lens blur added), focus (-1 nearer ... 1 further). Device values: yaw (positive turns the screen to face right), pitch (positive tips it back), roll (clockwise), scale (1 its size), x, y (device heights, right and down), depth (device heights toward the camera). A key's easing shapes the stretch it starts. set: from_time moves the key at that time to time."],
+                "replace": ["type": "boolean", "description": "set with keys: they replace all the move's keys instead of merging."],
+                "shift": ["type": "object", "description": "set on a custom move: added to every key that sets the value, keeping the move's shape: {\"yaw\": 10, \"pan_x\": 0.1}."],
+                "easing": ["type": "string", "enum": ["linear", "ease", "ease-in", "ease-out", "ease-in-out", "smooth", "spring"], "description": "Custom move: the easing of every key (a key's own easing in keys wins for it). Default smooth."],
+                "curve": ["type": "array", "items": ["type": "number"], "description": "Custom move: your own easing for every key, a cubic bezier [x1, y1, x2, y2] as in CSS cubic-bezier (x 0-1; y past 0-1 overshoots). [0.05, 0.9, 0.3, 1] launches fast and lands softly."],
+                "blend_in": ["type": "number", "description": "Custom move: seconds to come from the resting view into the first key (0 cuts to it; default 0.8)."],
+                "blend_out": ["type": "number", "description": "Custom move: seconds to go back to rest after the last key (default: blend_in)."],
+                "custom": ["type": "boolean", "description": "set: turn an orbit, push-in, pull-back or sweep into a custom move of the same shape first."],
                 "time": ["type": "number", "description": "When it starts (seconds of the video from its in point)."],
                 "duration": ["type": "number", "description": "How long, moving in and out included (at least 0.5 s; default 3)."],
                 "end": ["type": "number"],
@@ -244,7 +255,7 @@ let toolDefinitions: [[String: Any]] = [
                 "target_y": ["type": "number"],
                 "size": ["type": "number", "description": "With a target: how much of the screen's width the zoom shows (default 0.5; smaller is closer)."],
                 "amount": ["type": "number", "description": "How strong the move is, 0-1 (default 0.5)."],
-                "hold": ["type": "boolean", "description": "Stay zoomed until the next move instead of easing out."]
+                "hold": ["type": "boolean", "description": "Stay zoomed (a custom move: on its last key) until the next move instead of easing out."]
             ],
             "required": ["project", "op"]
         ]
