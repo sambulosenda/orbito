@@ -56,6 +56,8 @@ extension Style {
         rippleSize = o.rippleSize
         rippleColor = o.rippleColor
         rippleAutoColor = o.rippleAutoColor
+        rippleShape = o.rippleShape
+        rippleOpacity = o.rippleOpacity
         deviceX = o.deviceX
         deviceY = o.deviceY
         deviceYawDeg = o.deviceYawDeg

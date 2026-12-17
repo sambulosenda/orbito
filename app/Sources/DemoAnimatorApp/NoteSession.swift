@@ -141,7 +141,7 @@ final class NoteSession {
     private static let allowed = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
                                   "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
                                   "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
-                                  "polish_project", "generate_captions", "undo"]
+                                  "polish_project", "generate_captions", "undo", "edit_recording"]
     private static let refused = ["export_project", "save_project", "create_project", "open_project", "open_in_bezelcut",
                                   "render_demo", "make_video", "make_videos_for_app", "record", "simulator_app",
                                   "list_simulators", "gesture", "inspect_media", "analyze_recording"]
@@ -569,6 +569,7 @@ final class NoteSession {
         case "edit_captions", "generate_captions": return "Working on the captions"
         case "edit_devices", "gesture": return "Posing the device" + time
         case "set_style": return "Changing the look"
+        case "edit_recording": return "Working on the recording" + time
         case "polish_project": return "Polishing the whole video"
         case "undo": return "Taking a step back"
         default: return "Working"

@@ -12,6 +12,7 @@ extension AgentBridge {
         case "edit_callout": return try await editCallout(args, agent: agent)
         case "edit_camera": return try await editCamera(args, agent: agent)
         case "set_style": return try await setStyle(args, agent: agent)
+        case "edit_recording": return try await editRecording(args, agent: agent)
         default: return try await editMore(op, args: args, agent: agent)
         }
     }
@@ -833,8 +834,10 @@ extension AgentBridge {
         ["title": .title, "features": .features, "stat": .stat, "end_card": .endCard, "endCard": .endCard][name]
     }
 
+    /// A number given, finite only ("nan" or "inf" in a string is no number).
     static func number(_ value: Any?) -> Double? {
-        (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init)
+        guard let v = (value as? NSNumber)?.doubleValue ?? (value as? String).flatMap(Double.init), v.isFinite else { return nil }
+        return v
     }
 
     static func brandKit(_ k: BrandKit) -> [String: Any] {

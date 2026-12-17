@@ -111,6 +111,10 @@ pub struct Style {
     pub ripple_color: [f32; 3],
     /// Tint ripples from the background palette.
     pub ripple_auto_color: bool,
+    /// How a touch is drawn: 0 a dot with a ring spreading from it, 1 a solid dot, 2 a ring.
+    pub ripple_shape: u32,
+    /// How strongly touches show, 0..1 (1 = as designed).
+    pub ripple_opacity: f32,
     /// Paint over touch indicators that were recorded into the video.
     pub hide_indicators: bool,
     /// Auto-zoom towards taps, 0 (off) ..1.
@@ -380,6 +384,8 @@ impl Default for Style {
             ripple_size: 0.4,
             ripple_color: [1.0, 1.0, 1.0],
             ripple_auto_color: true,
+            ripple_shape: 0,
+            ripple_opacity: 1.0,
             hide_indicators: false,
             auto_zoom: 0.0,
             zoom_hold: 1.0,
@@ -2937,7 +2943,7 @@ impl Engine {
         let view_proj = proj * view;
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
-        let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators);
+        let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators, self.cfg.style.ripple_shape, self.cfg.style.ripple_opacity);
         for (i, pair) in visible.iter().enumerate() {
             touches[2 * i] = pair[0];
             touches[2 * i + 1] = pair[1];
@@ -3296,7 +3302,7 @@ impl Engine {
         let video_t = (t - cfg.start).max(0.0) + cfg.touch_offset;
         let r0 = if cfg.ripple_size > 0.0 { 0.012 + 0.045 * cfg.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
-        let visible = touch::ripple_uniforms(&cfg.touches, video_t, r0, cfg.hide_indicators);
+        let visible = touch::ripple_uniforms(&cfg.touches, video_t, r0, cfg.hide_indicators, self.cfg.style.ripple_shape, self.cfg.style.ripple_opacity);
         for (i, pair) in visible.iter().enumerate() {
             touches[2 * i] = pair[0];
             touches[2 * i + 1] = pair[1];

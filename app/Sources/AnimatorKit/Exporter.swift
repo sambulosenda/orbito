@@ -373,7 +373,7 @@ public final class Exporter: @unchecked Sendable {
     }
 
     fileprivate static func load(footage: Footage, options: ExportOptions) async throws -> Scene {
-        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
+        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits).turned(options.crop.turns)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
         var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
         for track in options.extraTracks where !track.hidden {
@@ -948,7 +948,8 @@ public final class FrameStills: @unchecked Sendable {
     public func recordingFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
         switch job.media.kind {
         case .still(let image):
-            return times.map { _ in image }
+            let turned = CropSettings.turn(image, by: job.media.extraTurns)
+            return times.map { _ in turned }
         case .video(let asset, _):
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -962,7 +963,8 @@ public final class FrameStills: @unchecked Sendable {
             for await result in gen.images(for: requests) {
                 if let img = try? result.image { byTime[key(result.requestedTime)] = img }
             }
-            return requests.map { byTime[key($0)] }
+            let turns = job.media.extraTurns
+            return requests.map { byTime[key($0)].map { CropSettings.turn($0, by: turns) } }
         }
     }
 

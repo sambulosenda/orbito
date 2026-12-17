@@ -34,8 +34,31 @@ public struct CropSettings: Equatable, Sendable, Codable {
     public var bottom: Float = 0
     public var left: Float = 0
     public var right: Float = 0
+    /// Quarter turns clockwise, on top of the file's own rotation: for footage recorded
+    /// sideways. Edges and every position on the recording are of it as turned.
+    public var turns: UInt32 = 0
 
     public init() {}
+
+    enum CodingKeys: String, CodingKey { case top, bottom, left, right, turns }
+
+    public init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        top = try c.decodeIfPresent(Float.self, forKey: .top) ?? 0
+        bottom = try c.decodeIfPresent(Float.self, forKey: .bottom) ?? 0
+        left = try c.decodeIfPresent(Float.self, forKey: .left) ?? 0
+        right = try c.decodeIfPresent(Float.self, forKey: .right) ?? 0
+        turns = (try c.decodeIfPresent(UInt32.self, forKey: .turns) ?? 0) % 4
+    }
+
+    public func encode(to e: Encoder) throws {
+        var c = e.container(keyedBy: CodingKeys.self)
+        try c.encode(top, forKey: .top)
+        try c.encode(bottom, forKey: .bottom)
+        try c.encode(left, forKey: .left)
+        try c.encode(right, forKey: .right)
+        if turns != 0 { try c.encode(turns, forKey: .turns) }
+    }
 
     public var isNone: Bool { top == 0 && bottom == 0 && left == 0 && right == 0 }
 
@@ -43,6 +66,39 @@ public struct CropSettings: Equatable, Sendable, Codable {
     public var rect: [Float] {
         let w = max(0.05, 1 - left - right), h = max(0.05, 1 - top - bottom)
         return [min(left, 1 - w), min(top, 1 - h), w, h]
+    }
+
+    /// Point `p` (0..1, y down) of a picture, in that picture turned `turns` quarter turns clockwise.
+    public static func turn(_ p: CGPoint, by turns: UInt32) -> CGPoint {
+        var q = p
+        for _ in 0..<(turns % 4) { q = CGPoint(x: 1 - q.y, y: q.x) }
+        return q
+    }
+
+    /// Rect `r` ([x, y, w, h], 0..1) turned with its picture.
+    public static func turn(_ r: [Float], by turns: UInt32) -> [Float] {
+        guard turns % 4 != 0, r.count == 4 else { return r }
+        let a = turn(CGPoint(x: CGFloat(r[0]), y: CGFloat(r[1])), by: turns)
+        let b = turn(CGPoint(x: CGFloat(r[0] + r[2]), y: CGFloat(r[1] + r[3])), by: turns)
+        return [Float(min(a.x, b.x)), Float(min(a.y, b.y)), Float(abs(b.x - a.x)), Float(abs(b.y - a.y))]
+    }
+
+    /// A picture turned `turns` quarter turns clockwise.
+    public static func turn(_ image: CGImage, by turns: UInt32) -> CGImage {
+        StillClip.rotated(image, counterclockwise: (4 - turns % 4) % 4)
+    }
+
+    /// Touches turned with their picture.
+    public static func turn(_ set: TouchSet, by turns: UInt32) -> TouchSet {
+        guard turns % 4 != 0 else { return set }
+        var out = set
+        out.tracks = set.tracks.map { tr in
+            TouchTrack(points: tr.points.map { p in
+                let q = turn(CGPoint(x: CGFloat(p.x), y: CGFloat(p.y)), by: turns)
+                return TouchPoint(t: p.t, x: Float(q.x), y: Float(q.y))
+            })
+        }
+        return out
     }
 
     /// iPhone status bar (Dynamic Island models) as a share of the screen height.

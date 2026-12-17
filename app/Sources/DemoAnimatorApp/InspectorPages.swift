@@ -1685,6 +1685,14 @@ struct ClipPrivacyAndTaps: View {
                 ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent, default: 0)
                 ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent, default: 0)
             }
+            HStack {
+                Text(model.crop.turns == 0 ? "Turn" : "Turned \(model.crop.turns * 90)°")
+                Spacer()
+                Button { model.turnRecording(by: 3) } label: { Image(systemName: "rotate.left") }
+                    .help("Turn the recording a quarter turn to the left")
+                Button { model.turnRecording(by: 1) } label: { Image(systemName: "rotate.right") }
+                    .help("Turn the recording a quarter turn to the right, for footage recorded sideways")
+            }
         }
         InspectorSection("Private Info", id: "clip.private") {
             if model.scanningPrivacy {

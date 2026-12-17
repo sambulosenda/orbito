@@ -210,12 +210,12 @@ final class CaptionsAndMCPTests: XCTestCase {
         let initRes = try XCTUnwrap(initResp["result"] as? [String: Any])
         XCTAssertEqual((initRes["serverInfo"] as? [String: Any])?["name"] as? String, "bezelcut")
 
-        // Verify tools/list returns all 36 tools, record, gesture, edit_devices, the zero-touch ones and the live-session ones among them.
+        // Verify tools/list returns all 37 tools, record, gesture, edit_devices, the zero-touch ones and the live-session ones among them.
         let listResp = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(lines[1].utf8)) as? [String: Any])
         let tools = try XCTUnwrap((listResp["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 36)
+        XCTAssertEqual(tools.count, 37)
         XCTAssertTrue(Set(["record", "gesture", "simulator_app", "make_videos_for_app", "edit_devices", "bezelcut_status", "bezelcut_guide",
-                             "user_context", "navigate", "progress"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
+                             "user_context", "navigate", "progress", "edit_recording"]).isSubset(of: Set(tools.compactMap { $0["name"] as? String })))
         XCTAssertFalse(tools.contains { ($0["name"] as? String ?? "").contains("orbito") }, "the old names are answered, not listed")
 
         // The old guide name answers with the same guide as the new one.

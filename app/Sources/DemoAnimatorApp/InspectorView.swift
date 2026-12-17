@@ -1357,7 +1357,13 @@ struct TapEffectsSections: View {
         @Bindable var model = model
         InspectorSection("Ripples", isOn: Binding(get: { model.style.rippleSize > 0 },
                                                   set: { model.style.rippleSize = $0 ? 0.4 : 0 })) {
+            InspectorPicker("Shape", selection: $model.style.rippleShape) {
+                Text("Ripple").tag(UInt32(0))
+                Text("Dot").tag(UInt32(1))
+                Text("Ring").tag(UInt32(2))
+            }
             ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)
+            ValueSlider("Opacity", value: $model.style.rippleOpacity, in: 0.1...1, format: .percent)
             InspectorPicker("Colour", selection: $model.style.rippleAutoColor) {
                 Text("From Background").tag(true)
                 Text("Custom").tag(false)

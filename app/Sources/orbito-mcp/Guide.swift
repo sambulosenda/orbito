@@ -87,6 +87,9 @@ let guideSections: [(title: String, body: String)] = [
        Pass `app_name` and a 9:16 video of a phone ends on the app's end card. It refuses a shot it can't frame and changes
        nothing then. Then refine with `edit_timeline`: speed up waits, freeze a frame worth
        reading, slip a clip to show a better moment, roll a cut onto a beat.
+       Fix the recording itself with `edit_recording`: blur private info (blur_find, or blur_add
+       an area), crop or turn footage recorded sideways, add taps, swipes or pinches to footage
+       recorded without them, and set how touches look (tap_style).
     4. **Shape and look.** `set_style`: a template (Templates, looks and motion) sets the look, motion, placement
        and ending together; then a look, a motion preset, the shape.
     5. **Camera, words, sound.** `edit_camera` (or op direct for Bezelcut's director), `edit_title`,

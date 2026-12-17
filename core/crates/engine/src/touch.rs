@@ -53,8 +53,10 @@ const RING_LIFE: f64 = 0.6;
 const FILL_FADE: f64 = 0.25;
 
 /// Shader data for one visible touch: `[x, y, fill_radius, fill_alpha]` and
-/// `[ring_radius, ring_alpha, ring_width, hide_original]`. Radii are in screen heights.
-pub fn ripple_uniforms(tracks: &[TouchTrack], t: f64, r0: f32, hide_original: bool) -> Vec<[[f32; 4]; 2]> {
+/// `[ring_radius, ring_alpha, ring_width, hide_original]`. Radii are in screen heights. `shape`:
+/// 0 a dot with a ring spreading from each press, 1 a solid dot while the finger is down, 2 a
+/// ring while it's down; `opacity` scales them all.
+pub fn ripple_uniforms(tracks: &[TouchTrack], t: f64, r0: f32, hide_original: bool, shape: u32, opacity: f32) -> Vec<[[f32; 4]; 2]> {
     let mut out = Vec::new();
     if r0 <= 0.0 && !hide_original {
         return out;
@@ -71,7 +73,20 @@ pub fn ripple_uniforms(tracks: &[TouchTrack], t: f64, r0: f32, hide_original: bo
         let age = t - tr.begin();
         let released = (t - tr.end()).max(0.0);
         let (mut fill_r, mut fill_a, mut ring_r, mut ring_a) = (0.0, 0.0, 0.0, 0.0);
-        if r0 > 0.0 && age >= 0.0 {
+        let mut ring_w = r0 * 0.14;
+        if r0 > 0.0 && age >= 0.0 && shape != 0 {
+            // Held: springs in, stays while the finger is down, fades on release.
+            let s_in = spring(age, 2.0 * PI * 3.2, 0.55) as f32;
+            let shown = (age / 0.04).min(1.0) as f32 * (1.0 - smoothstep(0.0, FILL_FADE, released)) as f32;
+            if shape == 1 {
+                fill_r = r0 * (0.6 + 0.4 * s_in);
+                fill_a = 0.75 * shown;
+            } else {
+                ring_r = r0 * (0.9 + 0.3 * s_in) * (1.0 + 0.2 * (released / FILL_FADE).min(1.0) as f32);
+                ring_a = 0.95 * shown;
+                ring_w = r0 * 0.2;
+            }
+        } else if r0 > 0.0 && age >= 0.0 {
             // Press: the dot springs in (with a little overshoot), swells slightly on release, fades.
             let s_in = spring(age, 2.0 * PI * 3.2, 0.55) as f32;
             fill_r = r0 * (0.55 + 0.45 * s_in) * (1.0 + 0.15 * (released / FILL_FADE).min(1.0) as f32);
@@ -85,7 +100,8 @@ pub fn ripple_uniforms(tracks: &[TouchTrack], t: f64, r0: f32, hide_original: bo
             }
         }
         let hide = hide_original && t >= tr.begin() - 0.03 && t <= tr.end() + 0.1;
-        out.push([[x, y, fill_r, fill_a], [ring_r, ring_a, r0 * 0.14, if hide { 1.0 } else { 0.0 }]]);
+        let k = opacity.clamp(0.0, 1.0);
+        out.push([[x, y, fill_r, fill_a * k], [ring_r, ring_a * k, ring_w, if hide { 1.0 } else { 0.0 }]]);
     }
     out
 }
@@ -185,13 +201,26 @@ mod tests {
     }
 
     #[test]
+    fn dot_and_ring_hold_while_down_and_opacity_scales() {
+        let held = vec![TouchTrack { points: vec![TouchPoint { t: 1.0, x: 0.5, y: 0.5 }, TouchPoint { t: 2.0, x: 0.7, y: 0.5 }] }];
+        let dot = ripple_uniforms(&held, 1.8, 0.03, false, 1, 1.0);
+        assert!(dot[0][0][3] > 0.6 && dot[0][1][1] == 0.0, "dot: fill, no ring");
+        assert!((dot[0][0][0] - 0.66).abs() < 0.01, "follows the finger");
+        let ring = ripple_uniforms(&held, 1.8, 0.03, false, 2, 1.0);
+        assert!(ring[0][0][3] == 0.0 && ring[0][1][1] > 0.8, "ring: no fill, ring held");
+        let faint = ripple_uniforms(&held, 1.8, 0.03, false, 2, 0.5);
+        assert!((faint[0][1][1] - ring[0][1][1] * 0.5).abs() < 1e-5);
+        assert!(ripple_uniforms(&held, 2.4, 0.03, false, 1, 1.0).is_empty() || ripple_uniforms(&held, 2.4, 0.03, false, 1, 1.0)[0][0][3] < 0.01);
+    }
+
+    #[test]
     fn ripple_appears_then_disappears() {
         let tracks = [tap(1.0, 0.3, 0.6)];
-        assert!(ripple_uniforms(&tracks, 0.5, 0.03, false).is_empty());
-        let mid = ripple_uniforms(&tracks, 1.15, 0.03, false);
+        assert!(ripple_uniforms(&tracks, 0.5, 0.03, false, 0, 1.0).is_empty());
+        let mid = ripple_uniforms(&tracks, 1.15, 0.03, false, 0, 1.0);
         assert_eq!(mid.len(), 1);
         assert!(mid[0][0][3] > 0.1 && mid[0][1][1] > 0.1);
-        assert!(ripple_uniforms(&tracks, 2.0, 0.03, false).is_empty());
+        assert!(ripple_uniforms(&tracks, 2.0, 0.03, false, 0, 1.0).is_empty());
     }
 
     #[test]

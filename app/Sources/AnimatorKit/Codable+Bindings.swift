@@ -233,7 +233,7 @@ extension DuoPose: NamedEnumCodable {
 extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
-             motionBounce, rippleSize, rippleColor, rippleAutoColor, hideIndicators, autoZoom, zoomHold, motionDelay,
+             motionBounce, rippleSize, rippleColor, rippleAutoColor, rippleShape, rippleOpacity, hideIndicators, autoZoom, zoomHold, motionDelay,
              deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
@@ -261,6 +261,8 @@ extension Style: Codable {
         s.rippleSize = try f(.rippleSize) ?? s.rippleSize
         s.rippleColor = try c.decodeIfPresent(Rgb.self, forKey: .rippleColor) ?? s.rippleColor
         s.rippleAutoColor = try b(.rippleAutoColor) ?? s.rippleAutoColor
+        s.rippleShape = min(2, try c.decodeIfPresent(UInt32.self, forKey: .rippleShape) ?? s.rippleShape)
+        s.rippleOpacity = min(max(try f(.rippleOpacity) ?? s.rippleOpacity, 0), 1)
         s.hideIndicators = try b(.hideIndicators) ?? s.hideIndicators
         s.autoZoom = try f(.autoZoom) ?? s.autoZoom
         s.zoomHold = try f(.zoomHold) ?? s.zoomHold
@@ -366,6 +368,8 @@ extension Style: Codable {
         try c.encode(rippleSize, forKey: .rippleSize)
         try c.encode(rippleColor, forKey: .rippleColor)
         try c.encode(rippleAutoColor, forKey: .rippleAutoColor)
+        if rippleShape != 0 { try c.encode(rippleShape, forKey: .rippleShape) }
+        if rippleOpacity != 1 { try c.encode(rippleOpacity, forKey: .rippleOpacity) }
         try c.encode(hideIndicators, forKey: .hideIndicators)
         try c.encode(autoZoom, forKey: .autoZoom)
         try c.encode(zoomHold, forKey: .zoomHold)
