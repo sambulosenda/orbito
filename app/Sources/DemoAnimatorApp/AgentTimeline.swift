@@ -370,14 +370,88 @@ extension AgentBridge {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
         let t0 = model.preview.trimStart
+        // Every line, numbered from 1 in time order, in seconds of the video from its in point.
+        func lines() -> [[String: Any]] {
+            model.captions.cues.sorted { $0.start < $1.start }.enumerated().map { i, c in
+                ["index": i + 1, "id": c.id.uuidString, "start": c.start - t0, "end": c.end - t0, "text": c.text]
+            }
+        }
         if op == "list" {
-            return describe(model).merging(["captions": [
-                "on": model.captions.enabled,
-                "cues": model.captions.cues.map { ["start": $0.start - t0, "end": $0.end - t0, "text": $0.text] },
-            ]]) { $1 }
+            return describe(model).merging(["captions": ["on": model.captions.enabled, "words_per_line": model.captions.style.maxWordsPerCue, "lines": lines()]]) { $1 }
         }
         try unlocked(model, .captions)
+        let content = max(0.1, model.preview.trimEnd - t0)
+        /// The line `index` (1-based, as list numbers them) or `id` names.
+        func line() throws -> UUID {
+            let sorted = model.captions.cues.sorted { $0.start < $1.start }
+            if let name = args["id"] as? String {
+                guard let c = sorted.first(where: { $0.id.uuidString == name }) else { throw Refusal("NOT_FOUND", "No caption line has id \(name): list gives them.") }
+                return c.id
+            }
+            guard let n = Self.number(args["index"]).map({ Int($0) }), n >= 1, n <= sorted.count else {
+                throw Refusal("NOT_FOUND", sorted.isEmpty ? "There are no captions yet." : "index is a line number from list, 1 to \(sorted.count).")
+            }
+            return sorted[n - 1].id
+        }
+        var showLines = false
         switch op {
+        case "edit":
+            // One line: its words, and when it shows (its words' timings go with it).
+            let id = try line()
+            guard var cue = model.captions.cues.first(where: { $0.id == id }) else { throw Refusal("NOT_FOUND", "That line is gone.") }
+            let start = Self.number(args["start"]).map { min(max(0, $0), content) + t0 } ?? cue.start
+            let end = Self.number(args["end"]).map { min(max(0, $0), content + 1) + t0 } ?? (cue.end + start - cue.start)
+            guard end >= start + 0.1 else { throw Refusal("BAD_REQUEST", "A caption line shows for at least 0.1 s: end after start.") }
+            if start != cue.start || end != cue.end { cue.retime(start: start, end: end) }
+            if let text = args["text"] as? String {
+                let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty else { throw Refusal("BAD_REQUEST", "text is empty: delete the line instead.") }
+                if words != cue.text { cue.setText(words) }
+            }
+            let edited = cue
+            _ = try await model.agentStep("Caption Change", agent: agent, group: group(args)) {
+                if let i = model.captions.cues.firstIndex(where: { $0.id == id }) { model.captions.cues[i] = edited }
+                model.captions.cues.sort { $0.start < $1.start }
+            }
+            showLines = true
+        case "delete":
+            let id = try line()
+            _ = try await model.agentStep("Delete Caption", agent: agent, group: group(args)) {
+                model.captions.cues.removeAll { $0.id == id }
+            }
+            showLines = true
+        case "lines":
+            // Every line given, in place of the captions there were.
+            guard let raw = args["lines"] as? [[String: Any]], !raw.isEmpty else {
+                throw Refusal("BAD_REQUEST", "lines is every line: [{\"text\": …, \"start\": seconds, \"end\": seconds}, …], in seconds of the video.")
+            }
+            let cues = try raw.map { d -> CaptionCue in
+                guard let text = (d["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                      let a = Self.number(d["start"]), let b = Self.number(d["end"]), b >= a + 0.1 else {
+                    throw Refusal("BAD_REQUEST", "Each line has text, start and end (seconds, end at least 0.1 s after start).")
+                }
+                var c = CaptionCue(start: min(max(0, a), content) + t0, end: min(max(0, b), content + 1) + t0, text: text)
+                c.setText(text)
+                return c
+            }
+            _ = try await model.agentStep("Add Captions", agent: agent, group: group(args)) {
+                model.captions.cues = cues.sorted { $0.start < $1.start }
+                model.captions.enabled = true
+            }
+            showLines = true
+        case "density":
+            // The same words split into lines again: punchy (3 words) to full sentences.
+            guard let n = Self.number(args["words_per_line"]).map({ Int($0.rounded()) }) else {
+                throw Refusal("BAD_REQUEST", "words_per_line is needed: the most words to a line, 1-12 (3 punchy, 5 the default, 8+ full sentences).")
+            }
+            guard !model.captions.cues.isEmpty else { throw Refusal("NOT_FOUND", "There are no captions to split: transcribe first.") }
+            let words = min(12, max(1, n))
+            let cues = CaptionSRT.regroup(model.captions.cues, maxWords: words)
+            _ = try await model.agentStep("Caption Lines", agent: agent, group: group(args)) {
+                model.captions.cues = cues
+                model.captions.style.maxWordsPerCue = words
+            }
+            showLines = true
         case "transcribe":
             // On this Mac, from the recording's sound or the voice-overs.
             var failed: String?
@@ -424,9 +498,11 @@ extension AgentBridge {
         case "clear":
             _ = try await model.agentStep("Delete Captions", agent: agent, group: group(args)) { model.captions.cues = [] }
         default:
-            throw Refusal("BAD_REQUEST", "op is transcribe, set_srt, style, on, off, clear or list")
+            throw Refusal("BAD_REQUEST", "op is transcribe, set_srt, lines, edit, delete, density, style, on, off, clear or list")
         }
-        return describe(model).merging(["captions": ["on": model.captions.enabled, "cues": model.captions.cues.count]]) { $1 }
+        var caps: [String: Any] = ["on": model.captions.enabled, "cues": model.captions.cues.count]
+        if showLines { caps["lines"] = lines() }
+        return describe(model).merging(["captions": caps]) { $1 }
     }
 
     // MARK: Polish and save

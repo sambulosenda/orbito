@@ -492,15 +492,22 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_captions",
-        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list.",
+        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), lines (every line as JSON, replacing all), edit (one line's words or times, by index or id), delete (one line), density (split the same words into lines again, words_per_line), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list (every line, numbered, with times in seconds of the video).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
+"op": ["type": "string", "enum": ["transcribe", "set_srt", "lines", "edit", "delete", "density", "style", "on", "off", "clear", "list"]],
                 "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
+                "index": ["type": "integer", "description": "edit, delete: the line's number from list (1 is the first)."],
+                "id": ["type": "string", "description": "edit, delete: the line's id from list, in place of index."],
+                "text": ["type": "string", "description": "edit: the line's new words (their highlight timings spread evenly over it)."],
+                "start": ["type": "number", "description": "edit: when the line shows, in seconds of the video (its words move with it)."],
+                "end": ["type": "number", "description": "edit: when it goes."],
+                "lines": ["type": "array", "items": ["type": "object"], "description": "lines: every line, replacing all: [{\"text\": …, \"start\": seconds, \"end\": seconds}, …]."],
+                "words_per_line": ["type": "integer", "description": "density: the most words to a line, 1-12: 3 for punchy social captions, 5 the default, 8 or more for full sentences. Lines also break at pauses."],
                 "preset": ["type": "string", "description": "A built-in look (boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow) or the name of one the user saved."]
             ],
             "required": ["project", "op"]

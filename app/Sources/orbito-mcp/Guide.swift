@@ -574,7 +574,9 @@ let guideSections: [(title: String, body: String)] = [
       jumps to each spoken word), socialLines (a white box hugging each line), highlighter,
       smokeGlass, gradientPill, subtitle, neon, mono, punchYellow, or a look the user saved
       (by name; prefer theirs). Match the titles: a rounded, heavy title wants karaoke or boldPop,
-      a serif one editorial. In 9:16 they sit above the bottom 20%.
+      a serif one editorial. In 9:16 they sit above the bottom 20%. Read what transcribing heard
+      (`list`) and fix misheard words with `edit` (index, text); `density` splits the lines again,
+      3 words a line for punchy Reels, 8 or more for a walkthrough.
     - **Callouts** (`edit_callout`) point at a control rather than sit in the frame: an outline
       round it on the device's screen, its name on a label beside the device, and a line between,
       all pinned to the control as the device turns and the camera moves. Use one where the viewer

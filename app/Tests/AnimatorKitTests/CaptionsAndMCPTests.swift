@@ -54,6 +54,25 @@ final class CaptionsAndMCPTests: XCTestCase {
         XCTAssertEqual(cues[1].text, "Fast on Apple silicon.")
     }
 
+    func testRegroupSplitsLinesAgainButKeepsGapsBetweenThem() {
+        // Typed lines: no word timings, so their words are spread over each line.
+        let typed = [
+            CaptionCue(start: 0.5, end: 3, text: "Track every run and ride in one place"),
+            CaptionCue(start: 3.2, end: 6.5, text: "See your pace splits and climb at a glance"),
+        ]
+        let punchy = CaptionSRT.regroup(typed, maxWords: 3)
+        XCTAssertEqual(punchy.map(\.text), ["Track every run", "and ride in", "one place",
+                                            "See your pace", "splits and climb", "at a glance"])
+        XCTAssertEqual(punchy.first?.start ?? 0, 0.5, accuracy: 1e-6)
+        XCTAssertEqual(punchy.last?.end ?? 0, 6.5, accuracy: 1e-6)
+        XCTAssertTrue(punchy.allSatisfy { $0.words.count == $0.text.split(separator: " ").count })
+
+        // Back together: lines that touch join, a gap between them stays a break.
+        let touching = [CaptionCue(start: 0, end: 1, text: "Track every run"), CaptionCue(start: 1.05, end: 2, text: "and every ride")]
+        XCTAssertEqual(CaptionSRT.regroup(touching, maxWords: 8).map(\.text), ["Track every run and every ride"])
+        XCTAssertEqual(CaptionSRT.regroup(typed, maxWords: 12).count, 2)
+    }
+
     func testCaptionRendererAndGPUExportWithActiveWordHighlight() async throws {
         let folder = try scratchFolder(self)
         let clip = folder.appendingPathComponent("clip.mp4")
