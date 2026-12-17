@@ -653,6 +653,10 @@ let guideSections: [(title: String, body: String)] = [
       at 1080p or 4K. It refuses while a template's stand-in words remain, and an App Store
       preview outside 15-30 s. Run review_project (for every shape it goes out in) and look at
       it before exporting, not after. A copy of Bezelcut without a licence marks the video.
+      `start` and `end` export part of it (a clip of one moment, a GIF of one gesture).
+    - **A preview to watch:** `export_project` with `preview` true writes a quick 1080p 30 fps
+      file (no path needed) and returns a contact sheet of it. Give the user its path when they
+      should see the motion before you go on, and pass `start`/`end` to preview one stretch.
     """),
     ("Working in the user's open project", """
     - **Name the project:** "live" while only one window has a recording, else its own

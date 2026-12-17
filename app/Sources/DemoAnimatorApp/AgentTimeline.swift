@@ -793,14 +793,34 @@ extension AgentBridge {
     /// The video written to a file, as Share would write it (the licence's mark included).
     private func export(_ args: [String: Any]) async throws -> [String: Any] {
         let model = try window(args)
-        guard let path = args["path"] as? String, path.hasPrefix("/") else {
+        // A preview: quick (1080p, 30 fps, H.264) for the user to watch, by default in a folder of its own.
+        let preview = args["preview"] as? Bool ?? false
+        var path = args["path"] as? String
+        if preview, path == nil {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Bezelcut Previews", isDirectory: true)
+            let name = ((describe(model)["name"] as? String) ?? "Bezelcut").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            path = folder.appendingPathComponent("\(name) preview.mp4").path
+        }
+        guard let path, path.hasPrefix("/") else {
             throw Refusal("BAD_REQUEST", "path is needed: an absolute path ending in .mp4, .mov, .gif or .png.")
         }
         let url = URL(fileURLWithPath: path)
         let ext = url.pathExtension.lowercased()
         guard ["mp4", "m4v", "mov", "gif", "png"].contains(ext) else { throw Refusal("BAD_REQUEST", "The file ends in .mp4, .mov (ProRes 4444, keeps transparency), .gif or .png (one frame).") }
-        if FileManager.default.fileExists(atPath: url.path), args["replace"] as? Bool != true {
+        if preview, ext != "mp4" { throw Refusal("BAD_REQUEST", "A preview is an .mp4.") }
+        if FileManager.default.fileExists(atPath: url.path), args["replace"] as? Bool != true, !(preview && args["path"] == nil) {
             throw Refusal("EXISTS", "Something is already at \(url.path): pass replace true to write over it, or choose another path.")
+        }
+        // Part of the video: start and end in seconds of the video from its in point (an intro
+        // card plays before 0, an end card after the video).
+        let timing = model.preview.cardTiming
+        var window: ClosedRange<Double>?
+        if args["start"] != nil || args["end"] != nil {
+            guard ext != "png" else { throw Refusal("BAD_REQUEST", "A .png is one frame: give time, not start and end.") }
+            let a = min(max(Self.number(args["start"]) ?? -timing.lead, -timing.lead), timing.total - timing.lead)
+            let b = min(max(Self.number(args["end"]) ?? timing.total - timing.lead, -timing.lead), timing.total - timing.lead)
+            guard b - a >= 0.1 else { throw Refusal("BAD_REQUEST", "end comes at least 0.1 s after start (seconds of the video from its in point).") }
+            window = (a + timing.lead)...(b + timing.lead)
         }
         var shape: OutputAspect?
         if let a = args["aspect"] as? String {
@@ -812,9 +832,14 @@ extension AgentBridge {
         let still = Self.number(args["time"])
         let lead = model.preview.cardTiming.lead
         let gifWidth = Self.number(args["gif_width"]).map { Int($0) }
+        if window != nil, (shape ?? model.aspect).isAppStore {
+            throw Refusal("BAD_REQUEST", "An App Store preview is the whole video (15-30 s): cut it with edit_timeline rather than exporting part of it.")
+        }
         let stats: ExportStats
         do {
             stats = try await model.agentExport(to: url) { o in
+                o.window = window
+                if preview { o.preset = .hd1080; o.fps = 30; o.codec = .h264; o.tenBit = false }
                 if let shape { o.aspect = shape }
                 if let quality { o.preset = quality }
                 if let fps, [24, 25, 30, 50, 60].contains(fps) { o.fps = fps }
@@ -832,10 +857,13 @@ extension AgentBridge {
             }
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        return describe(model).merging([
+        var r = describe(model).merging([
             "exported": url.path, "bytes": bytes, "frames": stats.frames, "seconds": stats.outputSeconds,
             "took": stats.wallSeconds, "watermarked": Licence.shared.marksExports,
         ]) { $1 }
+        if let window { r["range"] = [window.lowerBound - timing.lead, window.upperBound - timing.lead] }
+        if preview { r["preview"] = true }
+        return r
     }
 
     private func save(_ args: [String: Any]) async throws -> [String: Any] {

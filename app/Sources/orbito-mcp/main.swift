@@ -583,20 +583,23 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "export_project",
-        "description": "Write a project open in Bezelcut to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. Unlicensed copies of Bezelcut mark the video (watermarked: true).",
+        "description": "Write a project open in Bezelcut to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. start and end export part of the video (the motion and moves play as they do there). preview true makes a quick 1080p 30 fps H.264 for the user to watch (path optional) and returns a contact sheet of it to look at. Unlicensed copies of Bezelcut mark the video (watermarked: true).",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
-                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format."],
+                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format (optional with preview)."],
                 "replace": ["type": "boolean", "description": "Write over a file already there (default false)."],
                 "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): titles and the device are refitted as in the app. Check it first with review_project export_shapes."],
                 "quality": ["type": "string", "enum": ["1080p", "4k"], "description": "Default: the project's export setting."],
                 "fps": ["type": "integer", "description": "24, 25, 30, 50 or 60 (App Store previews are always 30)."],
                 "time": ["type": "number", "description": ".png: the moment, in seconds of the video from its in point (default its final pose)."],
-                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."]
+                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."],
+                "start": ["type": "number", "description": "Export from here: seconds of the video from its in point (an intro card plays before 0; leave start out to begin with it)."],
+                "end": ["type": "number", "description": "Export up to here (leave it out to run to the end, end card included)."],
+                "preview": ["type": "boolean", "description": "A quick preview for the user: 1080p, 30 fps, H.264, written over the last preview unless you give path; a contact sheet of it comes back too."]
             ],
-            "required": ["project", "path"]
+            "required": ["project"]
         ]
     ],
     [
@@ -1551,7 +1554,19 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
         case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "edit_recording", "polish_project", "save_project", "export_project":
             guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
-            return toolResult(try AgentLink.call(op, args: args, agent: agentName))
+            var result = toolResult(try AgentLink.call(op, args: args, agent: agentName, timeout: name == "export_project" ? 1800 : 300))
+            if name == "export_project", args["preview"] as? Bool == true {
+                // A preview comes with a contact sheet of the same stretch, to see as the user watches.
+                var sheet: [String: Any] = ["project": args["project"] as Any, "count": 8, "include_cards": args["start"] == nil, "inline": true]
+                if let a = args["start"] { sheet["from"] = a }
+                if let b = args["end"] { sheet["to"] = b }
+                if let shape = args["aspect"] { sheet["aspect"] = shape }
+                let made = await callTool(name: "render_contact_sheet", args: sheet)
+                if made["isError"] == nil, let image = (made["content"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "image" }) {
+                    result["content"] = [image] + (result["content"] as? [[String: Any]] ?? [])
+                }
+            }
+            return result
 
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
