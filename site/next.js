@@ -495,14 +495,12 @@
 (() => {
   const banner = document.getElementById('phBanner');
   if (!banner) return;
-  const params = new URLSearchParams(location.search);
-  const fromPH = params.get('ref') === 'producthunt' || params.get('utm_source') === 'producthunt' || params.has('ph');
+  // Launch week: shown to everyone until the code ends (end of Dec 24, Pacific).
+  if (Date.now() >= Date.parse('2026-12-25T08:00:00Z')) return;
   try {
-    if (fromPH) sessionStorage.setItem('orbito_ph', '1');
-    const dismissed = sessionStorage.getItem('orbito_ph_dismissed') === '1';
-    if (!dismissed && (fromPH || sessionStorage.getItem('orbito_ph') === '1')) banner.hidden = false;
+    if (sessionStorage.getItem('orbito_ph_dismissed') !== '1') banner.hidden = false;
   } catch {
-    if (fromPH) banner.hidden = false;
+    banner.hidden = false;
   }
   const close = document.getElementById('phClose');
   if (close) {

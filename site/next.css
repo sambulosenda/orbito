@@ -110,6 +110,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
 .ph-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 0; }
 .ph-text { display: flex; align-items: center; gap: 10px; }
 .ph-dot { width: 8px; height: 8px; border-radius: 50%; background: #FF6154; flex: none; }
+.ph-link { color: #fff; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255, 255, 255, 0.4); }
 .ph-code { font: 500 13px var(--mono); padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
 .ph-actions { display: flex; align-items: center; gap: 12px; }
 .ph-cta { padding: 7px 14px; border-radius: 999px; background: var(--blue); text-decoration: none; font-weight: 600; white-space: nowrap; }
