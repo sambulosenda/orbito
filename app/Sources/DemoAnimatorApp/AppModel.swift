@@ -3155,8 +3155,9 @@ final class AppModel {
     }
 
     /// Stops the recording: it fills this window if it's empty, otherwise goes on the timeline at
-    /// the playhead.
-    func stopRecording() {
+    /// the playhead. `ownWindow` opens it as a project of its own whatever this window holds (an
+    /// agent's take: it isn't asked about, and no alert can wait on a click it can't make).
+    func stopRecording(ownWindow: Bool = false) {
         guard let recording = screenRecording else { return }
         screenRecording = nil
         recordingStarted = nil
@@ -3175,7 +3176,7 @@ final class AppModel {
                 // Like Matte: a take recorded from a project with footage goes on its timeline,
                 // at the playhead, bringing its clicks, pointer and shortcuts with it. A Duo's
                 // (two screens, its folds) still opens on its own.
-                if footage != nil, recording.outerURL == nil, folds.isEmpty, !Self.harness {
+                if !ownWindow, footage != nil, recording.outerURL == nil, folds.isEmpty, !Self.harness {
                     documentLog.info("recording added to timeline \(url.lastPathComponent, privacy: .public)")
                     let take = Self.recordedTouches.removeValue(forKey: url)
                     Self.recordedKeys.removeValue(forKey: url)

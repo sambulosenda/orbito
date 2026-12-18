@@ -741,6 +741,18 @@ extension AgentBridge {
                     t.text = words
                     t.start = a + 0.15
                     t.duration = max(Review.readingTime(words), b - a - 0.3)
+                    // Over a close shot, in front with a backing of its own: behind the device (a
+                    // tall template's headline) the close-up hides it, and the director then pulls
+                    // the shot back wide to show it, so the board framed close played wide.
+                    if close[i], t.depth == .back {
+                        t.depth = .front
+                        if !Review.carriesItsOwnContrast(t) {
+                            let light = 0.3 * t.color.r + 0.59 * t.color.g + 0.11 * t.color.b > 0.5
+                            t.background = .pill
+                            t.backgroundColor = light ? Rgb(r: 0.07, g: 0.07, b: 0.09) : Rgb(r: 1, g: 1, b: 1)
+                            t.shadow = false
+                        }
+                    }
                     added.append(t)
                 }
                 // With the device to one side of a wide frame, the words go on the other side (as a
@@ -756,7 +768,14 @@ extension AgentBridge {
                 model.selectedTitle = nil
                 model.editingTitle = nil
             }
-            if let name = cardName { model.endOnCard(name: name, line: made.first { $0.words != nil }?.words ?? "") }
+            if let name = cardName {
+                // An end card already made (its line and length set with edit_cards) keeps them:
+                // a board made again after it reset both.
+                let had = model.cards.outro && model.cards.outroStyle == .endCard ? model.cards : nil
+                let line = had.map(\.outroLine).flatMap { $0.isEmpty ? nil : $0 } ?? made.first { $0.words != nil }?.words ?? ""
+                model.endOnCard(name: name, line: line)
+                if let had { model.cards.outroDuration = had.outroDuration }
+            }
             model.applyDirector(plan: finalPlan)
             if !model.isLocked(.titles), !model.offLanes.contains(.titles) {
                 let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)

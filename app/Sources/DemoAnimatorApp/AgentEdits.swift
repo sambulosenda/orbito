@@ -123,8 +123,10 @@ extension AgentBridge {
         if let size = Self.number(args["size"]) { t.size = Float(min(max(size, 0.01), 0.5)) }
         if let points = Self.number(args["font_size"]) { t.size = Float(min(max(points / 1080, 0.01), 0.5)) }
         if let font = args["font"] as? String {
-            guard NSFontManager.shared.availableFontFamilies.contains(font) || font == "SF Pro" else {
-                throw Refusal("BAD_REQUEST", "No font family “\(font)” on this Mac.")
+            // The system's own faces (New York, SF Pro Rounded, SF Mono) aren't listed as
+            // families, but the renderer draws them by name.
+            guard NSFontManager.shared.availableFontFamilies.contains(font) || TitleRenderer.fontChoices.contains(font) else {
+                throw Refusal("BAD_REQUEST", "No font family “\(font)” on this Mac. The system's: SF Pro, SF Pro Rounded, New York, SF Mono.")
             }
             t.font = font
         }

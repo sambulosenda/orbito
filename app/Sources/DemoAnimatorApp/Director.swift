@@ -203,7 +203,15 @@ extension AppModel {
     static let fastOut: [Float] = [0.3, 0.7, 0.3, 1]
 
     /// Whether the director can make a close-up at all (the recording big enough to stay sharp).
-    var directorClosesIn: Bool { directorZoom().close >= 1.25 }
+    /// Measured as `applyDirector` measures it, without the camera's moves: asked after a board
+    /// is applied, a close-up playing mid-video made the screen look too big to go closer, and
+    /// the board was reported as all wide.
+    var directorClosesIn: Bool {
+        let had = shots
+        shots.removeAll { !$0.isDevice }
+        defer { shots = had }
+        return directorZoom().close >= 1.25
+    }
 
     /// Where a zoom (content seconds) onto a tap with nothing round it to see beforehand should
     /// start so it doesn't open on an empty patch: about 0.6 s before the tap, or as the pointer

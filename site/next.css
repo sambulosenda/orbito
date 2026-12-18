@@ -120,7 +120,7 @@ code { font-family: var(--mono); font-size: 0.9em; }
 /* Nav */
 .nav { position: sticky; top: 0; z-index: 50; background: rgba(255, 255, 255, 0.82); -webkit-backdrop-filter: saturate(1.8) blur(18px); backdrop-filter: saturate(1.8) blur(18px); box-shadow: 0 1px 0 rgba(17, 17, 17, 0); transition: box-shadow 200ms ease; }
 .nav.is-scrolled { box-shadow: 0 1px 0 rgba(17, 17, 17, 0.08); }
-.nav-inner { display: flex; align-items: center; justify-content: space-between; height: var(--nav-h); width: min(1192px, 100% - 48px); }
+.nav-inner { display: flex; align-items: center; justify-content: space-between; height: var(--nav-h); }
 .brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font: 700 19px var(--display); letter-spacing: -0.02em; color: var(--ink); }
 .brand img { border-radius: 7px; }
 .nav-links { display: flex; gap: 26px; margin-left: auto; margin-right: 28px; }
