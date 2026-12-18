@@ -1,0 +1,15 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { MCP_TOOL_COUNT } from '../data/site';
+import { readSiteDoc } from '../lib/markdown';
+
+const content = readSiteDoc('whats-new');
+---
+<DocLayout
+  title="What's New & Release Notes | Bezelcut"
+  description={`Release notes for Bezelcut on Mac: 3D studio desks, Studio Display, moving backgrounds, Make Videos of My App, realistic devices and ${MCP_TOOL_COUNT} MCP tools.`}
+  slug="whats-new"
+  crumbName="What's new"
+>
+  <Fragment set:html={content} />
+</DocLayout>

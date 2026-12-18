@@ -1,0 +1,14 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { readSiteDoc } from '../lib/markdown';
+
+const content = readSiteDoc('privacy');
+---
+<DocLayout
+  title="Privacy Policy — 100% Local on Mac | Bezelcut"
+  description="Bezelcut collects no personal data: no account, no analytics, and your recordings stay on your Mac. What the licence and update checks send, and to whom."
+  slug="privacy"
+  crumbName="Privacy Policy"
+>
+  <Fragment set:html={content} />
+</DocLayout>

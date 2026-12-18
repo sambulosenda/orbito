@@ -1,0 +1,143 @@
+---
+import ProductHuntBanner from '../components/ProductHuntBanner.astro';
+import {
+  FOOTER_GUIDES,
+  FOOTER_LINKS,
+  HOME_MOBILE_LINKS,
+  NAV_LINKS,
+  SITE,
+} from '../data/site';
+import '../styles/home.css';
+
+interface Props {
+  title: string;
+  description?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogImageAlt?: string;
+  twitterTitle?: string;
+  twitterDescription?: string;
+  canonicalPath?: string;
+  noindex?: boolean;
+  schemaGraph?: Record<string, unknown>[];
+}
+
+const {
+  title,
+  description,
+  ogTitle = title,
+  ogDescription = description,
+  ogImageAlt = title,
+  twitterTitle = ogTitle,
+  twitterDescription = ogDescription,
+  canonicalPath = '/',
+  noindex = false,
+  schemaGraph,
+} = Astro.props;
+
+const canonicalUrl = canonicalPath === '/' ? `${SITE.url}/` : `${SITE.url}${canonicalPath}`;
+const jsonLd = schemaGraph ? JSON.stringify({ '@context': 'https://schema.org', '@graph': schemaGraph }) : null;
+---
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{title}</title>
+{noindex && <meta name="robots" content="noindex" />}
+{description && <meta name="description" content={description} />}
+{!noindex && (
+  <>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={SITE.name} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta property="og:title" content={ogTitle} />
+    {ogDescription && <meta property="og:description" content={ogDescription} />}
+    <meta property="og:image" content={SITE.ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={twitterTitle} />
+    {twitterDescription && <meta name="twitter:description" content={twitterDescription} />}
+    <meta name="twitter:image" content={SITE.ogImage} />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
+    <link rel="canonical" href={canonicalUrl} />
+  </>
+)}
+<meta name="color-scheme" content="light" />
+<meta name="theme-color" content="#FFFFFF" />
+<link rel="icon" href="/favicon.png" />
+<link rel="preload" href="/fonts/instrument-sans.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin />
+<slot name="head" />
+{jsonLd && <script type="application/ld+json" set:html={jsonLd} />}
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+
+<ProductHuntBanner />
+
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top" aria-label="Bezelcut, back to top">
+      <img src="/media/icon-60.webp" width="30" height="30" alt="" />
+      <span>{SITE.name}</span>
+    </a>
+    <nav class="nav-links" aria-label="Site">
+      {NAV_LINKS.map((item) => <a href={item.homeHref}>{item.label}</a>)}
+    </nav>
+    <div class="nav-end">
+      <a class="btn btn-primary btn-sm" href="/start?dl" data-get data-away="Send to Mac"><span>Download</span></a>
+      <button class="menu-btn" type="button" data-menu-toggle aria-label="Open menu" aria-expanded="false" aria-controls="mobileMenu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h14M3 10h14M3 14h14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<div class="mobile-menu" id="mobileMenu" role="dialog" aria-modal="true" aria-label="Site navigation" hidden>
+  <div class="mobile-menu-panel">
+    <div class="mobile-menu-head">
+      <a class="brand" href="#top" data-menu-close>
+        <img src="/media/icon-60.webp" width="28" height="28" alt="" />
+        <span>{SITE.name}</span>
+      </a>
+      <button class="menu-close" type="button" data-menu-close aria-label="Close menu">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu-links" aria-label="Mobile navigation">
+      {HOME_MOBILE_LINKS.map((item) => <a href={item.href} data-menu-close>{item.label}</a>)}
+    </nav>
+    <div class="mobile-menu-actions">
+      <a class="btn btn-primary btn-block" href="/start?dl" data-get data-menu-close><span>Download for Mac</span></a>
+    </div>
+  </div>
+</div>
+
+<main id="main">
+  <slot />
+</main>
+
+<footer class="foot wrap">
+  <div class="foot-row">
+    <a class="brand brand-sm" href="#top" aria-label="Bezelcut, back to top">
+      <img src="/media/icon-60.webp" width="24" height="24" alt="" loading="lazy" />
+      <span>{SITE.name}</span>
+      <small>© {SITE.copyrightYear}</small>
+    </a>
+    <nav class="foot-links" aria-label="More">
+      {FOOTER_LINKS.map((item) => <a href={item.href}>{item.label}</a>)}
+    </nav>
+  </div>
+  <nav class="foot-uses" aria-label="Guides and comparisons">
+    {FOOTER_GUIDES.map((item) => <a href={item.href}>{item.label}</a>)}
+  </nav>
+</footer>
+
+<script>
+  import '../scripts/home';
+</script>
+</body>
+</html>

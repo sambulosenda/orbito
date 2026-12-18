@@ -1,0 +1,15 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { readSiteDoc } from '../lib/markdown';
+
+const content = readSiteDoc('support');
+---
+<DocLayout
+  title="Support, FAQ & Licence Help | Bezelcut"
+  description="Getting started with Bezelcut on Mac, answers to common questions on recording, projects and licences, and how to reach support."
+  slug="support"
+  crumbName="Support"
+  pageType="ContactPage"
+>
+  <Fragment set:html={content} />
+</DocLayout>

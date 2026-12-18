@@ -28,6 +28,11 @@ app/.build-appstore/
 # Wrangler state
 .wrangler/
 
+# Astro site build output & dependencies
+site/node_modules/
+site/dist/
+site/.astro/
+
 # Promo footage and renders: made by the promo scripts and Orbito, kept out of git
 promo/public/*.mp4
 promo/public/*.wav

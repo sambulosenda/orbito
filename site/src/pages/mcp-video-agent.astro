@@ -1,0 +1,131 @@
+---
+import DownloadArrowIcon from '../components/DownloadArrowIcon.astro';
+import SubpageCloser from '../components/SubpageCloser.astro';
+import SubpageLayout from '../layouts/SubpageLayout.astro';
+import {
+  breadcrumbSchema,
+  MCP_INSTALL_CMD,
+  MCP_TOOL_COUNT,
+  MCP_TOOLS,
+  SITE,
+  softwareAppSchema,
+} from '../data/site';
+
+const schemaGraph = [
+  breadcrumbSchema([
+    { name: SITE.name, url: `${SITE.url}/` },
+    { name: 'MCP Video Agent', url: `${SITE.url}/mcp-video-agent` },
+  ]),
+  softwareAppSchema({
+    '@id': `${SITE.url}/mcp-video-agent#mcp`,
+    name: 'Bezelcut MCP Server',
+    url: `${SITE.url}/mcp-video-agent`,
+    applicationCategory: 'DeveloperApplication',
+  }),
+];
+---
+<SubpageLayout
+  title="MCP Server for App Demo Videos on Mac | Bezelcut"
+  description="Connect Claude Code, Claude Desktop, Cursor, ChatGPT or VS Code to Bezelcut's local MCP server to detect taps, blur private info and render app demos."
+  ogTitle="MCP Server for App Demo Videos on Mac — Bezelcut"
+  ogDescription="Connect Claude Code, Cursor, or Claude Desktop to Bezelcut's local MCP server to detect taps, blur private details, write captions, inspect frames, and render 3D app demos."
+  ogImageAlt="Bezelcut — MCP Server for App Demo Videos on Mac"
+  twitterTitle="MCP Server for App Demo Videos — Bezelcut"
+  twitterDescription="Built-in local MCP server for Claude Code, Cursor, ChatGPT, and VS Code. Turn screen recordings into 3D app demos on your Mac."
+  canonicalPath="/mcp-video-agent"
+  schemaGraph={schemaGraph}
+>
+  <main id="main">
+    <section class="lp-hero" aria-labelledby="lp-h1">
+      <div class="wrap">
+        <nav class="lp-crumb" aria-label="Breadcrumb">
+          <a href="/">Bezelcut</a>
+          <span aria-hidden="true">/</span>
+          <span>MCP video agent</span>
+        </nav>
+        <div class="lp-hero-grid">
+          <div class="lp-hero-copy">
+            <h1 id="lp-h1">Let your coding agent build and render app demos.</h1>
+            <p class="hero-lede">Bezelcut ships with a local Model Context Protocol (MCP) server inside the Mac app. Connect Claude Code, Claude Desktop, Cursor, ChatGPT, or VS Code to inspect recordings, detect taps and private info, preview frames, and render videos—100% locally on your Mac.</p>
+            <div class="lp-hero-cta">
+              <a class="btn-primary btn-hero" href="/start?dl" data-get>
+                <DownloadArrowIcon />
+                <span>Download free for Mac</span>
+              </a>
+              <p class="hero-meta">Bundled inside Bezelcut.app<span aria-hidden="true"> · </span>No cloud API keys<span aria-hidden="true"> · </span>Runs locally on Apple silicon</p>
+            </div>
+          </div>
+          <div class="terminal">
+            <div class="term-bar" aria-hidden="true">
+              <span class="dot dot-red"></span>
+              <span class="dot dot-yellow"></span>
+              <span class="dot dot-green"></span>
+            </div>
+            <div class="term-body">
+              <p class="term-comment"># Install in Claude Code</p>
+              <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpInstall">{MCP_INSTALL_CMD}</code></p>
+              <div class="term-foot">
+                <p>One-click install for Claude Desktop &amp; Cursor in Bezelcut › Settings.</p>
+                <button class="btn-copy" type="button" data-copy="mcpInstall">Copy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="workflow-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="workflow-h">What a single prompt turns into.</h2>
+          <p>Ask your agent to make an App Store preview, a feature clip for X, or a project you finish by hand in Bezelcut's UI. Your agent can visually inspect rendered frames before exporting.</p>
+        </div>
+        <div class="lp-cards">
+          <article class="lp-card">
+            <h3>1. Inspect &amp; analyse</h3>
+            <p>Your agent calls <code>inspect_media</code> and <code>analyze_recording</code> to measure resolution, find taps, spot dead pauses, and flag private info like emails or notifications.</p>
+          </article>
+          <article class="lp-card">
+            <h3>2. Compose &amp; review frames</h3>
+            <p>It picks a motion and look with <code>list_presets</code>, generates local captions via <code>generate_captions</code>, checks App Store rules with <code>review_project</code>, and inspects frames via <code>render_contact_sheet</code>.</p>
+          </article>
+          <article class="lp-card">
+            <h3>3. Render or hand off</h3>
+            <p>Export straight to MP4, HEVC, ProRes 4444, or GIF with <code>render_demo</code>—or call <code>open_in_bezelcut</code> to hand you an editable project in the Mac window.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="tools-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="tools-h">All {MCP_TOOL_COUNT} MCP tools included in Bezelcut.</h2>
+          <p>Everything runs through the bundled <code>bezelcut-mcp</code> binary on your Mac—no uploads, no tokens spent on remote video servers.</p>
+        </div>
+        <div class="lp-tools-grid">
+          {MCP_TOOLS.map((tool) => (
+            <div class="lp-tool"><code>{tool.name}</code><span>{tool.desc}</span></div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="clients-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="clients-h">Works with your existing AI coding tools.</h2>
+          <p>Open <strong>Bezelcut › Settings › AI &amp; MCP Server</strong> for one-click setup in Claude Desktop or Cursor, or point any MCP client at <code>/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp</code>.</p>
+        </div>
+        <div class="lp-related">
+          <a href="/app-store-preview-video">App Store preview videos</a>
+          <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
+          <a href="/vs/rotato">Rotato alternative</a>
+          <a href="/vs/matte">Matte alternative</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <SubpageCloser line1="Ship a feature." line2="Let your agent cut the demo." />
+</SubpageLayout>

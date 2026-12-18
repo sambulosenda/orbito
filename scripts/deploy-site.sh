@@ -26,21 +26,13 @@ if [ ${#DMGS[@]} = 0 ] && [ "${ALLOW_NO_RELEASE:-}" != 1 ]; then
     exit 1
 fi
 
-python3 "$REPO_ROOT/scripts/site-pages.py"
+if [ ! -d "$REPO_ROOT/site/node_modules" ]; then
+    (cd "$REPO_ROOT/site" && npm ci)
+fi
+(cd "$REPO_ROOT/site" && npm run build)
 rm -rf "$STAGE"
 mkdir -p "$STAGE" "$RELEASES"
-rsync -a --exclude .DS_Store --exclude img --exclude wrangler.jsonc --exclude worker.js --exclude redirect --exclude .wrangler "$REPO_ROOT/site/" "$STAGE/"
-# Browsers keep the stylesheet and script for an hour (site/_headers) but check every page each
-# time, so at a fixed address a visitor from the last hour gets a new page with the old styles.
-# Each deploy links them at an address carrying a hash of what's in them.
-for asset in styles.css main.js next.css next.js; do
-    hash="$(shasum -a 256 "$STAGE/$asset" | cut -c1-10)"
-    find "$STAGE" -name '*.html' -exec sed -i '' "s#\"/$asset\"#\"/$asset?v=$hash\"#g" {} +
-    if grep -rlq --include='*.html' "\"/$asset\"" "$STAGE"; then
-        echo "A page still links /$asset without its version." >&2
-        exit 1
-    fi
-done
+rsync -a --exclude .DS_Store "$REPO_ROOT/site/dist/" "$STAGE/"
 
 LATEST=""
 [ ${#DMGS[@]} = 0 ] || LATEST="$(ls -t "${DMGS[@]}" | head -1)"

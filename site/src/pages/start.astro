@@ -1,0 +1,35 @@
+---
+import DocLayout from '../layouts/DocLayout.astro';
+import { readSiteDoc } from '../lib/markdown';
+
+const content = readSiteDoc('start');
+---
+<DocLayout
+  title="Getting Started with Bezelcut on Mac | Bezelcut"
+  description="Install Bezelcut on Mac and make your first app demo video: open Bezelcut.dmg, record or drop in footage, style and export."
+  slug="start"
+  crumbName="Getting started"
+>
+  <Fragment slot="head">
+    <script is:inline>
+      addEventListener('load', () => {
+        const lead = document.querySelector('main p');
+        if (!lead) return;
+        const handheld = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+        if (handheld) {
+          lead.textContent = 'Bezelcut is a Mac app. Open this page on your Mac to download it, then follow the steps below.';
+          return;
+        }
+        if (!new URLSearchParams(location.search).has('dl')) return;
+        lead.innerHTML = 'Bezelcut is downloading. If nothing happened, <a href="/Bezelcut.dmg">download it again</a>.';
+        const a = document.createElement('a');
+        a.href = '/Bezelcut.dmg';
+        a.download = '';
+        document.body.append(a);
+        a.click();
+        a.remove();
+      });
+    </script>
+  </Fragment>
+  <Fragment set:html={content} />
+</DocLayout>
