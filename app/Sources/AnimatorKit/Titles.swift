@@ -1024,8 +1024,20 @@ public enum TitleRenderer {
         let hasName = !words.name.trimmingCharacters(in: .whitespaces).isEmpty
         let hasLine = !line.text.isEmpty
         let hasURL = !c.url.trimmingCharacters(in: .whitespaces).isEmpty
-        let nameBox = hasName ? box(name, frame: frame, maxWidth: maxText) : .zero
+        var nameBox = hasName ? box(name, frame: frame, maxWidth: maxText) : .zero
         let lockup = kind == .outro && c.background == .product && hasName && c.logo != nil
+        if lockup {
+            // The logo beside the name, the two within the line's width on one line: a long name
+            // at a larger text size ran off both edges of a tall frame. Smaller until they fit.
+            let spacing: CGFloat = 0.018 * frame.height / frame.width
+            for _ in 0..<4 {
+                let one = box(name, frame: frame, maxWidth: .greatestFiniteMagnitude)
+                let total = one.height * frame.height * 1.05 / frame.width + spacing + one.width
+                guard total > 0.85 else { break }
+                name.size *= Float(0.85 / total)
+                nameBox = box(name, frame: frame, maxWidth: maxText)
+            }
+        }
         let logo = c.logo.flatMap { logoPicture($0, side: lockup ? max(8, Int(nameBox.height * frame.height * 1.05)) : Int(frame.height * 0.18)) }
         let logoW = logo.map { CGFloat($0.width) / frame.width } ?? 0
         let logoH = logo.map { CGFloat($0.height) / frame.height } ?? 0

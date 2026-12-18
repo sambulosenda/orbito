@@ -768,7 +768,14 @@ extension AgentBridge {
                 model.selectedTitle = nil
                 model.editingTitle = nil
             }
-            if let name = cardName { model.endOnCard(name: name, line: made.first { $0.words != nil }?.words ?? "") }
+            if let name = cardName {
+                // An end card already made (its line and length set with edit_cards) keeps them:
+                // a board made again after it reset both.
+                let had = model.cards.outro && model.cards.outroStyle == .endCard ? model.cards : nil
+                let line = had.map(\.outroLine).flatMap { $0.isEmpty ? nil : $0 } ?? made.first { $0.words != nil }?.words ?? ""
+                model.endOnCard(name: name, line: line)
+                if let had { model.cards.outroDuration = had.outroDuration }
+            }
             model.applyDirector(plan: finalPlan)
             if !model.isLocked(.titles), !model.offLanes.contains(.titles) {
                 let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
