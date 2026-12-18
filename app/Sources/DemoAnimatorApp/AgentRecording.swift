@@ -76,17 +76,13 @@ extension AgentBridge {
                                               "note": made ? "It's in the pose." : "The simulator hasn't shown the fold: gesture look shows whether it has now. If the screen stays black, the simulator is stuck: cancel the take and restart the simulator."]) { $1 }
         case "stop":
             guard let model = recorder, let recording = model.screenRecordingURL else { throw Refusal("NOT_RECORDING", "Nothing is being recorded.") }
-            let clipsBefore = model.footage?.clips.count
-            model.stopRecording()
-            // Open once its file is finished (a foldable's pieces joined) and its first pass done,
-            // or once it's on this project's timeline (a take with no touches, into a project).
+            // Always a project of its own, as the tool says: the window it was started from may
+            // hold another recording (even another device's), and adding to it would ask the user.
+            model.stopRecording(ownWindow: true)
+            // Open once its file is finished (a foldable's pieces joined) and its first pass done.
             var opened: AppModel?
             for _ in 0..<900 {
                 try await Task.sleep(for: .milliseconds(100))
-                if let before = clipsBefore, let clips = model.footage?.clips, clips.count > before,
-                   clips.contains(where: { $0.url.standardizedFileURL == recording.standardizedFileURL }) {
-                    opened = model; break
-                }
                 if let found = models.first(where: { $0.input?.standardizedFileURL == recording.standardizedFileURL }) {
                     if found.preview.duration > 0, !found.detectingTaps { opened = found; break }
                 } else if !model.recordingStatus.isEmpty {
@@ -98,9 +94,7 @@ extension AgentBridge {
                 "recording": recording.path,
                 "taps": opened.touches.tracks.count,
                 "folds": opened.foldMarkers.count,
-                "note": opened === model && clipsBefore != nil
-                    ? "It's on this project's timeline at the playhead: describe_project shows its clips."
-                    : "It's open as this project: describe_project shows its clips (the still time already cut), taps and folds.",
+                "note": "It's open as this project: describe_project shows its clips (the still time already cut), taps and folds.",
             ]) { $1 }
         case "cancel":
             guard let model = recorder else { throw Refusal("NOT_RECORDING", "Nothing is being recorded.") }
