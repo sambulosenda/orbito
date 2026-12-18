@@ -3,10 +3,14 @@ import SwiftUI
 
 /// The bottom panel: tools, transport and zoom on top; then the ruler, the event track (titles,
 /// camera moves, blurs), the video with its taps, and the music. Drag the top edge to resize:
-/// extra height goes to the filmstrip.
+/// extra height goes to the filmstrip. It takes at most `maxShare` of the column it's in, so the
+/// preview keeps its room however many tracks there are: past that, the tracks scroll.
 struct TimelinePanel: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
+    /// The canvas column's height (preview and timeline); 0 before it's measured.
+    var available: CGFloat = 0
+    static let maxShare: CGFloat = 0.55
     @AppStorage("timelineHeight") private var storedHeight: Double = 236
     @State private var pinchBase: CGFloat = 1
     @State private var resizeOrigin: Double?
@@ -29,15 +33,25 @@ struct TimelinePanel: View {
         // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
         let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
         let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + maxVideo
-        let height = min(max(CGFloat(storedHeight), minHeight), maxHeight)
-        let videoHeight = height - TimelineMetrics.gripHeight - TimelineMetrics.headerHeight - fixed
+        // Never more than its share of the column, nor less than the bar and a couple of rows.
+        let chrome = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight
+        let floor = chrome + TimelineMetrics.rulerHeight + 2 * TimelineMetrics.eventRow + TimelineMetrics.trackGap * 2
+        let cap = available > 0 ? max(floor, available * Self.maxShare) : .greatestFiniteMagnitude
+        // As short as its tracks allow, unless the cap is shorter still.
+        let hi = min(maxHeight, cap), lo = min(minHeight, hi)
+        let height = min(max(CGFloat(storedHeight), lo), hi)
+        // Shorter than every track needs: the filmstrip at its smallest and the tracks scroll.
+        let overflows = height < minHeight - 0.5
+        let videoHeight = overflows ? (preview.isStill ? 40 : TimelineMetrics.minVideo) : height - chrome - fixed
+        let tracksHeight = fixed + videoHeight
 
         VStack(spacing: 0) {
-            grip(min: minHeight, max: maxHeight, current: height)
+            grip(min: lo, max: hi, current: height)
             TimelineHeader(preview: preview)
                 .frame(height: TimelineMetrics.headerHeight)
                 .padding(.horizontal, TimelineMetrics.horizontalInset)
                 .overlay(alignment: .bottom) { Divider() } // the bar ends here; the ruler starts below
+            ScrollView(.vertical, showsIndicators: overflows) {
             HStack(alignment: .top, spacing: 0) {
             TrackLabels(preview: preview, videoHeight: videoHeight)
                 .frame(width: TrackLabels.width)
@@ -107,6 +121,10 @@ struct TimelinePanel: View {
                 .onChanged { v in model.timelineZoom = min(12, max(1, pinchBase * v.magnification)) }
                 .onEnded { _ in pinchBase = model.timelineZoom })
             }
+            // Its own height: in a scroll view the lanes' GeometryReader is offered none.
+            .frame(height: tracksHeight, alignment: .top)
+            }
+            .scrollDisabled(!overflows)
         }
         .frame(height: height)
         .background(.bar)
