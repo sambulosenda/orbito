@@ -741,6 +741,18 @@ extension AgentBridge {
                     t.text = words
                     t.start = a + 0.15
                     t.duration = max(Review.readingTime(words), b - a - 0.3)
+                    // Over a close shot, in front with a backing of its own: behind the device (a
+                    // tall template's headline) the close-up hides it, and the director then pulls
+                    // the shot back wide to show it, so the board framed close played wide.
+                    if close[i], t.depth == .back {
+                        t.depth = .front
+                        if !Review.carriesItsOwnContrast(t) {
+                            let light = 0.3 * t.color.r + 0.59 * t.color.g + 0.11 * t.color.b > 0.5
+                            t.background = .pill
+                            t.backgroundColor = light ? Rgb(r: 0.07, g: 0.07, b: 0.09) : Rgb(r: 1, g: 1, b: 1)
+                            t.shadow = false
+                        }
+                    }
                     added.append(t)
                 }
                 // With the device to one side of a wide frame, the words go on the other side (as a
