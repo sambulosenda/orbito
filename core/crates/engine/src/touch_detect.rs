@@ -173,11 +173,38 @@ impl TouchDetector {
         };
         kept.retain(|t| (t.r - radius_px).abs() <= 2.5);
         kept.sort_by(|a, b| a.points[0].t.total_cmp(&b.points[0].t));
+        drop_bursts(&mut kept);
         DetectedTouches {
             tracks: kept.into_iter().map(|t| TouchTrack { points: t.points }).collect(),
             radius: radius_px / self.h as f32,
         }
     }
+}
+
+/// Drops every group of three or more tracks that start together (within two frames at 30 fps).
+/// A person touches with one finger, or two in a pinch: a crowd of discs appearing at once is a
+/// particle effect in the app (confetti on a solved puzzle), not touches. `tracks` is sorted by
+/// start time.
+fn drop_bursts(tracks: &mut Vec<Track>) {
+    const TOGETHER: f32 = 2.5 / 30.0;
+    let starts: Vec<f32> = tracks.iter().map(|t| t.points[0].t).collect();
+    let mut keep = vec![true; tracks.len()];
+    let mut i = 0;
+    while i < starts.len() {
+        let mut j = i + 1;
+        while j < starts.len() && starts[j] - starts[j - 1] <= TOGETHER {
+            j += 1;
+        }
+        if j - i >= 3 {
+            keep[i..j].iter_mut().for_each(|k| *k = false);
+        }
+        i = j;
+    }
+    let mut n = 0;
+    tracks.retain(|_| {
+        n += 1;
+        keep[n - 1]
+    });
 }
 
 fn luma_of(px: &[u8], w: usize, h: usize) -> Vec<f32> {
@@ -383,6 +410,11 @@ mod tests {
 
     /// A white UI frame with a grey translucent dot at (cx, cy).
     fn frame(w: usize, h: usize, dot: Option<(f32, f32, f32)>) -> Vec<u8> {
+        frame_dots(w, h, dot.as_slice())
+    }
+
+    /// A white UI frame with grey translucent dots at each (cx, cy, r).
+    fn frame_dots(w: usize, h: usize, dots: &[(f32, f32, f32)]) -> Vec<u8> {
         let mut px = vec![245u8; w * h * 4];
         // Some UI lines, which should not be detected.
         for y in (20..h).step_by(37) {
@@ -391,7 +423,7 @@ mod tests {
                 px[i..i + 3].copy_from_slice(&[60, 60, 60]);
             }
         }
-        if let Some((cx, cy, r)) = dot {
+        for &(cx, cy, r) in dots {
             for y in 0..h {
                 for x in 0..w {
                     if ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt() <= r {
@@ -444,6 +476,25 @@ mod tests {
             det.push_frame(i as f32 / 30.0, &frame(w, h, dot));
         }
         assert!(det.finish().tracks.is_empty());
+    }
+
+    #[test]
+    fn ignores_a_burst_of_discs_but_keeps_a_pinch() {
+        // Found 2026-12-18 on a Simulator take: confetti on a solved puzzle came out as nine taps
+        // in one instant. Two fingers at once (a pinch) are still touches.
+        let (w, h) = (200usize, 430usize);
+        let mut det = TouchDetector::new(w as u32, h as u32);
+        for i in 0..90 {
+            let dots: Vec<(f32, f32, f32)> = match i {
+                10..=12 => vec![(40.0, 80.0, 8.0), (100.0, 60.0, 8.0), (160.0, 90.0, 8.0), (70.0, 150.0, 8.0)],
+                50..=58 => vec![(70.0, 300.0, 8.0), (130.0, 300.0, 8.0)],
+                _ => vec![],
+            };
+            det.push_frame(i as f32 / 30.0, &frame_dots(w, h, &dots));
+        }
+        let found = det.finish();
+        assert_eq!(found.tracks.len(), 2, "{:?}", found.tracks.iter().map(|t| t.points[0].t).collect::<Vec<_>>());
+        assert!(found.tracks.iter().all(|t| t.points[0].t > 1.5));
     }
 
     #[test]
