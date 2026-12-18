@@ -9,6 +9,8 @@ struct CanvasView: View {
     /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
     private let showsTimeline: Bool
     @State private var dropTargeted = false
+    /// The canvas column's height, preview and timeline together: the timeline takes at most part of it.
+    @State private var columnHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
@@ -183,12 +185,13 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil && showsTimeline {
-                TimelinePanel(preview: preview)
+                TimelinePanel(preview: preview, available: columnHeight)
             } else if model.input != nil {
                 // Style and Share have no timeline: a way to play and to look through the video.
                 PlaybackBar(preview: preview)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
     }
 }
 
