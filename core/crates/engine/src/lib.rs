@@ -3146,9 +3146,12 @@ impl Engine {
                 let c = lin4(st.shadow_tint);
                 [c[0], c[1], c[2], if st.shadow_tinted { 1.0 } else { 0.0 }]
             },
+            // No glow round a device that's out of the frame (a gap, a card on the scene's
+            // background): the background would draw its outline with nothing in it.
             device_glow: {
                 let c = lin4(st.glow_color);
-                [c[0], c[1], c[2], st.glow.clamp(0.0, 1.0)]
+                let strength = if self.primary_visible(t) { st.glow.clamp(0.0, 1.0) } else { 0.0 };
+                [c[0], c[1], c[2], strength]
             },
             shadow_geo: [
                 // A laptop or a 3D desk stage stands on the floor, its shadow under its base.
@@ -5009,6 +5012,20 @@ mod multi_device_tests {
         assert!(engine.device_outline(2.5, 320.0 / 180.0).is_none());
         engine.set_primary_hidden(Vec::new());
         assert!(engine.primary_visible(2.5));
+    }
+
+    /// A device out of the frame takes its glow with it: no outline of light left where it was.
+    #[test]
+    fn a_hidden_device_has_no_glow() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.glow = 0.8;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_primary_hidden(vec![(2.0, 3.0)]);
+        assert!((engine.globals_at(1.0).device_glow[3] - 0.8).abs() < 1e-6);
+        assert_eq!(engine.globals_at(2.5).device_glow[3], 0.0);
+        assert!((engine.globals_at(3.5).device_glow[3] - 0.8).abs() < 1e-6);
     }
 
     #[test]
