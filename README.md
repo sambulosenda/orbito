@@ -4,6 +4,14 @@ Native macOS app for turning screen recordings and iOS Simulator captures into s
 
 Website: [bezelcut.com](https://bezelcut.com) (formerly Orbito).
 
+## Install
+
+Download [Bezelcut.dmg](https://bezelcut.com/Bezelcut.dmg) directly, or install via Homebrew (also links `bezelcut-mcp` onto your `PATH`):
+
+```bash
+brew install --cask sambulosenda/tap/bezelcut
+```
+
 ## Requirements
 
 - macOS 14 Sonoma or later on Apple silicon (`arm64`)
@@ -56,3 +64,4 @@ cd site && npm run build
 
 - `./scripts/release.sh` — builds, signs (Developer ID), notarises, and packs `build/releases/Bezelcut-<version>.dmg`
 - `./scripts/deploy-site.sh` — builds `site/`, updates Sparkle `appcast.xml` if needed, deploys to Cloudflare Workers, and verifies Range `206` video playback and `orbitostudio.app` `301` redirects
+- `./scripts/update-homebrew.sh` — bumps `Casks/bezelcut.rb` in `sambulosenda/homebrew-tap` to the latest DMG version and SHA-256

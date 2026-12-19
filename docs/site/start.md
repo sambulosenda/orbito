@@ -7,6 +7,8 @@
 2. Drag Bezelcut to Applications.
 3. Open Bezelcut. macOS asks once whether to open an app downloaded from the internet; choose Open.
 
+Or install with Homebrew (also links `bezelcut-mcp` onto your `PATH`): `brew install --cask sambulosenda/tap/bezelcut`
+
 ## Make your first video
 1. Drop a screen recording or a screenshot onto the window, or click Import a File…. Bezelcut opens with its Welcome window (Window › Welcome to Bezelcut, ⇧⌘1).
 2. Bezelcut makes a first pass: long pauses shrink to a second and zooms go where you tapped. The toolbar says what it changed, and Undo takes it back.

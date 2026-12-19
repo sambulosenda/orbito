@@ -4,6 +4,7 @@
 
 - Website: https://bezelcut.com/
 - Direct download: https://bezelcut.com/Bezelcut.dmg
+- Homebrew: `brew install --cask sambulosenda/tap/bezelcut`
 - Requirements: macOS 14 Sonoma or later on Apple silicon (M1 or newer)
 - Pricing: Free to use with every feature and no time limit (small "Made with Bezelcut" mark on exports). Licence is $49 paid once (no subscription) for up to three Macs, including commercial and client work, all 1.x updates, and a 15-day refund via Polar.
 
