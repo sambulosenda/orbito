@@ -11,7 +11,7 @@ enum ShotScript {
         let env = ProcessInfo.processInfo.environment
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
         // Every run but the export one checks a plain recording, without the first pass on open.
-        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil || env["DEMO_ANIMATOR_SITE_STEPS"] != nil
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil || env["DEMO_ANIMATOR_SITE_STEPS"] != nil || env["DEMO_ANIMATOR_SITE_UI"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -108,6 +108,82 @@ enum ShotScript {
             model.preview.seek(to: t)
             await wait(0.8)
             await shot("step-share")
+
+            if let prevTab { UserDefaults.standard.set(prevTab, forKey: "presetTrayTab") }
+            else { UserDefaults.standard.removeObject(forKey: "presetTrayTab") }
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_SITE_UI=<video>: captures ui-style, ui-edit, ui-scene and ui-export for bezelcut.com.
+        if let video = env["DEMO_ANIMATOR_SITE_UI"] {
+            await appearance(true)
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow()?.makeKeyAndOrderFront(nil)
+            mainWindow()?.ignoresMouseEvents = true
+            let prevTab = UserDefaults.standard.string(forKey: "presetTrayTab")
+            UserDefaults.standard.set("Templates", forKey: "presetTrayTab")
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(1.0)
+            if let template = Template.all.first(where: { $0.name == "Midnight Studio" }) {
+                model.apply(template)
+            }
+            await wait(1.0)
+            model.endTemplatePreview()
+            model.directedSummary = nil
+            model.preview.pause()
+
+            func capture(_ name: String) async {
+                if let w = mainWindow() {
+                    NSApp.activate(ignoringOtherApps: true)
+                    w.makeKeyAndOrderFront(nil)
+                }
+                await wait(0.8)
+                let dst = out.appendingPathComponent(name + ".png")
+                if let w = mainWindow() {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", dst.path]
+                    try? p.run()
+                    p.waitUntilExit()
+                    if p.terminationStatus == 0, FileManager.default.fileExists(atPath: dst.path) {
+                        print("shot \(name) (screencapture)")
+                        fflush(stdout)
+                        return
+                    }
+                }
+                save(dst, preview: model.preview)
+                print("shot \(name) (fallback)")
+                fflush(stdout)
+            }
+
+            // 1. Style mode (Templates tray + Device inspector)
+            model.switchMode(to: .style)
+            model.inspectorTab = .item
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 6.96))
+            await capture("ui-style")
+
+            // 2. Edit mode (Timeline + Device inspector showing Size & Position)
+            model.switchMode(to: .edit)
+            model.inspectorTab = .item
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 2.99))
+            await capture("ui-edit")
+
+            // 3. Edit mode + 3D Stage inspector (wide Midnight Studio desk + Oak legible + single active ring)
+            model.inspectorTab = .scene
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.3), 20.6))
+            await capture("ui-scene")
+
+            // 4. Export mode (batch presets: YouTube 4K, Reels & TikTok, App Store Preview)
+            model.batchPresets = ["youtube-4k", "reels", "app-store"]
+            model.exportFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies")
+            model.switchMode(to: .share)
+            model.preview.pause()
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 2.3))
+            await capture("ui-export")
 
             if let prevTab { UserDefaults.standard.set(prevTab, forKey: "presetTrayTab") }
             else { UserDefaults.standard.removeObject(forKey: "presetTrayTab") }
