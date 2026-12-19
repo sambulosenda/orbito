@@ -4,6 +4,17 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.8, 18 December 2026
+
+- **Gaps and tracks on the timeline**: ⌫ deletes a clip and leaves a gap, where the background shows with the device out of the frame; ⇧⌫ closes it up. Drag a clip onto another device track or a new one, and slide clips in time with the Position tool (P) without moving their neighbours.
+- **Edit from the keyboard**: ↑ and ↓ jump between cuts, ⇧↑ and ⇧↓ between taps, , and . nudge, J, K and L shuttle, ⌥[ and ⌥] trim to the playhead, and ⇧⌘B splits every track at once.
+- **Text and caption presets**: 21 title looks and 14 caption looks, each with its own animation, in a grid of previews. Karaoke, Social, Highlighter, Neon and more for captions; save any look as your own and apply it to every title.
+- **More ways to style a title**: A box hugging each line, background opacity and corners, an inside border, gradients for the letters and the background, and all capitals.
+- **Tap shapes and sideways footage**: Taps can show as a ripple, a dot or a ring at any opacity, and Crop Edges turns a recording a quarter at a time, with its taps, blurs and crop turning with it.
+- **A timeline that leaves the preview its room**: With many tracks the timeline stops at about half the window and its tracks scroll, so the preview no longer shrinks to a sliver.
+- **More for agents**: Agents can see what you've selected and where the playhead is, take you to a clip, show their progress in the toolbar, check their own camera motion, edit the recording's taps, blurs and crop, key custom camera and device moves, edit caption lines, and export part of the video, a quick preview, 1440p, HEVC or a bitrate cap.
+- **Fixes**: A hidden device no longer leaves its glow behind on a card, confetti and other bursts are no longer read as taps, an end card keeps its line when a board is made again, and titles accept New York, SF Pro Rounded and SF Mono.
+
 ## 1.7, 16 December 2026
 
 - **Click a window to record it**: Record Window or Screen (⇧⌘R) puts brackets over the window under your pointer: click it, and recording starts after a two-second countdown you can cancel. A red outline and a REC chip with Stop show what's being recorded. Space records the whole screen, with your desktop icons hidden if you like, and Record Again (⌥⌘R) goes straight back to the last window.

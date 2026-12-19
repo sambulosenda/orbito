@@ -2,7 +2,7 @@ export const SITE = {
   name: 'Bezelcut',
   alternateName: 'Orbito',
   url: 'https://bezelcut.com',
-  version: '1.7.0',
+  version: '1.8.0',
   price: 49,
   priceCurrency: 'USD',
   email: 'sambulosendas@gmail.com',

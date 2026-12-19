@@ -27,6 +27,6 @@
 - [Bezelcut vs Rotato](https://bezelcut.com/vs/rotato): Bezelcut compared with Rotato on price, updates, recording, camera motion and MCP.
 - [Bezelcut vs Matte](https://bezelcut.com/vs/matte): Bezelcut ($49 once, macOS 14+) compared with Matte ($96 a year or $199 lifetime, macOS 15+).
 - [Getting started](https://bezelcut.com/start): Download Bezelcut and make your first demo video.
-- [What's new](https://bezelcut.com/whats-new): Release notes and version history (v1.0 through v1.7).
+- [What's new](https://bezelcut.com/whats-new): Release notes and version history (v1.0 through v1.8).
 - [Support](https://bezelcut.com/support): Common questions, licence management, and contact details.
 - [Privacy](https://bezelcut.com/privacy): Local-only processing and licence/update check details.
