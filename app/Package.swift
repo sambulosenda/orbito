@@ -43,5 +43,6 @@ let package = Package(
                           swiftSettings: appStore ? [.define("APP_STORE")] : []),
         // `swift test`. The CLI and MCP server are dependencies so end-to-end checks always run the build under test.
         .testTarget(name: "AnimatorKitTests", dependencies: ["AnimatorKit", "demo-animator-cli", "bezelcut-mcp"]),
+        .testTarget(name: "DemoAnimatorAppTests", dependencies: ["DemoAnimatorApp", "AnimatorKit"]),
     ]
 )
