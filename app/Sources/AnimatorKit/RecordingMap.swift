@@ -172,14 +172,26 @@ public enum RecordingAnalysis {
         }
     }
 
+    /// Top-left normalised bounds of an observation, using the quad's edge height so slight
+    /// rotation on a wide line doesn't inflate its measured font size.
+    private static func lineRect(_ o: VNRecognizedTextObservation, aspect: CGFloat) -> CGRect {
+        let b = o.boundingBox
+        let left = hypot((o.topLeft.x - o.bottomLeft.x) * aspect, o.topLeft.y - o.bottomLeft.y)
+        let right = hypot((o.topRight.x - o.bottomRight.x) * aspect, o.topRight.y - o.bottomRight.y)
+        let edge = 0.5 * (left + right)
+        let h = edge > 0 ? min(b.height, edge) : b.height
+        let midY = 1 - (b.minY + b.maxY) / 2
+        return CGRect(x: b.minX, y: midY - h / 2, width: b.width, height: h)
+    }
+
     /// A screen's heading (the largest words in its top third, past the status bar and not a
     /// clock) and its other most prominent words, in reading order.
     static func heading(_ image: CGImage) -> (title: String?, words: [String]) {
+        let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
         let lines: [(rect: CGRect, text: String)] = ScreenText.read(image).compactMap { o in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces),
                   s.count >= 2, s.rangeOfCharacter(from: .letters) != nil else { return nil }
-            let b = o.boundingBox
-            return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), s)
+            return (lineRect(o, aspect: aspect), s)
         }
         let tall = image.height > image.width
         // Words, not a figure ("23.5 km") or a clock.
@@ -208,7 +220,11 @@ public enum RecordingAnalysis {
             grew = false
             for l in lines where !block.contains(where: { $0.text == l.text && $0.rect == l.rect }) {
                 let h = line.rect.height
-                let alike = abs(size(l) - size(line)) < 0.2 * size(line)
+                let s = size(l)
+                // Same size as the heading, or continuing a neighbouring line that already joined
+                // (so a paragraph under a title grows past three lines and is rejected as a whole).
+                let alike = abs(s - size(line)) < 0.15 * size(line)
+                    || block.dropFirst().contains { m in abs(s - size(m)) < 0.1 * size(m) }
                 // (Lines read tight to their letters: a heading's next line starts up to about a
                 // line's height below.)
                 let near = l.rect.minY < box.maxY + 0.9 * h && l.rect.maxY > box.minY - 0.9 * h
@@ -241,11 +257,11 @@ public enum RecordingAnalysis {
     /// The largest words anywhere on a frame (where a scroll comes to rest: the section it reaches).
     static func prominent(_ image: CGImage) -> String? {
         let tall = image.height > image.width
+        let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
         let lines = ScreenText.read(image).compactMap { o -> (rect: CGRect, text: String)? in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), s.count >= 3, wordy(s),
                   !tall || 1 - o.boundingBox.maxY > 0.045 else { return nil }
-            let b = o.boundingBox
-            return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), s)
+            return (lineRect(o, aspect: aspect), s)
         }
         // The largest (the topmost of those as large: a list's first row).
         guard let top = lines.max(by: { (size($0), -$0.rect.minY) < (size($1), -$1.rect.minY) }) else { return nil }

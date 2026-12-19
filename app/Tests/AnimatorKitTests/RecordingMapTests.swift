@@ -49,4 +49,18 @@ final class RecordingMapTests: XCTestCase {
         XCTAssertFalse(RecordingAnalysis.wordy("9:41"))
         XCTAssertTrue(RecordingAnalysis.wordy("Morning run"))
     }
+
+    /// Even when OCR boxes for the first lines of a paragraph sit close to the title's measured
+    /// height (as Vision `.accurate` can do on wide lines), the paragraph chains past three lines
+    /// and the title is returned on its own.
+    func testJoinedRejectsParagraphContinuingPastTitleTolerance() {
+        let title = (rect: CGRect(x: 0.07, y: 0.24, width: 0.26, height: 0.0262), text: "General")
+        let lines: [(rect: CGRect, text: String)] = [
+            title,
+            (CGRect(x: 0.07, y: 0.28, width: 0.82, height: 0.0295), "Manage your overall setup and"),
+            (CGRect(x: 0.07, y: 0.315, width: 0.84, height: 0.0292), "preferences for iPhone, such as"),
+            (CGRect(x: 0.07, y: 0.35, width: 0.80, height: 0.0278), "software updates and language."),
+        ]
+        XCTAssertEqual(RecordingAnalysis.joined(title, in: lines).text, "General")
+    }
 }

@@ -137,11 +137,14 @@ final class GapExportTests: XCTestCase {
             CGImageDestinationAddImage(dest, image, nil)
             XCTAssertTrue(CGImageDestinationFinalize(dest))
             let p = try pixels(of: url)
+            // Solid backgrounds still carry the shader's built-in 0.35 radial vignette (~26 L1 RGB
+            // from corner to centre on (0.2, 0.4, 0.6)); 48 clears the vignette on any encoder
+            // while still catching the device, bezel and shadow.
             let bg = (p.bytes[0], p.bytes[1], p.bytes[2])
             var off = 0
             for i in stride(from: 0, to: p.bytes.count, by: 4) {
                 let d = abs(Int(p.bytes[i]) - Int(bg.0)) + abs(Int(p.bytes[i + 1]) - Int(bg.1)) + abs(Int(p.bytes[i + 2]) - Int(bg.2))
-                if d > 24 { off += 1 }
+                if d > 48 { off += 1 }
             }
             return Double(off) / Double(p.width * p.height)
         }
