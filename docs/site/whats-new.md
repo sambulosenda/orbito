@@ -4,6 +4,13 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.8.1, 19 December 2026
+
+- **Cleaner toolbar and inspector**: One `Export…` button in the top bar alongside `Style | Edit` and `Auto-Create…`, secondary clip tools (`Freeze Frame`, `Trim Pauses…`, `Delete Clip`) tucked into a menu on compact widths, stronger contrast on bright background tiles such as `Oak`, one active selection ring across Stage and Scene, and asynchronous photo thumbnails.
+- **Smoother 60 fps playback**: Playhead updates are isolated to the overlays that need them instead of re-evaluating unrelated inspector and canvas views on every frame.
+- **Built-in problem reporting**: `Help › Report a Problem…` opens a prefilled email with your Bezelcut version, macOS version and Mac model, and finished free exports keep the watermark upgrade option and licence terms beside the export summary.
+- **Fixes**: Changes made right after Undo or Redo are no longer dropped, Return in the window picker only fires while picking, screen heading detection measures inked glyph height so wide paragraphs no longer outrank titles on macOS 26, and the local agent bridge enforces message limits without blocking background threads.
+
 ## 1.8, 18 December 2026
 
 - **Gaps and tracks on the timeline**: ⌫ deletes a clip and leaves a gap, where the background shows with the device out of the frame; ⇧⌫ closes it up. Drag a clip onto another device track or a new one, and slide clips in time with the Position tool (P) without moving their neighbours.
