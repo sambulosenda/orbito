@@ -72,23 +72,8 @@ struct CanvasCamera: View {
             }
         }
         .overlay(alignment: .bottom) {
-            Label(hint, systemImage: isDevice ? "iphone.gen3" : "video.fill")
-                .font(.callout)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .floatingGlass(in: Capsule())
-                .padding(.bottom, 64) // above the selection's toolbar, which sits along the bottom edge
-                .allowsHitTesting(false)
+            CameraPoseHint(preview: preview, shot: selectedShot)
         }
-    }
-
-    private var hint: String {
-        let (move, zoom) = isDevice ? ("rings turn it · arrows move it", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
-        guard let shot = selectedShot, let i = keyIndex(in: shot) else {
-            return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
-        }
-        let n = shot.keys.sorted { $0.at < $1.at }.firstIndex { $0.id == shot.keys[i].id }.map { $0 + 1 } ?? 1
-        return "Keyframe \(n) · drag to turn · \(move) · \(zoom)"
     }
 
     private var isDevice: Bool { selectedShot?.isDevice ?? false }
@@ -295,6 +280,38 @@ private struct DevicePath: View {
     private func point(at local: Double) -> CGPoint? {
         guard let f = preview.framePoint(at: shot.start + local * shot.duration, x: 0.5, y: 0.5) else { return nil }
         return CGPoint(x: f.x * size.width, y: f.y * size.height)
+    }
+}
+
+/// Isolates playhead-dependent keyframe hint text so 60 fps playback doesn't invalidate CanvasCamera's gesture layer.
+private struct CameraPoseHint: View {
+    let preview: PreviewController
+    let shot: CameraShot?
+
+    private var isDevice: Bool { shot?.isDevice ?? false }
+
+    private var text: String {
+        let (move, zoom) = isDevice ? ("rings turn it · arrows move it", "pinch to scale") : ("⌥-drag to look across", "pinch to zoom")
+        guard let shot else {
+            return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
+        }
+        let local = (preview.time - preview.trimStart - shot.start) / max(shot.duration, 0.01)
+        let snap = (1.0 / 30) / max(shot.duration, 0.01)
+        guard let i = shot.keys.indices.first(where: { abs(shot.keys[$0].at - local) <= snap }) else {
+            return "Drag to pose the \(isDevice ? "device" : "camera") · \(move) · \(zoom)"
+        }
+        let n = shot.keys.sorted { $0.at < $1.at }.firstIndex { $0.id == shot.keys[i].id }.map { $0 + 1 } ?? 1
+        return "Keyframe \(n) · drag to turn · \(move) · \(zoom)"
+    }
+
+    var body: some View {
+        Label(text, systemImage: isDevice ? "iphone.gen3" : "video.fill")
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .floatingGlass(in: Capsule())
+            .padding(.bottom, 64) // above the selection's toolbar, which sits along the bottom edge
+            .allowsHitTesting(false)
     }
 }
 

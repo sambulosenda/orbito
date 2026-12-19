@@ -1,4 +1,5 @@
 import AnimatorKit
+import Combine
 import SwiftUI
 
 /// The bottom panel: tools, transport and zoom on top; then the ruler, the event track (titles,
@@ -549,10 +550,12 @@ struct HeaderLayout: Layout {
     }
 }
 
-/// Icon-only tools, one style: split, speed, freeze, delete, pauses.
+/// Icon-only tools, one style: mode, split, speed, plus secondary clip actions grouped under a menu.
 struct ClipTools: View {
     @Environment(AppModel.self) private var model
     var labels = 0
+    @State private var showingPauses = false
+    @AppStorage("pauseKeep") private var pauseKeep = 0.6
 
     var body: some View {
         HStack(spacing: 2) {
@@ -561,53 +564,79 @@ struct ClipTools: View {
             ToolButton(symbol: "scissors", title: labels > 0 ? "Split" : nil, help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
             // Speed, freeze, delete clip and pauses only mean something for recordings.
             if !model.preview.isStill {
-            Group {
-            Menu {
-                ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
-                    Toggle(String(format: "%g×", x), isOn: Binding(
-                        get: { model.speedAtPlayhead == x },
-                        set: { _ in model.setClipSpeed(x) }))
-                }
-            } label: {
-                ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil, name: "Speed")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Speed of the selected clip")
-            .accessibilityLabel("Speed")
-            Menu {
-                ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
-                    Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
-                }
-            } label: {
-                ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil, name: "Freeze frame")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Hold the frame at the playhead (⇧⌘F)")
-            .accessibilityLabel("Freeze frame")
-            ToolButton(symbol: "rectangle.badge.minus", title: labels > 1 ? "Delete Clip" : nil, help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
-                .disabled(!model.canDeleteClip)
-            if labels > 1 {
-                TrimPausesButton()
-                    .labelStyle(.titleAndIcon)
+                Group {
+                    Menu {
+                        ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
+                            Toggle(String(format: "%g×", x), isOn: Binding(
+                                get: { model.speedAtPlayhead == x },
+                                set: { _ in model.setClipSpeed(x) }))
+                        }
+                    } label: {
+                        ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil, name: "Speed")
+                    }
+                    .menuStyle(.button)
                     .buttonStyle(.borderless)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 5)
-                    .frame(height: 26)
-            } else {
-                TrimPausesButton()
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 14))
-                    .frame(width: 30, height: 26)
-            }
-            }
-            .disabled(!model.canEdit)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Speed of the selected clip")
+                    .accessibilityLabel("Speed")
+
+                    if labels > 0 {
+                        Menu {
+                            ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                                Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                            }
+                        } label: {
+                            ToolIcon(symbol: "snowflake", title: "Freeze", name: "Freeze frame")
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.borderless)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Hold the frame at the playhead (⇧⌘F)")
+                        .accessibilityLabel("Freeze frame")
+                        ToolButton(symbol: "rectangle.badge.minus", title: labels > 1 ? "Delete Clip" : nil, help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
+                            .disabled(!model.canDeleteClip)
+                        TrimPausesButton()
+                            .labelStyle(.titleAndIcon)
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 5)
+                            .frame(height: 26)
+                    } else {
+                        // Compact mode keeps secondary clip operations tucked in one menu so the
+                        // header stays readable for non-editors and leaves room for Overlays/Animations labels.
+                        Menu {
+                            Menu("Freeze Frame") {
+                                ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                                    Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                                }
+                            }
+                            Button("Trim Pauses…") {
+                                showingPauses = true
+                                if model.pauses == nil { model.findPauses() }
+                            }
+                            Divider()
+                            Button("Delete Clip at Playhead", role: .destructive) { model.deleteClipAtPlayhead() }
+                                .disabled(!model.canDeleteClip)
+                        } label: {
+                            ToolIcon(symbol: "ellipsis.circle", title: nil, name: "More Clip Actions")
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.borderless)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Freeze frame (⇧⌘F), trim pauses, or delete clip (⌘⌫)")
+                        .accessibilityLabel("More clip actions")
+                        .popover(isPresented: $showingPauses, arrowEdge: .bottom) {
+                            PausePopover(keep: $pauseKeep) { showingPauses = false }
+                                .environment(model)
+                        }
+                        .onChange(of: showingPauses) { _, open in model.pausePreviewKeep = open ? pauseKeep : nil }
+                        .onChange(of: pauseKeep) { _, k in if showingPauses { model.pausePreviewKeep = k } }
+                    }
+                }
+                .disabled(!model.canEdit)
             }
         }
         .foregroundStyle(.primary)

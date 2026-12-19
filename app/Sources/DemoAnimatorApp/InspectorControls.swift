@@ -420,6 +420,9 @@ struct InspectorTiles<Value: Hashable>: View {
     /// and centred with the name under it (icons).
     var fills = false
     var showsTitles = true
+    /// False dims the selected border to a neutral outline (used when a mutually exclusive section
+    /// elsewhere is the active one, so two "active" red outlines never compete).
+    var highlightSelection = true
     /// Called with the tile under the pointer (nil when it leaves), for a live preview.
     var onHover: ((Value?) -> Void)?
     @State private var hover = HoverReporter<Value>()
@@ -428,7 +431,8 @@ struct InspectorTiles<Value: Hashable>: View {
         let _ = (hover.report = onHover)
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
             ForEach(items) { item in
-                Tile(item: item, selected: item.value == selection, height: height, fills: fills,
+                Tile(item: item, selected: item.value == selection, highlightSelection: highlightSelection,
+                     height: height, fills: fills,
                      showsTitle: showsTitles,
                      hovered: onHover == nil ? nil : { hover.changed(item.value, inside: $0) }) { selection = item.value }
             }
@@ -441,6 +445,7 @@ struct InspectorTiles<Value: Hashable>: View {
     private struct Tile: View {
         let item: TileItem<Value>
         let selected: Bool
+        let highlightSelection: Bool
         let height: CGFloat
         let fills: Bool
         let showsTitle: Bool
@@ -450,6 +455,10 @@ struct InspectorTiles<Value: Hashable>: View {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let borderColor: Color = selected
+                ? (highlightSelection ? Color.accentColor : Color.primary.opacity(0.28))
+                : Color.primary.opacity(0.08)
+            let borderWidth: CGFloat = selected ? (highlightSelection ? 2 : 1.5) : 1
             Button(action: action) {
                 ZStack(alignment: .bottom) {
                     shape.fill(Color.primary.opacity(hovering ? 0.1 : 0.06))
@@ -459,7 +468,11 @@ struct InspectorTiles<Value: Hashable>: View {
                             .overlay { item.art.environment(\.tileHovered, hovering) }
                             .clipped()
                         if showsTitle {
-                            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0.25),
+                                .init(color: .black.opacity(0.45), location: 0.65),
+                                .init(color: .black.opacity(0.84), location: 1.0),
+                            ], startPoint: .top, endPoint: .bottom)
                         }
                     } else {
                         item.art
@@ -474,14 +487,14 @@ struct InspectorTiles<Value: Hashable>: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                             .foregroundStyle(fills ? Color.white : selected ? Color.primary : Color.secondary)
+                            .shadow(color: fills ? .black.opacity(0.65) : .clear, radius: 1.5, y: 1)
                             .padding(.horizontal, 3)
                             .padding(.bottom, 5)
                     }
                 }
                 .frame(height: height)
                 .clipShape(shape)
-                .overlay(shape.strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.08),
-                                            lineWidth: selected ? 2 : 1))
+                .overlay(shape.strokeBorder(borderColor, lineWidth: borderWidth))
                 .contentShape(shape)
             }
             .buttonStyle(.plain)

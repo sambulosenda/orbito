@@ -138,13 +138,13 @@ final class NoteSession {
     /// title, a caption, text read off the recording) reach the agent with the note, so it's
     /// given nothing that writes files, opens or makes projects, records or drives a simulator:
     /// text planted in a recording can't make it do more than an edit Undo takes back.
-    private static let allowed = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
-                                  "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
-                                  "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
-                                  "polish_project", "generate_captions", "undo", "edit_recording"]
-    private static let refused = ["export_project", "save_project", "create_project", "open_project", "open_in_bezelcut",
-                                  "render_demo", "make_video", "make_videos_for_app", "record", "simulator_app",
-                                  "list_simulators", "gesture", "inspect_media", "analyze_recording"]
+    static let allowed = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
+                          "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
+                          "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
+                          "polish_project", "generate_captions", "undo", "edit_recording"]
+    static let refused = ["export_project", "save_project", "create_project", "open_project", "open_in_bezelcut",
+                          "render_demo", "make_video", "make_videos_for_app", "record", "simulator_app",
+                          "list_simulators", "gesture", "inspect_media", "analyze_recording"]
 
     private static var socket: URL { AgentLink.socketURL(bundleID: Bundle.main.bundleIdentifier ?? AgentLink.mainBundleID) }
 
@@ -694,9 +694,7 @@ struct NoteComposer: View {
                     .help("“This” in your note means " + about)
                 }
                 HStack(spacing: 10) {
-                    Label(formatTime(max(0, preview.time - preview.trimStart)), systemImage: "clock")
-                        .monospacedDigit()
-                        .help("The note is about this moment: move the playhead to change it")
+                    NotePlayheadClock(preview: preview)
                     if session.spot != nil {
                         Button { session.spot = nil } label: { Label("Pointing", systemImage: "xmark.circle.fill") }
                             .help("Stop pointing at the screen")
@@ -748,6 +746,17 @@ struct NoteComposer: View {
         guard !note.isEmpty, !model.notes.working else { return }
         text = ""
         model.notes.give(note, model: model)
+    }
+}
+
+/// Isolates 60 fps playhead timecode updates from the surrounding note composer and TextField.
+private struct NotePlayheadClock: View {
+    let preview: PreviewController
+
+    var body: some View {
+        Label(formatTime(max(0, preview.time - preview.trimStart)), systemImage: "clock")
+            .monospacedDigit()
+            .help("The note is about this moment: move the playhead to change it")
     }
 }
 

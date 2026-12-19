@@ -160,7 +160,7 @@ struct ContentView: View {
                     Button {
                         model.showMakeVideo = true
                     } label: {
-                        Label("Auto-Create & Export…", systemImage: "wand.and.sparkles")
+                        Label("Auto-Create…", systemImage: "wand.and.sparkles")
                             .labelStyle(.titleAndIcon)
                     }
                     .disabled(!model.canPolish)
@@ -169,15 +169,25 @@ struct ContentView: View {
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
-                if model.mode != .share && model.input != nil {
-                Button {
-                    model.switchMode(to: .share)
-                } label: {
-                    Label("Export…", systemImage: "square.and.arrow.up")
-                        .labelStyle(.titleAndIcon)
-                }
-                .modifier(ProminentToolbarButton())
-                .help("Choose where it's going and export (⌘E)")
+                if model.input != nil {
+                    if model.mode == .share {
+                        Button {
+                            model.switchMode(to: .edit)
+                        } label: {
+                            Label("Back to Edit", systemImage: "chevron.backward")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .help("Return to the timeline editor (⌘2)")
+                    } else {
+                        Button {
+                            model.switchMode(to: .share)
+                        } label: {
+                            Label("Export…", systemImage: "square.and.arrow.up")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .modifier(ProminentToolbarButton())
+                        .help("Choose where it's going and export (⌘E)")
+                    }
                 }
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }

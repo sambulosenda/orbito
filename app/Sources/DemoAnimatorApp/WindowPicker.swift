@@ -122,7 +122,7 @@ final class WindowPicker {
             case 53: // Esc
                 pickerLog.info("picker cancelled in \(String(describing: self.state.phase), privacy: .public)")
                 dismiss()
-            case 36, 76 where state.phase == .picking: // Return, Enter: what's under the pointer
+            case 36 where state.phase == .picking, 76 where state.phase == .picking: // Return, Enter: what's under the pointer
                 click()
             case 49 where state.phase == .picking: // Space
                 state.wholeDisplay.toggle()

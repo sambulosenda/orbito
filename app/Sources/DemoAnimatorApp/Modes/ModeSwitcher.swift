@@ -24,22 +24,22 @@ enum AppMode: String, CaseIterable, Identifiable {
     }
 }
 
-/// The toolbar's centre control.
+/// The toolbar's centre control: switches between Style and Edit (Export lives on its own primary button).
 struct ModeSwitcher: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Picker("Mode", selection: Binding(
-            get: { model.mode },
-            set: { model.switchMode(to: $0) })) {
-            ForEach(AppMode.allCases) { mode in
-                Text(mode.title).tag(mode).help(mode.guidance)
+        Picker("Mode", selection: Binding<AppMode?>(
+            get: { model.mode == .share ? nil : model.mode },
+            set: { if let next = $0 { model.switchMode(to: next) } })) {
+            ForEach([AppMode.style, .edit]) { mode in
+                Text(mode.title).tag(Optional(mode)).help(mode.guidance)
             }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .fixedSize() // natural width: a forced width left the segments off-centre in the capsule
         .disabled(model.input == nil)
-        .help("Style the look, edit the timeline, then export (⌘1, ⌘2, ⌘3)")
+        .help("Style the look or edit the timeline (⌘1, ⌘2; ⌘E to export)")
     }
 }
 

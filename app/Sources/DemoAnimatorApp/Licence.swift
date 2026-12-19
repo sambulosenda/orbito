@@ -284,7 +284,7 @@ struct LicenceSettings: View {
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Need a licence?")
-                                Text("Removes the “\(Watermark.text)” mark from every export.")
+                                Text("$49 once · up to 3 Macs · commercial work · 15-day refund. Removes the “\(Watermark.text)” mark.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
@@ -313,20 +313,24 @@ struct LicenceSettings: View {
     }
 }
 
-/// Beside an Export button, while exports carry the mark: says so, and where to take it off.
+/// Beside an Export button (or after a finished export), while exports carry the mark: says so,
+/// and where to take it off.
 struct WatermarkNotice: View {
+    var afterExport = false
     @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         if Licence.shared.marksExports {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Exports carry a small “\(Watermark.text)” mark.")
+                Text(afterExport
+                     ? "Want clean exports? Remove the “\(Watermark.text)” mark ($49 once)."
+                     : "Exports carry a small “\(Watermark.text)” mark.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 Button("Remove It…") { SettingsNavigation.shared.open(.licence, using: openSettings) }
                     .buttonStyle(.link)
-                    .help("Enter a licence key in Settings")
+                    .help("Enter or buy a licence key in Settings")
             }
             .font(.callout)
         }
@@ -351,6 +355,7 @@ struct LicenceSettings: View {
 }
 
 struct WatermarkNotice: View {
+    var afterExport = false
     var body: some View { EmptyView() }
 }
 #endif

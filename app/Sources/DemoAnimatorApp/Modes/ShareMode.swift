@@ -106,7 +106,11 @@ private struct DestinationPanel: View {
                         }
                     }
                 }
-                if case .idle = model.exportState { WatermarkNotice() }
+                switch model.exportState {
+                case .idle: WatermarkNotice()
+                case .done: WatermarkNotice(afterExport: true)
+                case .running, .failed: EmptyView()
+                }
                 footer
             }
             .padding(18)

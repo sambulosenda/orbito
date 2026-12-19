@@ -4,6 +4,8 @@ import SwiftUI
 
 /// The app's display name from Info.plist ("Bezelcut", on the Mac App Store too).
 enum AppInfo {
+    static let supportEmail = "sambulosendas@gmail.com"
+
     static let name: String = {
         if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
             return display
@@ -13,6 +15,41 @@ enum AppInfo {
         }
         return "Bezelcut"
     }()
+
+    static var versionSummary: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+
+    static var hardwareModel: String {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "Mac" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return "Mac" }
+        return String(cString: bytes)
+    }
+
+    /// Opens the default mail client with version, macOS and Mac model prefilled.
+    static var feedbackMailURL: URL? {
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = supportEmail
+        let body = """
+        What happened:
+
+
+        ---
+        \(name): \(versionSummary)
+        macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)
+        Mac: \(hardwareModel)
+        """
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: "\(name) \(versionSummary) feedback"),
+            URLQueryItem(name: "body", value: body),
+        ]
+        return components.url
+    }
 }
 
 @main
@@ -223,6 +260,9 @@ struct ProjectCommands: Commands {
             Divider()
             Button("\(AppInfo.name) Support…") {
                 if let url = URL(string: "https://bezelcut.com/support") { NSWorkspace.shared.open(url) }
+            }
+            Button("Report a Problem…") {
+                if let url = AppInfo.feedbackMailURL { NSWorkspace.shared.open(url) }
             }
             Button("Privacy Policy…") {
                 if let url = URL(string: "https://bezelcut.com/privacy") { NSWorkspace.shared.open(url) }

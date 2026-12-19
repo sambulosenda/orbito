@@ -831,7 +831,7 @@ struct TitleInspector: View {
         }
 
         InspectorGroupHeader("Transform")
-        InspectorSection("Transform", id: "title.transform") {
+        InspectorSection("Size & Position", id: "title.transform") {
             InspectorSegmented("Layering", selection: $title.depth, items: [
                 SegmentItem(LayerDepth.scene, "3D"), SegmentItem(LayerDepth.front, "Front"), SegmentItem(LayerDepth.back, "Back"),
             ])

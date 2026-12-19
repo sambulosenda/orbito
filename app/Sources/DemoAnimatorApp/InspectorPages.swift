@@ -1,6 +1,70 @@
 import AnimatorKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Loads and caches downsampled thumbnails for user-picked files off the main thread, so SwiftUI
+/// `body` never performs synchronous disk I/O when re-evaluating inspector rows.
+private enum InspectorImageCache {
+    @MainActor private static let cache: NSCache<NSURL, NSImage> = {
+        let c = NSCache<NSURL, NSImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    @MainActor static func cached(for url: URL) -> NSImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    @MainActor static func store(_ image: NSImage, for url: URL) {
+        cache.setObject(image, forKey: url as NSURL)
+    }
+
+    nonisolated static func loadThumbnail(url: URL, maxPixel: Int = 256) -> NSImage? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+        }
+        return NSImage(contentsOf: url)
+    }
+}
+
+private struct CachedFileImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: () -> Placeholder
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let img = image ?? InspectorImageCache.cached(for: url) {
+                Image(nsImage: img).resizable().scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            if let hit = InspectorImageCache.cached(for: url) {
+                image = hit
+                return
+            }
+            let target = url
+            let decoded = await Task.detached(priority: .userInitiated) {
+                InspectorImageCache.loadThumbnail(url: target)
+            }.value
+            if let decoded {
+                InspectorImageCache.store(decoded, for: target)
+                image = decoded
+            }
+        }
+    }
+}
 
 // The inspector's pages, laid out like Matte's: Canvas (the frame and what's behind the
 // device), Scene (effects and the studio light), and Video (the device and the recording in
@@ -145,8 +209,10 @@ struct BackgroundSection: View {
                     }
                 },
                 TileItem("image", "Image", help: ownImage?.lastPathComponent ?? "Choose an image of your own") {
-                    if let url = ownImage, let img = NSImage(contentsOf: url) {
-                        Image(nsImage: img).resizable().scaledToFill()
+                    if let url = ownImage {
+                        CachedFileImage(url: url) {
+                            Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(.secondary)
+                        }
                     } else {
                         Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(.secondary)
                     }
@@ -696,7 +762,7 @@ struct ScenePage: View {
                         StudioArt(studio: s)
                     }
                 }
-            }, columns: 3, height: 60, fills: true, onHover: { hovered in
+            }, columns: 3, height: 60, fills: true, highlightSelection: model.scene == nil && model.style.stage != .none, onHover: { hovered in
                 guard let hovered, let s = hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.studio = s
@@ -740,12 +806,8 @@ struct EnvironmentPictureRow: View {
     var body: some View {
         if let url = model.environmentImage {
             HStack(spacing: 8) {
-                Group {
-                    if let img = NSImage(contentsOf: url) {
-                        Image(nsImage: img).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "photo")
-                    }
+                CachedFileImage(url: url) {
+                    Image(systemName: "photo")
                 }
                 .frame(width: 52, height: 30)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -877,7 +939,7 @@ struct StageSection: View {
                         StageArt(stage: st)
                     }
                 }
-            }, columns: 3, height: 60, fills: true, onHover: { hovered in
+            }, columns: 3, height: 60, fills: true, highlightSelection: model.scene == nil && model.style.stage != .none, onHover: { hovered in
                 guard let hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.stage = hovered
@@ -1310,7 +1372,7 @@ struct DeviceTransformSection: View {
         @Bindable var model = model
         let resting = model.restingStyle
         let frame = model.aspect.size(.hd1080)
-        InspectorSection("Transform", id: "Transform") {
+        InspectorSection("Size & Position", id: "Transform") {
             ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent,
                         default: resting.deviceScale, ends: ("iphone", "iphone"))
             DevicePlacementControls()

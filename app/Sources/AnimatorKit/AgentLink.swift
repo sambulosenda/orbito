@@ -82,6 +82,7 @@ public enum AgentLink {
         private var fd: Int32 = -1
         private var source: DispatchSourceRead?
         private let queue = DispatchQueue(label: "orbito.agent-link")
+        private let clientQueue = DispatchQueue(label: "orbito.agent-link.client", qos: .userInitiated, attributes: .concurrent)
 
         public init(url: URL, handle: @escaping @Sendable (Data, @escaping @Sendable (Data) -> Void) -> Void) {
             self.url = url
@@ -128,22 +129,36 @@ public enum AgentLink {
             var nosig: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
             let handle = self.handle
-            // Each connection on a thread of its own: a request can take a while (Polish, captions).
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { close(client) }
-                guard let line = AgentLink.readLine(client) else { return }
-                let done = DispatchSemaphore(value: 0)
-                let reply = Reply()
-                handle(line) { data in
-                    reply.data = data
-                    done.signal()
+            let ioQueue = self.clientQueue
+            // Read on the dedicated client queue, then finish asynchronously when `handle`
+            // replies—never parking a GCD worker thread on a semaphore while a long tool runs.
+            ioQueue.async {
+                guard let line = AgentLink.readLine(client) else {
+                    close(client)
+                    return
                 }
-                done.wait()
-                try? AgentLink.writeLine(client, reply.data)
+                let gate = Once()
+                handle(line) { data in
+                    guard gate.claim() else { return }
+                    ioQueue.async {
+                        defer { close(client) }
+                        try? AgentLink.writeLine(client, data)
+                    }
+                }
             }
         }
 
-        private final class Reply: @unchecked Sendable { var data = Data() }
+        private final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var used = false
+            func claim() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if used { return false }
+                used = true
+                return true
+            }
+        }
     }
 
     // MARK: Lines
@@ -172,17 +187,22 @@ public enum AgentLink {
         }
     }
 
-    /// One line (without its newline), or nil if the connection closed or timed out first.
-    static func readLine(_ fd: Int32) -> Data? {
+    /// Maximum bytes accepted for a single IPC message line (16 MiB) to prevent unbounded growth.
+    public static let maxLineBytes = 16 * 1024 * 1024
+
+    /// One line (without its newline), or nil if the connection closed, timed out, or exceeded `maxBytes`.
+    static func readLine(_ fd: Int32, maxBytes: Int = maxLineBytes) -> Data? {
         var out = Data()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return nil }
             if let end = buffer[0..<n].firstIndex(of: UInt8(ascii: "\n")) {
+                guard out.count + end <= maxBytes else { return nil }
                 out.append(contentsOf: buffer[0..<end])
                 return out
             }
+            guard out.count + n <= maxBytes else { return nil }
             out.append(contentsOf: buffer[0..<n])
         }
     }

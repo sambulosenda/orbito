@@ -25,7 +25,7 @@ struct RenderedSceneSection: View {
         InspectorSection("Rendered Scene", id: "Rendered Scene") {
             InspectorTiles(title: "Rendered Scene", selection: Binding(get: { model.scene?.id }, set: { choose($0) }),
                            items: [TileItem(String?.none, "None", help: "The 3D devices, as usual") { NoSceneArt() }] + shots.map(tile),
-                           columns: 3, height: 60, fills: true)
+                           columns: 3, height: 60, fills: true, highlightSelection: model.scene != nil)
             if let scene = model.scene {
                 ValueSlider("Screen Brightness", value: Binding(get: { scene.brightness }, set: { model.scene?.brightness = $0 }),
                             in: 0.4...1.3, format: .percent, default: 0.9)

@@ -705,7 +705,7 @@ struct DeviceTrackInspector: View {
         }
 
         InspectorGroupHeader("Transform")
-        InspectorSection("Transform", id: "extra.transform") {
+        InspectorSection("Size & Position", id: "extra.transform") {
             ValueSlider("Size", value: $track.scale, in: 0.35...1.6, format: .percent, default: 0.9, ends: ("iphone", "iphone"))
             let frame = model.aspect.size(.hd1080)
             PositionControl(title: "Position", x: $track.posX, y: $track.posY, z: $track.posZ,

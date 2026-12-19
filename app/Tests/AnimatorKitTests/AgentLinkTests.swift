@@ -63,4 +63,58 @@ final class AgentLinkTests: XCTestCase {
             XCTAssertEqual((try AgentLink.call("x", args: ["n": n], socket: url)["n"] as? Int), n)
         }
     }
+
+    /// Concurrent slow requests all complete without blocking each other or exhausting GCD threads.
+    func testConcurrentSlowRequestsDoNotDeadlock() throws {
+        let url = socket()
+        let server = AgentLink.Server(url: url) { line, reply in
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.04) {
+                let request = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
+                let n = (request["args"] as? [String: Any])?["n"] ?? -1
+                reply(try! JSONSerialization.data(withJSONObject: ["ok": true, "result": ["n": n]]))
+            }
+        }
+        try server.start()
+        defer { server.stop() }
+
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var results: [Int: Int] = [:]
+        var errors: [Error] = []
+
+        for n in 0..<8 {
+            group.enter()
+            DispatchQueue.global().async {
+                defer { group.leave() }
+                do {
+                    let r = try AgentLink.call("concurrent", args: ["n": n], socket: url)
+                    lock.lock()
+                    results[n] = r["n"] as? Int
+                    lock.unlock()
+                } catch {
+                    lock.lock()
+                    errors.append(error)
+                    lock.unlock()
+                }
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 5), .success)
+        XCTAssertTrue(errors.isEmpty, "unexpected errors: \(errors)")
+        for n in 0..<8 {
+            XCTAssertEqual(results[n], n)
+        }
+    }
+
+    /// Oversized lines are rejected instead of growing memory without bound.
+    func testReadLineRejectsPayloadOverLimit() throws {
+        var fds: [Int32] = [0, 0]
+        XCTAssertEqual(pipe(&fds), 0)
+        defer { close(fds[0]); close(fds[1]) }
+
+        let payload = Data(repeating: UInt8(ascii: "a"), count: 256) + Data([UInt8(ascii: "\n")])
+        payload.withUnsafeBytes { raw in
+            _ = Darwin.write(fds[1], raw.baseAddress, raw.count)
+        }
+        XCTAssertNil(AgentLink.readLine(fds[0], maxBytes: 128))
+    }
 }
