@@ -81,9 +81,15 @@ struct DemoAnimatorApp: App {
 }
 
 /// The menus. They act on the project whose window is in front (none: they're disabled).
+/// Split across two `Commands` groups so `CommandsBuilder` stays within Xcode 26's 10-argument limit.
 struct ProjectCommands: Commands {
-    @AppStorage("showDeviceHandles") private var deviceHandles = false
+    var body: some Commands {
+        ProjectFileCommands()
+        ProjectEditAndViewCommands()
+    }
+}
 
+private struct ProjectFileCommands: Commands {
     var body: some Commands {
         let model = ActiveProject.shared.model
         // A recording or project is open in the window in front.
@@ -202,6 +208,16 @@ struct ProjectCommands: Commands {
                 .keyboardShortcut("e")
                 .disabled(!open)
         }
+    }
+}
+
+private struct ProjectEditAndViewCommands: Commands {
+    @AppStorage("showDeviceHandles") private var deviceHandles = false
+
+    var body: some Commands {
+        let model = ActiveProject.shared.model
+        let open = model?.input != nil
+
         CommandGroup(replacing: .undoRedo) {
             Button(model?.undoTitle ?? "Undo") {
                 // Text fields keep their own typing undo.
