@@ -71,7 +71,11 @@ final class EndCardTests: XCTestCase {
         let frame = CGSize(width: 1920, height: 1080)
         let layers = TitleRenderer.cardLayers(c, frame: frame, timing: CardTiming(content: 8, outro: 2.5),
                                               palette: nil, deviceSide: 0.15)
-        let right = layers.map { $0.x + $0.size * Float($0.width) / Float($0.height) * 1080 / 1920 / 2 }.max() ?? 1
+        let frameAspect: Float = 1080 / 1920
+        let right = layers.map { layer -> Float in
+            let halfWidth = layer.size * (Float(layer.width) / Float(layer.height)) * frameAspect * 0.5
+            return layer.x + halfWidth
+        }.max() ?? 1
         XCTAssertLessThanOrEqual(right, 0.08 + 0.32 + 0.005)
     }
 
