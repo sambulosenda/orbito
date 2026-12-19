@@ -72,4 +72,25 @@ final class RecordingMapTests: XCTestCase {
         ]
         XCTAssertEqual(RecordingAnalysis.joined(shortTitle, in: shortLines).text, "General")
     }
+
+    /// Vision `.accurate` can pad wide body lines past their glyph ink (49 px for 34 pt text vs
+    /// 39 px for a 44 pt heading); `tightRect` measures the actual inked rows so the heading wins.
+    func testTightRectRecoversTrueGlyphHeightFromPaddedVisionBoxes() {
+        let image = screen([
+            ("General", 44, 300),
+            ("Manage your overall setup and", 34, 360),
+            ("preferences for iPhone, such as", 34, 404),
+            ("software updates and language.", 34, 448),
+        ])
+        let padded: [(String, CGRect)] = [
+            ("General", CGRect(x: 0.0665, y: 0.7320, width: 0.2770, height: 0.0298)),
+            ("Manage your overall setup and", CGRect(x: 0.0541, y: 0.6831, width: 0.8468, height: 0.0378)),
+            ("preferences for iPhone, such as", CGRect(x: 0.0541, y: 0.6500, width: 0.8739, height: 0.0377)),
+            ("software updates and language.", CGRect(x: 0.0667, y: 0.6231, width: 0.8700, height: 0.0277)),
+        ]
+        let lines = padded.map { (rect: RecordingAnalysis.tightRect(in: image, visionBox: $0.1), text: $0.0) }
+        let top = lines.max { (RecordingAnalysis.size($0), -$0.rect.minY) < (RecordingAnalysis.size($1), -$1.rect.minY) }
+        XCTAssertEqual(top?.text, "General")
+        XCTAssertEqual(top.map { RecordingAnalysis.joined($0, in: lines).text }, "General")
+    }
 }

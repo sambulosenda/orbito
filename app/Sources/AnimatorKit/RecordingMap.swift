@@ -172,16 +172,72 @@ public enum RecordingAnalysis {
         }
     }
 
-    /// Top-left normalised bounds of an observation, using the quad's edge height so slight
-    /// rotation on a wide line doesn't inflate its measured font size.
-    private static func lineRect(_ o: VNRecognizedTextObservation, aspect: CGFloat) -> CGRect {
+    /// Top-left normalised bounds of an observation, tightened to its inked glyph rows in `image`.
+    /// Vision's `.accurate` detector pads wide multi-word lines well past their cap/descender ink
+    /// (enough for 34 pt body lines to read taller than a 44 pt heading); walking out from the
+    /// box's vertical middle to the first blank rows recovers the true glyph height, and falls
+    /// back to the quad's edge height on already-tight crops or busy photo backgrounds.
+    static func tightRect(in image: CGImage, visionBox b: CGRect, fallbackHeight: CGFloat? = nil) -> CGRect {
+        let fh = fallbackHeight ?? b.height
+        let midY = 1 - (b.minY + b.maxY) / 2
+        let fallback = CGRect(x: b.minX, y: midY - fh / 2, width: b.width, height: fh)
+        let w = image.width, h = image.height
+        let x0 = max(0, Int(floor(b.minX * CGFloat(w))))
+        let x1 = min(w, Int(ceil(b.maxX * CGFloat(w))))
+        let y0 = max(0, Int(floor((1 - b.maxY) * CGFloat(h))))
+        let y1 = min(h, Int(ceil((1 - b.minY) * CGFloat(h))))
+        guard x1 > x0 + 2, y1 > y0 + 2 else { return fallback }
+        let cw = x1 - x0, ch = y1 - y0
+        var gray = [UInt8](repeating: 0, count: cw * ch)
+        guard let ctx = CGContext(data: &gray, width: cw, height: ch, bitsPerComponent: 8, bytesPerRow: cw,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let crop = image.cropping(to: CGRect(x: x0, y: y0, width: cw, height: ch)) else { return fallback }
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: cw, height: ch))
+
+        var samples: [UInt8] = []
+        samples.reserveCapacity(81)
+        let sx = max(1, cw / 8), sy = max(1, ch / 8)
+        for r in stride(from: 0, to: ch, by: sy) {
+            for c in stride(from: 0, to: cw, by: sx) { samples.append(gray[r * cw + c]) }
+        }
+        samples.sort()
+        let bg = Int(samples[samples.count / 2])
+
+        var inked = [Bool](repeating: false, count: ch)
+        for r in 0..<ch {
+            var hits = 0
+            let base = r * cw
+            for c in 0..<cw where abs(Int(gray[base + c]) - bg) >= 24 { hits += 1 }
+            inked[r] = hits >= 2
+        }
+        let mid = ch / 2
+        guard let seed = (0..<ch).filter({ inked[$0] }).min(by: { abs($0 - mid) < abs($1 - mid) }) else { return fallback }
+        var top = seed, bot = seed
+        let upGap = max(2, Int((Double(ch) * 0.08).rounded()))
+        var r = seed - 1
+        while r >= 0 {
+            if inked[r] { top = r; r -= 1 }
+            else if let next = (max(0, r - upGap)..<r).last(where: { inked[$0] }) { top = next; r = next - 1 }
+            else { break }
+        }
+        r = seed + 1
+        while r < ch {
+            if inked[r] { bot = r; r += 1 }
+            else if r + 1 < ch, inked[r + 1] { bot = r + 1; r += 2 }
+            else { break }
+        }
+        let inkH = bot - top + 1
+        guard inkH >= 4, inkH < ch else { return fallback }
+        return CGRect(x: b.minX, y: CGFloat(y0 + top) / CGFloat(h), width: b.width, height: CGFloat(inkH) / CGFloat(h))
+    }
+
+    private static func lineRect(_ o: VNRecognizedTextObservation, in image: CGImage, aspect: CGFloat) -> CGRect {
         let b = o.boundingBox
         let left = hypot((o.topLeft.x - o.bottomLeft.x) * aspect, o.topLeft.y - o.bottomLeft.y)
         let right = hypot((o.topRight.x - o.bottomRight.x) * aspect, o.topRight.y - o.bottomRight.y)
         let edge = 0.5 * (left + right)
-        let h = edge > 0 ? min(b.height, edge) : b.height
-        let midY = 1 - (b.minY + b.maxY) / 2
-        return CGRect(x: b.minX, y: midY - h / 2, width: b.width, height: h)
+        let fh = edge > 0 ? min(b.height, edge) : b.height
+        return tightRect(in: image, visionBox: b, fallbackHeight: fh)
     }
 
     /// A screen's heading (the largest words in its top third, past the status bar and not a
@@ -191,7 +247,7 @@ public enum RecordingAnalysis {
         let lines: [(rect: CGRect, text: String)] = ScreenText.read(image).compactMap { o in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces),
                   s.count >= 2, s.rangeOfCharacter(from: .letters) != nil else { return nil }
-            return (lineRect(o, aspect: aspect), s)
+            return (lineRect(o, in: image, aspect: aspect), s)
         }
         let tall = image.height > image.width
         // Words, not a figure ("23.5 km") or a clock.
@@ -278,7 +334,7 @@ public enum RecordingAnalysis {
         let lines = ScreenText.read(image).compactMap { o -> (rect: CGRect, text: String)? in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), s.count >= 3, wordy(s),
                   !tall || 1 - o.boundingBox.maxY > 0.045 else { return nil }
-            return (lineRect(o, aspect: aspect), s)
+            return (lineRect(o, in: image, aspect: aspect), s)
         }
         // The largest (the topmost of those as large: a list's first row).
         guard let top = lines.max(by: { (size($0), -$0.rect.minY) < (size($1), -$1.rect.minY) }) else { return nil }
