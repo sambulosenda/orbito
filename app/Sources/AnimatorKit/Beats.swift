@@ -170,7 +170,8 @@ public enum BeatDetection {
     /// in even-width bins would outnumber it and pull the beat onto the off-beat.
     static func onsets(_ x: [Float]) -> (flux: [Float], low: [Float]) {
         let n = frame, bins = n / 2
-        guard x.count >= n, let dft = vDSP.DFT(count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+        guard x.count >= n,
+              let dft = try? vDSP.DiscreteFourierTransform(previous: nil, count: n, direction: .forward, transformType: .complexComplex, ofType: Float.self)
         else { return ([], []) }
         let window = vDSP.window(ofType: Float.self, usingSequence: .hanningDenormalized, count: n, isHalfWindow: false)
         let width = rate / Double(n)

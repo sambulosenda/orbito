@@ -74,7 +74,6 @@ struct AnimGlyphSpec {
         case .slideLines: s.unit = .lines; s.dx = -14
         case .dropLines: s.unit = .lines; s.dy = -10
         case .weave: s.unit = .lines; s.dx = 14; s.alternates = true
-        default: break
         }
         return s
     }

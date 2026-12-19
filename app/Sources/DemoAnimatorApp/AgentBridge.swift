@@ -177,7 +177,9 @@ final class AgentBridge {
 
     // MARK: Windows
 
-    var models: [AppModel] { ProjectDocumentController.current.projects.map(\.model) }
+    /// Optional override used by unit tests to inject `AppModel` instances without opening NSWindows.
+    var testModels: [AppModel]?
+    var models: [AppModel] { testModels ?? ProjectDocumentController.current.projects.map(\.model) }
 
     /// The window `args["project"]` names: "live" (the one window with a video in it) or
     /// "live:<id>". With `change`, `expected_revision` (when given) must still be its revision.

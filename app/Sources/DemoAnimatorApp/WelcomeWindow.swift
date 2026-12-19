@@ -114,11 +114,11 @@ final class ZeroTouchRun {
         busy = true
         failed = false
         status = "Playing \(spotted.app.name) on \(spotted.device.name)…"
-        Task {
+        Task { [self] in
             defer { busy = false }
             do {
-                let made = try await AgentBridge.shared.makeForApp(["bundle_id": spotted.app.bundleID, "source": spotted.device.id], agent: AppInfo.name) { [weak self] step in
-                    self?.status = step + "…"
+                let made = try await AgentBridge.shared.makeForApp(["bundle_id": spotted.app.bundleID, "source": spotted.device.id], agent: AppInfo.name) { step in
+                    self.status = step + "…"
                 }
                 let files = (made["exported"] as? [String] ?? []).map { URL(fileURLWithPath: $0) }
                 // Each destination that made nothing, with why (the App Store's 15 s minimum…).

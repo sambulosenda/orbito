@@ -75,7 +75,7 @@ extension AgentBridge {
         if model.canvasDragging { busy.append("dragging on the canvas") }
         if model.editingTitle != nil { busy.append("typing a title") }
         if let a = model.activity { busy.append(a.title.lowercased()) }
-        if NSApp.keyWindow?.firstResponder is NSTextView, model.editingTitle == nil { busy.append("typing") }
+        if NSApp?.keyWindow?.firstResponder is NSTextView, model.editingTitle == nil { busy.append("typing") }
         var d: [String: Any] = [
             "playhead": secs(model.preview.time - t0),
             "playing": model.preview.isPlaying,
@@ -85,7 +85,7 @@ extension AgentBridge {
             "inspector": !model.showInspector ? "hidden"
                 : model.inspectorTab == .item && selected.isEmpty ? "video" : Self.tabName(model.inspectorTab),
             "busy": busy,
-            "front": ActiveProject.shared.model === model && NSApp.isActive,
+            "front": ActiveProject.shared.model === model && (NSApp?.isActive ?? false),
         ]
         // The timeline shows in Edit only.
         if model.mode == .edit, let seen = model.timelineSeen { d["timeline_in_view"] = [secs(seen.start - t0), secs(seen.end - t0)] }

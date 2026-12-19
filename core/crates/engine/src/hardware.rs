@@ -510,6 +510,7 @@ fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
     path
 }
 
+#[cfg(test)]
 pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     detailed_body_island(d, color, logo, [0.0; 3])
 }
