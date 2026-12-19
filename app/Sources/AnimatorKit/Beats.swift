@@ -138,8 +138,9 @@ public enum BeatDetection {
             bass[bass.count - 1] = bass[bass.count - 2]
         }
         let top = (full.max() ?? 0, bass.max() ?? 0)
-        let energy = full.indices.map { i in
-            min(9, max(0, Int((9 + ((full[i] - top.0) + (bass[i] - top.1)) / 2 / 2).rounded())))
+        let energy: [Int] = full.indices.map { i in
+            let delta = ((full[i] - top.0) + (bass[i] - top.1)) * 0.25
+            return min(9, max(0, Int((9 + delta).rounded())))
         }
         let drops = energy.indices.dropFirst().filter { energy[$0] >= loudBar && energy[$0] - energy[$0 - 1] >= dropRise }.map { bars[$0] }
         var quiet: [ClosedRange<Double>] = []

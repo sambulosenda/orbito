@@ -33,9 +33,14 @@ jobs:
 
   app:
     name: Rust Core & macOS App
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+
+      - name: Print Xcode & Swift versions
+        run: |
+          xcodebuild -version
+          swift --version
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
