@@ -209,6 +209,15 @@ public enum RecordingAnalysis {
         return (title?.text, others.map(\.text))
     }
 
+    /// True when `upper` stopped far too early to have wrapped onto `lower` — e.g. a short title
+    /// ("General") above a full-width paragraph line ("Manage your overall setup and").
+    private static func paragraphBreak(upper: (rect: CGRect, text: String), lower: (rect: CGRect, text: String)) -> Bool {
+        let words = lower.text.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 3, !lower.text.isEmpty else { return false }
+        let firstWord = lower.rect.width * CGFloat(words[0].count + 1) / CGFloat(lower.text.count)
+        return upper.rect.width + firstWord < lower.rect.width * 0.75
+    }
+
     /// `line` with the lines of the same heading around it (as big, stacked close under or over
     /// it, side by side with it): "A launch film from ten" + "seconds of recording."
     static func joined(_ line: (rect: CGRect, text: String), in lines: [(rect: CGRect, text: String)])
@@ -224,12 +233,20 @@ public enum RecordingAnalysis {
                 // Same size as the heading, or continuing a neighbouring line that already joined
                 // (so a paragraph under a title grows past three lines and is rejected as a whole).
                 let alike = abs(s - size(line)) < 0.15 * size(line)
-                    || block.dropFirst().contains { m in abs(s - size(m)) < 0.1 * size(m) }
+                    || block.dropFirst().contains { m in abs(s - size(m)) < 0.15 * size(m) }
                 // (Lines read tight to their letters: a heading's next line starts up to about a
                 // line's height below.)
                 let near = l.rect.minY < box.maxY + 0.9 * h && l.rect.maxY > box.minY - 0.9 * h
                 let over = l.rect.minX < box.maxX && l.rect.maxX > box.minX
-                if alike, near, over {
+                let breaks: Bool
+                if l.rect.midY > box.maxY, let lowest = block.max(by: { $0.rect.maxY < $1.rect.maxY }) {
+                    breaks = paragraphBreak(upper: lowest, lower: l)
+                } else if l.rect.midY < box.minY, let highest = block.min(by: { $0.rect.minY < $1.rect.minY }) {
+                    breaks = paragraphBreak(upper: l, lower: highest)
+                } else {
+                    breaks = false
+                }
+                if alike, near, over, !breaks {
                     block.append(l)
                     box = box.union(l.rect)
                     grew = true

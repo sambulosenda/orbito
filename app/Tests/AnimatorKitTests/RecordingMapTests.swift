@@ -41,7 +41,8 @@ final class RecordingMapTests: XCTestCase {
     func testATitleOverAParagraphIsReadAlone() {
         let image = screen([("General", 44, 300), ("Manage your overall setup and", 34, 360), ("preferences for iPhone, such as", 34, 404),
                             ("software updates and language.", 34, 448)])
-        XCTAssertEqual(RecordingAnalysis.prominent(image), "General")
+        XCTAssertEqual(RecordingAnalysis.prominent(image), "General",
+                       "OCR: \(ScreenText.read(image).map { ($0.topCandidates(1).first?.string ?? "", $0.boundingBox) })")
     }
 
     func testFiguresAreNotWords() {
@@ -51,16 +52,24 @@ final class RecordingMapTests: XCTestCase {
     }
 
     /// Even when OCR boxes for the first lines of a paragraph sit close to the title's measured
-    /// height (as Vision `.accurate` can do on wide lines), the paragraph chains past three lines
-    /// and the title is returned on its own.
+    /// height (as Vision `.accurate` can do on wide lines), both a short-title break and a
+    /// continuing paragraph return the title on its own.
     func testJoinedRejectsParagraphContinuingPastTitleTolerance() {
-        let title = (rect: CGRect(x: 0.07, y: 0.24, width: 0.26, height: 0.0262), text: "General")
-        let lines: [(rect: CGRect, text: String)] = [
-            title,
+        let wideTitle = (rect: CGRect(x: 0.07, y: 0.24, width: 0.72, height: 0.0262), text: "Display & Brightness")
+        let wideLines: [(rect: CGRect, text: String)] = [
+            wideTitle,
             (CGRect(x: 0.07, y: 0.28, width: 0.82, height: 0.0295), "Manage your overall setup and"),
             (CGRect(x: 0.07, y: 0.315, width: 0.84, height: 0.0292), "preferences for iPhone, such as"),
             (CGRect(x: 0.07, y: 0.35, width: 0.80, height: 0.0278), "software updates and language."),
         ]
-        XCTAssertEqual(RecordingAnalysis.joined(title, in: lines).text, "General")
+        XCTAssertEqual(RecordingAnalysis.joined(wideTitle, in: wideLines).text, "Display & Brightness")
+
+        let shortTitle = (rect: CGRect(x: 0.07, y: 0.24, width: 0.27, height: 0.0262), text: "General")
+        let shortLines: [(rect: CGRect, text: String)] = [
+            shortTitle,
+            (CGRect(x: 0.07, y: 0.28, width: 0.83, height: 0.032), "Manage your overall setup and"),
+            (CGRect(x: 0.07, y: 0.315, width: 0.86, height: 0.032), "preferences for iPhone, such as"),
+        ]
+        XCTAssertEqual(RecordingAnalysis.joined(shortTitle, in: shortLines).text, "General")
     }
 }
