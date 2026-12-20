@@ -75,7 +75,7 @@ fn finger_joint(name: &str) -> Option<(u8, u8)> {
 impl Taut {
     /// Bends less than this leave the folds as they lie; by `FULL` they are open.
     const SLACK: f32 = 0.17;
-    const FULL: f32 = 0.96;
+    const FULL: f32 = 0.66;
 
     fn of(model: &HandModel, rotations: &[(String, Quat)]) -> Taut {
         Self::with(model, |j| {
@@ -1279,7 +1279,7 @@ mod tests {
         assert_eq!(bent[1..], [0.0, 0.0]);
         // Bent back the other way (a finger pressed flat) nothing is drawn taut.
         assert_eq!(taut(-0.5), vec![0.0; 3]);
-        let half = taut(32f32.to_radians())[0];
+        let half = taut(24f32.to_radians())[0];
         assert!(half > 0.3 && half < 0.7, "{half}");
     }
 
