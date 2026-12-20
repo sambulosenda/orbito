@@ -76,7 +76,7 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
       ./install.sh painted      # out/hand_painted_{light,medium,dark}.png become the app's three skins
 
   A painter gives every hand much the same warm mid tone, and marks each knuckle with a dark
-  flushed patch. `TONE` (r,g,b) sets the tone the skin's average is brought to: 222,172,146
+  flushed patch. `TONE` (r,g,b) sets the tone the skin's average is brought to: 204,152,124
   light, 176,122,92 medium, 108,70,52 dark, so the three stand apart. And the skin over each
   knuckle is brought toward the tone of the skin round it (`KNUCKLES`, 0.7 of the way): folds
   and pores stay, the patch goes.
