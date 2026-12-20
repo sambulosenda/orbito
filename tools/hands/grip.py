@@ -64,26 +64,26 @@ import os
 # hand holds one upright in front of it: the thumb's base beside the near edge and just behind
 # the glass, low on the phone; the four fingertips on the far edge, their pads on its frame, one
 # under another. SEAT=<right of the edge>,<up, as a share of the height>,<out>,<weight>.
-# --taps: the grip for typing with the thumb. The hand has slid down and turned: the phone lies on
-# the fingers, which run level across the low back of it (the index's tip on the far edge, the
-# middle and ring flat on the back, the little finger under the bottom edge, carrying it), and
-# the thumb's base has come round in front of the glass, low and well to the side, so the thumb
-# reaches over the screen nearly straight instead of hooking round the edge from behind it.
+# --taps: the grip for typing with the thumb. The hand has slid down and out and turned: the phone
+# lies on the fingers, which run level across the low back of it (the index's tip on the far
+# edge, the others flat on the back), and the thumb's base has come round in front of the glass,
+# a third of the way up and a thumb's length to the side, so the thumb lies across the screen
+# long and nearly straight instead of hooking round the edge from behind it.
 TAPS = "--taps" in sys.argv
-SEAT = [float(v) for v in os.environ.get('SEAT', '55,-0.50,15,1.5' if TAPS else '16,-0.40,-12,0.4').split(',')]
+SEAT = [float(v) for v in os.environ.get('SEAT', '70,-0.34,6,1.5' if TAPS else '16,-0.40,-12,0.4').split(',')]
 SEAT_AT = np.array([pw / 2 + SEAT[0], SEAT[1] * ph, SEAT[2]])
 TIP_OUT = [float(v) for v in os.environ.get('TIP_OUT', '5,0').split(',')]         # a fingertip's end: beyond the far edge, out of the screen's plane
 TIPS_UP = [float(v) for v in os.environ.get('TIPS_UP', '76,46,27,5').split(',')]      # each fingertip above the thumb's base, index first
 TIP_AT = [np.array([-pw / 2 - TIP_OUT[0], SEAT_AT[1] + u, TIP_OUT[1]]) for u in TIPS_UP]
 if TAPS:
-    T = [float(v) for v in os.environ.get('TAP_TIPS', '-4,40,-1, 5,24,-7, 14,9,-7, 30,-7,-8').split(',')]
-    # each: right of the far edge, above the bottom edge (the little finger below it), out of the
-    # screen's plane (behind the back for the middle two)
+    T = [float(v) for v in os.environ.get('TAP_TIPS', '-4,58,-1, 5,42,-7, 14,26,-7, 26,10,-9').split(',')]
+    # each: right of the far edge, above the bottom edge, out of the screen's plane (behind the
+    # back for the middle two)
     TIP_AT = [np.array([-pw / 2 + T[0], -ph / 2 + T[1], T[2]]), np.array([-pw / 2 + T[3], -ph / 2 + T[4], -pt / 2 + T[5]]),
               np.array([-pw / 2 + T[6], -ph / 2 + T[7], -pt / 2 + T[8]]), np.array([-pw / 2 + T[9], -ph / 2 + T[10], T[11]])]
 # The forearm leaves down the picture, a little toward the thumb's side and a little behind the
 # phone (right, up, out of the screen), as it does from a hand held up in front of its owner.
-ARM_TO = unit(np.array([float(v) for v in os.environ.get('ARM_TO', '0.70,-0.70,0.10' if TAPS else '0.30,-0.92,-0.25').split(',')]))
+ARM_TO = unit(np.array([float(v) for v in os.environ.get('ARM_TO', '0.90,-0.42,0.10' if TAPS else '0.30,-0.92,-0.25').split(',')]))
 ARM_W = float(os.environ.get('ARM_W', '160'))
 ROLL = [float(v) for v in os.environ.get('ROLL', '0,80' if TAPS else '15,70').split(',')]     # how far the phone may roll out of the palm's plane, degrees
 TILT = [float(v) for v in os.environ.get('TILT', '-25,35' if TAPS else '0,50').split(',')]   # and turn in it: 0 has the fingers level across its back
@@ -145,6 +145,9 @@ STRAIGHT = [float(v) for v in os.environ.get('STRAIGHT', '25,0.02' if TAPS else 
 # straight: back for what is near, in for what is far.
 SLIDE = [float(v) for v in os.environ.get('SLIDE', '16,10,0.05' if TAPS else '0,0,0').split(',')]
 NT = 8 if SLIDE[0] else 6
+# And lies low over the glass, as a thumb laid across a screen does: its end joint no higher off
+# the glass than this (mm; its knuckle 8 more), and what a mm over costs.
+LOW = [float(v) for v in os.environ.get('LOW', '14,0.3' if TAPS else '0,0').split(',')]
 BASE_SLACK = float(os.environ.get('BASE_SLACK', '2.5'))
 def thumb_pose(t): return {"finger1-1.R": tuple(t[:3]), "finger1-2.R": (t[3], 0, t[4]), "finger1-3.R": (t[5], 0, 0)}
 THUMB = np.concatenate([PART[f"finger1-{j}.R"] for j in (2, 3)])[::3]          # the thumb itself
@@ -163,6 +166,7 @@ def thumb(target, lift, start=None, pull=None, along=0.0, keep=None):     # targ
         c += sum(max(0, abs(v) - lim) ** 2 for v, lim in zip(t, LIMS)) * 3 + float((t * t).sum()) * 0.002
         if along: c += (1.0 - (B @ (g[k][:3, 1] / np.linalg.norm(g[k][:3, 1])))[1]) ** 2 * along   # lying up the device's edge
         c += (max(0, abs(t[3]) - STRAIGHT[0]) ** 2 + max(0, abs(t[5]) - STRAIGHT[0]) ** 2) * STRAIGHT[1]   # reaching, not hooked
+        if LOW[1]: c += (max(0, (B @ (g[k][:3, 3] - Cs))[2] - pt / 2 - LOW[0]) ** 2 + max(0, (B @ (g[H.idx["finger1-2.R"]][:3, 3] - Cs))[2] - pt / 2 - LOW[0] - 8) ** 2) * LOW[1]
         if pull is not None: c += float(((t - pull) ** 2).sum()) * 0.02
         return c
     t, c = search(tc, np.zeros(NT) if start is None else start.copy(), np.array([10, 8, 10, 10, 4, 10.0, 4, 3][:NT]) * (1.0 if start is None else 0.5), 2500 if start is None else ITER)

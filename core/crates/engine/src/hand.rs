@@ -422,6 +422,33 @@ pub struct PointerPose {
 const P_STAY: f64 = 1.7;
 const P_IN: f64 = 0.62;
 const P_OUT: f64 = 0.74;
+/// How a held device gives under a touch: the pressed spot goes back a little and springs out
+/// again, the device turning about where it lies in the hand (low on its back). `half`: the
+/// screen's half width and height, device units. The device's own transform, to go after the
+/// rest of its pose; the hand, being placed on the device, goes with it.
+pub fn nudge(tracks: &[TouchTrack], t: f64, half: Vec2) -> Mat4 {
+    const SETTLE: f64 = 0.075;      // seconds to the deepest point; back out over a few times that
+    const TURN: f32 = 0.03;         // radians, pressed a device's height from where it is held
+    const PUSH: f32 = 0.004;        // and straight back, of its height
+    let (mut pitch, mut yaw, mut push) = (0.0f32, 0.0f32, 0.0f32);
+    for track in tracks {
+        let (Some(first), since) = (track.points.first(), t - track.begin()) else { continue };
+        if !(0.0..SETTLE * 9.0).contains(&since) {
+            continue;
+        }
+        let s = (since / SETTLE) as f32;
+        let give = s * (1.0 - s).exp();
+        pitch += (0.8 - first.y) * give;
+        yaw += (first.x - 0.5) * half.x / half.y * give;
+        push += give;
+    }
+    let held = Vec3::new(0.0, -0.6 * half.y, 0.0);
+    Mat4::from_translation(held + Vec3::new(0.0, 0.0, -push * PUSH * 2.0 * half.y))
+        * Mat4::from_rotation_x(-pitch * TURN)
+        * Mat4::from_rotation_y(yaw * TURN)
+        * Mat4::from_translation(-held)
+}
+
 const P_PRESS: f64 = 0.075;
 const P_LIFT: f64 = 0.13;
 const P_LINGER: f64 = 0.16;
@@ -937,6 +964,20 @@ mod tests {
         // Typing, the hand slides along the device with its thumb.
         let slid = g.pose(&h, Held { shift: 1.0, thumb: None, slide: Vec2::new(0.01, 0.0) });
         assert!((slid.0.w_axis.x - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_held_device_gives_under_a_touch_and_comes_back() {
+        let (tracks, half) = (vec![tap(2.0, 0.5, 0.2)], Vec2::new(0.46, 1.0));
+        let top = |t: f64| nudge(&tracks, t, half).transform_point3(Vec3::new(0.0, 0.6, 0.0)).z;
+        assert_eq!(nudge(&tracks, 1.9, half), Mat4::IDENTITY);
+        let (deep, later) = (top(2.075), top(2.3));
+        assert!(deep < -0.02 && deep > -0.06, "{deep}");              // the pressed spot goes back, a little
+        assert!(later < 0.0 && later > deep * 0.4, "{later}");        // and is on its way out again
+        assert_eq!(nudge(&tracks, 3.0, half), Mat4::IDENTITY);
+        // Where it lies in the hand stays put but for the push straight back.
+        let held = nudge(&tracks, 2.075, half).transform_point3(Vec3::new(0.0, -0.6, 0.0));
+        assert!(held.x == 0.0 && (held.y + 0.6).abs() < 1e-6 && (held.z + 0.008).abs() < 1e-4, "{held}");
     }
 
     #[test]

@@ -74,9 +74,9 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
 - Typing. A thumb can't press much of the screen from the hold: its base is behind the phone
   and it has to hook round the edge. So before its thumb plays a touch the hand shifts to a
   second grip, as a hand does: it slides down and turns, the phone comes to lie on the fingers
-  (level across its low back, the little finger under the bottom edge) and the thumb's base comes
-  round in front of the glass, low and well to the side, so the thumb reaches out over the
-  screen. `grip.py --taps` fits that grip, and its thumb to the grid of screen points; for each
+  (level across its low back) and the thumb's base comes round in front of the glass, a third
+  of the way up and a thumb's length to the side, so the thumb lies across the screen long and
+  low (`LOW`). `grip.py --taps` fits that grip, and its thumb to the grid of screen points; for each
   point the hand may also slide a little along the phone (`SLIDE`), back for what is near and in
   for what is far, which keeps the thumb out straight (`STRAIGHT`) where one fixed hand would
   fold it double. `regrip.py` joins the hold and the typing grip into the file the engine reads
@@ -85,12 +85,13 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
 
       <python> grip.py out/hand_r.glb out/grip_taps.json 71.9 150 8.8 --screen 66.6 144.7 --grid 6 8 --taps
       <python> regrip.py out/hand_r.glb out/grip.json out/grip_taps.json out/held.txt
-      <python> grip.py out/hand_r.glb out/grip_max_taps.json 78.0 163.4 8.75 --grid 6 8 --taps
+      SEAT=60,-0.34,6,1.5 <python> grip.py out/hand_r.glb out/grip_max_taps.json 78.0 163.4 8.75 --grid 6 8 --taps   # a wider phone: the hand nearer
       <python> regrip.py out/hand_r.glb out/grip_max.json out/grip_max_taps.json out/held_max.txt
 
   In the engine (`hand.rs`, `Grip::held`) the hand shifts in good time for the first touch its
   thumb can reach, types that one and those that follow within a few seconds, and shifts back;
-  what the typing thumb can't reach is still the second hand's.
+  what the typing thumb can't reach is still the second hand's. A held phone also gives a
+  little under every touch and springs back (`hand::nudge`).
 
 - `tighten.py` narrows the skin's blend across each finger joint in `hand_r.glb` (the build runs
   it): spread wider than the finger is thick, a bent finger is a hose; narrowed, it has a knuckle.

@@ -2340,6 +2340,8 @@ impl Engine {
             group_mat * local_offset * style_rot * Mat4::from_rotation_z(-rot_z)
         };
         let video_t = t + self.touch_offset;
+        // Held in a hand, the device gives a little under each touch.
+        let model = if self.hand.as_ref().is_some_and(|h| h.hold.is_some()) { model * hand::nudge(&self.touches, video_t, self.dims.screen_half()) } else { model };
         // Auto-zoom: glide the camera towards the tapped point and closer, then back.
         let mut target = Vec3::new(0.0, -lift, 0.0);
         let mut dist = rest_dist;
