@@ -401,6 +401,63 @@ if (reelStage && reelTabs.length) {
   }
 }
 
+// ── Devices: one stage that tours the clips; a chip picks one and stops the tour. ──
+const devStage = document.getElementById('devStage');
+const devTabs = [...document.querySelectorAll<HTMLButtonElement>('#devTabs [role="tab"]')];
+if (devStage && devTabs.length) {
+  const clips = [...devStage.querySelectorAll<HTMLElement>('.dev-clip')];
+  const vids = clips.map((c) => c.querySelector('video')!);
+  let index = 0;
+  let inView = false;
+  let touring = true;
+
+  const play = (force: boolean) => {
+    vids.forEach((v, k) => { if (k !== index) v.pause(); });
+    if (!inView || !(force || canAutoplay())) return;
+    const v = vids[index];
+    loadVideo(v);
+    v.loop = !touring;
+    v.play().catch(() => {});
+    // Warm the next clip so the crossfade lands on a moving picture.
+    if (touring) {
+      const next = vids[(index + 1) % vids.length];
+      next.preload = 'auto';
+      loadVideo(next);
+    }
+  };
+  const select = (i: number, byUser: boolean) => {
+    if (byUser) touring = false;
+    if (i !== index) vids[i].currentTime = 0;
+    index = i;
+    devTabs.forEach((t, k) => {
+      t.setAttribute('aria-selected', String(k === i));
+      t.tabIndex = k === i ? 0 : -1;
+    });
+    clips.forEach((c, k) => c.classList.toggle('is-on', k === i));
+    devStage.setAttribute('aria-labelledby', devTabs[i].id);
+    play(byUser);
+  };
+
+  vids.forEach((v, k) => v.addEventListener('ended', () => {
+    if (touring && k === index) select((index + 1) % vids.length, false);
+  }));
+  devTabs.forEach((t, i) => t.addEventListener('click', () => select(i, true)));
+  rove(devTabs, (i) => select(i, true));
+
+  if (hasIO) {
+    new IntersectionObserver(
+      (entries) => {
+        inView = entries[0].isIntersecting;
+        if (inView) play(false);
+        else vids[index].pause();
+      },
+      { threshold: 0.3 },
+    ).observe(devStage);
+  } else {
+    inView = true;
+  }
+}
+
 // ── Nav: hairline once the page scrolls. ──
 const nav = document.getElementById('nav');
 if (nav) {

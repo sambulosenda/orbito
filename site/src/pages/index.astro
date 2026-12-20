@@ -16,6 +16,8 @@ import {
 } from '../data/site';
 
 const allDeskFirst = DESK_TEMPLATES[0];
+const checkoutWithCode = `${SITE.polarCheckoutUrl}?discount_code=${SITE.productHuntCode}`;
+const promoPrice = (SITE.price * 0.75).toFixed(2);
 
 const schemaGraph = [
   {
@@ -135,7 +137,7 @@ const schemaGraph = [
         <span>Download for Mac</span>
       </a>
       <p class="away-note" hidden>Bezelcut is a Mac app. Send yourself the link, then open it on your Mac.</p>
-      <p class="hero-meta">Free to try · macOS 14+ · No account needed</p>
+      <p class="hero-meta">Free · No account · Apple silicon, macOS 14+</p>
     </div>
   </section>
 
@@ -205,7 +207,7 @@ const schemaGraph = [
         ))}
       </div>
     </div>
-    <div class="studio-stage tint-peri reveal" id="studioStage" role="tabpanel" aria-labelledby="studio-tab-0">
+    <div class="studio-stage tint-lilac reveal" id="studioStage" role="tabpanel" aria-labelledby="studio-tab-0">
       <img id="studioShot" class="studio-shot" src={STUDIO_TABS[0].img} width="1920" height="1200" alt={STUDIO_TABS[0].alt} loading="lazy" decoding="async" />
     </div>
   </section>
@@ -323,18 +325,34 @@ const schemaGraph = [
     <div class="sec-head reveal">
       <h2 class="h-sec" id="devices-h">Real hardware. <span class="tone">Shot in 3D.</span></h2>
     </div>
-    <div class="bento">
-      {DEVICE_TILES.map((tile) => (
-        <article class={tile.cls} style={'delay' in tile ? `--d:${tile.delay}` : undefined}>
-          <h3>{tile.title} <span class="tone">{tile.tone}</span></h3>
-          <video data-src={tile.src} poster={tile.poster} width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label={tile.ariaLabel}></video>
-        </article>
-      ))}
+    <div class="dev reveal" id="dev">
+      <div class="dev-stage" id="devStage" role="tabpanel" aria-labelledby="dev-tab-0">
+        {DEVICE_TILES.map((tile, i) => (
+          <figure class:list={['dev-clip', { 'is-on': i === 0, 'is-dark': 'dark' in tile }]}>
+            <video data-src={tile.src} poster={tile.poster} width="1280" height="720" muted playsinline preload="none" aria-label={tile.ariaLabel}></video>
+            <figcaption>{tile.title} <span class="tone">{tile.tone}</span></figcaption>
+          </figure>
+        ))}
+      </div>
+      <div class="dev-chips" role="tablist" aria-label="Devices and looks" id="devTabs">
+        {DEVICE_TILES.map((tile, i) => (
+          <button
+            type="button"
+            role="tab"
+            id={`dev-tab-${i}`}
+            aria-selected={i === 0 ? 'true' : 'false'}
+            aria-controls="devStage"
+            tabindex={i === 0 ? undefined : -1}
+          >
+            {tile.label}
+          </button>
+        ))}
+      </div>
     </div>
   </section>
 
   <section class="wrap" id="agents" aria-labelledby="agents-h">
-    <div class="panel tint-blush panel-row panel-agents reveal">
+    <div class="panel tint-lilac panel-row panel-agents reveal">
       <div class="panel-copy">
         <h2 class="h-panel" id="agents-h">Or let your <span class="accent">agent</span> make it.</h2>
         <p>Local MCP server built in for Claude, Cursor, ChatGPT and VS Code.</p>
@@ -382,7 +400,7 @@ const schemaGraph = [
   <section class="film wrap" id="film" aria-labelledby="film-h">
     <h2 class="h-sec h-center reveal" id="film-h">Watch the film. <span class="tone">28 seconds, with sound.</span></h2>
     <div class="film-frame reveal" style="--d:1">
-      <video id="filmVideo" data-src="/media/film.mp4" poster="/media/film.webp" width="1920" height="1080" playsinline preload="none" aria-label="Bezelcut's 28-second film: raw screen recordings staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape"></video>
+      <video id="filmVideo" data-src="/media/film.mp4" poster="/media/film-poster.webp" width="1920" height="1080" playsinline preload="none" aria-label="Bezelcut's 28-second film: raw screen recordings staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape"></video>
       <button class="film-play" id="filmPlay" type="button" aria-label="Play the 28-second film with sound">
         <i aria-hidden="true"><svg width="14" height="14" viewBox="0 0 28 28"><path d="M9 6.5v15l12-7.5z" fill="currentColor"/></svg></i>
         <span>Play the film</span>
@@ -418,7 +436,9 @@ const schemaGraph = [
           <li>Every 1.x update, up to three Macs</li>
           <li>Commercial work &amp; 15-day refund</li>
         </ul>
-        <a class="btn btn-primary btn-block" href={SITE.polarCheckoutUrl}>Buy licence — ${SITE.price}</a>
+        <p class="plan-promo" id="planPromo" data-ends-at={SITE.productHuntEndsAt}><b>${promoPrice}</b> with code <code>{SITE.productHuntCode}</code> until Dec 24</p>
+        <a class="btn btn-primary btn-block" id="planBuy" href={checkoutWithCode} data-plain-href={SITE.polarCheckoutUrl} data-plain-label={`Buy licence — $${SITE.price}`}>Buy licence — ${promoPrice}</a>
+        <script is:inline>(function(){var p=document.getElementById('planPromo'),b=document.getElementById('planBuy');if(!p||!b)return;if(Date.now()>=Date.parse(p.dataset.endsAt)){p.remove();b.href=b.dataset.plainHref;b.textContent=b.dataset.plainLabel;}})();</script>
       </div>
       <div class="plan reveal" style="--d:2">
         <div class="plan-top"><h3>Teams</h3><p class="plan-amt">Ask us</p><p class="plan-sub">For studios and teams</p></div>
