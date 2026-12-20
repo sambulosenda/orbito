@@ -1436,11 +1436,11 @@ fn hand_light_dir(i: i32, dark: f32) -> vec3<f32> {
 // Its colour and strength.
 fn hand_light_col(i: i32, dark: f32) -> vec3<f32> {
     switch i {
-        case 0: { return vec3<f32>(1.0, 0.95, 0.89) * mix(1.15, 1.0, dark); }
+        case 0: { return vec3<f32>(1.0, 0.95, 0.89) * mix(1.3, 1.0, dark); }
         case 1: { return vec3<f32>(1.0, 0.93, 0.86) * mix(0.35, 0.7, dark); }
         case 2: { return vec3<f32>(0.92, 0.95, 1.0) * mix(0.2, 0.3, dark); }
         case 3: { return vec3<f32>(1.0, 0.97, 0.93) * mix(0.3, 0.25, dark); }
-        default: { return vec3<f32>(0.95, 0.96, 1.0) * mix(0.32, 0.04, dark); }
+        default: { return vec3<f32>(0.95, 0.96, 1.0) * mix(0.14, 0.04, dark); }
     }
 }
 
@@ -1579,7 +1579,7 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
         through += col * behind * s;
     }
     // The room's own light fills in, more on a light backdrop.
-    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.5, 0.07, dark);
+    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.3, 0.07, dark);
     // The screen lights what is over it and turned towards it, in its own colours.
     let over = p.z - g.dof.z;
     let beside = max(abs(p.x) - g.phone.x, abs(p.y) - g.phone.y);
