@@ -213,7 +213,7 @@ fn shadow_reach(limbs: &[[f32; 4]; 4], widths: &[f32; 4]) -> f32 {
 }
 
 /// The most finger bones that cast shadows (see `Globals::limb_a`).
-const MAX_LIMBS: usize = 24;
+const MAX_LIMBS: usize = 36;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -1554,7 +1554,8 @@ impl Engine {
         let mut limbs = Vec::new();
         if let (Some(p), Some(pose)) = (&h.pointer, pointing) {
             let m = self.pointer_placement(h, p, pose);
-            limbs.extend(p.limbs.iter().map(|l| l.transformed(&m, h.units[0])));
+            // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
+            limbs.extend(p.limbs.iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&m, h.units[0]) }));
         }
         if let Some(hold) = h.hold.as_ref().filter(|_| thumb.away < 1.0) {
             limbs.extend(h.model.held_limbs(&hold.grip, thumb, self.dims.half_h, hold.left));
@@ -2724,7 +2725,7 @@ impl Engine {
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {
             g.limb_a[i] = [l.a.x, l.a.y, l.a.z, l.r];
-            g.limb_b[i] = [l.b.x, l.b.y, l.b.z, 0.0];
+            g.limb_b[i] = [l.b.x, l.b.y, l.b.z, l.part];
             g.limb_n[0] = (i + 1) as f32;
         }
         (g, group_mat, view_proj, cam, target)

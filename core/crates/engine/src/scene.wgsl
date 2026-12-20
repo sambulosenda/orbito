@@ -55,8 +55,8 @@ struct Globals {
     light_vp: mat4x4<f32>,    // orthographic light-space view-projection for the 2048x2048 3D shadow map
     hand_limbs: array<vec4<f32>, 4>, // a hand's shadow: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
     hand_widths: vec4<f32>,  // and each one's half width (0: none)
-    limb_a: array<vec4<f32>, 24>, // the hands' finger bones in the device's space: from xyz, w thick
-    limb_b: array<vec4<f32>, 24>, // to xyz
+    limb_a: array<vec4<f32>, 36>, // the hands' bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 36>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
     limb_n: vec4<f32>,       // how many (x)
     hand_units: vec4<f32>,   // a hand: device units to a metre, metres to a unit of its UVs, the holding hand's reach past the device, unused
 };
@@ -1345,8 +1345,9 @@ fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
 fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 24; i++) {
+    for (var i = 0; i < 36; i++) {
         if (i >= n) { break; }
+        if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let h = limb_ray(p, l, i);
         // The limbs are rounder than the fingers they stand for: a shadow from one is kept soft
         // and partial, so its outline never shows.
@@ -1360,8 +1361,9 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_near(p: vec3<f32>, reach: f32) -> f32 {
     var near = 0.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 24; i++) {
+    for (var i = 0; i < 36; i++) {
         if (i >= n) { break; }
+        if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let a = g.limb_a[i].xyz;
         let ab = g.limb_b[i].xyz - a;
         let s = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
@@ -1394,12 +1396,22 @@ fn skin_cells(p: vec2<f32>) -> f32 {
 
 // The hand's surface height at `uv`, in metres: the baked creases and wrinkles, and under them
 // the furrows (`fine` fades those out before they get smaller than a pixel).
-fn hand_height(uv: vec2<f32>, fine: f32, nail: f32) -> f32 {
-    let baked = (textureSample(hand_detail, hand_samp, uv).r - 0.5) * 0.002;
+fn hand_height(uv: vec2<f32>, fine: f32, nail: f32, taut: f32) -> f32 {
+    // Taut skin (over a bent knuckle) has its folds drawn out: the relief keeps its broad run
+    // and its finest grain, and loses what lies between.
+    let relief = textureSample(hand_detail, hand_samp, uv).r
+        + taut * (textureSampleLevel(hand_detail, hand_samp, uv, TAUT_LOD).r - textureSampleLevel(hand_detail, hand_samp, uv, TAUT_FINE).r);
+    let baked = (relief - 0.5) * 0.002;
     let mm = uv * g.hand_units.y * 1000.0;
     let furrows = skin_cells(mm / 0.42) * 0.6 + skin_cells(mm / 0.17 + vec2<f32>(3.7, 1.3)) * 0.4;
     return baked - furrows * 0.000028 * fine * (1.0 - nail);
 }
+
+// The smaller copies of the hand's textures that taut skin is read from. In the one a texel is
+// some 3 mm of skin across (in a 4096 atlas): a knuckle's folds are gone and its tone is left.
+// In the other it is a third of a millimetre: all but the pores. Their difference is the folds.
+const TAUT_LOD: f32 = 5.0;
+const TAUT_FINE: f32 = 2.0;
 
 // ---------- the hand's own lights ----------
 // A hand is lit as a photographer lights one: a key from above the camera to the left, a rim
@@ -1495,8 +1507,14 @@ fn skin_shadow(s: f32) -> vec3<f32> {
 fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let ng = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
-    let base = textureSample(hand_tex, hand_samp, in.uv).rgb;
-    let det = textureSample(hand_detail, hand_samp, in.uv);
+    // Skin over a bent knuckle is pulled taut (the vertex says how far, see `hand::Taut`): the
+    // folds it lay in open out, and with them their dark lines, their relief and their shade.
+    let taut = clamp(in.pbr.x, 0.0, 1.0) * 0.9;
+    let base = max(textureSample(hand_tex, hand_samp, in.uv).rgb
+        + taut * (textureSampleLevel(hand_tex, hand_samp, in.uv, TAUT_LOD).rgb - textureSampleLevel(hand_tex, hand_samp, in.uv, TAUT_FINE).rgb), vec3<f32>(0.0));
+    let det_as_is = textureSample(hand_detail, hand_samp, in.uv);
+    let det = vec4<f32>(clamp(det_as_is.rgb
+        + taut * (textureSampleLevel(hand_detail, hand_samp, in.uv, TAUT_LOD).rgb - textureSampleLevel(hand_detail, hand_samp, in.uv, TAUT_FINE).rgb), vec3<f32>(0.0), vec3<f32>(1.0)), det_as_is.a);
     let nail = det.a;
 
     // The relief turns the normal: the height's slope along the texture's axes, carried into the
@@ -1509,8 +1527,8 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let px_mm = length(duv1) * g.hand_units.y * 1000.0;              // millimetres of skin under a pixel
     let fine = 1.0 - smoothstep(0.05, 0.14, px_mm);
     let e = max(0.5 / f32(textureDimensions(hand_detail).x), length(duv1) * 0.5);
-    let hu = (hand_height(in.uv + vec2<f32>(e, 0.0), fine, nail) - hand_height(in.uv - vec2<f32>(e, 0.0), fine, nail)) / (2.0 * e);
-    let hv = (hand_height(in.uv + vec2<f32>(0.0, e), fine, nail) - hand_height(in.uv - vec2<f32>(0.0, e), fine, nail)) / (2.0 * e);
+    let hu = (hand_height(in.uv + vec2<f32>(e, 0.0), fine, nail, taut) - hand_height(in.uv - vec2<f32>(e, 0.0), fine, nail, taut)) / (2.0 * e);
+    let hv = (hand_height(in.uv + vec2<f32>(0.0, e), fine, nail, taut) - hand_height(in.uv - vec2<f32>(0.0, e), fine, nail, taut)) / (2.0 * e);
     let dhdx = (hu * duv1.x + hv * duv1.y) * metre;
     let dhdy = (hu * duv2.x + hv * duv2.y) * metre;
     let r1 = cross(dp2, ng);
@@ -1589,9 +1607,54 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
 }
 
+// How much of the room a hand hides from a point `p` of the device it holds, facing `n` (the
+// device's own space): 0 none, towards 1 under it. Each bone is a round bar, which hides as
+// much of an evenly lit room as its width is to its distance (that is exact for a long bar
+// straight overhead), and nothing when it lies behind the surface. A finger's bones run end to
+// end and count once, by the one that hides most; fingers and the palm's bars lie side by
+// side, each in its own part of the sky, and add up.
+fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    var cover = 0.0;
+    var part = -1.0;
+    var most = 0.0;
+    let count = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 36; i++) {
+        if (i >= count) { break; }
+        let a = g.limb_a[i].xyz;
+        let ab = g.limb_b[i].xyz - a;
+        let s = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+        let to = a + ab * s - p;
+        let far = max(length(to), 1e-5);
+        // The limbs are drawn a little thinner than the fingers they stand for.
+        let wide = g.limb_a[i].w * 1.16;
+        let hides = min(wide / far, 1.0) * max(dot(n, to / far), 0.0);
+        if (g.limb_b[i].w != part) {
+            cover += most;
+            most = 0.0;
+            part = g.limb_b[i].w;
+        }
+        most = max(most, hides);
+    }
+    return min(cover + most, 1.0);
+}
+
+// The light a hand's fingers leave the body of the device they hold (the glass has its own, see
+// `screen_color`). A finger lying on the back or wrapped round the frame keeps the room's light
+// from the body beside it: a soft dark that deepens to where they touch. Without it the hand
+// reads as laid over a picture of a phone. And a finger in the key light's way casts its shadow.
+fn hand_on_body(in: VOut) -> f32 {
+    if (g.limb_n.x < 0.5) { return 1.0; }
+    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let n = normalize((g.inv_model * vec4<f32>(in.normal, 0.0)).xyz);
+    let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
+    let key = mix(1.0, limb_light(p + n * 0.012, l), smoothstep(0.0, 0.2, dot(n, l)) * 0.7);
+    // Light still comes in under and between the fingers, off the skin itself: never black.
+    return (1.0 - 0.72 * limb_cover(p, n)) * key;
+}
+
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
-    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
+    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r * hand_on_body(in);
     return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit)), 1.0);
 }
 
@@ -2243,8 +2306,9 @@ fn screen_color(in: VOut) -> vec3<f32> {
         var seen = 0.0;
         let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
         let count = i32(g.limb_n.x + 0.5);
-        for (var i = 0; i < 24; i++) {
+        for (var i = 0; i < 36; i++) {
             if (i >= count) { break; }
+            if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
             let h = limb_ray(p_own, r_own, i);
             seen = max(seen, 1.0 - smoothstep(-0.006, 0.006 + 0.08 * h.y + 0.1 * nano, h.x));
         }

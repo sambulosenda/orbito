@@ -36,6 +36,194 @@ pub struct HandModel {
     root: Mat4,
     vertices: Vec<SkinVertex>,
     indices: Vec<u32>,
+    /// The mesh with its knuckles' folds let out (see `HandModel::let_out`), made when first posed.
+    let_out: std::sync::OnceLock<Vec<(Vec3, Vec3)>>,
+}
+
+/// A knuckle whose joint is bent, in the hand's own space at rest (metres): where the joint is,
+/// the way its bone runs, the way the back of the finger faces, how far along the finger its
+/// skin folds reach, and how taut the bend pulls them (0..1).
+#[derive(Clone, Copy, Debug)]
+struct Knuckle {
+    finger: u8,
+    head: Vec3,
+    axis: Vec3,
+    back: Vec3,
+    reach: f32,
+    taut: f32,
+}
+
+/// How taut a pose pulls the skin over the knuckles. Over a straight joint the skin lies slack
+/// in folds (the wrinkles of a knuckle); bending the joint draws it round the bone and the folds
+/// open out. The hand's skin was scanned and painted with its fingers straight, so drawn as it
+/// is on a bent finger each knuckle reads as a lump of deep folds.
+struct Taut {
+    /// Mesh space to the hand's own, at rest.
+    bind: Mat4,
+    /// Which finger each joint is of (0: none, the wrist and arm).
+    fingers: Vec<u8>,
+    knuckles: Vec<Knuckle>,
+}
+
+/// A finger joint's finger (1 the thumb to 5) and place along it (1 nearest the palm to 3).
+fn finger_joint(name: &str) -> Option<(u8, u8)> {
+    let rest = name.strip_prefix("finger")?;
+    let (finger, tail) = rest.split_once('-')?;
+    Some((finger.parse().ok()?, tail.chars().next()?.to_digit(10)? as u8))
+}
+
+impl Taut {
+    /// Bends less than this leave the folds as they lie; by `FULL` they are open.
+    const SLACK: f32 = 0.17;
+    const FULL: f32 = 0.96;
+
+    fn of(model: &HandModel, rotations: &[(String, Quat)]) -> Taut {
+        Self::with(model, |j| {
+            let turned = rotations.iter().find(|(n, _)| *n == j.name).map_or(j.rotation, |(_, q)| *q);
+            // A finger curls about its joint's x: towards the palm is the positive way.
+            let d = j.rotation.inverse() * turned;
+            let bend = 2.0 * (d.x * d.w.signum()).atan2(d.w.abs());
+            let taut = ((bend - Self::SLACK) / (Self::FULL - Self::SLACK)).clamp(0.0, 1.0);
+            taut * taut * (3.0 - 2.0 * taut)
+        })
+    }
+
+    /// The knuckles, each as taut as `bent` says its joint is (0..1).
+    fn with(model: &HandModel, bent: impl Fn(&Joint) -> f32) -> Taut {
+        let rest = model.globals(&[]);
+        let bind = model.joints.first().map_or(Mat4::IDENTITY, |j| rest[0] * j.inverse_bind);
+        let fingers = model
+            .joints
+            .iter()
+            .map(|j| finger_joint(&j.name).map(|(f, _)| f).or_else(|| j.name.strip_prefix("metacarpal").and_then(|t| t.chars().next()?.to_digit(10)).map(|d| d as u8)).unwrap_or(0))
+            .collect();
+        let knuckles = model
+            .joints
+            .iter()
+            .zip(&rest)
+            .filter_map(|(j, g)| {
+                let (finger, place) = finger_joint(&j.name)?;
+                // The thumb's first joint is in the heel of the hand: no knuckle over it.
+                let reach = match (finger, place) {
+                    (1, 1) => return None,
+                    (1, 2) => 0.012,
+                    (1, _) => 0.010,
+                    (_, 1) => 0.012,
+                    (_, 2) => 0.011,
+                    _ => 0.008,
+                };
+                // The knuckles of the fist keep some of their folds however far they bend.
+                let taut = bent(j) * if place == 1 && finger != 1 { 0.6 } else { 1.0 };
+                (taut > 0.0).then(|| Knuckle {
+                    finger,
+                    head: g.w_axis.truncate(),
+                    axis: g.y_axis.truncate().normalize_or_zero(),
+                    back: -g.z_axis.truncate().normalize_or_zero(),
+                    reach,
+                    taut,
+                })
+            })
+            .collect();
+        Taut { bind, fingers, knuckles }
+    }
+
+    /// How taut the skin at `v` is (0 slack, as scanned, to 1 drawn smooth): on the back of a
+    /// bent joint, fading along the finger over the knuckle's reach and round to its sides.
+    fn at(&self, v: &SkinVertex) -> f32 {
+        if self.knuckles.is_empty() {
+            return 0.0;
+        }
+        // The fingers this skin moves with; skin that moves with none (the back of the hand)
+        // may lie over any finger's first knuckle.
+        let mut own = 0u32;
+        for k in 0..4 {
+            if v.weights[k] > 0.0 {
+                own |= 1 << self.fingers.get(v.joints[k] as usize).copied().unwrap_or(0);
+            }
+        }
+        let p = self.bind.transform_point3(v.pos);
+        let n = self.bind.transform_vector3(v.normal).normalize_or_zero();
+        let fade = |x: f32, from: f32, to: f32| {
+            let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        self.knuckles
+            .iter()
+            .filter(|k| own & (1 << k.finger) != 0 || own == 1)
+            .map(|k| {
+                let d = p - k.head;
+                let along = d.dot(k.axis);
+                let off = (d - k.axis * along).length();
+                k.taut * fade(along.abs(), k.reach, 0.4 * k.reach) * fade(off, 1.3 * k.reach, k.reach) * fade(n.dot(k.back), 0.0, 0.55)
+            })
+            .fold(0.0, f32::max)
+    }
+}
+
+
+/// Draws the surface smooth where the skin is taut (`taut` per vertex, 0..1): the scan's folds
+/// over a knuckle are in the mesh itself, a few millimetres of ridge and furrow, and stay as
+/// lumps on a bent finger unless they are let out. Each taut vertex moves towards the middle of
+/// its neighbours and back again a little further (so the finger keeps its girth), over and
+/// over; skin that is not taut stays put and holds the edge. Normals follow the new surface.
+/// Some 25 ms for the hand's knuckles: done once on the hand at rest, not for every pose.
+fn relax(indices: &[u32], taut: &[f32], vertices: &mut [Vertex]) {
+    const ROUNDS: usize = 60;
+    let active: Vec<u32> = (0..taut.len() as u32).filter(|&i| taut[i as usize] > 0.0).collect();
+    if active.is_empty() {
+        return;
+    }
+    let mut slot = vec![u32::MAX; taut.len()];
+    for (k, &i) in active.iter().enumerate() {
+        slot[i as usize] = k as u32;
+    }
+    let mut around: Vec<Vec<u32>> = vec![Vec::new(); active.len()];
+    let mut faces: Vec<[u32; 3]> = Vec::new();
+    for t in indices.chunks_exact(3) {
+        if t.iter().all(|&i| slot[i as usize] == u32::MAX) {
+            continue;
+        }
+        faces.push([t[0], t[1], t[2]]);
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if slot[a as usize] != u32::MAX {
+                around[slot[a as usize] as usize].push(b);
+            }
+            if slot[b as usize] != u32::MAX {
+                around[slot[b as usize] as usize].push(a);
+            }
+        }
+    }
+    let mut next = vec![Vec3::ZERO; active.len()];
+    for round in 0..ROUNDS * 2 {
+        let step = if round % 2 == 0 { 0.6 } else { -0.62 };
+        for (k, &i) in active.iter().enumerate() {
+            let p = Vec3::from(vertices[i as usize].pos);
+            let near = &around[k];
+            let mid = near.iter().map(|&j| Vec3::from(vertices[j as usize].pos)).sum::<Vec3>() / near.len().max(1) as f32;
+            next[k] = if near.is_empty() { p } else { p + (mid - p) * step * taut[i as usize] };
+        }
+        for (k, &i) in active.iter().enumerate() {
+            vertices[i as usize].pos = next[k].into();
+        }
+    }
+    // The new surface's normals: each face's, weighted by its area, facing as the old one did.
+    next.iter_mut().for_each(|n| *n = Vec3::ZERO);
+    for f in &faces {
+        let [a, b, c] = f.map(|i| Vec3::from(vertices[i as usize].pos));
+        let n = (b - a).cross(c - a);
+        for &i in f {
+            if slot[i as usize] != u32::MAX {
+                next[slot[i as usize] as usize] += n;
+            }
+        }
+    }
+    for (k, &i) in active.iter().enumerate() {
+        let old = Vec3::from(vertices[i as usize].normal);
+        let new = next[k].normalize_or_zero();
+        let new = if new.dot(old) < 0.0 { -new } else { new };
+        let t = (taut[i as usize] / 0.25).min(1.0);
+        vertices[i as usize].normal = old.lerp(new, t).normalize_or_zero().into();
+    }
 }
 
 impl std::fmt::Debug for HandModel {
@@ -647,17 +835,22 @@ pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f
     if left { Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place } else { place }
 }
 
-/// A finger bone as a round limb, for the shadows it casts: from `a` to `b`, `r` thick.
+/// A bone of the hand as a round limb, for the shadows it casts: from `a` to `b`, `r` thick.
+/// `part` says which bones are one limb end to end (a finger's three share theirs: 1 the thumb
+/// to 5), and which are the palm (`Limb::PALM` and up), whose shade falls on the device alone.
 #[derive(Clone, Copy, Debug)]
 pub struct Limb {
     pub a: Vec3,
     pub b: Vec3,
     pub r: f32,
+    pub part: f32,
 }
 
 impl Limb {
+    pub const PALM: f32 = 100.0;
+
     pub fn transformed(&self, m: &Mat4, scale: f32) -> Limb {
-        Limb { a: m.transform_point3(self.a), b: m.transform_point3(self.b), r: self.r * scale }
+        Limb { a: m.transform_point3(self.a), b: m.transform_point3(self.b), r: self.r * scale, part: self.part }
     }
 }
 
@@ -700,10 +893,17 @@ impl HandModel {
                     Some(n) => globals[n].w_axis.truncate(),
                     None => a + globals[i].y_axis.truncate().normalize_or_zero() * tip,
                 };
-                out.push(Limb { a, b, r: radii[k] * 0.86 });
+                out.push(Limb { a, b, r: radii[k] * 0.86, part: finger as f32 });
             }
         }
         out
+    }
+
+    /// The palm as limbs: a bar from the wrist to each finger's knuckle.
+    pub fn palm(&self, globals: &[Mat4]) -> Vec<Limb> {
+        let at = |name: String| self.joints.iter().position(|j| j.name == name).map(|i| globals[i].w_axis.truncate());
+        let Some(wrist) = at("wrist.R".into()) else { return Vec::new() };
+        (2..=5).filter_map(|finger| at(format!("finger{finger}-1.R")).map(|b| Limb { a: wrist, b, r: 0.0115, part: Limb::PALM + finger as f32 })).collect()
     }
 
     /// The hand pointing, in the pointer's own space: metres, the fingertip's pad at the origin,
@@ -714,33 +914,37 @@ impl HandModel {
         let basis = Mat3::from_cols(pointer.axis, pointer.pad, pointer.axis.cross(pointer.pad));
         let to_own = Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-pointer.tip);
         let normal_m = Mat3::from_mat4(to_own).inverse().transpose();
+        let taut = Taut::of(self, &pointer.rotations);
+        let let_out = self.let_out();
         let vertices = self
             .vertices
             .iter()
-            .map(|v| {
+            .zip(let_out)
+            .map(|(v, out)| {
                 let mut m = Mat4::ZERO;
                 for k in 0..4 {
                     if v.weights[k] > 0.0 {
                         m += skin[v.joints[k] as usize] * v.weights[k];
                     }
                 }
-                let pos = to_own.transform_point3(m.transform_point3(v.pos));
-                let normal = (normal_m * Mat3::from_mat4(m) * v.normal).normalize_or_zero();
-                Vertex::new(pos.into(), normal.into(), v.uv, 0.0)
+                let t = taut.at(v);
+                let pos = to_own.transform_point3(m.transform_point3(v.pos.lerp(out.0, t)));
+                let normal = (normal_m * Mat3::from_mat4(m) * v.normal.lerp(out.1, t)).normalize_or_zero();
+                Vertex { pbr: [t, 0.0], ..Vertex::new(pos.into(), normal.into(), v.uv, 0.0) }
             })
             .collect();
         let limbs = self.limbs(&globals).iter().map(|l| l.transformed(&to_own, 1.0)).collect();
         (Mesh { vertices, indices: self.indices.clone() }, limbs)
     }
 
-    /// The holding hand's fingers as limbs in the device's space, the hand as `held` has it.
+    /// The holding hand's fingers and palm as limbs in the device's space, the hand as `held` has it.
     pub fn held_limbs(&self, grip: &Grip, held: Held, half_h: f32, left: bool) -> Vec<Limb> {
         let unit = 2.0 * half_h / grip.device_height;
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let (placed, rotations) = grip.pose(self, held);
         let to_device = Mat4::from_scale(mirror * unit) * placed;
         let globals = self.globals(&rotations);
-        self.limbs(&globals).iter().map(|l| l.transformed(&to_device, unit)).collect()
+        self.limbs(&globals).iter().chain(&self.palm(&globals)).map(|l| l.transformed(&to_device, unit)).collect()
     }
 
     /// The way the forearm leaves the hand, in the hand's space; no grip turns it.
@@ -850,7 +1054,7 @@ impl HandModel {
         if vertices.is_empty() {
             return Err("the file has no skinned mesh".into());
         }
-        Ok(HandModel { joints, root, vertices, indices })
+        Ok(HandModel { joints, root, vertices, indices, let_out: Default::default() })
     }
 
     /// Metres of skin to a unit of the texture's coordinates, on the hand: the forearm's island
@@ -877,6 +1081,18 @@ impl HandModel {
     }
 
     /// Each joint's place in the hand's space, with `rotations` in place of the rest pose.
+    /// The mesh at rest (each vertex's place and normal) with the folds over every knuckle let
+    /// out, as they are when its joint is bent right over. A pose takes each vertex part of the
+    /// way there, as far as its own knuckle is bent.
+    fn let_out(&self) -> &[(Vec3, Vec3)] {
+        self.let_out.get_or_init(|| {
+            let every = Taut::with(self, |_| 1.0);
+            let mut vertices: Vec<Vertex> = self.vertices.iter().map(|v| Vertex::new(v.pos.into(), v.normal.into(), v.uv, 0.0)).collect();
+            relax(&self.indices, &self.vertices.iter().map(|v| every.at(v)).collect::<Vec<_>>(), &mut vertices);
+            vertices.iter().map(|v| (v.pos.into(), v.normal.into())).collect()
+        })
+    }
+
     fn globals(&self, rotations: &[(String, Quat)]) -> Vec<Mat4> {
         let mut out: Vec<Mat4> = Vec::with_capacity(self.joints.len());
         for j in &self.joints {
@@ -939,20 +1155,26 @@ impl HandModel {
         let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * placed;
         let normal_m = Mat3::from_mat4(to_device).inverse().transpose();
         let mm = 2.0 * half_h / grip.device_height / 1000.0;          // a millimetre of hand, in the device's units
+        let taut = Taut::of(self, &rotations);
+        let let_out = self.let_out();
         let vertices = self
             .vertices
             .iter()
-            .map(|v| {
+            .zip(let_out)
+            .map(|(v, out)| {
                 let mut m = Mat4::ZERO;
                 for k in 0..4 {
                     if v.weights[k] > 0.0 {
                         m += skin[v.joints[k] as usize] * v.weights[k];
                     }
                 }
-                let pos = to_device.transform_point3(m.transform_point3(v.pos));
+                // Taut skin has its folds let out: in the mesh here, and in the skin's picture and
+                // relief by the hand's shader, which reads how taut from the vertex's `pbr`.
+                let t = taut.at(v);
+                let pos = to_device.transform_point3(m.transform_point3(v.pos.lerp(out.0, t)));
                 let pos = body.map_or(pos, |b| b.pressed(pos, mm));
-                let normal = (normal_m * Mat3::from_mat4(m) * v.normal).normalize_or_zero();
-                Vertex::new(pos.into(), normal.into(), v.uv, 0.0)
+                let normal = (normal_m * Mat3::from_mat4(m) * v.normal.lerp(out.1, t)).normalize_or_zero();
+                Vertex { pbr: [t, 0.0], ..Vertex::new(pos.into(), normal.into(), v.uv, 0.0) }
             })
             .collect();
         let mut indices = self.indices.clone();
@@ -982,6 +1204,7 @@ mod tests {
             root: Mat4::IDENTITY,
             vertices: vec![SkinVertex { pos: Vec3::new(0.0, 2.0, 0.0), normal: Vec3::Z, uv: [0.0; 2], joints: [1, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }],
             indices: vec![0, 0, 0],
+            let_out: Default::default(),
         }
     }
 
@@ -1023,6 +1246,66 @@ mod tests {
         assert_eq!(body.pressed(clear, mm), clear);
         let p = body.pressed(Vec3::new(-0.48 + mm, -0.2, 0.01), mm);
         assert!((p.x + 0.48 + 0.5 * mm).abs() < 1e-6, "{p}");
+    }
+
+    /// Skin on the back of a bent finger joint is taut, and only there: not with the joint
+    /// straight, not on the pad's side of it, not further along the finger than a knuckle is.
+    #[test]
+    fn skin_over_a_bent_knuckle_is_taut() {
+        let joint = |name: &str, parent, y: f32, bind_y: f32| Joint {
+            name: name.into(),
+            parent,
+            translation: Vec3::new(0.0, y, 0.0),
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+            inverse_bind: Mat4::from_translation(Vec3::new(0.0, -bind_y, 0.0)),
+        };
+        // A finger up y, its middle joint 4 cm up; the joints' z is the pad's side.
+        let skin = |y: f32, z: f32| SkinVertex { pos: Vec3::new(0.0, y, z * 0.008), normal: Vec3::new(0.0, 0.0, z), uv: [0.0; 2], joints: [1, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] };
+        let h = HandModel {
+            joints: vec![joint("finger2-1.R", None, 0.0, 0.0), joint("finger2-2.R", Some(0), 0.04, 0.04)],
+            root: Mat4::IDENTITY,
+            vertices: vec![skin(0.04, -1.0), skin(0.04, 1.0), skin(0.06, -1.0)],
+            indices: vec![0, 1, 2],
+            let_out: Default::default(),
+        };
+        let taut = |bend: f32| -> Vec<f32> {
+            let g = Grip { device_height: 0.15, ..grip(vec![("finger2-2.R".into(), Quat::from_rotation_x(bend))]) };
+            h.posed(&g, 1.0, false).vertices.iter().map(|v| v.pbr[0]).collect()
+        };
+        assert_eq!(taut(0.0), vec![0.0; 3]);
+        let bent = taut(60f32.to_radians());
+        assert!(bent[0] > 0.99, "{bent:?}");
+        assert_eq!(bent[1..], [0.0, 0.0]);
+        // Bent back the other way (a finger pressed flat) nothing is drawn taut.
+        assert_eq!(taut(-0.5), vec![0.0; 3]);
+        let half = taut(32f32.to_radians())[0];
+        assert!(half > 0.3 && half < 0.7, "{half}");
+    }
+
+    /// A ridge in taut skin is let out; the same ridge in slack skin stays.
+    #[test]
+    fn taut_skin_is_drawn_smooth() {
+        // A sheet of skin, flat but for one vertex in its middle raised 1 above it.
+        let n = 21u32;
+        let at = |x: u32, y: u32| (y * n + x) as usize;
+        let mut vertices: Vec<Vertex> = (0..n * n).map(|i| Vertex::new([(i % n) as f32, (i / n) as f32, 0.0], [0.0, 0.0, 1.0], [0.0; 2], 0.0)).collect();
+        let indices: Vec<u32> = (0..n - 1)
+            .flat_map(|y| (0..n - 1).map(move |x| (x, y)))
+            .flat_map(|(x, y)| { let i = y * n + x; [i, i + 1, i + n, i + n, i + 1, i + n + 1] })
+            .collect();
+        vertices[at(10, 10)].pos[2] = 1.0;
+        let mut slack = vertices.clone();
+        relax(&indices, &vec![0.0; vertices.len()], &mut slack);
+        assert_eq!(slack[at(10, 10)].pos[2], 1.0);
+        // Taut in the middle of the sheet, slack round its edge.
+        let taut: Vec<f32> = (0..n * n).map(|i| if (4..17).contains(&(i % n)) && (4..17).contains(&(i / n)) { 1.0 } else { 0.0 }).collect();
+        relax(&indices, &taut, &mut vertices);
+        let mid = vertices[at(10, 10)];
+        assert!(mid.pos[2] < 0.3, "{:?}", mid.pos);
+        assert!((mid.pos[0] - 10.0).abs() < 0.05 && (mid.pos[1] - 10.0).abs() < 0.05, "{:?}", mid.pos);
+        assert!(mid.normal[2] > 0.9, "{:?}", mid.normal);
+        assert_eq!(vertices[at(2, 10)].pos, [2.0, 10.0, 0.0]);
     }
 
     #[test]
