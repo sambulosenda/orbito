@@ -6,8 +6,12 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd)
 to=$here/../../app/Resources/Hands
 mkdir -p "$to"
-for f in hand_r.glb hand_detail.png hand_light.png hand_medium.png hand_dark.png grip.txt grip_max.txt pointer.txt; do
+for f in hand_r.glb hand_detail.png hand_light.png hand_medium.png hand_dark.png pointer.txt; do
     cp "$here/out/$f" "$to/$f"
+done
+# The grips the app reads hold and type (regrip.py's held.txt); a hold alone where none was joined.
+for g in "" _max; do
+    if [ -f "$here/out/held$g.txt" ]; then cp "$here/out/held$g.txt" "$to/grip$g.txt"; else cp "$here/out/grip$g.txt" "$to/grip$g.txt"; fi
 done
 if [ "$1" = photo ]; then cp "$here/out/hand_photo.png" "$to/hand_dark.png"; fi
 du -sh "$to"

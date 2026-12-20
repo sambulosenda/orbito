@@ -71,16 +71,42 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   TIPS_UP, TIP_OUT, REST, ARM_TO (environment) move those; STARTS and TRIES set how long it
   searches (`STARTS=0 ... --from` only refines an earlier grip).
 
+- Typing. A thumb can't press much of the screen from the hold: its base is behind the phone
+  and it has to hook round the edge. So before its thumb plays a touch the hand shifts to a
+  second grip, as a hand does: it slides down and turns, the phone comes to lie on the fingers
+  (level across its low back, the little finger under the bottom edge) and the thumb's base comes
+  round in front of the glass, low and well to the side, so the thumb reaches out over the
+  screen. `grip.py --taps` fits that grip, and its thumb to the grid of screen points; for each
+  point the hand may also slide a little along the phone (`SLIDE`), back for what is near and in
+  for what is far, which keeps the thumb out straight (`STRAIGHT`) where one fixed hand would
+  fold it double. `regrip.py` joins the hold and the typing grip into the file the engine reads
+  (`held.txt`: the hold, then `taps`, then `between`) and fits the hand half way between them,
+  open enough that the skin stays out of the phone all the way across the shift:
+
+      <python> grip.py out/hand_r.glb out/grip_taps.json 71.9 150 8.8 --screen 66.6 144.7 --grid 6 8 --taps
+      <python> regrip.py out/hand_r.glb out/grip.json out/grip_taps.json out/held.txt
+      <python> grip.py out/hand_r.glb out/grip_max_taps.json 78.0 163.4 8.75 --grid 6 8 --taps
+      <python> regrip.py out/hand_r.glb out/grip_max.json out/grip_max_taps.json out/held_max.txt
+
+  In the engine (`hand.rs`, `Grip::held`) the hand shifts in good time for the first touch its
+  thumb can reach, types that one and those that follow within a few seconds, and shifts back;
+  what the typing thumb can't reach is still the second hand's.
+
+- `tighten.py` narrows the skin's blend across each finger joint in `hand_r.glb` (the build runs
+  it): spread wider than the finger is thick, a bent finger is a hose; narrowed, it has a knuckle.
+
 - `show.sh <name> <w> <h> <t>` fits a grip and renders it from four sides (`preview.py`) to
   `out/<name>.jpg`, to check it by eye.
 
-In the engine: `HAND=$PWD/tools/hands/out cargo run -p engine --release --example still -- <dir>` (SKIN=hand_dark.png).
+In the engine: `HAND=$PWD/tools/hands/out GRIP=held.txt cargo run -p engine --release --example still -- <dir>` (SKIN=hand_dark.png;
+`TAP=4,0.55,0.62 TIMES=2.6,3,3.4,4.05` shows the shift and the thumb down).
 
 In the app: `./install.sh` copies the hand to `app/Resources/Hands` (bundled by
 `scripts/bundle-app.sh`; `ORBITO_HANDS=<folder>` names another). A style's `hand` (0 none, 1 light,
 2 medium, 3 dark), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
-`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. `grip.txt` holds the
-Pro-sized phones (71.9 x 150 mm), `grip_max.txt` the larger ones:
+`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. There `grip.txt` (from
+`held.txt`) holds the Pro-sized phones (71.9 x 150 mm) and `grip_max.txt` (from `held_max.txt`)
+the larger ones; the larger hold is fitted with:
 
       <python> grip.py out/hand_r.glb out/grip_max.json 78.0 163.4 8.75 --grid 6 8 --from out/grip.json
 

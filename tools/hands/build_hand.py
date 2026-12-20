@@ -227,4 +227,8 @@ rig.hide_render = False; bpy.ops.object.select_all(action='DESELECT'); bm.select
 bpy.ops.export_scene.gltf(filepath=os.path.join(out, "hand_r.glb"), use_selection=True, export_format='GLB', export_animations=False,
                           export_skins=True, export_materials='NONE', export_texcoords=True, export_normals=True, export_tangents=False, export_yup=True)
 print("VERTS", len(me.vertices), "BONES", len(rig.data.bones))
+# The skin's blend across each finger joint is narrowed in the file (tighten.py): a finger bends
+# at its knuckles, not along its length.
+import subprocess
+subprocess.check_call([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tighten.py"), os.path.join(out, "hand_r.glb"), "2.5"])
 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "hand_r.blend"))

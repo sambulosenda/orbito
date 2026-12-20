@@ -189,12 +189,9 @@ struct GpuHand {
 struct GpuHold {
     grip: hand::Grip,
     left: bool,
-    /// The hand as last posed, and the thumb it was posed with (rounded): it is skinned again
-    /// only when the thumb has moved.
-    mesh: std::sync::Mutex<(Option<[[i32; 4]; 3]>, GpuMesh)>,
-    /// Its shadow's limbs and their half widths (see `Globals::hand_limbs`).
-    limbs: [[f32; 4]; 4],
-    widths: [f32; 4],
+    /// The hand as last posed, and what it was posed as (rounded): it is skinned again only
+    /// when it has moved.
+    mesh: std::sync::Mutex<(Option<[[i32; 4]; 4]>, GpuMesh)>,
 }
 
 struct GpuPointer {
@@ -206,11 +203,9 @@ struct GpuPointer {
     mesh: std::sync::Mutex<(Option<[i32; 4]>, Option<GpuMesh>)>,
 }
 
-impl GpuHold {
-    /// How far past the device its shadow's limbs go, in the device's units.
-    fn reach(&self) -> f32 {
-        self.limbs.iter().zip(self.widths).fold(0.0f32, |m, (l, w)| m.max(l[0].abs().max(l[1].abs()).max(l[2].abs()).max(l[3].abs()) + w))
-    }
+/// How far past the device a hand's shadow limbs go, in the device's units.
+fn shadow_reach(limbs: &[[f32; 4]; 4], widths: &[f32; 4]) -> f32 {
+    limbs.iter().zip(widths).fold(0.0f32, |m, (l, w)| m.max(l[0].abs().max(l[1].abs()).max(l[2].abs()).max(l[3].abs()) + w))
 }
 
 /// The most finger bones that cast shadows (see `Globals::limb_a`).
@@ -1524,12 +1519,12 @@ impl Engine {
         self.sync_stage_mesh();
     }
 
-    /// Where the hands are at `t`: the holding hand's thumb and the pointing hand, each playing
-    /// the touches that are its to make.
-    fn hand_poses(&self, t: f64) -> (Option<[glam::Quat; 3]>, Option<hand::PointerPose>) {
-        let Some(h) = &self.hand else { return (None, None) };
+    /// Where the hands are at `t`: the holding hand and the pointing hand, each playing the
+    /// touches that are its to make.
+    fn hand_poses(&self, t: f64) -> (hand::Held, Option<hand::PointerPose>) {
+        let Some(h) = &self.hand else { return (hand::Held::REST, None) };
         let (at, aspect) = (t + self.touch_offset, self.cfg.screen_aspect);
-        let thumb = h.hold.as_ref().and_then(|hold| hold.grip.thumb_playing(&h.model, &self.touches, at, aspect, hold.left));
+        let thumb = h.hold.as_ref().map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &self.touches, at, self.touch_offset, aspect, hold.left));
         let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(h.hold.as_ref().map(|hold| (&hold.grip, hold.left)), &self.touches, at, aspect));
         (thumb, pointer)
     }
@@ -1559,7 +1554,7 @@ impl Engine {
         let Some(h) = &self.hand else { return };
         let (thumb, pointing) = self.hand_poses(t);
         if let Some(hold) = &h.hold {
-            let key = thumb.map(|q| q.map(|q| q.to_array().map(|v| (v * 20000.0).round() as i32)));
+            let key = Some(thumb.key());
             let mut guard = hold.mesh.lock().unwrap_or_else(|e| e.into_inner());
             if guard.0 != key {
                 *guard = (key, upload_mesh(&self.device, &h.model.posed_with(&hold.grip, thumb, self.dims.half_h, hold.left), "hand"));
@@ -1594,8 +1589,7 @@ impl Engine {
             let half_h = self.dims.half_h;
             let hold = s.hold.map(|(grip, left)| {
                 let mesh = upload_mesh(&self.device, &s.model.posed(&grip, half_h, left), "hand");
-                let (limbs, widths) = s.model.shadow_limbs(&grip, half_h, left);
-                GpuHold { grip, left, mesh: std::sync::Mutex::new((None, mesh)), limbs, widths }
+                GpuHold { grip, left, mesh: std::sync::Mutex::new((None, mesh)) }
             });
             let pointer = s.pointer.map(|(pointer, left)| {
                 let (own, limbs) = s.model.pointing(&pointer);
@@ -2498,6 +2492,8 @@ impl Engine {
         } else {
             1.0
         };
+        // The holding hand's shadow, where the hand is now (it shifts to type).
+        let hand_shadow = self.hand.as_ref().and_then(|h| h.hold.as_ref().map(|hold| h.model.shadow_limbs(&hold.grip, self.hand_poses(t).0, self.dims.half_h, hold.left))).unwrap_or(([[0.0; 4]; 4], [0.0; 4]));
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2688,12 +2684,12 @@ impl Engine {
                 },
             ],
             light_vp: light_vp.to_cols_array_2d(),
-            hand_limbs: self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or([[0.0; 4]; 4], |h| h.limbs),
-            hand_widths: self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or([0.0; 4], |h| h.widths),
+            hand_limbs: hand_shadow.0,
+            hand_widths: hand_shadow.1,
             limb_a: [[0.0; 4]; MAX_LIMBS],
             limb_b: [[0.0; 4]; MAX_LIMBS],
             limb_n: [0.0; 4],
-            hand_units: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or(0.0, |h| h.reach()), 0.0],
+            hand_units: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), shadow_reach(&hand_shadow.0, &hand_shadow.1), 0.0],
         };
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {
