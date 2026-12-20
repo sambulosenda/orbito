@@ -39,20 +39,24 @@ struct DeviceHandSection: View {
     }
 }
 
-/// One time the hand is in the picture for. Its times are in the recording's seconds, before
-/// cuts and speed changes (as a blur's are).
+/// One time the hand is in the picture for. Its times are kept in the recording's seconds, before
+/// cuts and speed changes (as a blur's are), but shown on the timeline's clock, where its bar is.
 private struct HandClipRow: View {
     @Environment(AppModel.self) private var model
     let clip: HandClip
     let removable: Bool
 
     var body: some View {
-        let length = Float(model.sourceDuration), shortest = Float(HandClip.shortest)
+        let edits = model.edits
+        let spans = handSpans([clip], edits: edits)
+        let shownStart = spans.first?.start ?? clip.start, shownEnd = spans.last?.end ?? clip.end
+        let source = { (t: Float) in edits?.sourceTime(at: Double(t)) ?? Double(t) }
+        let length = Float(edits?.duration ?? model.sourceDuration), shortest = Float(HandClip.shortest)
         HStack(spacing: 6) {
             InspectorPair {
-                ValueSlider("Reaches In", value: Binding(get: { Float(clip.start) }, set: { model.moveHand(clip.id, start: Double($0)) }),
+                ValueSlider("Reaches In", value: Binding(get: { Float(shownStart) }, set: { model.moveHand(clip.id, start: source($0)) }),
                             in: 0...max(0.1, length - shortest), format: .seconds)
-                ValueSlider("Leaves", value: Binding(get: { Float(clip.end) }, set: { model.moveHand(clip.id, end: Double($0)) }),
+                ValueSlider("Leaves", value: Binding(get: { Float(shownEnd) }, set: { model.moveHand(clip.id, end: source($0)) }),
                             in: shortest...max(shortest + 0.1, length), format: .seconds)
             }
             if removable {
