@@ -44,6 +44,18 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
 
       <Blender>/Contents/Resources/<version>/python/bin/python3.13 texgen.py out
 
+- `align.py` fits a photograph of a real hand onto one of the clay views, so `project.py` can
+  put its skin on the model: it finds the hand against its backdrop, its fingertips and the webs
+  between its fingers, the same on the model's outline, and bends the photograph so outline
+  lies on outline. A left hand comes out the right way. The photograph: the hand flat and
+  spread as in the clay view, whole in the frame, the forearm running off one edge, on a plain
+  backdrop that isn't skin-coloured, in even light, from straight above.
+
+      python3 align.py "$PWD/out" back ~/photos/back.jpg out/ai/back_photo.png
+      python3 project.py "$PWD/out" photo back=out/ai/back_photo.png palm=out/ai/palm_photo.png
+
+  It prints how far the outlines agree (98.8% for the clay view itself mirrored, turned and
+  stretched). The side views (fingers together) have no five fingertips to find: not handled.
 - Painted skin, in place of the drawn colour: `ai_views.py` renders the hand in clay from four
   sides (`out/ai/hand_back_clay.png`, `hand_palm_clay.png`, `hand_thumbside_clay.png`,
   `hand_littleside_clay.png`, and the cameras in `views.json`). Repaint them as skin without
