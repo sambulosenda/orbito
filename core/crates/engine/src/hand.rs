@@ -69,6 +69,10 @@ pub struct Grip {
     /// The hand half way through that shift, open enough to clear the device as it goes: the
     /// shift bends towards it without passing through it.
     pub between: Option<Box<Grip>>,
+    /// The hand that has let go of the device: open and backed off just clear of it. A hand that
+    /// reaches in to take the device closes from this one, and one that leaves opens to it
+    /// before it is carried off (see `Grip::pose`).
+    pub free: Option<Box<Grip>>,
 }
 
 /// The holding hand at one moment.
@@ -80,16 +84,18 @@ pub struct Held {
     pub thumb: Option<[Quat; 3]>,
     /// How far it has slid along the device with its thumb (see `ThumbCell::slide`).
     pub slide: Vec2,
+    /// How far it is from holding at all (see `away`): 0 holding, 1 out of the picture.
+    pub away: f32,
 }
 
 impl Held {
-    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO };
+    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO, away: 0.0 };
 
     /// Rounded, to tell whether the hand has moved since it was last skinned.
     pub fn key(&self) -> [[i32; 4]; 4] {
         let q = |i: usize| self.thumb.map_or([i32::MAX; 4], |t| t[i].to_array().map(|v| (v * 20000.0).round() as i32));
         let n = |v: f32| (v * 20000.0).round() as i32;
-        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), 0]]
+        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), n(self.away)]]
     }
 }
 
@@ -157,6 +163,47 @@ fn glide(x: f64) -> f32 {
 }
 
 /// From `a` to `b` bending towards `m`.
+/// A hand reaches in over this long from the start of a time it is in the picture for, and
+/// leaves over this long before its end.
+pub const REACH_IN: f64 = 0.85;
+pub const REACH_OUT: f64 = 0.75;
+/// The share of that it spends closing on the device (or letting go of it), and how far off it
+/// comes from (metres): out of any picture the device fills.
+const LET_GO: f32 = 0.45;
+const OFF: f32 = 0.6;
+
+/// How far the hands are from the device at `t`: 0 there, 1 out of the picture. `spans` are the
+/// times they are in the picture for, each from, to; with none they are always there.
+pub fn away(spans: &[[f64; 2]], t: f64) -> f32 {
+    if spans.is_empty() {
+        return 0.0;
+    }
+    let near = |&[from, to]: &[f64; 2]| if t <= from || t >= to { 1.0 } else { (1.0 - (t - from) / REACH_IN).max(1.0 - (to - t) / REACH_OUT).clamp(0.0, 1.0) };
+    spans.iter().map(near).fold(1.0, f64::min) as f32
+}
+
+/// Whose each touch is: the holding hand's thumb's, and the pointing hand's. A touch made while
+/// no hand is in the picture (see `away`) is nobody's. The thumb takes what it reaches (see
+/// `Grip::held`) if it is let (`thumb`) and has the time: after a hand has come in it must
+/// first shift its grip, and shift back before it leaves. What it doesn't take is the pointing
+/// hand's.
+pub fn dealt(spans: &[[f64; 2]], tracks: &[TouchTrack], hold: Option<(&Grip, bool)>, thumb: bool, aspect: f32) -> (Vec<TouchTrack>, Vec<TouchTrack>) {
+    let (mut thumbs, mut points) = (Vec::new(), Vec::new());
+    for tr in tracks.iter().filter(|tr| !tr.points.is_empty()) {
+        let inside = |lead: f64, tail: f64| spans.is_empty() || spans.iter().any(|&[from, to]| tr.begin() >= from + REACH_IN + lead && tr.end() <= to - REACH_OUT - tail);
+        if !inside(0.0, 0.0) {
+            continue;
+        }
+        let reached = hold.filter(|_| thumb).is_some_and(|(g, left)| {
+            let p = tr.position(tr.begin());
+            let (lead, tail) = if g.taps.is_some() { (APPROACH + SHIFT_EARLY + SHIFT, SHIFT_STAY + SHIFT) } else { (APPROACH, HOME) };
+            g.typing().thumb_at(if left { [1.0 - p[0], p[1]] } else { p }, aspect).is_some() && inside(lead, tail)
+        });
+        if reached { thumbs.push(tr.clone()) } else { points.push(tr.clone()) }
+    }
+    (thumbs, points)
+}
+
 fn bend(a: Quat, m: Quat, b: Quat, k: f32) -> Quat {
     a.slerp(m, k).slerp(m.slerp(b, k), k)
 }
@@ -165,15 +212,16 @@ impl Grip {
     /// Reads a grip as `tools/hands/grip.py` writes it: a line `height <metres>`, a line `device`
     /// with the sixteen numbers of the matrix row by row, a line `joint <name> x y z w` for each
     /// turned joint and a line `thumb …` for each fitted point of the screen. After a line `taps`
-    /// the lines are the typing grip's, and after `between` the half-way hand's (`regrip.py`).
+    /// the lines are the typing grip's, after `between` the half-way hand's and after `free`
+    /// the hand's that has let go (`regrip.py`).
     pub fn parse(text: &str) -> Result<Self, String> {
-        let blank = || Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new(), thumb: Vec::new(), taps: None, between: None };
+        let blank = || Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new(), thumb: Vec::new(), taps: None, between: None, free: None };
         let mut done: Vec<(&str, Grip)> = Vec::new();
         let (mut part, mut grip) = ("", blank());
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let Some(kind) = words.next() else { continue };
-            if let Some(next) = ["taps", "between"].into_iter().find(|k| *k == kind) {
+            if let Some(next) = ["taps", "between", "free"].into_iter().find(|k| *k == kind) {
                 done.push((part, std::mem::replace(&mut grip, blank())));
                 part = next;
                 continue;
@@ -202,7 +250,8 @@ impl Grip {
             other.device_height = grip.device_height;
             match part {
                 "taps" => grip.taps = Some(Box::new(other)),
-                _ => grip.between = Some(Box::new(other)),
+                "between" => grip.between = Some(Box::new(other)),
+                _ => grip.free = Some(Box::new(other)),
             }
         }
         Ok(grip)
@@ -271,7 +320,7 @@ impl Grip {
         let playing = |g: &Grip| g.thumb_playing(model, tracks, t, aspect, left).map_or((None, Vec2::ZERO), |(joints, slide)| (Some(joints), slide));
         let Some(taps) = &self.taps else {
             let (thumb, slide) = playing(self);
-            return Held { shift: 0.0, thumb, slide };
+            return Held { shift: 0.0, thumb, slide, away: 0.0 };
         };
         let place = |p: [f32; 2]| if left { [1.0 - p[0], p[1]] } else { p };
         let mut mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && taps.thumb_at(place(tr.position(tr.begin())), aspect).is_some()).collect();
@@ -290,14 +339,40 @@ impl Grip {
             shift = shift.max(there.min(1.0 - glide((t - last - SHIFT_STAY) / SHIFT)));
         }
         let (thumb, slide) = if shift >= 1.0 { playing(taps) } else { (None, Vec2::ZERO) };
-        Held { shift, thumb, slide }
+        Held { shift, thumb, slide, away: 0.0 }
     }
 
     /// Where the hand is for `held` and how its joints are turned: the hand's space to the
     /// device's (metres both), and each turned joint against its parent. Part way through a
     /// shift every joint is between the two grips', bent towards the half-way hand's, and the
-    /// hand turns and travels about its wrist.
+    /// hand turns and travels about its wrist. A hand away from the device (`Held::away`) has
+    /// let go of it: open, and off along its forearm the further away it is.
     pub fn pose(&self, model: &HandModel, held: Held) -> (Mat4, Vec<(String, Quat)>) {
+        let (placed, mut rotations) = self.gripped(model, held);
+        if held.away <= 0.0 {
+            return (placed, rotations);
+        }
+        let wrist = model.wrist();
+        let (mut r, mut p) = (Quat::from_mat4(&placed).normalize(), placed.transform_point3(wrist));
+        if let Some(free) = &self.free {
+            let open = glide((held.away / LET_GO) as f64);
+            let rest = |name: &str| model.joints.iter().find(|j| j.name == name).map_or(Quat::IDENTITY, |j| j.rotation);
+            let turn = |list: &[(String, Quat)], name: &str| list.iter().find(|(n, _)| n == name).map_or_else(|| rest(name), |(_, q)| *q);
+            let mut names: Vec<&String> = rotations.iter().chain(&free.rotations).map(|(n, _)| n).collect();
+            names.sort();
+            names.dedup();
+            rotations = names.into_iter().map(|name| (name.clone(), turn(&rotations, name).slerp(turn(&free.rotations, name), open))).collect();
+            let to = free.device_in_hand.inverse();
+            r = r.slerp(Quat::from_mat4(&to).normalize(), open);
+            p = p.lerp(to.transform_point3(wrist), open);
+        }
+        let go = ((held.away - LET_GO * 0.5) / (1.0 - LET_GO * 0.5)).clamp(0.0, 1.0);
+        p += r * model.arm() * (go * go * OFF);
+        (Mat4::from_rotation_translation(r, p - r * wrist), rotations)
+    }
+
+    /// `pose` for a hand that is holding.
+    fn gripped(&self, model: &HandModel, held: Held) -> (Mat4, Vec<(String, Quat)>) {
         let k = held.shift;
         let slid = Mat4::from_translation(held.slide.extend(0.0));
         let Some(taps) = self.taps.as_deref().filter(|_| k > 0.0) else { return (slid * self.device_in_hand.inverse(), self.with_thumb(held.thumb)) };
@@ -627,6 +702,16 @@ impl HandModel {
         self.limbs(&globals).iter().map(|l| l.transformed(&to_device, unit)).collect()
     }
 
+    /// The way the forearm leaves the hand, in the hand's space; no grip turns it.
+    pub fn arm(&self) -> Vec3 {
+        let globals = self.globals(&[]);
+        let at = |name: &str| self.joints.iter().position(|j| j.name == name).map(|i| globals[i].w_axis.truncate());
+        match (at("lowerarm01.R"), at("wrist.R")) {
+            (Some(elbow), Some(wrist)) => (elbow - wrist).normalize_or(Vec3::NEG_Y),
+            _ => Vec3::NEG_Y,
+        }
+    }
+
     /// Where the wrist is in the hand's space (metres); no grip moves it.
     pub fn wrist(&self) -> Vec3 {
         let globals = self.globals(&[]);
@@ -842,7 +927,7 @@ mod tests {
     }
 
     fn grip(rotations: Vec<(String, Quat)>) -> Grip {
-        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![], taps: None, between: None }
+        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![], taps: None, between: None, free: None }
     }
 
     #[test]
@@ -962,8 +1047,52 @@ mod tests {
         assert!(joint(&start).abs() < 1e-5 && (joint(&mid) - 0.5).abs() < 1e-4 && (joint(&end) - 1.0).abs() < 1e-5);
         assert!((start.0.w_axis.y, end.0.w_axis.y) == (0.0, -0.4) && (mid.0.w_axis.y + 0.2).abs() < 1e-5);
         // Typing, the hand slides along the device with its thumb.
-        let slid = g.pose(&h, Held { shift: 1.0, thumb: None, slide: Vec2::new(0.01, 0.0) });
+        let slid = g.pose(&h, Held { shift: 1.0, slide: Vec2::new(0.01, 0.0), ..Held::REST });
         assert!((slid.0.w_axis.x - 0.01).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hands_come_in_and_leave_with_their_time_in_the_picture() {
+        assert_eq!(away(&[], 3.0), 0.0);                                           // no times given: always there
+        let spans = [[2.0, 8.0], [20.0, 30.0]];
+        assert_eq!((away(&spans, 1.0), away(&spans, 2.0), away(&spans, 5.0), away(&spans, 8.0), away(&spans, 12.0)), (1.0, 1.0, 0.0, 1.0, 1.0));
+        assert!((away(&spans, 2.0 + REACH_IN / 2.0) - 0.5).abs() < 1e-6 && (away(&spans, 8.0 - REACH_OUT / 4.0) - 0.75).abs() < 1e-6);
+        assert_eq!(away(&spans, 25.0), 0.0);
+    }
+
+    #[test]
+    fn a_hand_away_has_let_go_and_gone_off_along_its_arm() {
+        let (mut g, h) = (grip(vec![("b".into(), Quat::from_rotation_z(1.0))]), two_joint_hand());
+        let mut free = grip(vec![("b".into(), Quat::IDENTITY)]);
+        free.device_in_hand = Mat4::from_translation(Vec3::new(0.0, 0.0, 0.02));
+        g.free = Some(Box::new(free));
+        let pose = |away: f32| g.pose(&h, Held { away, ..Held::REST });
+        let joint = |p: &(Mat4, Vec<(String, Quat)>)| p.1.iter().find(|(n, _)| n == "b").unwrap().1.to_axis_angle().1;
+        let (there, opening, open, gone) = (pose(0.0), pose(LET_GO / 2.0), pose(LET_GO), pose(1.0));
+        assert!((joint(&there) - 1.0).abs() < 1e-5 && there.0.w_axis.truncate().length() < 1e-6);
+        assert!((joint(&opening) - 0.5).abs() < 1e-4 && joint(&open).abs() < 1e-4);                  // it opens first
+        assert!((open.0.w_axis.truncate() - Vec3::new(0.0, 0.0, -0.02)).length() < OFF * 0.2);      // near the device still
+        let off = gone.0.w_axis.truncate() - Vec3::new(0.0, 0.0, -0.02);
+        assert!((off.length() - OFF).abs() < 1e-4 && off.normalize().dot(h.arm()) > 0.999, "{off}");  // then off along its arm
+    }
+
+    #[test]
+    fn touches_are_dealt_to_the_hands_in_the_picture() {
+        let g = typing_grip();
+        let tracks = vec![tap(1.0, 0.9, 0.5), tap(3.25, 0.9, 0.5), tap(6.0, 0.9, 0.5), tap(6.5, 0.1, 0.5), tap(10.0, 0.9, 0.5), tap(11.5, 0.9, 0.5)];
+        let times = |list: &[TouchTrack]| list.iter().map(|t| t.begin()).collect::<Vec<_>>();
+        let deal = |spans: &[[f64; 2]], thumb: bool| {
+            let (a, b) = dealt(spans, &tracks, Some((&g, false)), thumb, 0.46);
+            (times(&a), times(&b))
+        };
+        // Always there: the thumb takes what it reaches, the pointing hand the rest.
+        assert_eq!(deal(&[], true), (vec![1.0, 3.25, 6.0, 10.0, 11.5], vec![6.5]));
+        // Not let: all the pointing hand's.
+        assert_eq!(deal(&[], false).0, Vec::<f64>::new());
+        // In the picture from 2 to 12: the touches before it has come in and after it has begun
+        // to leave are nobody's; the one too soon after it came in to shift its grip for, and the
+        // one too late to shift back from, are the pointing hand's, though the thumb reaches them.
+        assert_eq!(deal(&[[2.0, 12.0]], true), (vec![6.0], vec![3.25, 6.5, 10.0]));
     }
 
     #[test]

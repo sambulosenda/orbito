@@ -29,6 +29,54 @@ final class HandTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 9}"#.utf8)).hand, 3)
     }
 
+    /// Whose fingers press the taps is kept with the project, and written only when it isn't the usual.
+    func testWhoseFingersPressIsSaved() throws {
+        var style = defaultStyle
+        XCTAssertEqual(Hands.Taps(style), .both)
+        style.hand = Hands.Skin.light.rawValue
+        Hands.Taps.finger.apply(to: &style)
+        XCTAssertFalse(style.handThumb)
+        XCTAssertTrue(style.handPointer)
+        let back = try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style))
+        XCTAssertEqual(Hands.Taps(back), .finger)
+        Hands.Taps.thumb.apply(to: &style)
+        XCTAssertEqual(Hands.Taps(style), .thumb)
+        XCTAssertFalse(style.handPointer)
+        Hands.Taps.both.apply(to: &style)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as? [String: Any])
+        XCTAssertNil(json["handThumb"])
+    }
+
+    /// The times a hand is in the picture for follow the recording through cuts.
+    func testAHandsTimesFollowTheEdits() throws {
+        let clips = [HandClip(start: 2, end: 8)]
+        let plain = handSpans(clips, edits: nil)
+        XCTAssertEqual(plain.map(\.start), [2])
+        XCTAssertEqual(plain.map(\.end), [8])
+        XCTAssertTrue(handSpans([], edits: nil).isEmpty)
+        let back = try JSONDecoder().decode([HandClip].self, from: JSONEncoder().encode(clips))
+        XCTAssertEqual(back, clips)
+    }
+
+    /// A hand given a time isn't there before it, and is there in it.
+    func testAHandComesInForItsTime() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let folder = try scratchFolder(self)
+        let clip = folder.appendingPathComponent("clip.mp4")
+        try await writeVideo(width: 1206, height: 2622, seconds: 6, to: clip)
+        func still(_ name: String, at time: String, _ extra: [String]) throws -> URL {
+            let out = folder.appendingPathComponent(name + ".png")
+            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", time] + extra)
+            XCTAssertEqual(run.status, 0, run.output)
+            return out
+        }
+        let timed = ["--hand", "light", "--hand-at", "2-5.5"]
+        XCTAssertLessThan(try difference(try still("plain-early", at: "1", []), try still("hand-early", at: "1", timed)), 0.0005, "the hand is there before its time")
+        XCTAssertGreaterThan(try difference(try still("plain-mid", at: "3.5", []), try still("hand-mid", at: "3.5", timed)), 0.01, "the hand isn't there in its time")
+        let bad = try runCLI([clip.path, folder.appendingPathComponent("o.png").path, "--hand", "light", "--hand-at", "2-3"])
+        XCTAssertEqual(bad.status, 2)
+    }
+
     /// Only a 3D phone is held: not a laptop, a flat frame or the screen alone.
     func testOnlyA3DPhoneIsHeld() throws {
         try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")

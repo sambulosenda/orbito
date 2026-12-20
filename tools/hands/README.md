@@ -80,8 +80,12 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   point the hand may also slide a little along the phone (`SLIDE`), back for what is near and in
   for what is far, which keeps the thumb out straight (`STRAIGHT`) where one fixed hand would
   fold it double. `regrip.py` joins the hold and the typing grip into the file the engine reads
-  (`held.txt`: the hold, then `taps`, then `between`) and fits the hand half way between them,
-  open enough that the skin stays out of the phone all the way across the shift:
+  (`held.txt`: the hold, then `taps`, `between` and `free`) and fits the hand half way between
+  them, open enough that the skin stays out of the phone all the way across the shift. It also
+  fits the hand that has let go (`free`): open and backed off, for a hand that reaches in to
+  take the phone or lets go and leaves along its forearm, clear of the phone and never in front
+  of its screen (`hand.rs`: `away`, `Grip::pose`; the times come from `Engine::set_hand_spans`,
+  the still example's `HAND_SPANS="2,9"`):
 
       <python> grip.py out/hand_r.glb out/grip_taps.json 71.9 150 8.8 --screen 66.6 144.7 --grid 6 8 --taps
       <python> regrip.py out/hand_r.glb out/grip.json out/grip_taps.json out/held.txt

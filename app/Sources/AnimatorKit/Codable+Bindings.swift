@@ -238,7 +238,7 @@ extension Style: Codable {
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, hand, handLeft, handPointer, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood
     }
@@ -332,6 +332,7 @@ extension Style: Codable {
         s.hand = min(3, try c.decodeIfPresent(UInt32.self, forKey: .hand) ?? 0)
         s.handLeft = try b(.handLeft) ?? false
         s.handPointer = try b(.handPointer) ?? true
+        s.handThumb = try b(.handThumb) ?? true
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
@@ -445,6 +446,7 @@ extension Style: Codable {
             try c.encode(hand, forKey: .hand)
             if handLeft { try c.encode(handLeft, forKey: .handLeft) }
             if !handPointer { try c.encode(handPointer, forKey: .handPointer) }
+            if !handThumb { try c.encode(handThumb, forKey: .handThumb) }
         }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)

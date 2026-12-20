@@ -202,6 +202,8 @@ public struct ExportOptions: Sendable {
     public var crop = CropSettings()
     /// Blurred regions on the edited timeline (see `censorRegions`).
     public var censors: [CensorRegion] = []
+    /// The times hands are in the picture for on the edited timeline (see `handSpans`).
+    public var handSpans: [HandSpan] = []
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
@@ -578,6 +580,7 @@ public final class Exporter: @unchecked Sendable {
             }
             renderer.setTransitions(transitions: transitions)
             renderer.setCensors(regions: options.censors)
+            renderer.setHandSpans(spans: options.handSpans)
             renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
                                          posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
             let shown = CardTiming.deviceShown(cards: options.cards, timing: timing, end: options.primaryVisibleEnd.map { $0 - origin })

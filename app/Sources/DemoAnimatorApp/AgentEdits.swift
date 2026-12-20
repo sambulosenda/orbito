@@ -712,7 +712,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if args["hand"] != nil || args["hand_left"] != nil || args["hand_second"] != nil {
+        if ["hand", "hand_left", "hand_second", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -727,11 +727,32 @@ extension AgentBridge {
                 }
             }
             let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
+            var taps: Hands.Taps?
+            if let name = args["hand_taps"] as? String {
+                guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
+                taps = t
+            }
+            // The times the hand is in the picture for, recording seconds; none: throughout.
+            var times: [HandClip]?
+            if let list = args["hand_times"] as? [Any] {
+                let length = model.sourceDuration
+                times = try list.map { item in
+                    guard let pair = (item as? [Any])?.compactMap(Self.number), pair.count == 2 else { throw Refusal("BAD_REQUEST", "hand_times is a list of [from, to] in the recording's seconds") }
+                    let from = max(0, pair[0]), to = min(length, pair[1])
+                    guard to - from >= HandClip.shortest else {
+                        throw Refusal("BAD_REQUEST", "A hand needs \(Int(HandClip.shortest)) seconds to come in and leave: [\(pair[0]), \(pair[1])] is too short (the recording is \(String(format: "%.1f", length)) s).")
+                    }
+                    return HandClip(start: from, end: to)
+                }.sorted { $0.start < $1.start }
+                if model.preview.isStill, times?.isEmpty == false { throw Refusal("BAD_REQUEST", "A screenshot's hand holds it throughout.") }
+            }
             parts.append("Hand")
             changes.append {
                 if let skin { model.style.hand = skin }
                 if let left { model.style.handLeft = left }
                 if let second { model.style.handPointer = second }
+                if let taps { taps.apply(to: &model.style) }
+                if let times { model.hands = times }
             }
         }
         // Lens blur, and its focus: a distance, or what's at a point of the frame.
@@ -1122,6 +1143,8 @@ extension AgentBridge {
             r["hand"] = skin.title.lowercased()
             r["hand_left"] = st.handLeft
             r["hand_second"] = st.handPointer
+            r["hand_taps"] = Hands.Taps(st).rawValue
+            if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),

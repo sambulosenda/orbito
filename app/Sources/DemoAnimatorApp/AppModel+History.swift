@@ -24,6 +24,7 @@ extension AppModel {
         var shots: [CameraShot]
         var crop: CropSettings
         var censors: [Censor]
+        var hands: [HandClip] = []
         var touches: TouchSet
         var edits: EditList?
         var trim = Trim()
@@ -68,7 +69,7 @@ extension AppModel {
     var snapshot: Snapshot {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
-                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
+                 shots: shots, crop: crop, censors: censors, hands: hands, touches: touches, edits: edits, trim: trim,
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
                  rotationMarkers: rotationMarkers, foldMarkers: foldMarkers, outerVideo: outerVideo, outerVideoOffset: outerVideoOffset,
@@ -195,7 +196,7 @@ extension AppModel {
             (a.bgParallax != b.bgParallax, "Background Depth"),
             (a.bgGrain != b.bgGrain || a.grainWholeFrame != b.grainWholeFrame, "Grain"),
             (a.vignette != b.vignette || a.vignetteSoftness != b.vignetteSoftness, "Vignette"),
-            (a.hand != b.hand || a.handLeft != b.handLeft || a.handPointer != b.handPointer, "Hand"),
+            (a.hand != b.hand || a.handLeft != b.handLeft || a.handPointer != b.handPointer || a.handThumb != b.handThumb, "Hand"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),
@@ -279,6 +280,7 @@ extension AppModel {
             return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change"
         }
         if a.censors != b.censors { return "Blur" }
+        if a.hands != b.hands { return a.hands.count < b.hands.count ? "Add Hand" : a.hands.count > b.hands.count ? "Delete Hand" : "Hand Change" }
         if a.crop != b.crop { return "Crop" }
         if a.touches != b.touches { return "Taps" }
         if a.cards != b.cards { return "Intro & Outro" }
@@ -438,6 +440,7 @@ extension AppModel {
         shots = s.shots
         crop = s.crop
         censors = s.censors
+        hands = s.hands
         touches = s.touches
         extraTracks = s.extraTracks
         primaryPlacement = s.primaryPlacement
@@ -521,6 +524,7 @@ extension AppModel {
         pauses = nil
         edits = nil
         censors = []
+        hands = []
         // What was made for the last recording doesn't follow to this one: its titles, camera
         // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
         titles = []

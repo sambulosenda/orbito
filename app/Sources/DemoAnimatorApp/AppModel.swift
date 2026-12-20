@@ -222,6 +222,8 @@ final class AppModel {
     var activeLayout: MultiDeviceLayout? = nil
     /// Blurred areas, in recording time.
     var censors: [Censor] = [] { didSet { pushCensors() } }
+    /// The times a hand is in the picture for, in recording time; none: throughout.
+    var hands: [HandClip] = [] { didSet { pushHands() } }
     var scanningPrivacy = false
     var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
@@ -859,7 +861,7 @@ final class AppModel {
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
                              backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
-                             shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
+                             shots: file.shots, crop: file.crop, censors: file.censors, hands: file.hands ?? [], touches: file.touches,
                              edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd),
                              extraTracks: file.extraTracks ?? [],
                              primaryPlacement: file.primaryPlacement ?? PrimaryPlacement(),

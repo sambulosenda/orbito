@@ -65,6 +65,7 @@ public final class PreviewController {
     private var edits: EditList?
     private var crop = CropSettings()
     private var censors: [CensorRegion] = []
+    private var handSpans: [HandSpan] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
@@ -440,6 +441,12 @@ public final class PreviewController {
             filmstrip = filmstrip.map { CropSettings.turn($0, by: by) }
         }
         try? makeRenderer()
+        renderCurrent()
+    }
+
+    public func setHandSpans(_ spans: [HandSpan]) {
+        handSpans = spans
+        renderer?.setHandSpans(spans: spans)
         renderCurrent()
     }
 
@@ -1031,6 +1038,7 @@ public final class PreviewController {
                                       posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushExtraDevices()
         renderer?.setCensors(regions: censors)
+        renderer?.setHandSpans(spans: handSpans)
         if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 

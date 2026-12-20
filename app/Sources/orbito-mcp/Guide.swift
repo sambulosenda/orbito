@@ -490,7 +490,10 @@ let guideSections: [(title: String, body: String)] = [
       middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
     - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
       a second hand reaches in for the far ones (`hand_second` false: ripples only there).
-      `hand_left` for the left hand. 3D phones only. Suits a hands-on demo; leave it off for
+      `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
+      press; `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
+      the phone and let go again, in place of holding it throughout: a strong opening is the
+      phone alone for a second or two, then the hand coming in. 3D phones only. Suits a hands-on demo; leave it off for
       App Store previews, which may show only the app.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,

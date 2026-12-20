@@ -44,6 +44,7 @@ extension AppModel {
         options.cameraShots = liveShots
         options.crop = crop
         options.censors = censorRegions(censors, edits: edits)
+        options.handSpans = handSpans(hands, edits: edits)
         options.cards = cards
         options.fps = fps
         options.motion = motion

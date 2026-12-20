@@ -7,6 +7,31 @@ import AnimatorBindings
 ///
 /// The hand's shape is fitted to "Hand Arm" by thunk3d.scanner (CC BY 4.0): credit it wherever
 /// hands ship.
+/// A time a hand is in the picture for: it reaches in to take the phone at the start and lets go
+/// and leaves at the end. Times are recording seconds (like touches). With no such times a hand
+/// holds the phone throughout.
+public struct HandClip: Identifiable, Equatable, Sendable, Codable {
+    public var id = UUID()
+    public var start: Double
+    public var end: Double
+
+    /// The shortest a hand is there for: time to come in, hold a moment and leave.
+    public static let shortest = 2.0
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
+}
+
+/// The times hands are in the picture for on the edited timeline, for the renderer.
+public func handSpans(_ clips: [HandClip], edits: EditList?) -> [HandSpan] {
+    clips.flatMap { c -> [HandSpan] in
+        guard let edits else { return [HandSpan(start: c.start, end: c.end)] }
+        return edits.editedSpans(sourceStart: c.start, sourceEnd: c.end).map { HandSpan(start: $0.0, end: $0.1) }
+    }
+}
+
 public enum Hands {
     /// The skin a hand is drawn in (`Style.hand`; 0 is no hand).
     public enum Skin: UInt32, CaseIterable, Identifiable, Sendable {
@@ -18,6 +43,33 @@ public enum Hands {
             case .medium: return "Medium"
             case .dark: return "Dark"
             }
+        }
+    }
+
+    /// Whose fingers press the recording's taps.
+    public enum Taps: String, CaseIterable, Identifiable, Sendable {
+        /// The holding hand's thumb where it reaches, the other hand's finger elsewhere.
+        case both
+        /// The thumb alone: taps out of its reach show as ripples only.
+        case thumb
+        /// The other hand's finger alone; the holding hand only holds.
+        case finger
+        public var id: String { rawValue }
+        public var title: String {
+            switch self {
+            case .both: return "Both"
+            case .thumb: return "Thumb"
+            case .finger: return "Finger"
+            }
+        }
+
+        public init(_ style: Style) {
+            self = !style.handThumb ? .finger : style.handPointer ? .both : .thumb
+        }
+
+        public func apply(to style: inout Style) {
+            style.handThumb = self != .finger
+            style.handPointer = self != .thumb
         }
     }
 

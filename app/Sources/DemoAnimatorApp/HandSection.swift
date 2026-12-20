@@ -2,7 +2,8 @@ import AnimatorKit
 import SwiftUI
 
 /// A hand holding the phone: its thumb plays the recording's taps, and a second hand reaches in
-/// for the ones the thumb can't reach. Only round a 3D phone.
+/// for the ones the thumb can't reach. Only round a 3D phone. It holds the phone throughout, or
+/// reaches in to take it and lets go again at the times given (`AppModel.hands`).
 struct DeviceHandSection: View {
     @Environment(AppModel.self) private var model
 
@@ -16,10 +17,97 @@ struct DeviceHandSection: View {
                                    items: Hands.Skin.allCases.map { SegmentItem($0.rawValue, $0.title) })
                 InspectorSegmented("Holds With", selection: $model.style.handLeft,
                                    items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-                Toggle("Second Hand for Far Taps", isOn: $model.style.handPointer)
-                    .help("The other hand reaches in to press the taps the thumb can't reach. Off, those show as ripples only.")
+                InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
+                                   items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
+                    .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
+                if !model.preview.isStill, model.sourceDuration >= HandClip.shortest {
+                    InspectorSegmented("In the Picture", selection: Binding(get: { !model.hands.isEmpty }, set: { model.handForATime($0) }),
+                                       items: [SegmentItem(false, "Throughout"), SegmentItem(true, "For a Time")])
+                        .help("For a Time: the hand reaches in to take the phone, and lets go and leaves again.")
+                    ForEach(model.hands) { clip in
+                        HandClipRow(clip: clip, removable: model.hands.count > 1)
+                    }
+                    if !model.hands.isEmpty {
+                        Button("Add Another Time") { model.addHand() }
+                            .buttonStyle(InspectorPillButtonStyle())
+                            .disabled(model.roomForHand() == nil)
+                    }
+                }
             }
             .help("A hand holds the phone and its thumb plays the recording's taps.")
         }
+    }
+}
+
+/// One time the hand is in the picture for. Its times are in the recording's seconds, before
+/// cuts and speed changes (as a blur's are).
+private struct HandClipRow: View {
+    @Environment(AppModel.self) private var model
+    let clip: HandClip
+    let removable: Bool
+
+    var body: some View {
+        let length = Float(model.sourceDuration), shortest = Float(HandClip.shortest)
+        HStack(spacing: 6) {
+            InspectorPair {
+                ValueSlider("Reaches In", value: Binding(get: { Float(clip.start) }, set: { model.moveHand(clip.id, start: Double($0)) }),
+                            in: 0...max(0.1, length - shortest), format: .seconds)
+                ValueSlider("Leaves", value: Binding(get: { Float(clip.end) }, set: { model.moveHand(clip.id, end: Double($0)) }),
+                            in: shortest...max(shortest + 0.1, length), format: .seconds)
+            }
+            if removable {
+                Button { model.hands.removeAll { $0.id == clip.id } } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.plain)
+                    .help("Remove this time")
+            }
+        }
+    }
+}
+
+extension AppModel {
+    /// The hand in the picture for a time (the middle half of the recording to begin with), or
+    /// throughout.
+    func handForATime(_ on: Bool) {
+        if !on {
+            hands = []
+        } else if hands.isEmpty {
+            let length = max(HandClip.shortest, sourceDuration)
+            hands = [HandClip(start: length * 0.25, end: max(length * 0.25 + HandClip.shortest, length * 0.75))]
+        }
+    }
+
+    /// The longest stretch of the recording no hand is in the picture for, if one could come in for it.
+    func roomForHand() -> (Double, Double)? {
+        let taken = hands.sorted { $0.start < $1.start }
+        var gaps: [(Double, Double)] = [], at = 0.0
+        for c in taken {
+            gaps.append((at, c.start))
+            at = max(at, c.end)
+        }
+        gaps.append((at, sourceDuration))
+        return gaps.filter { $0.1 - $0.0 >= HandClip.shortest }.max { $0.1 - $0.0 < $1.1 - $1.0 }
+    }
+
+    func addHand() {
+        guard let (from, to) = roomForHand() else { return }
+        hands.append(HandClip(start: from, end: to))
+        hands.sort { $0.start < $1.start }
+    }
+
+    /// Moves one end of a hand's time; the other end gives way to keep it long enough, and both
+    /// stay inside the recording.
+    func moveHand(_ id: UUID, start: Double? = nil, end: Double? = nil) {
+        guard let i = hands.firstIndex(where: { $0.id == id }) else { return }
+        var c = hands[i]
+        let length = max(HandClip.shortest, sourceDuration)
+        if let start {
+            c.start = min(max(0, start), length - HandClip.shortest)
+            c.end = min(length, max(c.end, c.start + HandClip.shortest))
+        }
+        if let end {
+            c.end = min(length, max(HandClip.shortest, end))
+            c.start = max(0, min(c.start, c.end - HandClip.shortest))
+        }
+        if c != hands[i] { hands[i] = c }
     }
 }

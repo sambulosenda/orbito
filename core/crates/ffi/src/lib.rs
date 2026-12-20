@@ -157,6 +157,10 @@ pub struct Style {
     /// A second hand reaches in to press the touches the thumb can't reach.
     #[uniffi(default = true)]
     pub hand_pointer: bool,
+    /// The holding hand's thumb presses the touches it can reach; if not they are the second
+    /// hand's too.
+    #[uniffi(default = true)]
+    pub hand_thumb: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -620,6 +624,14 @@ pub struct ScreenHighlight {
     pub pad: f32,
     pub radius: f32,
     pub dim: f32,
+}
+
+/// A time the hands are in the picture for (the same clock as touches): a hand reaches in at its
+/// start and leaves at its end.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct HandSpan {
+    pub start: f64,
+    pub end: f64,
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -1372,6 +1384,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 hand: 0,
                 hand_left: false,
                 hand_pointer: true,
+                hand_thumb: true,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1537,6 +1550,11 @@ impl FrameRenderer {
                 None => vec![f32::NAN; 16],
             })
             .collect()
+    }
+
+    /// Replaces the times the hands are in the picture for; with none they are there throughout.
+    pub fn set_hand_spans(&self, spans: Vec<HandSpan>) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_hand_spans(spans.into_iter().map(|s| [s.start, s.end]).collect());
     }
 
     /// Replaces the blurred-out regions.
@@ -2334,6 +2352,8 @@ struct HandConfig {
     left: bool,
     /// A second hand reaches in to press the touches the thumb can't reach.
     pointer: bool,
+    /// The holding hand's thumb presses the touches it can reach.
+    thumb: bool,
 }
 
 /// The hand a style asks for: only round a 3D phone.
@@ -2353,7 +2373,7 @@ fn hand_for(style: &Style) -> Option<HandConfig> {
         _ => return None,
     };
     let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
-    Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer })
+    Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
 }
 
 fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {
@@ -2373,6 +2393,7 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
     engine.set_hand(Some(engine::HandSetup {
         model: assets.model.clone(),
         hold: Some((grip, c.left)),
+        thumb: c.thumb,
         pointer,
         device_height,
         skin_rgba: &skin.0,

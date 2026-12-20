@@ -99,6 +99,8 @@ public struct ProjectFile: Codable, Sendable {
     public var shots: [CameraShot]
     public var crop: CropSettings
     public var censors: [Censor]
+    /// The times a hand is in the picture for; none: throughout (where the style has a hand).
+    public var hands: [HandClip]? = nil
     public var touches: TouchSet
     public var edits: EditList?
     public var trimStart: Double
@@ -415,6 +417,7 @@ extension ProjectFile {
         o.cameraShots = liveShots
         o.crop = crop
         o.censors = censorRegions(censors, edits: edits)
+        o.handSpans = handSpans(hands ?? [], edits: edits)
         o.cards = cards
         o.motion = motion
         o.background = background

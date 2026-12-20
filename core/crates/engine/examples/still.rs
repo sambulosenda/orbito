@@ -283,6 +283,7 @@ fn main() {
         engine.set_hand(Some(engine::HandSetup {
             model: std::sync::Arc::new(model),
             hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
+            thumb: std::env::var("THUMB").as_deref() != Ok("0"),
             pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
             device_height: height,
             skin_rgba: &rgba,
@@ -290,6 +291,10 @@ fn main() {
             skin_width: width,
             skin_height: height_px,
         }));
+    }
+    // HAND_SPANS="2,8;12,20": the times the hands are in the picture for.
+    if let Ok(spans) = std::env::var("HAND_SPANS") {
+        engine.set_hand_spans(spans.split(';').filter_map(|s| s.split_once(',')).map(|(a, b)| [a.trim().parse().expect("span"), b.trim().parse().expect("span")]).collect());
     }
     let ecosystem = std::env::var("ECOSYSTEM").as_deref() == Ok("1");
     if ecosystem {
