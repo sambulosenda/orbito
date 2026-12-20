@@ -18,7 +18,11 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   again (117k points, half a millimetre apart), and its weights worked out afresh from the
   bones where they now are. UVs, nails and the atlas carry over. The scan's relief finer than
   the mesh is baked into the detail map; the forearm and fingertips are smoothed a little (the
-  scanner's seams and the tips it barely saw).
+  scanner's seams and the tips it barely saw). The textures are 4096 across and the forearm's
+  island is drawn at half the hand's scale, so skin on the hand has 12.5 texels to a millimetre
+  (it had 4.4 at 2048 with the forearm at full scale): what the scan's fine wrinkles need to
+  read as skin when the camera closes on a tap. A size after the folder builds another
+  (`"$PWD/out" 2048 --scan ...`, about a minute against three).
 
       Blender -b --python build_hand.py -- "$PWD/out" --scan ~/Downloads/hand_arm/scene.gltf
 

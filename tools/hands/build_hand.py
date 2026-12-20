@@ -1,5 +1,5 @@
 # Builds the hand asset from a MakeHuman body (MPFB add-on, CC0).
-# usage: Blender -b --python build_hand.py -- <out dir> [size, default 2048] [--scan <scan.gltf>]
+# usage: Blender -b --python build_hand.py -- <out dir> [size, default 4096] [--scan <scan.gltf>]
 #
 # With --scan, the hand takes a scanned arm's shape (fit_scan.py: the rig, weights, UVs and nails
 # stay the template's) and the scan's own relief, finer than the mesh, is baked into the detail
@@ -18,7 +18,7 @@ args = sys.argv[sys.argv.index("--") + 1:]
 SCAN = args[args.index("--scan") + 1] if "--scan" in args else None
 if SCAN: i = args.index("--scan"); args = args[:i] + args[i + 2:]
 out = args[0]
-SIZE = int(args[1]) if len(args) > 1 else 2048
+SIZE = int(args[1]) if len(args) > 1 and args[1].isdigit() else 4096
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -66,7 +66,38 @@ WEB = {i: 0.017 + (fit_scan.MOVED.get(i, 0.0) / 1000.0 if SCAN else 0.0) for i i
 me.uv_layers[0].name = "body"
 atlas = me.uv_layers.new(name="atlas"); me.uv_layers.active = atlas; atlas.active_render = True
 bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT')
-bpy.ops.uv.average_islands_scale(); bpy.ops.uv.pack_islands(rotate=True, margin=0.004)
+bpy.ops.uv.average_islands_scale()
+bpy.ops.object.mode_set(mode='OBJECT')
+# The forearm is seen from further off and has the least to show: its islands at ARM of the
+# hand's scale, so the hand gets the texels (about half as many again along a finger).
+ARM = 0.5
+arm_groups = {g.index for g in bm.vertex_groups if "lowerarm" in g.name}
+arm_v = np.array([sum(g.weight for g in v.groups if g.group in arm_groups) > 0.5 for v in me.vertices])
+atlas = me.uv_layers["atlas"]                      # the layer as it is after leaving edit mode
+UV = np.zeros(len(me.loops) * 2, np.float32); atlas.data.foreach_get("uv", UV); UV = UV.reshape(-1, 2)
+LV = np.zeros(len(me.loops), np.int32); me.loops.foreach_get("vertex_index", LV)
+# Islands: faces joined across an edge whose two corners have the same place in the atlas.
+root = list(range(len(me.polygons)))
+def find(i):
+    while root[i] != i: root[i] = root[root[i]]; i = root[i]
+    return i
+seen = {}
+for f in me.polygons:
+    ls = list(f.loop_indices); corner = [(int(LV[l]), round(float(UV[l, 0]), 5), round(float(UV[l, 1]), 5)) for l in ls]
+    for i in range(len(ls)):
+        key = tuple(sorted((corner[i], corner[(i + 1) % len(ls)])))
+        if key in seen: root[find(f.index)] = find(seen[key])
+        else: seen[key] = f.index
+islands = {}
+for f in me.polygons: islands.setdefault(find(f.index), []).extend(f.loop_indices)
+for loops in islands.values():
+    share = arm_v[LV[loops]].mean()
+    print("atlas island", len(loops), "loops, forearm share %.2f" % share)
+    if share > 0.5: UV[loops] = UV[loops].mean(0) + (UV[loops] - UV[loops].mean(0)) * ARM
+atlas.data.foreach_set("uv", UV.ravel()); me.update()
+print("atlas islands", len(islands))
+bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT'); bpy.ops.uv.select_all(action='SELECT')
+bpy.ops.uv.pack_islands(rotate=True, margin=0.004, shape_method='CONCAVE')
 bpy.ops.object.mode_set(mode='OBJECT')
 
 # ---- where the creases, the redness and the nails go, worked out from the joints ----

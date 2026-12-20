@@ -812,16 +812,27 @@ impl HandModel {
         Ok(HandModel { joints, root, vertices, indices })
     }
 
-    /// Metres of skin to a unit of the texture's coordinates (the islands are all at one scale).
+    /// Metres of skin to a unit of the texture's coordinates, on the hand: the forearm's island
+    /// is drawn smaller (the hand has the texels), so this is the scale most of the texture is
+    /// at, not the mean over the skin.
     pub fn uv_scale(&self) -> f32 {
-        let (mut skin, mut uv) = (0.0f32, 0.0f32);
+        let mut scales: Vec<(f32, f32)> = Vec::with_capacity(self.indices.len() / 3);
         for t in self.indices.chunks_exact(3) {
             let [a, b, c] = [&self.vertices[t[0] as usize], &self.vertices[t[1] as usize], &self.vertices[t[2] as usize]];
-            skin += (b.pos - a.pos).cross(c.pos - a.pos).length();
+            let skin = (b.pos - a.pos).cross(c.pos - a.pos).length();
             let (e1, e2) = ([b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]], [c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]]);
-            uv += (e1[0] * e2[1] - e1[1] * e2[0]).abs();
+            let uv = (e1[0] * e2[1] - e1[1] * e2[0]).abs();
+            if uv > 0.0 && skin > 0.0 { scales.push(((skin / uv).sqrt(), uv)); }
         }
-        if uv > 0.0 { (skin / uv).sqrt() } else { 1.0 }
+        // The scale half the texture (by its own area) is finer than.
+        scales.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = scales.iter().map(|s| s.1).sum::<f32>() * 0.5;
+        let mut under = 0.0;
+        for (scale, uv) in &scales {
+            under += uv;
+            if under >= half { return *scale; }
+        }
+        1.0
     }
 
     /// Each joint's place in the hand's space, with `rotations` in place of the rest pose.
@@ -928,6 +939,20 @@ mod tests {
 
     fn grip(rotations: Vec<(String, Quat)>) -> Grip {
         Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![], taps: None, between: None, free: None }
+    }
+
+    /// The texture's scale on skin is the hand's: a forearm drawn at half the scale has a
+    /// quarter of the texture for as much skin, and doesn't pull the measure its way.
+    #[test]
+    fn the_textures_scale_is_the_hands_not_the_forearms() {
+        let mut m = two_joint_hand();
+        let v = |x: f32, y: f32, u: f32, w: f32| SkinVertex { pos: Vec3::new(x, y, 0.0), normal: Vec3::Z, uv: [u, w], joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] };
+        // The hand: 0.2 m of skin square over 0.8 of the texture (0.25 m to a unit). The forearm:
+        // as much skin over 0.4 (0.5 m to a unit).
+        m.vertices = vec![v(0.0, 0.0, 0.0, 0.0), v(0.2, 0.0, 0.8, 0.0), v(0.0, 0.2, 0.0, 0.8),
+                          v(1.0, 0.0, 0.0, 0.0), v(1.2, 0.0, 0.4, 0.0), v(1.0, 0.2, 0.0, 0.4)];
+        m.indices = vec![0, 1, 2, 3, 4, 5];
+        assert!((m.uv_scale() - 0.25).abs() < 1e-5, "{}", m.uv_scale());
     }
 
     #[test]
