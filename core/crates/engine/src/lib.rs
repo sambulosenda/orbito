@@ -1563,6 +1563,12 @@ impl Engine {
         limbs
     }
 
+    /// The device's body as the holding hand's skin meets it.
+    fn hand_body(&self) -> hand::Body {
+        let d = &self.dims;
+        hand::Body { half: glam::Vec3::new(d.half_w, d.half_h, d.half_depth), corner: d.corner_r, centre_y: d.centre_y }
+    }
+
     /// Poses the hands for `t` (see `hand_poses`).
     fn sync_hand(&self, t: f64) {
         let Some(h) = &self.hand else { return };
@@ -1571,7 +1577,7 @@ impl Engine {
             let key = Some(thumb.key());
             let mut guard = hold.mesh.lock().unwrap_or_else(|e| e.into_inner());
             if guard.0 != key {
-                let mesh = (thumb.away < 1.0).then(|| upload_mesh(&self.device, &h.model.posed_with(&hold.grip, thumb, self.dims.half_h, hold.left), "hand"));
+                let mesh = (thumb.away < 1.0).then(|| upload_mesh(&self.device, &h.model.posed_on(&hold.grip, thumb, self.dims.half_h, hold.left, Some(self.hand_body())), "hand"));
                 *guard = (key, mesh);
             }
         }
@@ -1603,7 +1609,7 @@ impl Engine {
             });
             let half_h = self.dims.half_h;
             let hold = s.hold.map(|(grip, left)| {
-                let mesh = upload_mesh(&self.device, &s.model.posed(&grip, half_h, left), "hand");
+                let mesh = upload_mesh(&self.device, &s.model.posed_on(&grip, hand::Held::REST, half_h, left, Some(self.hand_body())), "hand");
                 GpuHold { grip, left, thumb: s.thumb, mesh: std::sync::Mutex::new((None, Some(mesh))) }
             });
             let pointer = s.pointer.map(|(pointer, left)| {

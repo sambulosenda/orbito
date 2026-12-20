@@ -48,6 +48,47 @@ impl std::fmt::Debug for HandModel {
     }
 }
 
+/// A device's body as a hand's skin meets it, in the device's units: half its width, height and
+/// depth, the radius of its corners (seen from the front), and the height of its middle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub half: Vec3,
+    pub corner: f32,
+    pub centre_y: f32,
+}
+
+impl Body {
+    /// How far proud of the body pressed skin lies, in millimetres: clear of the buttons on its
+    /// sides, and just off its faces (skin on a face exactly would flicker against it).
+    const SIDE: f32 = 0.5;
+    const FACE: f32 = 0.2;
+
+    /// Where skin at `p` lies once the body is in its way. A grip is fitted with the fingertips
+    /// and the ball of the thumb a little way into the device, as flesh that presses on it;
+    /// drawn so, the device cuts the skin off along a ragged line. Flesh gives instead: skin
+    /// inside the body comes out to its surface the short way, flat against it. `mm` is a
+    /// millimetre in the device's units.
+    pub fn pressed(&self, p: Vec3, mm: f32) -> Vec3 {
+        let (side, face) = (Self::SIDE * mm, Self::FACE * mm);
+        let r = self.corner.min(self.half.x).min(self.half.y);
+        let (x, y) = (p.x, p.y - self.centre_y);
+        // How far outside the body's outline (a rectangle with round corners) and its faces.
+        let q = Vec2::new(x.abs() - (self.half.x - r), y.abs() - (self.half.y - r));
+        let out_xy = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - r;
+        let out_z = p.z.abs() - self.half.z;
+        if out_xy >= side || out_z >= face {
+            return p;
+        }
+        if face - out_z <= side - out_xy {
+            return Vec3::new(p.x, p.y, (self.half.z + face).copysign(p.z));
+        }
+        // Out through the side: straight out of a straight edge, along the radius of a corner.
+        let way = if q.x > 0.0 && q.y > 0.0 { q.normalize() } else if q.x > q.y { Vec2::X } else { Vec2::Y };
+        let push = way * (side - out_xy);
+        Vec3::new(x + push.x.copysign(x), y + push.y.copysign(y) + self.centre_y, p.z)
+    }
+}
+
 /// How a hand holds one device.
 #[derive(Clone, Debug)]
 pub struct Grip {
@@ -886,12 +927,18 @@ impl HandModel {
 
     /// As `posed`, the hand as `held` has it (see `Grip::held`).
     pub fn posed_with(&self, grip: &Grip, held: Held, half_h: f32, left: bool) -> Mesh {
+        self.posed_on(grip, held, half_h, left, None)
+    }
+
+    /// As `posed_with`, the skin pressed flat where it meets `body` (see `Body::pressed`).
+    pub fn posed_on(&self, grip: &Grip, held: Held, half_h: f32, left: bool, body: Option<Body>) -> Mesh {
         let (placed, rotations) = grip.pose(self, held);
         let globals = self.globals(&rotations);
         let skin: Vec<Mat4> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * placed;
         let normal_m = Mat3::from_mat4(to_device).inverse().transpose();
+        let mm = 2.0 * half_h / grip.device_height / 1000.0;          // a millimetre of hand, in the device's units
         let vertices = self
             .vertices
             .iter()
@@ -903,6 +950,7 @@ impl HandModel {
                     }
                 }
                 let pos = to_device.transform_point3(m.transform_point3(v.pos));
+                let pos = body.map_or(pos, |b| b.pressed(pos, mm));
                 let normal = (normal_m * Mat3::from_mat4(m) * v.normal).normalize_or_zero();
                 Vertex::new(pos.into(), normal.into(), v.uv, 0.0)
             })
@@ -953,6 +1001,28 @@ mod tests {
                           v(1.0, 0.0, 0.0, 0.0), v(1.2, 0.0, 0.4, 0.0), v(1.0, 0.2, 0.0, 0.4)];
         m.indices = vec![0, 1, 2, 3, 4, 5];
         assert!((m.uv_scale() - 0.25).abs() < 1e-5, "{}", m.uv_scale());
+    }
+
+    /// Skin inside the device comes out to its surface the short way and lies just proud of it;
+    /// skin clear of the device stays where it is.
+    #[test]
+    fn skin_inside_the_device_is_pressed_flat_against_it() {
+        let body = Body { half: Vec3::new(0.48, 1.0, 0.06), corner: 0.1, centre_y: 0.0 };
+        let mm = 0.013;                                   // 2 units is a 150 mm phone
+        // A fingertip 2 mm into the back: out through the back, where it was across the phone.
+        let p = body.pressed(Vec3::new(0.1, 0.3, -0.06 + 2.0 * mm), mm);
+        assert!((p - Vec3::new(0.1, 0.3, -0.06 - 0.2 * mm)).length() < 1e-6, "{p}");
+        // The ball of the thumb 1 mm into the right edge: out through the edge, past the buttons.
+        let p = body.pressed(Vec3::new(0.48 - mm, -0.2, 0.01), mm);
+        assert!((p - Vec3::new(0.48 + 0.5 * mm, -0.2, 0.01)).length() < 1e-6, "{p}");
+        // Into a corner: out along its radius, as far from the corner's own middle as its edge is.
+        let p = body.pressed(Vec3::new(0.44, 0.96, 0.0), mm);
+        assert!(((p.truncate() - Vec2::new(0.38, 0.9)).length() - (0.1 + 0.5 * mm)).abs() < 1e-5, "{p}");
+        // Clear of it: untouched. So is skin on the left, mirrored.
+        let clear = Vec3::new(0.6, 0.0, 0.0);
+        assert_eq!(body.pressed(clear, mm), clear);
+        let p = body.pressed(Vec3::new(-0.48 + mm, -0.2, 0.01), mm);
+        assert!((p.x + 0.48 + 0.5 * mm).abs() < 1e-6, "{p}");
     }
 
     #[test]
