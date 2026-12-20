@@ -58,15 +58,24 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   stretched). The side views (fingers together) have no five fingertips to find: not handled.
 - Painted skin, in place of the drawn colour: `ai_views.py` renders the hand in clay from four
   sides (`out/ai/hand_back_clay.png`, `hand_palm_clay.png`, `hand_thumbside_clay.png`,
-  `hand_littleside_clay.png`, and the cameras in `views.json`). Repaint them as skin without
-  moving the outline, then `project.py` puts them onto the atlas as `out/hand_<name>.png`: skin
-  seen squarely takes the painting that sees it best, what no painting sees squarely blends
-  round from the painted skin beside it, and the arm past the wrist keeps the drawn skin tinted
-  to match. The detail map is unchanged. About 5 s:
+  `hand_littleside_clay.png`) and close on the thumb's pad (`hand_thumbpad_clay.png`: the thumb
+  lies on its side in a flat hand, so the four miss its pad, the part that taps the screen), with
+  the cameras in `views.json`. Repaint them as skin without moving the outline (an image model
+  does this well from the clay; `align.py` then takes out what the back and palm drifted), and
+  `project.py` puts them onto the atlas as `out/hand_<name>.png`. Where two paintings see the
+  same skin, their broad colour is mixed over several millimetres and their detail comes from
+  the one that sees it best, so neither a line of tone nor blurred pores shows where they meet;
+  what no painting sees squarely blends round from the painted skin beside it, and the arm past
+  the wrist keeps the drawn skin tinted to match. The detail map is unchanged. About 45 s:
 
       <Blender> -b --python ai_views.py -- out/hand_r.blend out/ai
-      <Blender>/Contents/Resources/<version>/python/bin/python3.13 project.py out photo back=back.png palm=palm.png thumbside=ts.png littleside=ls.png
-      ./look.sh look.jpg SKIN=hand_photo.png
+      PY=<Blender>/Contents/Resources/<version>/python/bin/python3.13
+      $PY align.py out back back_raw.png back.png 1.5        # and palm
+      $PY project.py out painted_dark back=back.png palm=palm.png thumbside=ts.png littleside=ls.png thumbpad=tp.png
+      ./look.sh look.jpg SKIN=hand_painted_dark.png
+      ./install.sh painted      # out/hand_painted_{light,medium,dark}.png become the app's three skins
+
+  The three painted skins are 15 MB each as PNG (the drawn ones 3 MB): 62 MB of hand in all.
 
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:

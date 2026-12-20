@@ -42,8 +42,11 @@ def view(P, N, cam, img):
     s = 4; gw, gh = w // s + 1, h // s + 1
     cell = np.clip((y / s).astype(np.int64), 0, gh - 1) * gw + np.clip((x / s).astype(np.int64), 0, gw - 1)
     order = np.argsort(pc[:, 2], kind="stable")       # the last written to a cell is the nearest
-    near = np.full(gw * gh, -np.inf, np.float32); near[cell[order]] = pc[order, 2]
-    seen = pc[:, 2] > near[cell] - 4.0                 # within 4 mm of the front
+    near = np.full(gw * gh, -1e6, np.float32); near[cell[order]] = pc[order, 2]
+    # Within a few millimetres of the front, read between the cells so the line where one part
+    # of the hand hides another has no steps in it.
+    front = sample(near.reshape(gh, gw, 1), x / s - 0.5, y / s - 0.5)[:, 0]
+    seen = smoothstep(6.0, 3.0, np.maximum(front, near[cell]) - pc[:, 2])
     # The painting's edge is where a repaint is least sure and the backdrop begins: trust falls
     # away over the last few pixels inside the silhouette.
     cover = np.zeros(gw * gh, np.float32); cover[cell] = 1; cover = cover.reshape(gh, gw)
@@ -62,6 +65,34 @@ def view(P, N, cam, img):
     # in its rim shading: the nearest squarely seen skin colours it instead.
     trust = smoothstep(0.5, 0.82, facing) * seen * smoothstep(0.3, 1.0, inside) * smoothstep(4.0, 0.05 * h, edge)
     return sample(img, x, y), trust.astype(np.float32)
+
+def spread(P, vals, weight, cell=2.5):
+    """`vals` averaged over the skin within a few millimetres, by `weight`, found in space (not
+    on the atlas, whose seams it would stop at): the values' broad run, without their detail.
+    Returns the average and the weight that went into it."""
+    lo = P.min(0) - cell; g = (P - lo) / cell; i0 = np.floor(g).astype(np.int64); f = g - i0
+    dims = i0.max(0) + 3; n = int(dims.prod())
+    acc = np.zeros((n, vals.shape[1] + 1), np.float64)
+    corners = []
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                k = (np.where(dx, f[:, 0], 1 - f[:, 0]) * np.where(dy, f[:, 1], 1 - f[:, 1]) * np.where(dz, f[:, 2], 1 - f[:, 2])).astype(np.float32)
+                idx = ((i0[:, 0] + dx) * dims[1] + (i0[:, 1] + dy)) * dims[2] + (i0[:, 2] + dz)
+                corners.append((idx, k))
+                for c in range(vals.shape[1]): acc[:, c] += np.bincount(idx, k * weight * vals[:, c], n)
+                acc[:, -1] += np.bincount(idx, k * weight, n)
+    # Once more across the cells, so the average reaches a few millimetres either way.
+    a3 = acc.reshape(tuple(dims) + (-1,)); sm = a3.copy()
+    for ax in range(3):
+        t = sm.copy(); t[tuple(slice(1, None) if k == ax else slice(None) for k in range(3))] += sm[tuple(slice(None, -1) if k == ax else slice(None) for k in range(3))]
+        t[tuple(slice(None, -1) if k == ax else slice(None) for k in range(3))] += sm[tuple(slice(1, None) if k == ax else slice(None) for k in range(3))]
+        sm = t / 3
+    acc = sm.reshape(n, -1)
+    out = np.zeros((len(P), vals.shape[1] + 1), np.float32)
+    for idx, k in corners: out += acc[idx] * k[:, None]
+    wsum = out[:, -1]
+    return out[:, :-1] / np.maximum(wsum, 1e-6)[:, None], wsum
 
 def fill(P, col, w, reach=30):
     """Colour for every texel from the trusted ones near it on the hand: trusted colour is put
@@ -114,9 +145,21 @@ def main(out, name, paintings):
     seen = {v: view(P, N, cams[v], read_rgb(path)) for v, path in paintings.items()}
     trust = np.stack([t for _, t in seen.values()], 1)                 # texels x views
     share = trust ** 4; share /= np.maximum(share.sum(1, keepdims=True), 1e-9)
-    col = sum(c * share[:, i:i + 1] for i, (c, _) in enumerate(seen.values()))
+    # Two paintings of the same skin differ in tone as well as pore for pore (one's edge of the
+    # palm's paler skin is not the other's). Mixed sharply the tones meet at a line; mixed
+    # broadly the pores blur. So each painting is split: its broad run of colour, mixed with the
+    # others' over several millimetres, and its detail, taken from the one that sees it best.
+    broad = []; soft = []
+    for c, t in seen.values():
+        low, wsum = spread(P, c, t)
+        broad.append(low); soft.append(wsum)
+    soft = np.stack(soft, 1) ** 2; soft /= np.maximum(soft.sum(1, keepdims=True), 1e-9)
+    col = sum(b * soft[:, i:i + 1] for i, b in enumerate(broad))
+    col = col + sum((c - broad[i]) * share[:, i:i + 1] for i, (c, _) in enumerate(seen.values()))
+    col = np.clip(col, 0, 1)
     w = trust.max(1)
     near, far = fill(P, col, w)
+    near, _ = spread(P, near, np.ones(len(P), np.float32), 1.5)      # the fill is in millimetre cells: no blocks
     k = smoothstep(0.35, 0.95, w)[:, None]             # painted where trusted, the nearest paint elsewhere
     col = col * k + near * (1 - k)
     # The paintings stop at the wrist. Past them the arm keeps texgen's drawn skin, whichever tone
