@@ -1118,7 +1118,7 @@ extension AgentBridge {
         if st.bloom > 0 { r["bloom_threshold"] = r3(st.bloomThreshold); r["bloom_spread"] = r3(st.bloomSpread) }
         r["motion_blur"] = r3(st.motionBlur)
         r["vignette"] = Double(st.vignette)
-        if st.hand != 0, let skin = Hands.Skin(rawValue: st.hand) {
+        if Hands.holds(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()
             r["hand_left"] = st.handLeft
             r["hand_second"] = st.handPointer
