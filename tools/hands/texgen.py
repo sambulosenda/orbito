@@ -103,6 +103,43 @@ def blur_atlas(vals, sel, size, sigma, weight=None):
         img, w = a, b
     return (img / np.maximum(w, 1e-6)).ravel()[sel]
 
+def nails(P, N, bones, palm_n, old):
+    """The nails, laid out on each fingertip's own shape: how far inside a nail's outline each
+    texel is (0 well outside, 0.5 on the outline, 1 well inside), and the nail's own coordinates
+    (0 at its base to 1 at its free edge; -1..1 across). The template's nails came through the
+    fit as small ovals off to one side of where the scanned fingers have theirs."""
+    nail = np.zeros(len(P), np.float32); nv = np.zeros(len(P), np.float32); nu = np.zeros(len(P), np.float32)
+    for name, (A, B) in bones.items():
+        if not name.endswith("-3.R"): continue
+        A = np.array(A, np.float32); B = np.array(B, np.float32); a = unit(B - A); d = P - A; s = d @ a
+        r = d - np.outer(s, a); near = (s > 0.2 * np.linalg.norm(B - A)) & (np.linalg.norm(r, axis=1) < 14.0)
+        if near.sum() < 100: continue
+        # The fingertip's back: across the finger is the way its section is widest; of the two
+        # ways left, the one the old nail (or the back of the hand) is on.
+        tip = np.percentile(s[near], 99.8)
+        band = near & (s > tip - 14.0) & (s < tip - 4.0)
+        c = r[band].mean(0); q = r[band] - c
+        w_, v_ = np.linalg.eigh(q.T @ q)
+        side = unit(v_[:, 2] - (v_[:, 2] @ a) * a)
+        hint = unit(N[near & (old > 0.6)].mean(0)) if (near & (old > 0.6)).sum() > 50 else -palm_n
+        up = unit(np.cross(a, side));  up = up if up @ hint > 0 else -up
+        side = unit(np.cross(up, a))
+        x = (r - c) @ side; half = np.percentile(np.abs(x[band]), 98)
+        hw = NAIL_WIDE * half; ln = NAIL_LONG * tip; s1 = tip - NAIL_EDGE; s0 = s1 - ln
+        u = (s - s0) / ln; xn = x / hw
+        # Its outline: straight walls, a base bowed back at the middle (the cuticle), a free edge
+        # bowed forward. In millimetres inside it.
+        sd = np.minimum(np.minimum((1 - np.abs(xn)) * hw, (u - 0.22 * xn ** 4) * ln), ((1 - 0.16 * xn * xn) - u) * ln)
+        on = near & ((N @ up) > 0.05)
+        f = np.clip(0.5 + sd / 2.4, 0, 1) * on
+        take = f > nail
+        nail = np.where(take, f, nail); nv = np.where(take, np.clip(u, 0, 1), nv); nu = np.where(take, np.clip(xn, -1, 1), nu)
+    return nail.astype(np.float32), nv.astype(np.float32), nu.astype(np.float32)
+
+# A nail against its fingertip: its width of the finger's, its length of the last bone's (joint to
+# tip), and how far short of the tip its free edge stops (mm).
+NAIL_WIDE, NAIL_LONG, NAIL_EDGE = 0.75, 0.46, 1.4
+
 def main(out):
     geo = np.load(os.path.join(out, "geometry.npz"))
     J = json.load(open(os.path.join(out, "joints.json")))
@@ -116,6 +153,7 @@ def main(out):
     back = np.clip(-(N @ palm_n), -1, 1)            # +1 the back of the hand, -1 the palm
     on_back = smoothstep(0.05, 0.5, back)
     on_palm = smoothstep(0.05, 0.5, -back)
+    nail, nv, nu = nails(P, N, J["bones"], palm_n, nail)
     skin = 1 - smoothstep(0.3, 0.7, nail)
 
     # Each texel's nearest finger bone: the frame its wrinkles and creases are drawn in.
@@ -211,18 +249,7 @@ def main(out):
     height += 0.32 * tendon + 0.16 * vein * (0.6 + 0.4 * noise(P, 5.0, 60))
 
     # ---- nails: their plate raised a little from the skin, with fine ridges along it ----
-    # Each nail's own coordinates: from its base (0) to its free edge (1), and across it (-1..1).
-    nv = np.zeros(len(P), np.float32); nu = np.zeros(len(P), np.float32)
-    for k, name in enumerate(names):
-        if not name.endswith("-3.R"): continue
-        m = (which == k) & (nail > 0.3)
-        if m.sum() < 10: continue
-        s = (P[m] - np.array(bones[name][0], np.float32)) @ along[m][0]
-        lo, hi = np.percentile(s, 2), np.percentile(s, 99.5)
-        nv[m] = np.clip((s - lo) / (hi - lo), 0, 1)
-        side = np.cross(along[m][0], -palm_n); side /= np.linalg.norm(side)
-        x = (P[m] - P[m].mean(0)) @ side
-        nu[m] = np.clip(x / max(np.percentile(np.abs(x), 98), 1e-3), -1, 1)
+    # (each nail's own coordinates, base to free edge and across, are from `nails`)
     ridges = 0.5 + 0.5 * np.cos((nu * 26 + 1.5 * fbm(P, 2.0, 70)) * np.pi)
     # The skin round a nail stands a little over its plate (the folds it grows from), so there is
     # a groove at the plate's edge.

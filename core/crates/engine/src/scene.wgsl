@@ -1532,7 +1532,7 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let backdrop = max(dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), dot(g.bg_bottom.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
     let dark = 1.0 - smoothstep(0.03, 0.3, backdrop);
     let exposure = mix(1.0, g.env.x, 0.5);
-    let rough = mix(0.48, 0.2, nail);
+    let rough = mix(0.48, 0.28, nail);
     let f0 = mix(0.028, 0.05, nail);
     var lit = vec3<f32>(0.0);
     var shine = vec3<f32>(0.0);
@@ -1554,7 +1554,7 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
         let nl = max(dot(n, l), 0.0);
         let fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
         let lobes = mix(0.28 * ggx(n, h, ndv, nl, rough * 0.72, size) + 0.72 * ggx(n, h, ndv, nl, rough, size),
-                        0.5 * ggx(n, h, ndv, nl, 0.14, size * 0.4) + 0.5 * ggx(n, h, ndv, nl, 0.3, size * 1.5), nail);
+                        0.35 * ggx(n, h, ndv, nl, 0.2, size * 0.6) + 0.65 * ggx(n, h, ndv, nl, 0.36, size * 1.5), nail);
         shine += col * fr * nl * s * lobes;
         // Thin flesh (fingers, their tips, the web of the thumb) glows red with a light behind it.
         let behind = max(dot(-ng, l), 0.0) * (0.35 + 0.65 * pow(max(dot(v, -l), 0.0), 2.0));
