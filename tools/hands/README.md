@@ -71,9 +71,15 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
       <Blender> -b --python ai_views.py -- out/hand_r.blend out/ai
       PY=<Blender>/Contents/Resources/<version>/python/bin/python3.13
       $PY align.py out back back_raw.png back.png 1.5        # and palm
-      $PY project.py out painted_dark back=back.png palm=palm.png thumbside=ts.png littleside=ls.png thumbpad=tp.png
+      TONE=108,70,52 $PY project.py out painted_dark back=back.png palm=palm.png thumbside=ts.png littleside=ls.png thumbpad=tp.png
       ./look.sh look.jpg SKIN=hand_painted_dark.png
       ./install.sh painted      # out/hand_painted_{light,medium,dark}.png become the app's three skins
+
+  A painter gives every hand much the same warm mid tone, and marks each knuckle with a dark
+  flushed patch. `TONE` (r,g,b) sets the tone the skin's average is brought to: 222,172,146
+  light, 176,122,92 medium, 108,70,52 dark, so the three stand apart. And the skin over each
+  knuckle is brought toward the tone of the skin round it (`KNUCKLES`, 0.7 of the way): folds
+  and pores stay, the patch goes.
 
   The three painted skins are 15 MB each as PNG (the drawn ones 3 MB): 62 MB of hand in all.
 

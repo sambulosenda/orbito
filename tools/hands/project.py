@@ -10,6 +10,9 @@
 #   views are those of <out dir>/ai/views.json (back, palm, thumbside, littleside); any may be left out.
 #   reads <out dir>/geometry.npz, writes <out dir>/hand_<name>.png and <out dir>/ai/coverage.png
 #   (white = painted, black = filled in).
+#   TONE=r,g,b (0-255) brings the hand's average skin colour to that one: a painting's skin is
+#   whatever tone its painter gave it, and three tones want to stand well apart. KNUCKLES (0-1,
+#   0.7) is how far the skin over each knuckle is brought to the tone of the skin round it.
 import json, os, subprocess, sys
 import numpy as np
 from texgen import write_png, smoothstep
@@ -136,6 +139,42 @@ def fill(P, col, w, reach=30):
         c[free] = (t[free] / np.maximum(k[free], 1)[:, None])
     return c[at], far[at]
 
+def knuckles(out, P, N, col, much):
+    """Painted knuckles come out as dark, flushed patches: a painter's shorthand for a knuckle.
+    A real one differs from the skin round it by its folds, hardly by its tone. So the skin
+    over each joint, on the back of the hand, is brought toward the tone of the ring of skin
+    round it: its average only, every fold and pore kept."""
+    import glb
+    H = glb.Hand(os.path.join(out, "hand_r.glb")); G = H.fk({})
+    here = lambda v: np.array([v[0], -v[2], v[1]], np.float32)          # the hand file's axes to the atlas's
+    for name in H.names:
+        if not name.startswith("finger") or name == "finger1-1.R": continue
+        M = np.array(G[H.idx[name]]); c = here(M[:3, 3]); back = here(-M[:3, 2])
+        reach = 15.0 if name.endswith("-1.R") else 10.0 if name.endswith("-2.R") else 8.5
+        d = P - c; deep = d @ back
+        flat = np.linalg.norm(d - deep[:, None] * back, axis=1)
+        near = np.where((flat < reach * 2.0) & (deep > 0) & (deep < 30))[0]
+        if not len(near): continue
+        facing = smoothstep(0.15, 0.5, N[near] @ back)
+        inner = smoothstep(reach, reach * 0.45, flat[near]) * facing
+        ring = smoothstep(reach * 1.05, reach * 1.25, flat[near]) * facing
+        if inner.sum() < 100 or ring.sum() < 100: continue
+        was = (col[near] * inner[:, None]).sum(0) / inner.sum()
+        round_it = (col[near] * ring[:, None]).sum(0) / ring.sum()
+        col[near] *= 1 + inner[:, None] * much * (round_it / np.maximum(was, 1e-3) - 1)
+    return np.clip(col, 0, 1)
+
+def toned(col, skin, to):
+    """The skin's colours with their average (over `skin`) brought to `to`: one gain a channel,
+    in light not in its encoding, so every fold keeps its contrast, and a shoulder so that
+    nothing made brighter is cut off at white."""
+    lin = lambda c: np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    enc = lambda c: np.where(c <= 0.0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - 0.055)
+    L = lin(col); y = L * (lin(np.asarray(to, np.float32)) / np.maximum(L[skin].mean(0), 1e-4))
+    knee = 0.6
+    y = np.where(y > knee, knee + (1 - knee) * np.tanh((y - knee) / (1 - knee)), y)
+    return np.clip(enc(y), 0, 1).astype(np.float32)
+
 def main(out, name, paintings):
     geo = np.load(os.path.join(out, "geometry.npz"))
     size = geo["size"].item(); sel = geo["texels"]
@@ -162,6 +201,12 @@ def main(out, name, paintings):
     near, _ = spread(P, near, np.ones(len(P), np.float32), 1.5)      # the fill is in millimetre cells: no blocks
     k = smoothstep(0.35, 0.95, w)[:, None]             # painted where trusted, the nearest paint elsewhere
     col = col * k + near * (1 - k)
+    col = knuckles(out, P, N, col, float(os.environ.get("KNUCKLES", "0.7")))
+    if os.environ.get("TONE"):
+        skin = (geo["forearm"].astype(np.float32) < 0.5) & (geo["nail"].astype(np.float32) < 0.5) & (w > 0.35)
+        before = col[skin].mean(0)
+        col = toned(col, skin, np.array([float(v) for v in os.environ["TONE"].split(",")], np.float32) / 255)
+        print("TONE", (before * 255).round(0).tolist(), "to", (col[skin].mean(0) * 255).round(0).tolist())
     # The paintings stop at the wrist. Past them the arm keeps texgen's drawn skin, whichever tone
     # is nearest, tinted so that it meets the painted wrist without a step.
     band = (far > 0) & (far <= 12) & (geo["forearm"].astype(np.float32) > 0.5)
