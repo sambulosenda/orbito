@@ -22,12 +22,15 @@ public enum BackgroundMode: String, CaseIterable, Identifiable, Codable, Sendabl
 /// switch (`DeviceTrack.hidden`) and lock.
 public enum TrackLane: String, Codable, CaseIterable, Sendable {
     case titles, captions, camera, device, rotation, blur, video, taps, music, voice, effects
+    /// The times a hand is in the picture for.
+    case hand
     /// A foldable's cover screen: its own recording, under the video.
     case cover
 
     /// Whether the row has an off switch. Blurs don't: one switched off would export what it
     /// hides. The video is the scene itself.
-    public var canSwitchOff: Bool { self != .blur && self != .video }
+    /// The hand's own switch is in the Device inspector.
+    public var canSwitchOff: Bool { self != .blur && self != .video && self != .hand }
 
     /// The row's name, for messages.
     public var title: String {
@@ -38,6 +41,7 @@ public enum TrackLane: String, Codable, CaseIterable, Sendable {
         case .device: return "Device"
         case .rotation: return "Rotation"
         case .blur: return "Blur"
+        case .hand: return "Hand"
         case .video: return "Video"
         case .taps: return "Taps"
         case .music: return "Music"

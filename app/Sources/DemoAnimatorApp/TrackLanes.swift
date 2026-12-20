@@ -9,6 +9,7 @@ extension TrackLane {
         case .camera: self = .camera
         case .device: self = .device
         case .rotation, .fold: self = .rotation
+        case .hand: self = .hand
         case .blur: self = .blur
         }
     }
@@ -51,6 +52,7 @@ extension AppModel {
                 case .rotation, .fold: return lane != .rotation
                 case .cover: return lane != .cover
                 case .censor: return lane != .blur
+                case .hand: return lane != .hand
                 case .audio(let id): return lane != audio.clips.first { $0.id == id }.map { TrackLane($0.lane) }
                 default: return true
                 }
@@ -74,6 +76,7 @@ extension AppModel {
         case .caption: return .captions
         case .shot(let id): return shots.first { $0.id == id }.map { $0.isDevice ? .device : .camera }
         case .censor: return .blur
+        case .hand: return .hand
         case .audio(let id): return audio.clips.first { $0.id == id }.map { TrackLane($0.lane) }
         case .music: return .music
         case .tap: return .taps

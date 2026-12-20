@@ -656,6 +656,9 @@ struct OverlayItems: View {
         Button("Picture…") { model.switchMode(to: .edit); model.addPicture() }
         Button("Caption") { model.addCaptionCue() }
         Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
+        if Hands.holds(model.style), !model.preview.isStill, model.sourceDuration >= HandClip.shortest {
+            Button("Hand") { model.addHandAtPlayhead() }
+        }
         Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }
         Button("Face Cam…") { model.chooseFaceCam() }
         Divider()

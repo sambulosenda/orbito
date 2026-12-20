@@ -64,6 +64,26 @@ private struct HandClipRow: View {
     }
 }
 
+/// A time the hand is in the picture for, picked on the timeline.
+struct HandClipInspector: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+
+    var body: some View {
+        if let clip = model.hands.first(where: { $0.id == id }) {
+            InspectorSection("Hand", id: "handClip") {
+                HandClipRow(clip: clip, removable: false)
+                Text("The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves. Its skin and which hand it is are in the Device tab.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Delete", role: .destructive) { model.removeHand(id) }
+                    .buttonStyle(InspectorPillButtonStyle())
+            }
+        }
+    }
+}
+
 extension AppModel {
     /// The hand in the picture for a time (the middle half of the recording to begin with), or
     /// throughout.
@@ -86,6 +106,31 @@ extension AppModel {
         }
         gaps.append((at, sourceDuration))
         return gaps.filter { $0.1 - $0.0 >= HandClip.shortest }.max { $0.1 - $0.0 < $1.1 - $1.0 }
+    }
+
+    /// Takes one of the hand's times away; with none left the hand holds the phone throughout.
+    func removeHand(_ id: UUID) {
+        checkpoint()
+        hands.removeAll { $0.id == id }
+        if case .hand(id) = selection { selection = nil }
+    }
+
+    /// A hand reaches in at the playhead and holds the phone for a few seconds (to the next time
+    /// one is there, or the end): the timeline's Add menu. Gives the phone a hand if it has none.
+    func addHandAtPlayhead() {
+        guard !refuseLocked(.hand) else { return }
+        let length = sourceDuration
+        var from = min(max(0, edits?.sourceTime(at: preview.time) ?? preview.time), length - HandClip.shortest)
+        // Not inside a time one is already there for: after it.
+        if let inside = hands.first(where: { from >= $0.start && from < $0.end }) { from = inside.end }
+        let to = min(length, hands.map(\.start).filter { $0 > from }.min() ?? length, from + 6)
+        guard to - from >= HandClip.shortest else { NSSound.beep(); return }
+        checkpoint()
+        if style.hand == 0 { style.hand = Hands.Skin.medium.rawValue }
+        let clip = HandClip(start: from, end: to)
+        hands.append(clip)
+        hands.sort { $0.start < $1.start }
+        selection = .hand(clip.id)
     }
 
     func addHand() {

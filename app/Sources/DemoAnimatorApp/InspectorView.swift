@@ -101,6 +101,9 @@ extension AppModel {
         case .censor(let id):
             guard censors.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "censor.\(id)", symbol: "eye.slash", name: "Blur")
+        case .hand(let id):
+            guard hands.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "hand.\(id)", symbol: "hand.raised", name: "Hand")
         case .tap(let t):
             guard tapIndex(atEdited: t) != nil else { return nil }
             return InspectedItem(key: "tap.\(t)", symbol: "hand.tap", name: "Tap")
@@ -703,6 +706,8 @@ struct ItemPage: View {
             if let shot = model.binding(shot: id) { ShotInspector(shot: shot, length: length) }
         case .censor(let id):
             if let censor = model.binding(censor: id) { CensorInspector(censor: censor, preview: preview) }
+        case .hand(let id):
+            HandClipInspector(id: id)
         case .tap(let t):
             TapInspector(time: t)
         case .audio(let id):

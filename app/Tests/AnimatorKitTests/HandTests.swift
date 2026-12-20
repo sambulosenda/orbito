@@ -58,6 +58,24 @@ final class HandTests: XCTestCase {
         XCTAssertEqual(back, clips)
     }
 
+    /// A hand holding the phone across a cut keeps holding it: its time comes out as one stretch,
+    /// not one a clip (it would let go and take the phone again at each cut). Two times with
+    /// less between them than a hand needs to leave and come back are one too.
+    func testAHandHoldsOnAcrossACut() {
+        var list = EditList(duration: 12)
+        list.segments = [EditSegment(sourceStart: 0, sourceEnd: 4), EditSegment(sourceStart: 4, sourceEnd: 6, speed: 2),
+                         EditSegment(sourceStart: 7, sourceEnd: 12)]
+        let across = handSpans([HandClip(start: 2, end: 9)], edits: list)
+        XCTAssertEqual(across.count, 1)
+        XCTAssertEqual(across.first?.start ?? 0, 2, accuracy: 1e-9)
+        XCTAssertEqual(across.first?.end ?? 0, 7, accuracy: 1e-9) // 4 + 1 (2x) + 2 after the cut
+        let near = handSpans([HandClip(start: 5, end: 8), HandClip(start: 1, end: 4)], edits: nil)
+        XCTAssertEqual(near.map(\.start), [1])
+        XCTAssertEqual(near.map(\.end), [8])
+        let apart = handSpans([HandClip(start: 1, end: 4), HandClip(start: 7, end: 10)], edits: nil)
+        XCTAssertEqual(apart.count, 2)
+    }
+
     /// A hand given a time isn't there before it, and is there in it.
     func testAHandComesInForItsTime() async throws {
         try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")

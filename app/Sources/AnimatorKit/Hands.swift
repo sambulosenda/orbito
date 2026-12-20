@@ -24,12 +24,24 @@ public struct HandClip: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
-/// The times hands are in the picture for on the edited timeline, for the renderer.
+/// The times hands are in the picture for on the edited timeline, for the renderer, in order.
+/// A time comes through the edits a piece a clip; pieces with less between them than a hand
+/// needs to leave and come back are one stretch, so a hand holds on across a cut or a freeze
+/// in place of letting go and taking the phone again.
 public func handSpans(_ clips: [HandClip], edits: EditList?) -> [HandSpan] {
-    clips.flatMap { c -> [HandSpan] in
+    let pieces = clips.flatMap { c -> [HandSpan] in
         guard let edits else { return [HandSpan(start: c.start, end: c.end)] }
         return edits.editedSpans(sourceStart: c.start, sourceEnd: c.end).map { HandSpan(start: $0.0, end: $0.1) }
+    }.sorted { $0.start < $1.start }
+    var out: [HandSpan] = []
+    for p in pieces {
+        if let last = out.last, p.start - last.end < HandClip.shortest {
+            out[out.count - 1].end = max(last.end, p.end)
+        } else {
+            out.append(p)
+        }
     }
+    return out
 }
 
 public enum Hands {
