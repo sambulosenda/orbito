@@ -238,7 +238,7 @@ extension Style: Codable {
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, hand, handLeft, handPointer, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood
     }
@@ -328,6 +328,10 @@ extension Style: Codable {
         s.grainWholeFrame = try b(.grainWholeFrame) ?? false
         s.vignette = try bounded(.vignette, 0...1, 0)
         s.vignetteSoftness = try bounded(.vignetteSoftness, 0...1, 0.5)
+        // No hand in projects from before there were hands.
+        s.hand = min(3, try c.decodeIfPresent(UInt32.self, forKey: .hand) ?? 0)
+        s.handLeft = try b(.handLeft) ?? false
+        s.handPointer = try b(.handPointer) ?? true
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
@@ -436,6 +440,11 @@ extension Style: Codable {
         if vignette > 0 {
             try c.encode(vignette, forKey: .vignette)
             try c.encode(vignetteSoftness, forKey: .vignetteSoftness)
+        }
+        if hand != 0 {
+            try c.encode(hand, forKey: .hand)
+            if handLeft { try c.encode(handLeft, forKey: .handLeft) }
+            if !handPointer { try c.encode(handPointer, forKey: .handPointer) }
         }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)

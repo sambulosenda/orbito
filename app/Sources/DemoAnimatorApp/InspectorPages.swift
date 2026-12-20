@@ -1457,6 +1457,7 @@ struct DeviceShadowSection: View {
             ShadowTintRow()
         }
         DeviceGlowSection()
+        DeviceHandSection()
     }
 }
 

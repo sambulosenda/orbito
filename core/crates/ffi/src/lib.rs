@@ -147,6 +147,16 @@ pub struct Style {
     pub vignette: f32,
     #[uniffi(default = 0.5)]
     pub vignette_softness: f32,
+    /// A hand holding the device, its thumb playing the touches it can reach (a 3D phone only;
+    /// needs `set_hand_folder`): 0 none, 1 light, 2 medium, 3 dark skin.
+    #[uniffi(default = 0)]
+    pub hand: u32,
+    /// It is the left hand.
+    #[uniffi(default = false)]
+    pub hand_left: bool,
+    /// A second hand reaches in to press the touches the thumb can't reach.
+    #[uniffi(default = true)]
+    pub hand_pointer: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -1359,6 +1369,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 grain_whole_frame: d.grain_whole_frame,
                 vignette: d.vignette,
                 vignette_softness: d.vignette_softness,
+                hand: 0,
+                hand_left: false,
+                hand_pointer: true,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1413,6 +1426,24 @@ pub struct SceneScreen {
 pub struct FrameRenderer {
     // Serialises frames: the engine has one uniform buffer and one MSAA target.
     engine: Mutex<Engine>,
+    /// The hand the engine has now (what the style last asked for).
+    hand: Mutex<Option<HandConfig>>,
+}
+
+impl FrameRenderer {
+    /// Gives the engine the hand `style` asks for, if it isn't the one it has. A hand that
+    /// can't be read is left out (and said so once per change).
+    fn sync_hand(&self, engine: &mut Engine, want: Option<HandConfig>) {
+        let mut have = self.hand.lock().unwrap_or_else(|e| e.into_inner());
+        if *have == want {
+            return;
+        }
+        if let Err(message) = apply_hand(engine, want.as_ref()) {
+            eprintln!("hand: {message}");
+            engine.set_hand(None);
+        }
+        *have = want;
+    }
 }
 
 #[uniffi::export]
@@ -1423,6 +1454,7 @@ impl FrameRenderer {
         cfg.msaa = settings.msaa;
         cfg.device_model = if settings.style.screen_only { None } else { device_model(&settings.style.device_model) };
         cfg.preset = map_preset(settings.preset);
+        let hand = hand_for(&settings.style);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
             BackgroundKind::Solid => Background::Solid,
@@ -1445,7 +1477,9 @@ impl FrameRenderer {
         let (cw, ch) = (settings.crop_w.clamp(0.05, 1.0), settings.crop_h.clamp(0.05, 1.0));
         cfg.crop = [settings.crop_x.clamp(0.0, 1.0 - cw), settings.crop_y.clamp(0.0, 1.0 - ch), cw, ch];
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
-        Ok(Arc::new(FrameRenderer { engine: Mutex::new(engine) }))
+        let renderer = FrameRenderer { engine: Mutex::new(engine), hand: Mutex::new(None) };
+        renderer.sync_hand(&mut renderer.engine.lock().unwrap_or_else(|e| e.into_inner()), hand);
+        Ok(Arc::new(renderer))
     }
 
     /// Changes the look for subsequent frames without recreating the renderer.
@@ -1453,7 +1487,9 @@ impl FrameRenderer {
         let model = if style.screen_only { None } else { device_model(&style.device_model) };
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         engine.set_device_model(model);
+        let hand = hand_for(&style);
         engine.set_style(style.into());
+        self.sync_hand(&mut engine, hand);
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
@@ -2274,6 +2310,128 @@ fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
     };
     cache.insert(id.to_string(), loaded.clone());
     loaded
+}
+
+static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
+
+/// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
+/// `hand_light.png`, `hand_medium.png`, `hand_dark.png`, `grip.txt`, `grip_max.txt` (the larger
+/// phones) and `pointer.txt`. Set once at launch; without it no style shows a hand.
+#[uniffi::export]
+pub fn set_hand_folder(path: String) {
+    *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
+}
+
+/// A hand round the main device.
+#[derive(Clone, Debug, PartialEq)]
+struct HandConfig {
+    folder: String,
+    /// The skin's file in the folder.
+    skin: &'static str,
+    /// The grip's file: the hand that holds the device.
+    grip: &'static str,
+    /// The holding hand is the left (the pointing one is then the right).
+    left: bool,
+    /// A second hand reaches in to press the touches the thumb can't reach.
+    pointer: bool,
+}
+
+/// The hand a style asks for: only round a 3D phone.
+fn hand_for(style: &Style) -> Option<HandConfig> {
+    let skin = match style.hand {
+        1 => "hand_light.png",
+        2 => "hand_medium.png",
+        3 => "hand_dark.png",
+        _ => return None,
+    };
+    if style.flat || style.screen_only || style.device_model.starts_with(BEZEL_PREFIX) || style.device_model.starts_with(engine::frames::MODEL_PREFIX) {
+        return None;
+    }
+    let grip = match style.device_size {
+        DeviceSize::Pro | DeviceSize::Iphone17 | DeviceSize::Air | DeviceSize::Android => "grip.txt",
+        DeviceSize::ProMax | DeviceSize::PixelXl | DeviceSize::Galaxy => "grip_max.txt",
+        _ => return None,
+    };
+    let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer })
+}
+
+fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {
+    let Some(c) = hand else {
+        engine.set_hand(None);
+        return Ok(());
+    };
+    let assets = hand_assets(&c.folder)?;
+    let skin = hand_picture(&c.folder, c.skin)?;
+    if (skin.1, skin.2) != (assets.detail.1, assets.detail.2) {
+        return Err(format!("{}: not the size of the hand's detail map", c.skin));
+    }
+    // The larger phones' grip, or the usual one where the folder has none.
+    let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip == "grip.txt" { Err(e) } else { hand_grip(&c.folder, "grip.txt") })?;
+    let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, !c.left)) } else { None };
+    let device_height = grip.device_height;
+    engine.set_hand(Some(engine::HandSetup {
+        model: assets.model.clone(),
+        hold: Some((grip, c.left)),
+        pointer,
+        device_height,
+        skin_rgba: &skin.0,
+        detail_rgba: &assets.detail.0,
+        skin_width: skin.1,
+        skin_height: skin.2,
+    }));
+    Ok(())
+}
+
+struct HandAssets {
+    model: Arc<engine::hand::HandModel>,
+    detail: Arc<(Vec<u8>, u32, u32)>,
+    pointer: Option<engine::hand::Pointer>,
+}
+
+static HAND_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<HandAssets>>>> = Mutex::new(None);
+static HAND_PICTURES: Mutex<Option<std::collections::HashMap<String, Arc<(Vec<u8>, u32, u32)>>>> = Mutex::new(None);
+
+fn hand_assets(folder: &str) -> Result<Arc<HandAssets>, String> {
+    if let Some(a) = HAND_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(folder) {
+        return Ok(a.clone());
+    }
+    let dir = std::path::Path::new(folder);
+    let model = Arc::new(engine::hand::HandModel::load(&dir.join("hand_r.glb"))?);
+    let detail = hand_picture(folder, "hand_detail.png")?;
+    let pointer = match std::fs::read_to_string(dir.join("pointer.txt")) {
+        Ok(text) => Some(engine::hand::Pointer::parse(&text)?),
+        Err(_) => None,
+    };
+    let a = Arc::new(HandAssets { model, detail, pointer });
+    HAND_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(folder.to_string(), a.clone());
+    Ok(a)
+}
+
+fn hand_grip(folder: &str, name: &str) -> Result<engine::hand::Grip, String> {
+    let path = std::path::Path::new(folder).join(name);
+    engine::hand::Grip::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+}
+
+/// A PNG in the hand's folder as sRGB RGBA8, rows from the top.
+fn hand_picture(folder: &str, name: &str) -> Result<Arc<(Vec<u8>, u32, u32)>, String> {
+    let path = std::path::Path::new(folder).join(name);
+    let key = path.to_string_lossy().into_owned();
+    if let Some(p) = HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(&key) {
+        return Ok(p.clone());
+    }
+    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let mut reader = png::Decoder::new(std::fs::File::open(&path).map_err(|e| fail(&e))?).read_info().map_err(|e| fail(&e))?;
+    let mut px = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut px).map_err(|e| fail(&e))?;
+    let rgba: Vec<u8> = match (info.color_type, info.bit_depth) {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => { px.truncate(info.buffer_size()); px }
+        (png::ColorType::Rgb, png::BitDepth::Eight) => px[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        other => return Err(fail(&format!("{other:?} is not 8-bit RGB"))),
+    };
+    let p = Arc::new((rgba, info.width, info.height));
+    HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, p.clone());
+    Ok(p)
 }
 
 static HDR_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<engine::envmap::EnvMap>>>> = Mutex::new(None);

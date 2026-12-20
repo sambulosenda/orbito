@@ -75,4 +75,15 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   `out/<name>.jpg`, to check it by eye.
 
 In the engine: `HAND=$PWD/tools/hands/out cargo run -p engine --release --example still -- <dir>` (SKIN=hand_dark.png).
+
+In the app: `./install.sh` copies the hand to `app/Resources/Hands` (bundled by
+`scripts/bundle-app.sh`; `ORBITO_HANDS=<folder>` names another). A style's `hand` (0 none, 1 light,
+2 medium, 3 dark), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
+`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. `grip.txt` holds the
+Pro-sized phones (71.9 x 150 mm), `grip_max.txt` the larger ones:
+
+      <python> grip.py out/hand_r.glb out/grip_max.json 78.0 163.4 8.75 --grid 6 8 --from out/grip.json
+
+Not in git yet: the files are 14 MB (8.5 MB compressed), which takes the DMG past the site's
+25 MiB limit.
 `look.sh <out.jpg>` renders three fixed views side by side, to judge the skin by eye.

@@ -711,6 +711,29 @@ extension AgentBridge {
                 if let vignetteSoftness { model.style.vignetteSoftness = vignetteSoftness }
             }
         }
+        // A hand holding the phone.
+        if args["hand"] != nil || args["hand_left"] != nil || args["hand_second"] != nil {
+            var skin: UInt32?
+            if let name = args["hand"] as? String {
+                if name == "none" || name.isEmpty {
+                    skin = 0
+                } else if let s = Hands.Skin.allCases.first(where: { $0.title.lowercased() == name.lowercased() }) {
+                    skin = s.rawValue
+                } else {
+                    throw Refusal("BAD_REQUEST", "hand is none, light, medium or dark")
+                }
+                if skin != 0, !Hands.holds(model.style) {
+                    throw Refusal("BAD_REQUEST", "Only a 3D phone can be held: not a laptop, a flat frame or the screen alone.")
+                }
+            }
+            let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
+            parts.append("Hand")
+            changes.append {
+                if let skin { model.style.hand = skin }
+                if let left { model.style.handLeft = left }
+                if let second { model.style.handPointer = second }
+            }
+        }
         // Lens blur, and its focus: a distance, or what's at a point of the frame.
         let blur = Self.number(args["lens_blur"]).map { Float(min(max($0, 0), 1)) }
         let focus = Self.number(args["focus"]).map { Float(min(max($0, -2), 2)) }
@@ -1095,6 +1118,11 @@ extension AgentBridge {
         if st.bloom > 0 { r["bloom_threshold"] = r3(st.bloomThreshold); r["bloom_spread"] = r3(st.bloomSpread) }
         r["motion_blur"] = r3(st.motionBlur)
         r["vignette"] = Double(st.vignette)
+        if st.hand != 0, let skin = Hands.Skin(rawValue: st.hand) {
+            r["hand"] = skin.title.lowercased()
+            r["hand_left"] = st.handLeft
+            r["hand_second"] = st.handPointer
+        }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
                                     "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]

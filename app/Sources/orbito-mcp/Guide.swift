@@ -488,6 +488,10 @@ let guideSections: [(title: String, body: String)] = [
       `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
     - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
       middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
+    - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
+      a second hand reaches in for the far ones (`hand_second` false: ripples only there).
+      `hand_left` for the left hand. 3D phones only. Suits a hands-on demo; leave it off for
+      App Store previews, which may show only the app.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,
     which describe_project reports as `accent`, read off the recording): a soft

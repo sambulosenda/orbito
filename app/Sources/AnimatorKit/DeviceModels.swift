@@ -24,6 +24,7 @@ public enum DeviceModels {
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
         AppleModels.prepare()
+        Hands.prepare()
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.
