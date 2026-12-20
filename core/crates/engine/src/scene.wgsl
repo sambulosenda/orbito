@@ -1114,6 +1114,96 @@ fn hand_height(uv: vec2<f32>, fine: f32, nail: f32) -> f32 {
     return baked - furrows * 0.000028 * fine * (1.0 - nail);
 }
 
+// ---------- the hand's own lights ----------
+// A hand is lit as a photographer lights one: a key from above the camera to the left, a rim
+// either side from behind (its outline glows on a dark backdrop), a top light and a fill from by
+// the lens. They are fixed to the view, so the hand is modelled whichever way the device turns.
+// On a dark backdrop the rims lead and the fill all but goes; on a light one the room fills in.
+const HAND_LIGHTS: i32 = 5;
+
+// Where light `i` comes from, in view space (x right, y up, z toward the camera), on a light
+// backdrop (`dark` 0) and a dark one (1): there the key comes round to the side and a little
+// behind, so much of the hand falls into shadow, as in a low-key photograph.
+fn hand_light_dir(i: i32, dark: f32) -> vec3<f32> {
+    switch i {
+        case 0: { return normalize(mix(vec3<f32>(-0.55, 0.62, 0.56), vec3<f32>(0.88, 0.4, -0.08), dark)); }
+        case 1: { return normalize(vec3<f32>(0.82, 0.28, -0.5)); }
+        case 2: { return normalize(mix(vec3<f32>(-0.86, 0.12, -0.49), vec3<f32>(-0.7, 0.45, -0.55), dark)); }
+        case 3: { return normalize(vec3<f32>(0.05, 0.96, -0.27)); }
+        default: { return normalize(vec3<f32>(0.5, -0.18, 0.85)); }
+    }
+}
+
+// Its colour and strength.
+fn hand_light_col(i: i32, dark: f32) -> vec3<f32> {
+    switch i {
+        case 0: { return vec3<f32>(1.0, 0.95, 0.89) * mix(1.15, 1.0, dark); }
+        case 1: { return vec3<f32>(1.0, 0.93, 0.86) * mix(0.35, 0.7, dark); }
+        case 2: { return vec3<f32>(0.92, 0.95, 1.0) * mix(0.2, 0.3, dark); }
+        case 3: { return vec3<f32>(1.0, 0.97, 0.93) * mix(0.3, 0.25, dark); }
+        default: { return vec3<f32>(0.95, 0.96, 1.0) * mix(0.32, 0.04, dark); }
+    }
+}
+
+// How big it is (soft shadows, wide highlights).
+fn hand_light_size(i: i32) -> f32 {
+    switch i {
+        case 0: { return 0.35; }
+        case 3: { return 0.5; }
+        default: { return 0.25; }
+    }
+}
+
+// The camera's axes in the world (right, up, toward the camera), from the view-projection:
+// its last row is the view's depth axis, its first the view's x.
+fn view_axes() -> mat3x3<f32> {
+    let m = g.view_proj;
+    let back = -normalize(vec3<f32>(m[0].w, m[1].w, m[2].w));
+    let x = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let right = normalize(x - back * dot(x, back));
+    return mat3x3<f32>(right, cross(back, right), back);
+}
+
+// The device as a box with rounded sides, in its own space: the distance from `p` to it.
+fn sd_phone(p: vec3<f32>) -> f32 {
+    let r = min(g.phone.z, min(g.phone.x, g.phone.y));
+    let q = abs(p.xy) - g.phone.xy + vec2<f32>(r);
+    let w = vec2<f32>(length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r, abs(p.z) - g.dof.z);
+    return min(max(w.x, w.y), 0.0) + length(max(w, vec2<f32>(0.0)));
+}
+
+// How much of a light along `l` reaches `p` past the device: its edge sharp near the device and
+// softer further off, wider for a bigger light (stepping along the ray, the nearest it passes).
+fn phone_light(p: vec3<f32>, l: vec3<f32>, size: f32) -> f32 {
+    var lit = 1.0;
+    var t = 0.0;
+    let unit = g.phone.y;
+    for (var i = 0; i < 24; i++) {
+        let h = sd_phone(p + l * t);
+        lit = min(lit, clamp(h / (size * 0.6 * max(t, 0.02 * unit)), 0.0, 1.0));
+        t += clamp(h, 0.01 * unit, 0.3 * unit);
+        if (lit < 0.005 || t > 3.0 * unit) { break; }
+    }
+    return smoothstep(0.0, 1.0, lit);
+}
+
+// A highlight's shape (GGX, with its visibility term), widened for a light of `size`.
+fn ggx(n: vec3<f32>, h: vec3<f32>, ndv: f32, nl: f32, rough: f32, size: f32) -> f32 {
+    let a = min(rough * rough + size * 0.12, 1.0);
+    let a2 = a * a;
+    let nh = max(dot(n, h), 0.0);
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let k = a * 0.5;
+    let vis = 0.25 / max((nl * (1.0 - k) + k) * (ndv * (1.0 - k) + k), 1e-4);
+    return a2 / (3.14159 * dd * dd) * vis;
+}
+
+// A shadow in skin: light that went in nearby comes out in it, red the most, so its edge warms.
+fn skin_shadow(s: f32) -> vec3<f32> {
+    let c = clamp(s, 0.0, 1.0);
+    return mix(vec3<f32>(c), pow(vec3<f32>(c), vec3<f32>(0.5, 0.82, 1.0)), 0.45);
+}
+
 @fragment
 fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let ng = normalize(in.normal);
@@ -1142,19 +1232,49 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let n = normalize(abs(det3) * ng - sign(det3) * (dhdx * r1 + dhdy * r2));
 
     let ndv = max(dot(n, v), 0.0);
-    // Light scatters under skin, red furthest: red is lit as if the surface were smooth, blue
-    // sees every furrow.
-    let n_red = normalize(mix(n, ng, 0.75));
-    let n_green = normalize(mix(n, ng, 0.35));
-    let lit = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b);
-    // The key light models the hand: the studio alone lights it evenly from all round.
-    let l = g.light_dir.xyz;
     let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
     let n_own = normalize((g.inv_model * vec4<f32>(ng, 0.0)).xyz);
-    let l_own = normalize((g.inv_model * vec4<f32>(l, 0.0)).xyz);
-    // A finger in the way of it casts a shadow on the next, and on the palm.
-    let reached = limb_light(p + n_own * 0.012, l_own);
-    let key = vec3<f32>(0.74) + 0.58 * reached * vec3<f32>(max(dot(n_red, l), 0.0), max(dot(n_green, l), 0.0), max(dot(n, l), 0.0));
+    let albedo = base;
+    // Light scatters under skin, red furthest: red is lit as if the surface were smooth and goes
+    // on round past where it turns from the light, blue sees every furrow and stops at the edge.
+    let n_red = normalize(mix(n, ng, 0.75));
+    let n_green = normalize(mix(n, ng, 0.35));
+    let wrap = vec3<f32>(0.32, 0.14, 0.07);
+    let axes = view_axes();
+    // A backdrop counts as light if any of it is (a gradient that runs dark is still a light scene).
+    let backdrop = max(dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), dot(g.bg_bottom.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let dark = 1.0 - smoothstep(0.03, 0.3, backdrop);
+    let exposure = mix(1.0, g.env.x, 0.5);
+    let rough = mix(0.48, 0.2, nail);
+    let f0 = mix(0.028, 0.05, nail);
+    var lit = vec3<f32>(0.0);
+    var shine = vec3<f32>(0.0);
+    var through = vec3<f32>(0.0);
+    for (var i = 0; i < HAND_LIGHTS; i++) {
+        let l = normalize(axes * hand_light_dir(i, dark));
+        let col = hand_light_col(i, dark) * exposure;
+        let size = hand_light_size(i);
+        let l_own = normalize((g.inv_model * vec4<f32>(l, 0.0)).xyz);
+        // The device in the way, and (for the key) a finger in the way of it.
+        var s = phone_light(p + n_own * 0.01 * g.phone.y, l_own, size);
+        if (i == 0) { s = min(s, limb_light(p + n_own * 0.012, l_own)); }
+        let ndl = vec3<f32>(dot(n_red, l), dot(n_green, l), dot(n, l));
+        lit += col * max((ndl + wrap) / (1.0 + wrap), vec3<f32>(0.0)) * skin_shadow(s);
+        // Its highlight: the skin's oil, broken up by the furrows (they turn `n`), wider for a
+        // bigger light.
+        // Two lobes: a sharp one from the film of oil, a broad one from the skin under it.
+        let h = normalize(l + v);
+        let nl = max(dot(n, l), 0.0);
+        let fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let lobes = mix(0.28 * ggx(n, h, ndv, nl, rough * 0.72, size) + 0.72 * ggx(n, h, ndv, nl, rough, size),
+                        0.5 * ggx(n, h, ndv, nl, 0.14, size * 0.4) + 0.5 * ggx(n, h, ndv, nl, 0.3, size * 1.5), nail);
+        shine += col * fr * nl * s * lobes;
+        // Thin flesh (fingers, their tips, the web of the thumb) glows red with a light behind it.
+        let behind = max(dot(-ng, l), 0.0) * (0.35 + 0.65 * pow(max(dot(v, -l), 0.0), 2.0));
+        through += col * behind * s;
+    }
+    // The room's own light fills in, more on a light backdrop.
+    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.5, 0.07, dark);
     // The screen lights what is over it and turned towards it, in its own colours.
     let over = p.z - g.dof.z;
     let beside = max(abs(p.x) - g.phone.x, abs(p.y) - g.phone.y);
@@ -1162,8 +1282,7 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let screen_light = textureSampleLevel(hand_screen, hand_samp, video_uv(clamp(screen_d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb;
     let glow = screen_light * (1.0 - clamp(g.style.y, 0.0, 1.0)) * smoothstep(-0.02, 0.03, over) * exp(-max(over, 0.0) / 0.42)
         * (1.0 - smoothstep(-0.05, 0.3, beside)) * pow(clamp(0.5 - 0.5 * n_own.z, 0.0, 1.0), 1.5) * 0.62;
-    // Thin flesh (fingers, their tips) glows with what falls on its far side.
-    let through = irradiance(-ng) * vec3<f32>(1.0, 0.36, 0.24) * (0.10 + 0.32 * det.b);
+    let glows = (through * 0.3 + irradiance(-ng) * 0.1) * vec3<f32>(1.0, 0.36, 0.24) * (0.15 + 0.85 * det.b);
     // Shadow in skin is warm: where little light reaches (between fingers, in creases, against
     // the device) red is lost last.
     let q = abs(p) - vec3<f32>(g.phone.x, g.phone.y, g.dof.z);
@@ -1172,15 +1291,14 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let open = max(smoothstep(-0.01, 0.16, gap), smoothstep(0.0, 0.035, over) * (1.0 - smoothstep(-0.04, 0.02, beside)));
     let shade = mix(0.38, 1.0, open) * mix(1.0, det.g, 0.85);
     let occl = pow(vec3<f32>(shade), vec3<f32>(0.72, 1.0, 1.12));
-    let diffuse = base * ((lit * key + through) * occl + glow);
-    // The surface: a film of oil over skin, a polished plate on a nail.
-    let rough = mix(0.46, 0.16, nail);
-    let f0 = mix(0.028, 0.05, nail);
-    let f = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(0.5, 0.9, nail);
+    let crease = pow(vec3<f32>(mix(1.0, det.g, 0.45)), vec3<f32>(0.72, 1.0, 1.12));
+    let diffuse = albedo * (lit * crease + room * occl + glow) + albedo * glows;
+    // The room in the skin's sheen, and the lights' own highlights.
     let r = reflect(-v, n);
-    let spec = (env_lod_at(r, env_lod(rough)) * 0.75 + env_lod_at(r, env_lod(rough * 0.55)) * 0.25) * f * shade;
-    // Fine hairs and the skin's roughness catch light at grazing angles.
-    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.07 * (1.0 - nail);
+    let fe = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(0.5, 0.9, nail);
+    let spec = env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.5, 0.25, dark), 1.0, nail) + shine * mix(1.0, det.g, 0.7);
+    // Fine hairs catch light at grazing angles.
+    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.05 * (1.0 - nail);
     return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
 }
 

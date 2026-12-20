@@ -123,6 +123,7 @@ fn main() {
     if let Some(v) = knob("CAM_YAW") { cfg.style.camera_yaw_deg = v; }
     if let Some(v) = knob("CAM_PITCH") { cfg.style.camera_pitch_deg = v; }
     if let Some(v) = knob("CAM_PAN_X") { cfg.style.camera_pan_x = v; }
+    if let Some(v) = knob("CAM_PAN_Y") { cfg.style.camera_pan_y = v; }
     if let Some(v) = knob("CAM_DIST") { cfg.style.camera_distance = v; }
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.

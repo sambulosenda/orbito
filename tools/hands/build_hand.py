@@ -1,22 +1,25 @@
-# Builds the hand asset from a MakeHuman body (MPFB add-on, CC0 assets).
-# usage: Blender -b --python build_hand.py -- <skins dir> <out dir> [size, default 2048]
+# Builds the hand asset from a MakeHuman body (MPFB add-on, CC0).
+# usage: Blender -b --python build_hand.py -- <out dir> [size, default 2048] [--scan <scan.gltf>]
+#
+# With --scan, the hand takes a scanned arm's shape (fit_scan.py: the rig, weights, UVs and nails
+# stay the template's) and the scan's own relief, finer than the mesh, is baked into the detail
+# map in place of the drawn wrinkles.
 #
 # Writes hand_r.glb (a skinned right hand and forearm, its UVs repacked so the hand fills the
-# texture) and, for each skin, two textures on those UVs:
-#   hand_<skin>.png         colour, with knuckles and fingertips reddened and creases darkened
-#   hand_<skin>_detail.png  R height (0.5 flat, 1 mm either way), G ambient occlusion,
-#                           B how thin the flesh is (light passes through), A fingernail
-# The body's own texture gives the hand a few hundred pixels, so the creases over each joint, the
-# furrows of the skin and the nails are drawn here from the skeleton, in millimetres.
-import bpy, addon_utils, bmesh, sys, os, math
+# texture), and for its textures bakes what each texel of the atlas shows (the point of the skin,
+# the way it faces, how near a nail, a fingertip, a knuckle) to geometry.npz and joints.json, then
+# runs texgen.py, which draws the colour (three skin tones) and the detail map from them. No
+# photographed skin is used: a body's texture gives a hand a few hundred pixels.
+import bpy, addon_utils, bmesh, sys, os, math, json
 import numpy as np
 from mathutils import Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
-skins, out = args[:2]
-SIZE = int(args[2]) if len(args) > 2 else 2048
-SKINS = {"light": "young_caucasian_male/young_lightskinned_male_diffuse.png",
-         "dark": "young_african_male/young_darkskinned_male_diffuse.png"}
+SCAN = args[args.index("--scan") + 1] if "--scan" in args else None
+if SCAN: i = args.index("--scan"); args = args[:i] + args[i + 2:]
+out = args[0]
+SIZE = int(args[1]) if len(args) > 1 else 2048
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 addon_utils.enable("bl_ext.blender_org.mpfb")
@@ -46,6 +49,18 @@ sub = bm.modifiers.new("sub", "SUBSURF"); sub.levels = 2
 bpy.ops.object.modifier_move_to_index(modifier="sub", index=0); bpy.ops.object.modifier_apply(modifier="sub")
 for p in bm.data.polygons: p.use_smooth = True
 me = bm.data
+POSED = None
+if SCAN:
+    import fit_scan
+    tp, POSED, q, S, tail0, heads0, scan_ob, scan_bvh = fit_scan.fit(bm, rig, SCAN)
+    fit_scan.bind(tp, POSED, q, S, tail0, heads0)
+    POSED = fit_scan.densify(bm, rig, scan_ob, scan_bvh)        # the hand rests as the scan lies: the same points
+    fit_scan.reweight(bm, rig)
+    bpy.ops.object.select_all(action='DESELECT'); bm.select_set(True); bpy.context.view_layer.objects.active = bm
+    me = bm.data
+# Where a finger leaves the palm, along its first bone from the knuckle's joint: 17 mm on the
+# template, whose joints are at the webs, and further on a scanned hand, whose joints went back.
+WEB = {i: 0.017 + (fit_scan.MOVED.get(i, 0.0) / 1000.0 if SCAN else 0.0) for i in (2, 3, 4, 5)}
 
 # ---- the atlas: the same islands, each at its true size, packed to fill the square ----
 me.uv_layers[0].name = "body"
@@ -71,7 +86,7 @@ JOINTS = []
 for i in (2, 3, 4, 5):
     JOINTS += [(head(f"finger{i}-1.R"), axis(f"finger{i}-1.R"), 0.55, 0.0), (head(f"finger{i}-2.R"), axis(f"finger{i}-2.R"), 1.0, 1.0),
                (head(f"finger{i}-3.R"), axis(f"finger{i}-3.R"), 0.7, 0.8),
-               (head(f"finger{i}-1.R") + axis(f"finger{i}-1.R") * 0.017, axis(f"finger{i}-1.R"), 0.0, 1.0)]   # where the finger leaves the palm
+               (head(f"finger{i}-1.R") + axis(f"finger{i}-1.R") * WEB[i], axis(f"finger{i}-1.R"), 0.0, 1.0)]   # where the finger leaves the palm
 JOINTS += [(head("finger1-2.R"), axis("finger1-2.R"), 0.7, 0.8), (head("finger1-3.R"), axis("finger1-3.R"), 1.0, 1.0)]
 s = np.zeros(len(V)); win = np.zeros(len(V)); winp = np.zeros(len(V)); red = np.zeros(len(V)); best = np.full(len(V), 1e9)
 for J, ax, back, under in JOINTS:
@@ -125,101 +140,83 @@ for line in VEINS:
         d, _ = to_line(P2, A, B); vein = np.maximum(vein, np.exp(-(d / 1.7) ** 2))
 attribute("dorsum", np.c_[tendon * on_back, vein * on_back, np.zeros(len(V)), np.ones(len(V))])
 
-# ---- the material the textures are baked from ----
-mat = bpy.data.materials.new("bake"); mat.use_nodes = True; nt = mat.node_tree; nt.nodes.clear()
-def node(kind, **props):
-    n = nt.nodes.new(kind)
-    for k, v in props.items(): setattr(n, k, v)
-    return n
-def link(a, b): nt.links.new(a, b)
-def math_(op, x, y=None, clamp=False):
-    n = node("ShaderNodeMath", operation=op, use_clamp=clamp)
-    for i, v in enumerate((x, y)):
-        if v is None: continue
-        if isinstance(v, (int, float)): n.inputs[i].default_value = v
-        else: link(v, n.inputs[i])
-    return n.outputs[0]
-dors = node("ShaderNodeAttribute", attribute_name="dorsum"); ds = node("ShaderNodeSeparateColor"); link(dors.outputs["Color"], ds.inputs[0])
-crease = node("ShaderNodeAttribute", attribute_name="crease"); flesh = node("ShaderNodeAttribute", attribute_name="flesh")
-cs = node("ShaderNodeSeparateColor"); link(crease.outputs["Color"], cs.inputs[0])
-fs_ = node("ShaderNodeSeparateColor"); link(flesh.outputs["Color"], fs_.inputs[0])
-s_mm = math_('MULTIPLY', math_('SUBTRACT', cs.outputs[0], 0.5), 48.0); k_win, k_winp = cs.outputs[1], cs.outputs[2]
-back = math_('MULTIPLY', math_('SUBTRACT', crease.outputs["Alpha"], 0.55), 5.0, clamp=True)      # 0 on the palm .. 1 on the back
-under = math_('MULTIPLY', math_('SUBTRACT', 0.45, crease.outputs["Alpha"]), 5.0, clamp=True)
-k_red, k_thin, k_nail = fs_.outputs[0], fs_.outputs[1], fs_.outputs[2]
-skin_only = math_('SUBTRACT', 1.0, k_nail, clamp=True)
-geo = node("ShaderNodeNewGeometry")
-wob = node("ShaderNodeTexNoise"); wob.inputs["Scale"].default_value = 260.0; wob.inputs["Detail"].default_value = 2.0; link(geo.outputs["Position"], wob.inputs["Vector"])
-wobble = math_('SUBTRACT', wob.outputs["Fac"], 0.5)
-# wrinkles over a joint: lines a millimetre and a half apart across the finger, wandering a little
-phase = math_('ADD', math_('MULTIPLY', s_mm, 2 * math.pi / 1.5), math_('MULTIPLY', wobble, 7.0))
-lines = math_('POWER', math_('ADD', math_('MULTIPLY', math_('COSINE', phase), 0.5), 0.5), 5.0)
-wrinkle = math_('MULTIPLY', math_('MULTIPLY', lines, k_win), back)
-# creases under a joint: two, deeper
-off = math_('ABSOLUTE', math_('ADD', s_mm, math_('MULTIPLY', wobble, 0.9)))
-g2 = math_('DIVIDE', math_('SUBTRACT', off, 1.1), 0.32)
-fold = math_('MULTIPLY', math_('MULTIPLY', math_('EXPONENT', math_('MULTIPLY', math_('MULTIPLY', g2, g2), -1.0)), k_winp), under)
-# the skin's own furrows: a net of cells a couple of millimetres across on the back, finer on the palm
-def furrows(scale, width):
-    v = node("ShaderNodeTexVoronoi", feature='DISTANCE_TO_EDGE'); v.inputs["Scale"].default_value = scale; link(geo.outputs["Position"], v.inputs["Vector"])
-    return math_('SUBTRACT', 1.0, math_('DIVIDE', v.outputs["Distance"], width, clamp=True))
-net = math_('ADD', math_('MULTIPLY', furrows(950.0, 0.16), back), math_('MULTIPLY', furrows(1300.0, 0.18), math_('MULTIPLY', under, 0.6)))
-# a nail: ridges along it, raised a little from the skin round it
-ridge = node("ShaderNodeTexWave"); ridge.inputs["Scale"].default_value = 900.0; link(geo.outputs["Position"], ridge.inputs["Vector"])
-# height in mm: down into wrinkles, folds and furrows
-h = math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, -0.30), math_('MULTIPLY', fold, -0.45)), math_('MULTIPLY', net, -0.028))
-h = math_('ADD', h, math_('ADD', math_('MULTIPLY', ds.outputs[0], 0.62), math_('MULTIPLY', ds.outputs[1], 0.42)))   # tendons and veins stand up from it
-h = math_('ADD', math_('MULTIPLY', h, skin_only), math_('MULTIPLY', k_nail, math_('ADD', 0.06, math_('MULTIPLY', ridge.outputs["Fac"], 0.004))))
-height = math_('ADD', math_('MULTIPLY', h, 0.5), 0.5, clamp=True)
-depth = math_('MULTIPLY', math_('ADD', math_('ADD', math_('MULTIPLY', wrinkle, 0.5), fold), math_('MULTIPLY', net, 0.07)), skin_only, clamp=True)
-uvb = node("ShaderNodeUVMap", uv_map="body"); src = node("ShaderNodeTexImage"); link(uvb.outputs[0], src.inputs["Vector"])
-def mix(fac, c1, c2, kind='MIX'):
-    n = node("ShaderNodeMix", data_type='RGBA', blend_type=kind)
-    link(fac, n.inputs["Factor"]) if not isinstance(fac, float) else setattr(n.inputs["Factor"], "default_value", fac)
-    for sock, c in ((n.inputs["A"], c1), (n.inputs["B"], c2)):
-        if isinstance(c, tuple): sock.default_value = c
-        else: link(c, sock)
-    return n.outputs["Result"]
-col = mix(math_('MULTIPLY', k_red, 0.55), src.outputs["Color"], (1.0, 0.62, 0.58, 1.0), 'MULTIPLY')        # blood near the surface
-col = mix(math_('MULTIPLY', ds.outputs[1], 0.42), col, (0.70, 0.84, 0.90, 1.0), 'MULTIPLY')                 # a vein shows blue-green through the skin
-# No skin is one colour: it is blotched redder and yellower in patches a centimetre or two across, and freckled.
-def cloud(scale, detail):
-    n = node("ShaderNodeTexNoise"); n.inputs["Scale"].default_value = scale; n.inputs["Detail"].default_value = detail; link(geo.outputs["Position"], n.inputs["Vector"]); return n.outputs["Fac"]
-blotch = math_('MULTIPLY', math_('SUBTRACT', cloud(55.0, 3.0), 0.5), 2.0)
-col = mix(math_('MULTIPLY', math_('MAXIMUM', blotch, 0.0), 0.16), col, (1.0, 0.80, 0.76, 1.0), 'MULTIPLY')
-col = mix(math_('MULTIPLY', math_('MAXIMUM', math_('MULTIPLY', blotch, -1.0), 0.0), 0.12), col, (1.0, 0.95, 0.80, 1.0), 'MULTIPLY')
-freckle = math_('MULTIPLY', math_('MULTIPLY', math_('SUBTRACT', cloud(900.0, 0.0), 0.68), 6.0, clamp=True), math_('MULTIPLY', back, skin_only))
-col = mix(math_('MULTIPLY', freckle, 0.22), col, (0.72, 0.52, 0.40, 1.0), 'MULTIPLY')
-col = mix(math_('MULTIPLY', depth, 0.5), col, (0.62, 0.42, 0.38, 1.0), 'MULTIPLY')                          # creases hold shadow
-col = mix(math_('MULTIPLY', k_nail, 0.16), col, (1.0, 0.80, 0.80, 1.0), 'SCREEN')                           # a nail is a little paler and pinker than the skin round it
-emit = node("ShaderNodeEmission"); outn = node("ShaderNodeOutputMaterial"); link(emit.outputs[0], outn.inputs["Surface"])
-target = node("ShaderNodeTexImage"); nt.nodes.active = target
-me.materials.clear(); me.materials.append(mat)
+forearm = np.clip(weights([n for n in KEEP if "lowerarm" in n]), 0, 1)
+attribute("more", np.c_[finger, tips, forearm, np.ones(len(V))])
 
-sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'; sc.cycles.samples = 4
+# ---- the frames the wrinkles and creases are drawn in ----
+# A finger's back faces the way its nail does.
+bone_names = [b.name for b in rig.data.bones if b.name in KEEP]
+def dorsal(i):
+    J = head(f"finger{i}-3.R") * 1000.0
+    m = (nail > 0.5) & (np.linalg.norm(V - J, axis=1) < 25)
+    v = N[m].mean(0) if m.any() else -palm
+    return (v / np.linalg.norm(v)).tolist()
+joints = []
+for i in (2, 3, 4, 5):
+    up = dorsal(i)
+    joints += [{"at": (head(f"finger{i}-1.R") * 1000).tolist(), "axis": axis(f"finger{i}-1.R").tolist(), "back": 0.45, "reach": 6.0, "under": 0.0, "creases": [], "dorsal": (-palm).tolist()},
+               {"at": (head(f"finger{i}-2.R") * 1000).tolist(), "axis": axis(f"finger{i}-2.R").tolist(), "back": 1.0, "reach": 7.0, "under": 1.0, "creases": [[-0.9, 1.0], [0.9, 0.75]], "dorsal": up},
+               {"at": (head(f"finger{i}-3.R") * 1000).tolist(), "axis": axis(f"finger{i}-3.R").tolist(), "back": 0.7, "reach": 5.0, "under": 0.8, "creases": [[0.0, 1.0]], "dorsal": up},
+               {"at": ((head(f"finger{i}-1.R") + axis(f"finger{i}-1.R") * WEB[i]) * 1000).tolist(), "axis": axis(f"finger{i}-1.R").tolist(), "back": 0.0, "reach": 5.0, "under": 1.0, "creases": [[-0.6, 0.9], [0.8, 0.55]], "dorsal": (-palm).tolist()}]
+up = dorsal(1)
+joints += [{"at": (head("finger1-2.R") * 1000).tolist(), "axis": axis("finger1-2.R").tolist(), "back": 0.6, "reach": 5.0, "under": 0.8, "creases": [[0.0, 1.0]], "dorsal": up},
+           {"at": (head("finger1-3.R") * 1000).tolist(), "axis": axis("finger1-3.R").tolist(), "back": 1.0, "reach": 5.5, "under": 1.0, "creases": [[-0.6, 1.0], [0.6, 0.7]], "dorsal": up}]
+for k, j in enumerate(joints): j["seed"] = 100 + 7 * k
+bones = {n: [(np.array(W @ rig.data.bones[n].head_local) * 1000).tolist(), (np.array(W @ rig.data.bones[n].tail_local) * 1000).tolist()] for n in bone_names}
+json.dump({"palm": palm.tolist(), "joints": joints, "bones": bones}, open(os.path.join(out, "joints.json"), "w"))
+
+# ---- what each texel shows, baked ----
+mat = bpy.data.materials.new("bake"); mat.use_nodes = True; nt = mat.node_tree; nt.nodes.clear()
+geo = nt.nodes.new("ShaderNodeNewGeometry")
+emit = nt.nodes.new("ShaderNodeEmission"); outn = nt.nodes.new("ShaderNodeOutputMaterial"); nt.links.new(emit.outputs[0], outn.inputs["Surface"])
+target = nt.nodes.new("ShaderNodeTexImage"); nt.nodes.active = target
+me.materials.clear(); me.materials.append(mat)
+sc = bpy.context.scene; sc.render.engine = 'CYCLES'; sc.cycles.device = 'CPU'
 sc.render.bake.margin = 8; sc.render.bake.use_clear = True
 bpy.ops.object.select_all(action='DESELECT'); bm.select_set(True); bpy.context.view_layer.objects.active = bm
 rig.hide_render = True
-def bake(sock, kind='EMIT', samples=4):
+def bake(sock, kind='EMIT', samples=1):
     img = bpy.data.images.new("bake", SIZE, SIZE, alpha=False, float_buffer=True); img.colorspace_settings.name = 'Non-Color'
     target.image = img; sc.cycles.samples = samples
-    if sock is not None: link(sock, emit.inputs["Color"])
+    if sock is not None: nt.links.new(sock, emit.inputs["Color"])
     bpy.ops.object.bake(type=kind)
-    px = np.array(img.pixels[:], np.float32).reshape(SIZE, SIZE, 4); bpy.data.images.remove(img); return px
-def save(name, rgba, srgb):
-    img = bpy.data.images.new(name, SIZE, SIZE, alpha=True); img.colorspace_settings.name = 'sRGB' if srgb else 'Non-Color'
-    img.pixels = np.clip(rgba, 0, 1).astype(np.float32).ravel(); img.filepath_raw = os.path.join(out, name + ".png"); img.file_format = 'PNG'
-    img.alpha_mode = 'STRAIGHT'; sc.render.image_settings.color_mode = 'RGBA'; img.save(); print("TEX", name, SIZE)
-def grey(sock): return bake(sock)[:, :, 0]
-H = grey(height); THIN = grey(k_thin); NAIL = grey(k_nail)
-AO = bake(None, 'AO', 48)[:, :, 0]
-def to_srgb(x): return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(np.clip(x, 0, None), 1 / 2.4) - 0.055)
-for name, path in SKINS.items():
-    src.image = bpy.data.images.load(os.path.join(skins, path))
-    c = bake(col)                                                    # linear, as the shader worked it out
-    save(f"hand_{name}", np.dstack([to_srgb(c[:, :, :3]), np.ones((SIZE, SIZE))]), True)
-    save(f"hand_{name}_detail", np.dstack([H, AO, THIN, NAIL]), False) if name == "light" else None
-os.replace(os.path.join(out, "hand_light_detail.png"), os.path.join(out, "hand_detail.png"))
+    px = np.array(img.pixels[:], np.float32).reshape(SIZE * SIZE, 4)[:, :3]; bpy.data.images.remove(img); return px
+def shifted(sock, k):     # keeps baked values above 0, where the background is 0
+    n = nt.nodes.new("ShaderNodeVectorMath"); n.operation = 'MULTIPLY_ADD'; nt.links.new(sock, n.inputs[0])
+    n.inputs[1].default_value = (k, k, k); n.inputs[2].default_value = (1.0, 1.0, 1.0); return n.outputs[0]
+def _attr(name): a = nt.nodes.new("ShaderNodeAttribute"); a.attribute_name = name; return shifted(a.outputs["Color"], 1.0)
+Pb = bake(shifted(geo.outputs["Position"], 1.0)); sel = np.nonzero(Pb.sum(1) > 1.5)[0]
+Nb = bake(shifted(geo.outputs["Normal"], 0.5)); Fl = bake(_attr("flesh")); Mo = bake(_attr("more")); Do = bake(_attr("dorsum"))
+AO = bake(None, 'AO', 48)[:, 0]
+scan_height = None
+if POSED is not None:
+    # The scan's relief: from each texel of the fitted skin, as the scan was posed, along its
+    # normal to the scan's surface. What the mesh's millimetre triangles can't hold.
+    po = bm.copy(); po.data = me.copy(); sc.collection.objects.link(po)
+    for m in list(po.modifiers): po.modifiers.remove(m)
+    Wi = np.linalg.inv(np.array(po.matrix_world))
+    po.data.vertices.foreach_set("co", ((POSED / 1000.0) @ Wi[:3, :3].T + Wi[:3, 3]).astype(np.float32).ravel()); po.data.update()
+    bpy.ops.object.select_all(action='DESELECT'); po.select_set(True); bpy.context.view_layer.objects.active = po
+    Pp = (bake(shifted(geo.outputs["Position"], 1.0))[sel] - 1.0) * 1000.0; Np = (bake(shifted(geo.outputs["Normal"], 0.5))[sel] - 1.0) * 2.0
+    Np /= np.maximum(np.linalg.norm(Np, axis=1, keepdims=True), 1e-9)
+    scan_height = np.zeros(len(sel), np.float32); scan_hit = np.zeros(len(sel), np.float32); got = 0
+    for i in range(len(sel)):
+        p = Vector(Pp[i]); n = Vector(Np[i]); best = None
+        for sgn in (1.0, -1.0):
+            co, nn, fi, d = scan_bvh.ray_cast(p, n * sgn, 2.5)
+            if co is not None and nn.dot(n) > 0.2 and (best is None or d < abs(best)): best = d * sgn
+        if best is not None: scan_height[i] = best; scan_hit[i] = 1; got += 1
+    print("SCAN HEIGHT texels", len(sel), "hit", got, "p1/p50/p99", np.percentile(scan_height, [1, 50, 99]).round(3))
+    bpy.data.objects.remove(po); bpy.data.objects.remove(scan_ob); bpy.context.view_layer.objects.active = bm; bm.select_set(True)
+np.savez_compressed(os.path.join(out, "geometry.npz"), size=SIZE, texels=sel.astype(np.int32),
+    P=((Pb[sel] - 1.0) * 1000.0).astype(np.float32), N=((Nb[sel] - 1.0) * 2.0).astype(np.float16),
+    red=(Fl[sel, 0] - 1).astype(np.float16), thin=(Fl[sel, 1] - 1).astype(np.float16), nail=(Fl[sel, 2] - 1).astype(np.float16),
+    finger=(Mo[sel, 0] - 1).astype(np.float16), tips=(Mo[sel, 1] - 1).astype(np.float16), forearm=(Mo[sel, 2] - 1).astype(np.float16),
+    tendon=(Do[sel, 0] - 1).astype(np.float16), vein=(Do[sel, 1] - 1).astype(np.float16), ao=AO[sel].astype(np.float16),
+    **({"scan_height": scan_height.astype(np.float16), "scan_hit": scan_hit.astype(np.float16)} if scan_height is not None else {}))
+print("TEXELS", len(sel))
+import texgen
+texgen.main(out)
 
 # ---- the model: the atlas is its only UV map ----
 me.uv_layers.remove(me.uv_layers["body"])
