@@ -835,6 +835,49 @@ pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f
     if left { Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place } else { place }
 }
 
+/// One of the hand's pictures (its skin, its detail map) as sRGB RGBA8, rows from the top:
+/// `name` in `folder`, whatever ending it is asked for by. A JPEG (`.jpg`) is taken first: a
+/// skin as PNG is 15 MB, as JPEG under 2 with nothing to see between them. A JPEG has no fourth
+/// channel, so that comes from a grey PNG beside it (`<name>_a.png`) where there is one. Else
+/// the PNG itself.
+pub fn picture(folder: &std::path::Path, name: &str) -> Result<(Vec<u8>, u32, u32), String> {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    let fail = |path: &std::path::Path, e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let png = |path: &std::path::Path| -> Result<(Vec<u8>, png::ColorType, u32, u32), String> {
+        let mut reader = png::Decoder::new(std::fs::File::open(path).map_err(|e| fail(path, &e))?).read_info().map_err(|e| fail(path, &e))?;
+        let mut px = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut px).map_err(|e| fail(path, &e))?;
+        if info.bit_depth != png::BitDepth::Eight { return Err(fail(path, &"not 8 bits a channel")); }
+        px.truncate(info.buffer_size());
+        Ok((px, info.color_type, info.width, info.height))
+    };
+    let jpeg = folder.join(format!("{stem}.jpg"));
+    if jpeg.exists() {
+        use zune_jpeg::zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
+        let bytes = std::fs::read(&jpeg).map_err(|e| fail(&jpeg, &e))?;
+        let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(&bytes), DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA));
+        let mut rgba = decoder.decode().map_err(|e| fail(&jpeg, &e))?;
+        let info = decoder.info().ok_or_else(|| fail(&jpeg, &"no size"))?;
+        let (width, height) = (info.width as u32, info.height as u32);
+        if rgba.len() != (width * height * 4) as usize { return Err(fail(&jpeg, &"not RGB")); }
+        let fourth = folder.join(format!("{stem}_a.png"));
+        if fourth.exists() {
+            let (a, kind, w, h) = png(&fourth)?;
+            if kind != png::ColorType::Grayscale || (w, h) != (width, height) { return Err(fail(&fourth, &"not a grey picture the size of its JPEG")); }
+            for (p, a) in rgba.chunks_exact_mut(4).zip(a) { p[3] = a; }
+        }
+        return Ok((rgba, width, height));
+    }
+    let path = folder.join(format!("{stem}.png"));
+    let (px, kind, width, height) = png(&path)?;
+    let rgba = match kind {
+        png::ColorType::Rgba => px,
+        png::ColorType::Rgb => px.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        other => return Err(fail(&path, &format!("{other:?} is not RGB"))),
+    };
+    Ok((rgba, width, height))
+}
+
 /// A bone of the hand as a round limb, for the shadows it casts: from `a` to `b`, `r` thick.
 /// `part` says which bones are one limb end to end (a finger's three share theirs: 1 the thumb
 /// to 5), and which are the palm (`Limb::PALM` and up), whose shade falls on the device alone.
@@ -1281,6 +1324,38 @@ mod tests {
         assert_eq!(taut(-0.5), vec![0.0; 3]);
         let half = taut(24f32.to_radians())[0];
         assert!(half > 0.3 && half < 0.7, "{half}");
+    }
+
+    /// A picture is read from a JPEG, its fourth channel from the grey PNG beside it, and from a
+    /// PNG where there is no JPEG, whichever ending it is asked for by.
+    #[test]
+    fn a_picture_is_read_as_jpeg_or_png() {
+        // 16 x 8 of one colour (200, 120, 80).
+        const JPEG: &[u8] = &[255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 255, 219, 0, 67, 0, 2, 1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 2, 2, 2, 2, 4, 3, 2, 2, 2, 2, 5, 4, 4, 3, 4, 6, 5, 6, 6, 6, 5, 6, 6, 6, 7, 9, 8, 6, 7, 9, 7, 6, 6, 8, 11, 8, 9, 10, 10, 10, 10, 10, 6, 8, 11, 12, 11, 10, 12, 9, 10, 10, 10, 255, 219, 0, 67, 1, 2, 2, 2, 2, 2, 2, 5, 3, 3, 5, 10, 7, 6, 7, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 255, 192, 0, 17, 8, 0, 8, 0, 16, 3, 1, 17, 0, 2, 17, 1, 3, 17, 1, 255, 196, 0, 21, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 255, 196, 0, 20, 16, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 196, 0, 21, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 255, 196, 0, 20, 17, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 218, 0, 12, 3, 1, 0, 2, 17, 3, 17, 0, 63, 0, 172, 79, 106, 176, 7, 255, 217];
+        let dir = std::env::temp_dir().join(format!("hand-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, kind: png::ColorType, px: &[u8]| {
+            let mut enc = png::Encoder::new(std::fs::File::create(dir.join(name)).unwrap(), 16, 8);
+            enc.set_color(kind);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header().unwrap().write_image_data(px).unwrap();
+        };
+        write("plain.png", png::ColorType::Rgb, &[10, 20, 30].repeat(128));
+        let (px, w, h) = picture(&dir, "plain.png").unwrap();
+        assert_eq!((w, h, &px[..4]), (16, 8, &[10, 20, 30, 255][..]));
+
+        std::fs::write(dir.join("skin.jpg"), JPEG).unwrap();
+        let (px, w, h) = picture(&dir, "skin.png").unwrap();
+        assert_eq!((w, h, px.len()), (16, 8, 16 * 8 * 4));
+        for (got, want) in px[..4].iter().zip([200, 120, 80, 255]) { assert!((*got as i32 - want).abs() <= 3, "{:?}", &px[..4]); }
+
+        let alpha: Vec<u8> = (0..128).collect();
+        write("skin_a.png", png::ColorType::Grayscale, &alpha);
+        let (px, ..) = picture(&dir, "skin").unwrap();
+        assert_eq!(px.chunks_exact(4).map(|p| p[3]).collect::<Vec<_>>(), alpha);
+
+        assert!(picture(&dir, "none.png").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A ridge in taut skin is let out; the same ridge in slack skin stays.

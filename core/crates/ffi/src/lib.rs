@@ -2434,23 +2434,13 @@ fn hand_grip(folder: &str, name: &str) -> Result<engine::hand::Grip, String> {
     engine::hand::Grip::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
-/// A PNG in the hand's folder as sRGB RGBA8, rows from the top.
+/// A picture in the hand's folder as sRGB RGBA8, rows from the top (`engine::hand::picture`), kept.
 fn hand_picture(folder: &str, name: &str) -> Result<Arc<(Vec<u8>, u32, u32)>, String> {
-    let path = std::path::Path::new(folder).join(name);
-    let key = path.to_string_lossy().into_owned();
+    let key = std::path::Path::new(folder).join(name).to_string_lossy().into_owned();
     if let Some(p) = HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(&key) {
         return Ok(p.clone());
     }
-    let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut reader = png::Decoder::new(std::fs::File::open(&path).map_err(|e| fail(&e))?).read_info().map_err(|e| fail(&e))?;
-    let mut px = vec![0u8; reader.output_buffer_size()];
-    let info = reader.next_frame(&mut px).map_err(|e| fail(&e))?;
-    let rgba: Vec<u8> = match (info.color_type, info.bit_depth) {
-        (png::ColorType::Rgba, png::BitDepth::Eight) => { px.truncate(info.buffer_size()); px }
-        (png::ColorType::Rgb, png::BitDepth::Eight) => px[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-        other => return Err(fail(&format!("{other:?} is not 8-bit RGB"))),
-    };
-    let p = Arc::new((rgba, info.width, info.height));
+    let p = Arc::new(engine::hand::picture(std::path::Path::new(folder), name)?);
     HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, p.clone());
     Ok(p)
 }

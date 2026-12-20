@@ -21,8 +21,6 @@ bindgen = ["uniffi/cli"]
 engine = { path = "../engine" }
 uniffi = "0.32"
 thiserror = "2"
-# The hand's skin and detail maps (tools/hands writes them as PNG).
-png = "0.17"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 objc2 = "0.6"

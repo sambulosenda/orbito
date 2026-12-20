@@ -81,7 +81,10 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   knuckle is brought toward the tone of the skin round it (`KNUCKLES`, 0.7 of the way): folds
   and pores stay, the patch goes.
 
-  The three painted skins are 15 MB each as PNG (the drawn ones 3 MB): 62 MB of hand in all.
+  The three painted skins are 15 MB each as PNG, so `install.sh` writes the app's pictures as
+  JPEG (under 2 MB each; a render from them is the PNGs' to 42 dB, nothing to see at any zoom)
+  and the detail map's nail channel as a grey PNG beside it. The engine (`hand::picture`) reads
+  a `.jpg` first and a `.png` where there is none.
 
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
@@ -146,6 +149,6 @@ the larger ones; the larger hold is fitted with:
 
       <python> grip.py out/hand_r.glb out/grip_max.json 78.0 163.4 8.75 --grid 6 8 --from out/grip.json
 
-Not in git yet: the files are 14 MB (8.5 MB compressed), which takes the DMG past the site's
-25 MiB limit.
+Not in git yet: the files are 15 MB (9.8 MB under the DMG's LZMA: the pictures 6.6, the mesh
+3.7 of its 9), which takes a 21 MB DMG past the site's 25 MiB limit for one file.
 `look.sh <out.jpg>` renders three fixed views side by side, to judge the skin by eye.

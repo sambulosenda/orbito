@@ -263,17 +263,7 @@ fn main() {
         let grip_file = std::env::var("GRIP").unwrap_or_else(|_| "grip.txt".into());
         let grip = engine::hand::Grip::parse(&std::fs::read_to_string(dir.join(grip_file)).expect("grip")).expect("grip");
         let skin = std::env::var("SKIN").unwrap_or_else(|_| "hand_light.png".into());
-        let read = |name: &str| {
-            let mut reader = png::Decoder::new(std::fs::File::open(dir.join(name)).expect(name)).read_info().expect(name);
-            let mut px = vec![0u8; reader.output_buffer_size()];
-            let info = reader.next_frame(&mut px).expect(name);
-            let rgba: Vec<u8> = match info.color_type {
-                png::ColorType::Rgba => px[..info.buffer_size()].to_vec(),
-                png::ColorType::Rgb => px[..info.buffer_size()].chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
-                other => panic!("{name} is {other:?}, not RGB"),
-            };
-            (rgba, info.width, info.height)
-        };
+        let read = |name: &str| engine::hand::picture(&dir, name).expect(name);
         let (rgba, width, height_px) = read(&skin);
         let (detail, ..) = read("hand_detail.png");
         // POINTER=1: a second hand (pointer.txt) presses what the thumb can't reach; POINTER=only: no hand holds.
