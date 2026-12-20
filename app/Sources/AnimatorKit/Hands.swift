@@ -97,6 +97,18 @@ public enum Hands {
     /// Whether the hand's files are there to draw one.
     public static var isAvailable: Bool { folder != nil }
 
+    /// The credit the hand's licence asks for wherever it ships (the scan it is shaped from is
+    /// CC BY 4.0): what it is, whose, under what, each with its link, and that it was changed.
+    public static let credit: [(text: String, link: String?)] = [
+        ("The hands are based on ", nil),
+        ("“Hand Arm”", "https://sketchfab.com/3d-models/hand-arm-98a7d5a11f754259916d9f49ffe977ca"),
+        (" by ", nil),
+        ("thunk3d.scanner", "https://sketchfab.com/thunk3d.scanner"),
+        (", licensed under ", nil),
+        ("CC BY 4.0", "https://creativecommons.org/licenses/by/4.0/"),
+        (", reshaped and repainted.", nil),
+    ]
+
     private static let prepared: Void = {
         if let folder { setHandFolder(path: folder.path) }
     }()
