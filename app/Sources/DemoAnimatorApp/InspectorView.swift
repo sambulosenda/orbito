@@ -794,12 +794,12 @@ struct TitleInspector: View {
                     Image(systemName: "square.grid.2x2")
                     Text("Text Presets")
                     Spacer(minLength: 4)
-                    Text(TitlePreset.matching(title)?.name ?? "Custom").foregroundStyle(.secondary)
+                    Text(model.allTextPresets.first { $0.style.matches(title) }?.name ?? "Custom").foregroundStyle(.secondary)
                 }
             }
             .buttonStyle(InspectorPillButtonStyle(alignment: .leading))
-            .help("Size, weight, colour and background together")
-            .popover(isPresented: $showPresets, arrowEdge: .leading) { TitlePresetList(title: $title) }
+            .help("A whole look in one click: font, colour, background and animation")
+            .popover(isPresented: $showPresets, arrowEdge: .leading) { TitlePresetGrid(title: $title).environment(model) }
         }
 
         InspectorGroupHeader("Content")
@@ -831,7 +831,7 @@ struct TitleInspector: View {
         }
 
         InspectorGroupHeader("Transform")
-        InspectorSection("Transform", id: "title.transform") {
+        InspectorSection("Size & Position", id: "title.transform") {
             InspectorSegmented("Layering", selection: $title.depth, items: [
                 SegmentItem(LayerDepth.scene, "3D"), SegmentItem(LayerDepth.front, "Front"), SegmentItem(LayerDepth.back, "Back"),
             ])
@@ -889,6 +889,7 @@ struct TitleInspector: View {
                     get: { title.weight == .bold || title.weight == .heavy },
                     set: { title.weight = $0 ? .bold : .regular }))
                 StyleToggle(symbol: "italic", name: "Italic", isOn: $title.italic)
+                StyleToggle(symbol: "capslock", name: "All capitals", isOn: $title.uppercase)
             }
             ValueSlider("Size", value: $title.size, in: 0.03...0.16, format: .points, default: 0.075)
                 .help("Text size, in points on a 1080p video")
@@ -907,10 +908,11 @@ struct TitleInspector: View {
         }
         InspectorSection("Colour", id: "title.colour") {
             InspectorSegmented(nil, selection: $title.gradient, items: [SegmentItem(false, "Solid"), SegmentItem(true, "Gradient")])
-            SwatchRow(title.gradient ? "Top" : "Colour", spoken: title.gradient ? "Text top colour" : "Text colour",
+            SwatchRow(title.gradient ? "From" : "Colour", spoken: title.gradient ? "Text gradient start colour" : "Text colour",
                       selection: $title.color)
             if title.gradient {
-                SwatchRow("Bottom", spoken: "Text bottom colour", selection: $title.color2)
+                SwatchRow("To", spoken: "Text gradient end colour", selection: $title.color2)
+                GradientAngleRow(name: "Text gradient direction", angle: $title.gradientAngle, resetTo: 180)
             }
         }
         InspectorSection("Stroke", id: "title.outline", isOn: $title.stroke) {
@@ -935,11 +937,49 @@ struct TitleInspector: View {
             set: { title.background = $0 ? .pill : .none })) {
             InspectorSegmented(nil, selection: $title.background, items: [
                 SegmentItem(TitleBackground.pill, "Pill"), SegmentItem(TitleBackground.box, "Box"),
+                SegmentItem(TitleBackground.lines, "Lines"),
             ])
-            SwatchRow("Colour", spoken: "Background colour", selection: $title.backgroundColor)
+            .help("Lines: a box hugging each line, the social-caption look")
+            InspectorSegmented(nil, selection: $title.backgroundGradient, items: [SegmentItem(false, "Solid"), SegmentItem(true, "Gradient")])
+            SwatchRow(title.backgroundGradient ? "From" : "Colour", spoken: title.backgroundGradient ? "Background gradient start colour" : "Background colour",
+                      selection: $title.backgroundColor)
+            if title.backgroundGradient {
+                SwatchRow("To", spoken: "Background gradient end colour", selection: $title.backgroundColor2)
+                GradientAngleRow(name: "Background gradient direction", angle: $title.backgroundGradientAngle, resetTo: 90)
+            }
+            ValueSlider("Opacity", value: $title.backgroundOpacity, in: 0...1, format: .percent, default: 1)
+                .help("0%: only the border shows")
+            if title.background != .pill {
+                ValueSlider("Corners", value: $title.backgroundCorner, in: 0...1, format: .percent, default: 0.28)
+                    .help("Corner radius, as a share of the font size")
+            }
+            ValueSlider("Border", value: $title.backgroundBorder, in: 0...0.2, format: .percent, default: 0)
+                .help("A line just inside the edge, as a share of the font size")
+            if title.backgroundBorder > 0 {
+                SwatchRow("Border", spoken: "Background border colour", selection: $title.backgroundBorderColor)
+            }
         }
         InspectorDeleteButton(model.deleteLabel(singular: "Title", plural: "Titles")) {
             model.deleteAllSelected()
+        }
+    }
+}
+
+/// A gradient's direction: a few quick arrows and the angle itself.
+struct GradientAngleRow: View {
+    let name: String
+    @Binding var angle: Float
+    let resetTo: Float
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Direction").accessibilityHidden(true)
+            Spacer(minLength: 4)
+            ForEach([(Float(180), "arrow.down"), (90, "arrow.right"), (135, "arrow.down.right"), (45, "arrow.up.right")], id: \.0) { a, symbol in
+                StyleToggle(symbol: symbol, name: "\(Int(a))°", isOn: Binding(get: { angle == a }, set: { if $0 { angle = a } }))
+            }
+            IconField(symbol: "angle", name: name, value: $angle, range: -360...360, format: .degrees, resetTo: resetTo)
+                .frame(width: 76)
         }
     }
 }
@@ -985,56 +1025,122 @@ struct IconField: View {
     }
 }
 
-/// Ready-made title looks.
-struct TitlePreset {
-    let name: String
-    let apply: (inout Title) -> Void
-    /// What `apply` sets, to tell which style a title currently has.
-    let matches: (Title) -> Bool
-
-    static let all: [TitlePreset] = [
-        TitlePreset(name: "Headline", apply: { $0.weight = .bold; $0.size = 0.075; $0.background = .none; $0.shadow = true },
-                    matches: { $0.weight == .bold && abs($0.size - 0.075) < 0.002 && $0.background == .none }),
-        TitlePreset(name: "Big Statement", apply: { $0.weight = .heavy; $0.size = 0.12; $0.background = .none; $0.shadow = true },
-                    matches: { $0.weight == .heavy && abs($0.size - 0.12) < 0.002 && $0.background == .none }),
-        TitlePreset(name: "Subtitle", apply: { $0.weight = .regular; $0.size = 0.045; $0.background = .none; $0.shadow = true },
-                    matches: { $0.weight == .regular && abs($0.size - 0.045) < 0.002 && $0.background == .none }),
-        TitlePreset(name: "Caption", apply: { $0.weight = .semibold; $0.size = 0.035; $0.background = .pill; $0.shadow = false },
-                    matches: { $0.background == .pill && abs($0.size - 0.035) < 0.002 }),
-        TitlePreset(name: "Label", apply: { $0.weight = .bold; $0.size = 0.04; $0.background = .box; $0.shadow = false },
-                    matches: { $0.background == .box && abs($0.size - 0.04) < 0.002 }),
-    ]
-
-    static func matching(_ t: Title) -> TitlePreset? { all.first { $0.matches(t) } }
-}
-
-/// The title styles, as a list beside the Text Presets button.
-struct TitlePresetList: View {
+/// The text presets as a grid of thumbnails beside the Text Presets button: Bezelcut's,
+/// grouped, then yours. Click one to give the title its look; the words, place and timing stay.
+struct TitlePresetGrid: View {
+    @Environment(AppModel.self) private var model
     @Binding var title: Title
 
+    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 120), spacing: 8)]
+
     var body: some View {
-        let current = TitlePreset.matching(title)?.name
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(TitlePreset.all, id: \.name) { preset in
-                Button {
-                    preset.apply(&title)
-                } label: {
-                    HStack {
-                        Text(preset.name)
-                        Spacer()
-                        if current == preset.name { Image(systemName: "checkmark").foregroundStyle(Color.accentColor) }
+        let all = model.allTextPresets
+        let current = all.first { $0.style.matches(title) }?.id
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(TextPreset.Group.allCases, id: \.self) { group in
+                    let items = all.filter { $0.group == group }
+                    if !items.isEmpty {
+                        Text(group.name).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 8) {
+                            ForEach(items) { preset in
+                                PresetTile(preset: preset, selected: preset.id == current) {
+                                    model.endTextPresetPreview()
+                                    model.applyTextPreset(preset, to: [title.id])
+                                }
+                                .onHover { inside in
+                                    model.previewTextPreset(inside ? preset : nil, title: title.id)
+                                }
+                                .contextMenu {
+                                    if preset.group == .yours {
+                                        Button("Rename…") { model.rename(textPreset: preset.id) }
+                                        Button("Delete…", role: .destructive) { model.delete(textPreset: preset.id) }
+                                    }
+                                    Button("Apply to All Titles") {
+                                        model.applyTextPreset(preset, to: Set(model.titles.map(\.id)))
+                                    }
+                                }
+                            }
+                        }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(current == preset.name ? [.isButton, .isSelected] : .isButton)
+                Divider()
+                Button {
+                    model.saveTextPreset(from: title)
+                } label: {
+                    Label("Save Style as Preset…", systemImage: "plus")
+                }
+                .buttonStyle(.borderless)
+                .help("Keep this title's look to use in any project")
             }
+            .padding(12)
         }
-        .padding(6)
-        .frame(width: 220)
+        .frame(width: 400, height: 460)
+        .onDisappear { model.previewTextPreset(nil, title: title.id) }
     }
+}
+
+/// One preset: the look drawn on a small card, with its name under it.
+private struct PresetTile: View {
+    let preset: TextPreset
+    let selected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Self.backdrop(preset))
+                    if let image = Self.image(preset) {
+                        // At their own sizes against each other (2 px a point), shrunk only to fit.
+                        Image(decorative: image, scale: 1)
+                            .resizable()
+                            .interpolation(.high)
+                            .aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: min(CGFloat(image.width) / 2, 92), maxHeight: min(CGFloat(image.height) / 2, 50))
+                    }
+                }
+                .frame(height: 58)
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: selected ? 2 : 1))
+                Text(preset.name).font(.caption2).lineLimit(1).foregroundStyle(selected ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(preset.summary.isEmpty ? preset.name : preset.summary)
+        .accessibilityLabel(preset.name)
+        .accessibilityHint(preset.summary)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// Dark words with no box of their own show on a light card; everything else on a dark one.
+    static func backdrop(_ p: TextPreset) -> Color {
+        let c = p.style.color
+        let dark = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.35
+        return dark && p.style.background == .none ? Color(white: 0.9) : Color(red: 0.11, green: 0.115, blue: 0.15)
+    }
+
+    @MainActor private static var cache: [String: CGImage] = [:]
+
+    @MainActor static func image(_ p: TextPreset) -> CGImage? {
+        let key = p.id + String(describing: p.style.hashValueKey)
+        if let hit = cache[key] { return hit }
+        var t = Title()
+        p.style.apply(to: &t)
+        t.text = p.sample
+        // Bigger presets show bigger, but the range is squeezed (square root about a headline's
+        // size) so a small label still reads on its tile.
+        t.size = 0.075 * (t.size / 0.075).squareRoot()
+        let image = TitleRenderer.image(t, shortSide: 480, maxWidth: 400)
+        cache[key] = image
+        return image
+    }
+}
+
+private extension TitleStyle {
+    /// Changes when the look does (for the thumbnail cache).
+    var hashValueKey: Int { (try? JSONEncoder().encode(self)).map { $0.hashValue } ?? 0 }
 }
 
 /// Shown under a title's position when a zoom brings the phone's screen in behind the words,
@@ -1239,7 +1345,7 @@ struct TapEffectsSections: View {
                 ValueSlider("Size", value: Binding(get: { model.touches.pointer?.scale ?? 0 }, set: { model.setPointerScale($0) }),
                             in: 0.5...3, format: .multiplier, default: PointerPath.defaultScale)
             }
-            .help("The Mac's pointer, drawn by Orbito along the path it took while recording: smoothed, larger, and fading away when it's still")
+            .help("The Mac's pointer, drawn by Bezelcut along the path it took while recording: smoothed, larger, and fading away when it's still")
         }
         if !model.touches.isEmpty {
             ripplesAndZooms
@@ -1251,7 +1357,13 @@ struct TapEffectsSections: View {
         @Bindable var model = model
         InspectorSection("Ripples", isOn: Binding(get: { model.style.rippleSize > 0 },
                                                   set: { model.style.rippleSize = $0 ? 0.4 : 0 })) {
+            InspectorPicker("Shape", selection: $model.style.rippleShape) {
+                Text("Ripple").tag(UInt32(0))
+                Text("Dot").tag(UInt32(1))
+                Text("Ring").tag(UInt32(2))
+            }
             ValueSlider("Size", value: $model.style.rippleSize, in: 0.1...1, format: .percent)
+            ValueSlider("Opacity", value: $model.style.rippleOpacity, in: 0.1...1, format: .percent)
             InspectorPicker("Colour", selection: $model.style.rippleAutoColor) {
                 Text("From Background").tag(true)
                 Text("Custom").tag(false)
@@ -1468,6 +1580,8 @@ struct DeviceModelPicker: View {
     private static let phones: [(tag: String, name: String, size: DeviceSize)] = [
         ("pro", "iPhone 18 Pro", .pro),
         ("pro-max", "iPhone 18 Pro Max", .proMax),
+        ("iphone-17", "iPhone 17", .iphone17),
+        ("air", "iPhone Air", .air),
         ("duo", "iPhone Duo", .duo),
         ("android", "Pixel 10 Pro", .android),
         ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),
@@ -1481,60 +1595,78 @@ struct DeviceModelPicker: View {
         let families = DeviceModels.installed
         let current = DeviceModels.parse(model.style.deviceModel)
         let tablet = genericName == "Tablet"
-        // A computer's screen uses Laptop; a tablet-shaped recording can be iPad Pro, the unfolded
-        // iPhone Duo or (a watch's screen is nearly as square) Apple Watch; a phone-shaped recording can be any phone (including Duo).
-        if genericName == "Computer" && families.isEmpty {
-            LabeledContent("Model", value: "Laptop")
-        } else {
-            InspectorPicker("Model", selection: Binding(
-                get: {
-                    if let current { return "file:" + current.family.id }
-                    if model.style.deviceSize == .duo { return "duo" }
-                    if model.style.deviceSize == .watch { return "watch" }
-                    if model.style.deviceSize == .watchUltra { return "watch-ultra" }
-                    return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
-                },
-                set: { tag in
-                    if let phone = Self.phones.first(where: { $0.tag == tag }) {
-                        model.style.deviceModel = ""
-                        model.style.deviceSize = phone.size
-                        model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
-                    } else if tag == "tablet" {
-                        model.style.deviceModel = ""
-                        model.style.deviceSize = .pro
-                    } else if let family = families.first(where: { "file:" + $0.id == tag }) {
-                        model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
-                    } else {
-                        model.style.deviceModel = ""
-                    }
-                })) {
-                if tablet {
-                    Text("iPad Pro").tag("tablet")
-                    Text("iPhone Duo").tag("duo")
-                    Text("Apple Watch").tag("watch")
-                    Text("Apple Watch Ultra").tag("watch-ultra")
+        let computer = genericName == "Computer"
+        // A computer's screen can use MacBook Pro, iMac, Studio Display or Studio Display XDR; a tablet-shaped recording can
+        // be iPad Pro, the unfolded iPhone Duo or Apple Watch; a phone-shaped recording can be any phone.
+        InspectorPicker("Model", selection: Binding(
+            get: {
+                if let current { return "file:" + current.family.id }
+                if computer { return model.style.deviceSize == .imac ? "imac" : model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : (DeviceSize.names.first { $0.1 == model.style.deviceSize && model.style.deviceSize.isLaptop }?.0 ?? "laptop-oled") }
+                if model.style.deviceSize == .duo { return "duo" }
+                if model.style.deviceSize == .watch { return "watch" }
+                if model.style.deviceSize == .watchUltra { return "watch-ultra" }
+                if model.style.deviceSize == .monitor { return "monitor" }
+                if model.style.deviceSize == .monitorXdr { return "monitor-xdr" }
+                if model.style.deviceSize == .imac { return "imac" }
+                return tablet ? "tablet" : (Self.phones.first { $0.size == model.style.deviceSize }?.tag ?? "pro")
+            },
+            set: { tag in
+                if let size = DeviceSize.named(tag), size.isLaptop {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
+                } else if tag == "monitor" || tag == "monitor-xdr" || tag == "imac" {
+                    let size: DeviceSize = tag == "monitor" ? .monitor : tag == "imac" ? .imac : .monitorXdr
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = size
+                    model.style.deviceColor = size.fitting(model.style.deviceColor)
+                } else if let phone = Self.phones.first(where: { $0.tag == tag }) {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = phone.size
+                    model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
+                } else if tag == "tablet" {
+                    model.style.deviceModel = ""
+                    model.style.deviceSize = .pro
+                } else if let family = families.first(where: { "file:" + $0.id == tag }) {
+                    model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
                 } else {
-                    ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
+                    model.style.deviceModel = ""
                 }
-                if !families.isEmpty {
-                    Divider()
-                    ForEach(families) { Text($0.name).tag("file:" + $0.id) }
-                }
+            })) {
+            if computer {
+                Text("MacBook Pro 14\" OLED").tag("laptop-oled")
+                Text("MacBook Pro 16\" OLED").tag("laptop-16-oled")
+                Text("MacBook Pro 14\"").tag("laptop")
+                Text("MacBook Pro 16\"").tag("laptop-16")
+                Text("iMac 24\"").tag("imac")
+                Text("Studio Display").tag("monitor")
+                Text("Studio Display XDR").tag("monitor-xdr")
+            } else if tablet {
+                Text(model.preview.tabletName).tag("tablet")
+                Text("iPhone Duo").tag("duo")
+                Text("Apple Watch").tag("watch")
+                Text("Apple Watch Ultra").tag("watch-ultra")
+            } else {
+                ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
             }
-            .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
-            if let current, current.family.colors.count > 1 {
-                InspectorPicker("Colour", selection: Binding(
-                    get: { current.color },
-                    set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
-                    ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
-                }
+            if !families.isEmpty {
+                Divider()
+                ForEach(families) { Text($0.name).tag("file:" + $0.id) }
+            }
+        }
+        .help("The built-in devices take the recording's shape. A model file crops the recording to its screen.")
+        if let current, current.family.colors.count > 1 {
+            InspectorPicker("Colour", selection: Binding(
+                get: { current.color },
+                set: { model.style.deviceModel = DeviceModels.id(family: current.family.id, color: $0) })) {
+                ForEach(current.family.colors, id: \.id) { Text($0.name).tag($0.id) }
             }
         }
     }
 }
 
 extension Studio: CaseIterable {
-    public static var allCases: [Studio] { [.soft, .strips, .ring, .rim, .bright] }
+    public static var allCases: [Studio] { [.soft, .strips, .ring, .rim, .bright, .halo] }
     var title: String {
         switch self {
         case .soft: "Soft"
@@ -1542,6 +1674,7 @@ extension Studio: CaseIterable {
         case .ring: "Ring"
         case .rim: "Rim (dark)"
         case .bright: "Bright"
+        case .halo: "Halo (dark)"
         }
     }
 }

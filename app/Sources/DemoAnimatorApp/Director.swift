@@ -203,7 +203,15 @@ extension AppModel {
     static let fastOut: [Float] = [0.3, 0.7, 0.3, 1]
 
     /// Whether the director can make a close-up at all (the recording big enough to stay sharp).
-    var directorClosesIn: Bool { directorZoom().close >= 1.25 }
+    /// Measured as `applyDirector` measures it, without the camera's moves: asked after a board
+    /// is applied, a close-up playing mid-video made the screen look too big to go closer, and
+    /// the board was reported as all wide.
+    var directorClosesIn: Bool {
+        let had = shots
+        shots.removeAll { !$0.isDevice }
+        defer { shots = had }
+        return directorZoom().close >= 1.25
+    }
 
     /// Where a zoom (content seconds) onto a tap with nothing round it to see beforehand should
     /// start so it doesn't open on an empty patch: about 0.6 s before the tap, or as the pointer
@@ -252,7 +260,7 @@ extension AppModel {
     private func screenShareOfDevice(at t: Double) -> Float? {
         // A laptop's outline takes in its base: its lid, the device the camera's pans count in,
         // is nearly all screen.
-        if style.deviceSize == .laptop, !style.screenOnly, style.deviceModel.isEmpty { return 0.95 }
+        if style.deviceSize.isLaptop, !style.screenOnly, style.deviceModel.isEmpty { return 0.95 }
         guard let s = preview.deviceSamples(at: [t], aspect: aspect).first else { return nil }
         let side = { (p: [CGPoint]) in hypot(p[3].x - p[0].x, p[3].y - p[0].y) + hypot(p[2].x - p[1].x, p[2].y - p[1].y) }
         let body = side(s.body)
@@ -315,7 +323,7 @@ extension AppModel {
         let known = knownControls
         let found: [TapTarget] = await Task.detached(priority: .userInitiated) {
             zip(frames.indices, frames).compactMap { i, frame in
-                // A tap Orbito made itself: the control it read off the app, not one guessed from
+                // A tap Bezelcut made itself: the control it read off the app, not one guessed from
                 // the picture (whose words, read back off small type, come out wrong). A name
                 // that's no good for a callout leaves it without one: words read off the picture
                 // there may be something else's (a street name on the map under a button).
@@ -661,7 +669,8 @@ extension AppModel {
             var shot = CameraShot(kind: .keyframes, start: start, duration: end - start)
             shot.keys = spaced
             shot.blend = 0.6
-            return shot
+            // Front On keeps the device square to the camera: close-ups come straight in.
+            return motion == .frontOn ? shot.straightened : shot
         }
 
         // Each close framing looked at as it plays. Where the device would graze the frame's edge

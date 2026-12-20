@@ -75,7 +75,11 @@ public enum SimulatorApps {
     static func defaultScheme(of project: URL, kind: String) async throws -> String {
         let made = await run("/usr/bin/xcrun", ["xcodebuild", "-list", "-json", kind, project.path], within: 120)
         guard let data = made.out.data(using: .utf8), let scheme = defaultScheme(listed: data, named: project.deletingPathExtension().lastPathComponent) else {
-            throw SimulatorError.failed("\(project.lastPathComponent) has no schemes Xcode could list: name one with scheme.")
+            // What Xcode said, so the reason is seen: the listing once failed for a project whose
+            // schemes list fine (2026-12-18), with nothing to say why.
+            let said = made.err.trimmingCharacters(in: .whitespacesAndNewlines).suffix(400)
+            let why = made.status == 0 ? "" : " (xcodebuild -list ended with status \(made.status)\(said.isEmpty ? "" : ": \(said)"))"
+            throw SimulatorError.failed("\(project.lastPathComponent) has no schemes Xcode could list\(why): name one with scheme.")
         }
         return scheme
     }

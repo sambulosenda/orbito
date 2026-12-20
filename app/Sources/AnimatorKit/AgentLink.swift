@@ -1,8 +1,8 @@
 import Darwin
 import Foundation
 
-/// The line between the agent server (orbito-mcp) and the running app, which lets an agent work
-/// on the projects open in Orbito's windows: a Unix socket in a folder only this user can open,
+/// The line between the agent server (bezelcut-mcp) and the running app, which lets an agent work
+/// on the projects open in Bezelcut's windows: a Unix socket in a folder only this user can open,
 /// carrying one JSON request and its reply per connection, each a line.
 ///
 /// A request is `{"op": …, "args": {…}, "agent": "Claude"}`; a reply `{"ok": true, "result": {…}}`
@@ -26,7 +26,7 @@ public enum AgentLink {
     }
 
     public enum LinkError: Error, CustomStringConvertible {
-        /// Nothing listening: Orbito isn't running (or agents may not edit, in Settings).
+        /// Nothing listening: Bezelcut isn't running (or agents may not edit, in Settings).
         case notRunning
         case failed(String)
         /// The app turned the request down: `code` says why (as Matte's codes do), `message` in words.
@@ -35,7 +35,7 @@ public enum AgentLink {
         public var description: String {
             switch self {
             case .notRunning:
-                return "Orbito isn't running, or agents may not work on open projects (Settings › AI & MCP Server). Open Orbito, or use project_path for a saved project."
+                return "Bezelcut isn't running, or agents may not work on open projects (Settings › AI & MCP Server). Open Bezelcut, or use project_path for a saved project."
             case .failed(let m): return m
             case .refused(let code, let m): return "\(code): \(m)"
             }
@@ -62,9 +62,9 @@ public enum AgentLink {
         let request: [String: Any] = ["op": op, "args": args, "agent": agent]
         guard JSONSerialization.isValidJSONObject(request) else { throw LinkError.failed("the request isn't JSON") }
         try writeLine(fd, JSONSerialization.data(withJSONObject: request))
-        guard let line = readLine(fd) else { throw LinkError.failed("Orbito didn't answer in \(Int(timeout)) s") }
+        guard let line = readLine(fd) else { throw LinkError.failed("Bezelcut didn't answer in \(Int(timeout)) s") }
         guard let reply = try JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-            throw LinkError.failed("Orbito's answer isn't JSON")
+            throw LinkError.failed("Bezelcut's answer isn't JSON")
         }
         guard reply["ok"] as? Bool == true else {
             throw LinkError.refused(code: reply["code"] as? String ?? "FAILED", message: reply["error"] as? String ?? "failed")
@@ -82,6 +82,7 @@ public enum AgentLink {
         private var fd: Int32 = -1
         private var source: DispatchSourceRead?
         private let queue = DispatchQueue(label: "orbito.agent-link")
+        private let clientQueue = DispatchQueue(label: "orbito.agent-link.client", qos: .userInitiated, attributes: .concurrent)
 
         public init(url: URL, handle: @escaping @Sendable (Data, @escaping @Sendable (Data) -> Void) -> Void) {
             self.url = url
@@ -128,22 +129,36 @@ public enum AgentLink {
             var nosig: Int32 = 1
             setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
             let handle = self.handle
-            // Each connection on a thread of its own: a request can take a while (Polish, captions).
-            DispatchQueue.global(qos: .userInitiated).async {
-                defer { close(client) }
-                guard let line = AgentLink.readLine(client) else { return }
-                let done = DispatchSemaphore(value: 0)
-                let reply = Reply()
-                handle(line) { data in
-                    reply.data = data
-                    done.signal()
+            let ioQueue = self.clientQueue
+            // Read on the dedicated client queue, then finish asynchronously when `handle`
+            // replies—never parking a GCD worker thread on a semaphore while a long tool runs.
+            ioQueue.async {
+                guard let line = AgentLink.readLine(client) else {
+                    close(client)
+                    return
                 }
-                done.wait()
-                try? AgentLink.writeLine(client, reply.data)
+                let gate = Once()
+                handle(line) { data in
+                    guard gate.claim() else { return }
+                    ioQueue.async {
+                        defer { close(client) }
+                        try? AgentLink.writeLine(client, data)
+                    }
+                }
             }
         }
 
-        private final class Reply: @unchecked Sendable { var data = Data() }
+        private final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var used = false
+            func claim() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if used { return false }
+                used = true
+                return true
+            }
+        }
     }
 
     // MARK: Lines
@@ -172,17 +187,22 @@ public enum AgentLink {
         }
     }
 
-    /// One line (without its newline), or nil if the connection closed or timed out first.
-    static func readLine(_ fd: Int32) -> Data? {
+    /// Maximum bytes accepted for a single IPC message line (16 MiB) to prevent unbounded growth.
+    public static let maxLineBytes = 16 * 1024 * 1024
+
+    /// One line (without its newline), or nil if the connection closed, timed out, or exceeded `maxBytes`.
+    static func readLine(_ fd: Int32, maxBytes: Int = maxLineBytes) -> Data? {
         var out = Data()
         var buffer = [UInt8](repeating: 0, count: 65_536)
         while true {
             let n = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
             guard n > 0 else { return nil }
             if let end = buffer[0..<n].firstIndex(of: UInt8(ascii: "\n")) {
+                guard out.count + end <= maxBytes else { return nil }
                 out.append(contentsOf: buffer[0..<end])
                 return out
             }
+            guard out.count + n <= maxBytes else { return nil }
             out.append(contentsOf: buffer[0..<n])
         }
     }

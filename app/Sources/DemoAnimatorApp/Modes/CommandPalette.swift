@@ -118,14 +118,14 @@ struct CommandPalette: View {
         return scored.sorted { $0.1 < $1.1 }.map(\.0)
     }
 
-    /// What's typed, as a note for Orbito: offered once it reads like a sentence (two words or
+    /// What's typed, as a note for Bezelcut: offered once it reads like a sentence (two words or
     /// more), under any actions it also matches, and on its own when it matches none.
     private var note: PaletteCommand? {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard model.input != nil, text.split(separator: " ").count >= 2 else { return nil }
         let busy = model.notes.working
         let aim = model.notes.spot != nil ? "about what you pointed at" : model.selectionInWords == nil ? "at the playhead" : "about the selection"
-        return PaletteCommand(title: busy ? "Orbito is still on the last note" : "Give this note: “\(text)”",
+        return PaletteCommand(title: busy ? "Bezelcut is still on the last note" : "Give this note: “\(text)”",
                               group: busy ? "" : aim,
                               symbol: "text.bubble.fill", shortcut: "⌘↩", enabled: !busy) {
             model.notes.give(text, model: model)
@@ -139,7 +139,7 @@ struct CommandPalette: View {
             HStack(spacing: 10) {
                 Image(systemName: note != nil && results.isEmpty ? "text.bubble" : "magnifyingglass").foregroundStyle(.secondary)
                     .frame(width: 18)
-                TextField(model.input == nil ? "Search actions" : "Search actions, or tell Orbito what to change", text: $query)
+                TextField(model.input == nil ? "Search actions" : "Search actions, or tell Bezelcut what to change", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 16))
                     .focused($fieldFocused)

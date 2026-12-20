@@ -16,7 +16,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 use crate::mesh::{
-    outline, squircle_outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_FRAME, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC, MAT_COATED,
+    outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_FRAME, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC,
 };
 
 /// Millimetres to world units: the Duo is 117.8 mm tall = 2.0 world units.
@@ -46,8 +46,6 @@ const SEAM_W: f32 = 0.11 * MM;
 const BUMPER_W: f32 = 2.4 * MM;
 /// How far the flat side wall's shading leans toward each face (radians), as if crowned.
 const WALL_CROWN: f32 = 0.24;
-/// The blasted spine plate's tone against the polished frame's.
-const SPINE_TONE: f32 = 0.4;
 /// How far the spine's face leans at its long sides, as a slope: shading only, the face is flat.
 const SPINE_CROWN: f32 = 0.12;
 /// The spine, measured off Apple's model: how far it stands proud of the hinge line, and its half width.
@@ -217,9 +215,8 @@ fn inner_off(fold_deg: f32, outer_rotation: f32) -> f32 {
 
 /// Which of the Duo's screens are lit at output time `t`. At rest one is: the cover while it's
 /// shut (and in the tent), the inner display otherwise. A fold that changes which is a
-/// hand-over, as on the phone: the screen being left blurs and dims out as the fold begins,
-/// neither is lit through the turn, and the other blurs in as it arrives. Shutting, the half of
-/// the inner display that swings over goes first and the cover comes on once it's shut.
+/// hand-over with both lit through the turn: the screen being left softens and dims as its leaf
+/// turns away, and the one arriving comes round soft and sharpens as it lands.
 pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
     let at_rest = |t: f64| {
         let st = state_at(base_pose, base_fold_deg, markers, t);
@@ -237,11 +234,16 @@ pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]
     if was_off > 0.5 && will_be_off < 0.5 {
         // Opening: the hinge has barely moved by a quarter of the way through, and is nearly
         // flat by three quarters.
-        DuoScreens { inner_lead: smoothstep(0.92, 0.6, p), inner_lag: smoothstep(1.0, 0.68, p), cover: smoothstep(0.0, 0.25, p) }
+        // Both stay lit through the turn: the cover rides its leaf round, softening as it turns
+        // away, the half that stays put is lit from the first degree, and the half swinging in
+        // arrives soft and sharpens as it lands.
+        DuoScreens { inner_lead: (0.8 * smoothstep(1.0, 0.4, p)).max(smoothstep(0.25, 0.0, p)), inner_lag: smoothstep(0.25, 0.0, p), cover: (0.55 * smoothstep(0.05, 0.45, p)).max(smoothstep(0.55, 0.85, p)) }
     } else if was_off < 0.5 && will_be_off > 0.5 {
         // Shutting: the cover starts to light as it comes shut (the hinge has all but stopped
         // by four fifths of the way through).
-        DuoScreens { inner_lead: smoothstep(0.03, 0.3, p), inner_lag: smoothstep(0.5, 0.82, p), cover: smoothstep(1.08, 0.78, p) }
+        // The same played back: the half swinging over softens as it lifts, the other stays lit
+        // until it's covered, and the cover comes round already lit, sharpening as it shuts.
+        DuoScreens { inner_lead: (0.8 * smoothstep(0.0, 0.6, p)).max(smoothstep(0.75, 1.0, p)), inner_lag: smoothstep(0.75, 1.0, p), cover: (0.55 * smoothstep(0.95, 0.55, p)).max(smoothstep(0.45, 0.15, p)) }
     } else {
         at_rest(t)
     }
@@ -254,6 +256,7 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
     let mut inner_rotation = if base_pose.turns_inner() { 1.0 } else { 0.0 };
     let mut outer_rotation = if base_pose == DuoPose::Tent { 1.0 } else { 0.0 };
 
+    let mut settle: Option<(f64, f32, bool)> = None;
     if !markers.is_empty() {
         let mut sorted: Vec<FoldMarker> = markers.to_vec();
         sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
@@ -261,6 +264,10 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
             let sample_t = sorted.get(index + 1).map_or(t, |next| t.min(next.at));
             let dur = m.duration.max(0.05);
             let target_fold = m.fold_deg.clamp(0.0, 180.0);
+            if t >= m.at {
+                // (The last fold begun by `t` is the one whose landing the phone settles from.)
+                settle = Some((m.at + dur, (target_fold - fold).abs() / 180.0, target_fold > fold));
+            }
             let target_rot = orientation_for(m.pose, target_fold);
             let target_inner = if m.pose.turns_inner() && !m.turned { 1.0 } else { 0.0 };
             let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
@@ -282,6 +289,19 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
                 outer_rotation += (target_outer - outer_rotation) * e;
                 if sample_t >= t { break; }
             }
+        }
+    }
+
+    // A fold lands with a little weight: the phone carries on round a few degrees the way its
+    // leaf was swinging, and eases back. (Nothing by 1.5 s after: a pose at rest is at rest.)
+    if let Some((landed, size, opening)) = settle {
+        let since = (t - landed) as f32;
+        if since > -0.12 && since < 1.5 && size > 0.05 {
+            let u = since + 0.12;
+            let swing = (-3.2 * u).exp() * (u * 5.2).sin() * (1.0 - smoothstep(1.1, 1.62, u));
+            let way = if opening { 1.0 } else { -1.0 };
+            let lean = Quat::from_rotation_y((14.0 * size * swing * way).to_radians()) * Quat::from_rotation_x((-4.5 * size * swing).to_radians());
+            rot = (lean * rot).normalize();
         }
     }
 
@@ -335,6 +355,22 @@ fn leaf_corners(right: bool) -> [Vec3; 8] {
     [
         Vec3::new(x0, y0, z0), Vec3::new(x1, y0, z0), Vec3::new(x0, y1, z0), Vec3::new(x1, y1, z0),
         Vec3::new(x0, y0, z1), Vec3::new(x1, y0, z1), Vec3::new(x0, y1, z1), Vec3::new(x1, y1, z1),
+    ]
+}
+
+/// The free corners and hinge ends of both leaves' inner faces, posed as the meshes are: what
+/// motion blur measures to see how far a fold carries the phone within a frame.
+pub fn leaf_points(state: &DuoState) -> [Vec3; 6] {
+    let (left, right) = leaf_transforms(state.fold_deg);
+    let pose = pose_matrix(state);
+    let at = |leaf: Mat4, x: f32, y: f32| pose.transform_point3(leaf.transform_point3(Vec3::new(x, y, 0.0)));
+    [
+        at(left, -LEAF_W, -HALF_H),
+        at(left, -LEAF_W, HALF_H),
+        at(right, LEAF_W, -HALF_H),
+        at(right, LEAF_W, HALF_H),
+        at(left, 0.0, -HALF_H),
+        at(left, 0.0, HALF_H),
     ]
 }
 
@@ -398,10 +434,6 @@ struct Finish {
     grain: f32,
 }
 
-const fn satin(color: [f32; 3], rough: f32) -> Finish {
-    Finish { kind: MAT_PBR, color, pbr: [0.92, rough], grain: -0.65 }
-}
-
 const fn metal(color: [f32; 3], rough: f32) -> Finish {
     Finish { kind: MAT_PBR, color, pbr: [1.0, rough], grain: 0.0 }
 }
@@ -411,12 +443,8 @@ const fn plain(color: [f32; 3], rough: f32) -> Finish {
 }
 
 const BLACK_GLASS: Finish = Finish { kind: MAT_GLASS, color: [0.0; 3], pbr: [0.0; 2], grain: 0.0 };
-const LENS_BARREL: Finish = metal([0.015, 0.015, 0.019], 0.26);
-const LENS_SEAT: Finish = metal([0.024, 0.025, 0.030], 0.18);
-const FLASH_RING: Finish = plain([0.70, 0.66, 0.56], 0.44);
-const FLASH_DIFFUSER: Finish = plain([0.92, 0.89, 0.78], 0.48);
-const FLASH_LED: Finish = plain([0.95, 0.80, 0.38], 0.36);
-const FLASH_CORE: Finish = plain([0.98, 0.94, 0.82], 0.28);
+const FLASH_DIFFUSER: Finish = plain([0.86, 0.86, 0.84], 0.48);
+const FLASH_CORE: Finish = plain([0.95, 0.93, 0.86], 0.3);
 const HOLE: Finish = plain([0.004, 0.004, 0.004], 0.85);
 // Metal with no colour reflects almost nothing face-on, unlike a dark plastic (4% always).
 const SEAM: Finish = metal([0.002, 0.002, 0.0025], 0.9);
@@ -441,17 +469,22 @@ struct DuoPalette {
     lens_ring: Finish,
     antenna: Finish,
     logo: Finish,
+    mic: Finish,
+    /// The lens glass's coating tint; its sum also sets how much the cover glass may reflect
+    /// (1.1 on the other phones: the full amount).
+    lens: [f32; 3],
 }
 
 impl DuoPalette {
     fn of(color: DeviceColor) -> Self {
-        // Concept finishes in linear colour space:
-        // - Black  -> Night Sky (deep blue-black Grade 5 titanium)
-        // - Silver -> Star White (bright warm-white titanium & frosted glass)
+        // Apple's two finishes, measured off its launch film (linear colour):
+        // - Black  -> the deep blue: a flat teal-navy, about sRGB 47,62,76 on a white set, in
+        //   a steel-blue frame that reads lighter than the glass (its rail about 89,97,102)
+        // - Silver -> the white: frosted white glass in a polished silver frame
         let color = color.nearest_apple();
         let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match color {
-            DeviceColor::Black => ([0.022, 0.028, 0.042], [0.026, 0.034, 0.050]),   // Night Sky
-            DeviceColor::Silver => ([0.43, 0.425, 0.405], [0.70, 0.695, 0.675]),    // Star White
+            DeviceColor::Black => ([0.083, 0.100, 0.112], [0.0094, 0.0275, 0.049]),
+            DeviceColor::Silver => ([0.66, 0.66, 0.645], [0.70, 0.695, 0.675]),
             DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
             DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
             DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
@@ -462,18 +495,35 @@ impl DuoPalette {
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         let grey = (frame_c[0] + frame_c[1] + frame_c[2]) / 3.0;
         let antenna = frame_c.map(|v| (v * 0.55 + grey * 0.45) * 0.65 + 0.012);
+        let light = glass_c[1] > 0.3;
+        let frost = if light { 0.0 } else { 0.6 };
         DuoPalette {
-            // Polished titanium, as Apple's model reads: crisp studio highlights along the rail.
-            frame: metal(frame_c, 0.09),
+            // Polished titanium on the dark finishes: crisp studio highlights along a dark rail.
+            // The white phone's frame is a bright satin silver in Apple's film, light from every
+            // side; polished, it mirrored the dim room and went dark grey.
+            frame: metal(frame_c, if light { 0.30 } else { 0.28 }),
             // Polished brushed titanium hinge spine — slightly glossier so it gleams along the fold.
             hinge: Finish { kind: MAT_PBR, color: scaled(frame_c, 1.08), pbr: [0.96, 0.31], grain: -0.85 },
-            back_glass: Finish { kind: MAT_COATED, color: glass_c, pbr: [0.0, 0.44], grain: 0.12 },
-            plateau: Finish { kind: MAT_PBR, color: scaled(glass_c, 0.96), pbr: [0.18, 0.32], grain: 0.08 },
+            // Frosted glass: matte, one even tone across the back, no sheen. On the dark finishes
+            // the frosting takes the glass's colour (a plain dielectric's grey reflection of a
+            // pale backdrop lifted the deep blue to slate), hence the part-metal mix.
+            back_glass: Finish { kind: MAT_PBR, color: glass_c, pbr: [frost, 0.72], grain: 0.12 },
+            // The plateau is the same sheet of glass, raised: the same finish.
+            plateau: Finish { kind: MAT_PBR, color: glass_c, pbr: [frost, 0.72], grain: 0.12 },
             // Polished like the rail they sit in, a touch brighter so their edges catch a line.
-            button: metal(scaled(frame_c, 1.04), 0.10),
-            lens_ring: metal(scaled(frame_c, 0.94), 0.20),
-            antenna: plain(antenna, 0.58),
-            logo: metal(glass_c.map(|c| (c * 1.25 + 0.045).min(1.0)), 0.045),
+            button: metal(scaled(frame_c, 1.04), if light { 0.26 } else { 0.10 }),
+            // Lens rings: bright satin silver on the white phone, the body's own dark tone otherwise.
+            lens_ring: if light { metal([0.80, 0.80, 0.78], 0.30) } else { plain(scaled(glass_c, 0.7), 0.55) },
+            // (On a dark frame the breaks keep the rail's own finish, a shade under it: a paler
+            // plastic dotted its edge.)
+            antenna: if light { plain(antenna, 0.58) } else { metal(scaled(frame_c, 0.8), 0.4) },
+            // Tone on tone: a glossy inlay a shade under the glass around it.
+            logo: Finish { kind: MAT_PBR, color: scaled(glass_c, if light { 0.82 } else { 0.45 }), pbr: [if light { 0.0 } else { 0.85 }, if light { 0.22 } else { 0.5 }], grain: 0.0 },
+            // The microphone slit beside the flash: a grey mesh, just off the glass's tone.
+            mic: plain(glass_c.map(|c| c * 0.25 + 0.03), 0.6),
+            // Black glass, as in Apple's film: near-black on the dark finishes, where a grey lens
+            // read lighter than the body round it.
+            lens: if light { [0.10, 0.19, 0.26] } else { [0.03, 0.06, 0.09] },
         }
     }
 }
@@ -636,30 +686,66 @@ impl Builder {
         }
     }
 
-    fn ring_tube(&mut self, center: Vec2, radius: f32, z0: f32, z1: f32, segs: usize, outward: bool, f: Finish) {
-        let sign = if outward { 1.0 } else { -1.0 };
+    /// A raised island whose sides blend into the surface it stands on: a hollow fillet at the
+    /// foot, then a rounded shoulder, as glass that swells up into a camera plateau does. `ring`
+    /// is where the two curves meet, halfway up the slope. `shade` is the soft shadow it stands
+    /// in under light from above: deepest and widest below it, a trace above.
+    fn mound(&mut self, ring: &[(Vec2, Vec2)], z_back: f32, height: f32, foot_r: f32, shade: f32, f: Finish) {
+        let slope = 72f32.to_radians();
+        let shoulder_r = height / (1.0 - slope.cos()) - foot_r;
+        let steps = 10usize;
+        // How much of the shadow a point of the outline takes: all of it facing down, a quarter up.
+        let under = |rn: Vec2| 0.25 + 0.75 * smoothstep(-0.2, 1.0, -rn.y);
+        // (inset from `ring`, z, outward part of the normal, z part of the normal, share of the shade)
+        let mut profile: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+        let foot = -foot_r * slope.sin();
+        // The shadow on the surface around the foot, fading out over up to 4.5 mm.
+        let halo = 6usize;
+        for k in 0..halo {
+            let t = 1.0 - k as f32 / halo as f32;
+            profile.push((foot - t, z_back - 0.00015, 0.0, 1.0, (1.0 - t) * (1.0 - t)));
+        }
+        for k in 0..=steps {
+            let a = k as f32 / steps as f32 * slope;
+            profile.push((foot + foot_r * a.sin(), z_back + foot_r * (1.0 - a.cos()), a.sin(), a.cos(), 1.0 - 0.5 * k as f32 / steps as f32));
+        }
+        for k in 1..=steps {
+            let a = slope * (1.0 - k as f32 / steps as f32);
+            profile.push((shoulder_r * (slope.sin() - a.sin()), z_back + height - shoulder_r * (1.0 - a.cos()), a.sin(), a.cos(), 0.5 * (1.0 - k as f32 / steps as f32)));
+        }
+        let n = ring.len() as u32;
         let base = self.mesh.vertices.len() as u32;
-        for z in [z0, z1] {
-            for i in 0..segs {
-                let a = i as f32 / segs as f32 * 2.0 * PI;
-                let (ca, sa) = (a.cos(), a.sin());
-                self.vert(Vec3::new(center.x + radius * ca, center.y + radius * sa, z), Vec3::new(ca * sign, sa * sign, 0.0), f);
+        let occ = self.occ;
+        for (j, &(inset, z, nxy, nz, share)) in profile.iter().enumerate() {
+            for &(p, rn) in ring {
+                // The halo rows reach out by the shadow's width on that side.
+                // (Above and beside the plateau there is half a millimetre of glass before the
+                // frame: wider there, the shadow lay over the rail as a hard-edged patch.)
+                let reach = if j < halo { foot - (foot - inset) * (0.5 + 3.9 * smoothstep(0.15, 1.0, -rn.y)) * MM } else { inset };
+                let q = p - rn * reach;
+                self.occ = shade * share * under(rn);
+                self.vert(Vec3::new(q.x, q.y, z), Vec3::new(rn.x * nxy, rn.y * nxy, nz), f);
             }
         }
-        let n = segs as u32;
-        for i in 0..n {
-            let a = base + i;
-            let b = base + (i + 1) % n;
-            self.tri(a, b, b + n);
-            self.tri(a, b + n, a + n);
+        self.occ = occ;
+        for j in 0..(profile.len() as u32 - 1) {
+            for i in 0..n {
+                let a = base + j * n + i;
+                let b = base + j * n + (i + 1) % n;
+                self.tri(a, b, b + n);
+                self.tri(a, b + n, a + n);
+            }
         }
+        let top = profile.last().unwrap().0;
+        let cap_ring: Vec<(Vec2, Vec2)> = ring.iter().map(|&(p, rn)| (p - rn * top, rn)).collect();
+        self.cap(&cap_ring, z_back + height, Vec3::Z, f);
     }
 
     /// One sapphire window over a shaded optical cavity. Disc UVs let the shader
     /// evaluate the pupil and curved elements in the camera's own tangent frame.
-    fn optic(&mut self, center: Vec2, radius: f32, z: f32, pupil: f32, depth: f32) {
+    fn optic(&mut self, center: Vec2, radius: f32, z: f32, pupil: f32, depth: f32, tint: [f32; 3]) {
         let start = self.mesh.vertices.len();
-        let finish = Finish { kind: MAT_OPTIC, color: [0.20, 0.38, 0.52], pbr: [pupil, depth], grain: 0.0 };
+        let finish = Finish { kind: MAT_OPTIC, color: tint, pbr: [pupil, depth], grain: 0.0 };
         let c = self.vert(Vec3::new(center.x, center.y, z), Vec3::Z, finish);
         self.mesh.vertices[start].uv = [0.0, 0.0];
         let segments = 96u32;
@@ -673,17 +759,17 @@ impl Builder {
     }
 
     /// Turned lens collar with a rounded shoulder and recessed inner lip.
-    fn lens_collar(&mut self, center: Vec2, radius: f32, z: f32, height: f32, finish: Finish) {
+    fn lens_collar(&mut self, center: Vec2, radius: f32, inner: f32, z: f32, height: f32, finish: Finish) {
         let bevel = 0.25 * MM;
         let mut profile = vec![(radius, z, 1.0, 0.0)];
         for k in 0..=8 {
             let a = k as f32 / 8.0 * FRAC_PI_2;
             profile.push((radius - bevel + bevel * a.cos(), z + height - bevel + bevel * a.sin(), a.cos(), a.sin()));
         }
-        profile.push((radius * 0.83 + bevel, z + height, 0.0, 1.0));
+        profile.push((radius * inner + bevel, z + height, 0.0, 1.0));
         for k in 0..=8 {
             let a = k as f32 / 8.0 * FRAC_PI_2;
-            profile.push((radius * 0.83 + bevel - bevel * a.sin(), z + height - bevel + bevel * a.cos(), -a.sin(), a.cos()));
+            profile.push((radius * inner + bevel - bevel * a.sin(), z + height - bevel + bevel * a.cos(), -a.sin(), a.cos()));
         }
         let segs = 64u32;
         let base = self.mesh.vertices.len() as u32;
@@ -932,7 +1018,7 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
 
         // Inset colour-matched frosted Ceramic Shield back glass panel with delicate seam occlusion
         // so the brushed titanium perimeter frame reads distinctly around the glass edge.
-        let glass_inset = 1.85 * MM;
+        let glass_inset = 0.9 * MM;
         let glass_ring: Vec<(Vec2, Vec2)> = leaf_outline(false, glass_inset, (OUTER_CORNER_R - glass_inset).max(2.0 * MM), 1.0 * MM, 12);
         b.occ = 0.22;
         b.cap(&glass_ring, 0.0002, Vec3::Z, pal.frame);
@@ -940,69 +1026,60 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         let glass_inner: Vec<(Vec2, Vec2)> = leaf_outline(false, glass_inset + 0.35 * MM, (OUTER_CORNER_R - glass_inset - 0.35 * MM).max(2.0 * MM), 0.9 * MM, 12);
         b.cap(&glass_inner, 0.00045, Vec3::Z, pal.back_glass);
 
-        // Full-width horizontal Fusion camera plateau spanning across the upper back (matching the
-        // real Apple iPhone Duo / iPhone Air camera bar): dual 48MP lenses on the left, True Tone
-        // LED flash and rear microphone integrated into the right end of the bar.
-        let plat_cx = -LEAF_W * 0.5;
-        let plat_cy = HALF_H - 16.5 * MM;
-        let plat_hw = LEAF_W * 0.5 - 4.4 * MM;
-        let plat_hh = 10.6 * MM;
-        let plat_h = 2.2 * MM;
-        // Soft machined contact-shadow skirt under the plateau base (removes harsh razor crease).
-        let skirt_ring: Vec<(Vec2, Vec2)> = squircle_outline(plat_hw + 0.95 * MM, plat_hh + 0.95 * MM, 9.2 * MM, 12)
-            .into_iter()
-            .map(|(p, n)| (p + Vec2::new(plat_cx, plat_cy), n))
-            .collect();
-        b.occ = 0.26;
-        b.cap(&skirt_ring, 0.00055, Vec3::Z, pal.back_glass);
-        b.occ = 0.0;
-        let plat_ring: Vec<(Vec2, Vec2)> = squircle_outline(plat_hw, plat_hh, 8.6 * MM, 12)
-            .into_iter()
-            .map(|(p, n)| (p + Vec2::new(plat_cx, plat_cy), n))
-            .collect();
-        b.slab(&plat_ring, 0.0005, plat_h, 1.05 * MM, pal.plateau, pal.plateau, pal.plateau);
+        // The camera plateau, to the sizes in Apple's launch film: a pill 55.5 x 21.6 mm in the
+        // top outer corner, 3.8 mm in from both edges, its sides blending into the back glass.
+        // Two lenses fill its outer end; the microphone slit and the flash sit at the other.
+        let plat_hw = 27.75 * MM;
+        let plat_hh = 10.8 * MM;
+        let plat_cx = -LEAF_W + 3.8 * MM + plat_hw;
+        let plat_cy = HALF_H - 3.8 * MM - plat_hh;
+        let plat_h = 2.3 * MM;
+        let pill = |grow: f32| -> Vec<(Vec2, Vec2)> {
+            outline(plat_hw + grow, plat_hh + grow, plat_hh + grow - 0.05 * MM, 24)
+                .into_iter()
+                .map(|(p, n)| (p + Vec2::new(plat_cx, plat_cy), n))
+                .collect()
+        };
+        // (Its foot starts a hair above the glass: level with it, the two flickered along the rim.)
+        b.mound(&pill(0.0), 0.0008, plat_h - 0.0003, 1.0 * MM, 0.42, pal.plateau);
 
-        // Two flagship 48MP Fusion camera lenses side-by-side on the left end of the full-width bar
-        // with machined titanium bezel rings, recessed dark seats, aperture stops & AR optical tint.
-        let lens_r = 6.5 * MM;
-        let lens_h = 1.68 * MM;
-        let lx0 = plat_cx - plat_hw + 12.2 * MM;
-        let lx1 = lx0 + 16.4 * MM;
+        // Two lenses, 15.5 mm across and 17.9 mm apart, the first centred in the pill's round end.
+        let lens_r = 7.75 * MM;
+        let lens_h = 1.5 * MM;
+        let lx0 = plat_cx - plat_hw + plat_hh;
+        let lx1 = lx0 + 17.9 * MM;
         for (idx, lx) in [lx0, lx1].iter().enumerate() {
             let c = Vec2::new(*lx, plat_cy);
-            // Soft ambient occlusion collar where each titanium ring rises from the plateau
-            b.occ = 0.24;
-            b.annulus(c, lens_r * 0.96, lens_r + 0.75 * MM, plat_h + 0.0003, Vec3::Z, 32, pal.plateau);
+            // Soft ambient occlusion collar where each ring rises from the plateau
+            b.occ = 0.2;
+            b.annulus(c, lens_r * 0.96, lens_r + 0.6 * MM, plat_h + 0.0003, Vec3::Z, 48, pal.plateau);
             b.occ = 0.0;
-            // Outer machined titanium trim ring + chamfered lip
-            b.lens_collar(c, lens_r, plat_h, lens_h, pal.lens_ring);
-            b.annulus(c, lens_r * 0.77, lens_r * 0.83, plat_h + lens_h * 0.94, Vec3::Z, 32, LENS_SEAT);
-            // The dark recessed barrel surrounds a single optical window. Pupil
-            // depth and curvature differ between the wide and telephoto cameras.
-            b.ring_tube(c, lens_r * 0.77, plat_h + lens_h * 0.25, plat_h + lens_h * 0.94, 64, false, LENS_BARREL);
-            b.optic(c, lens_r * 0.77, plat_h + lens_h * 0.90,
-                if idx == 0 { 0.40 } else { 0.31 }, if idx == 0 { 0.20 } else { 0.30 });
+            // A thin trim ring around one wide black window. The glass runs out to the ring's
+            // inner bevel and meets it there: a hairline seat between the two caught the lights
+            // as a broken white line.
+            b.lens_collar(c, lens_r, 0.90, plat_h, lens_h, pal.lens_ring);
+            // Pupil depth and curvature differ between the wide and telephoto cameras.
+            b.optic(c, lens_r * 0.90 + 0.02 * MM, plat_h + lens_h * 0.90,
+                if idx == 0 { 0.287 } else { 0.23 }, if idx == 0 { 0.20 } else { 0.30 }, pal.lens);
         }
 
-        // True Tone LED flash & rear mic integrated into the right end of the full-width bar
-        let fx = plat_cx + plat_hw - 10.8 * MM;
-        let flash_c = Vec2::new(fx, plat_cy + 3.2 * MM);
-        b.occ = 0.18;
-        b.disc(flash_c, 2.75 * MM, plat_h + 0.0004, Vec3::Z, 24, pal.lens_ring);
-        b.occ = 0.0;
-        b.disc(flash_c, 2.35 * MM, plat_h + 0.0006, Vec3::Z, 24, FLASH_RING);
-        b.disc(flash_c, 1.95 * MM, plat_h + 0.0008, Vec3::Z, 24, FLASH_DIFFUSER);
-        b.disc(flash_c, 1.25 * MM, plat_h + 0.0010, Vec3::Z, 20, FLASH_LED);
-        b.disc(flash_c, 0.75 * MM, plat_h + 0.0012, Vec3::Z, 16, FLASH_CORE);
-        let mic_c = Vec2::new(fx, plat_cy - 3.6 * MM);
-        b.annulus(mic_c, 0.95 * MM, 1.25 * MM, plat_h + 0.0005, Vec3::Z, 16, pal.lens_ring);
-        b.disc(mic_c, 0.95 * MM, plat_h + 0.0006, Vec3::Z, 16, HOLE);
+        // Centred in the pill's inner end: the microphone slit above, the flash below. The flash
+        // is a plain pale disc, no ring.
+        let fx = plat_cx + plat_hw - plat_hh;
+        let mic: Vec<(Vec2, Vec2)> = outline(1.55 * MM, 0.68 * MM, 0.66 * MM, 8)
+            .into_iter()
+            .map(|(p, n)| (p + Vec2::new(fx, plat_cy + 4.2 * MM), n))
+            .collect();
+        b.cap(&mic, plat_h + 0.0008, Vec3::Z, pal.mic);
+        let flash_c = Vec2::new(fx, plat_cy - 5.0 * MM);
+        b.disc(flash_c, 1.9 * MM, plat_h + 0.0006, Vec3::Z, 32, FLASH_DIFFUSER);
+        b.disc(flash_c, 0.9 * MM, plat_h + 0.0008, Vec3::Z, 24, FLASH_CORE);
 
         // Optional logo centered on the back glass (ear-clipped so concave bite is crisp)
         if logo {
             let logo_cx = -LEAF_W * 0.5;
-            let logo_cy = -4.0 * MM;
-            let logo_scale = 20.0 * MM;
+            let logo_cy = -2.1 * MM;
+            let logo_scale = 19.0 * MM;
             for outline in crate::logo::OUTLINES {
                 let pts: Vec<Vec2> = outline.iter().map(|p| Vec2::new(logo_cx + p[0] * logo_scale, logo_cy + p[1] * logo_scale)).collect();
                 let ids: Vec<u32> = pts.iter().map(|p| b.vert(Vec3::new(p.x, p.y, 0.0007), Vec3::Z, pal.logo)).collect();
@@ -1113,7 +1190,9 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         // whole between the two leaves' rails; as the device opens the leaves' walls close over
         // its sides, and flat it lies wholly inside them.
         {
-            let spine = Finish { kind: MAT_PBR, color: pal.frame.color.map(|c| c * SPINE_TONE), pbr: [1.0, 0.4], grain: 1.5 };
+            // The frame's own metal, blasted. (Darker than the frame, it read near-black on the
+            // deep blue; in Apple's film the shut phone's hinge side is as light as its rails.)
+            let spine = Finish { kind: MAT_PBR, color: pal.frame.color, pbr: [1.0, 0.4], grain: 1.5 };
             let (hw, half_h) = (SPINE_HALF_W, HALF_H - 1.3 * MM);
             let (roll, corner) = (1.1 * MM, 1.8 * MM);
             // Its skirt ends inside the leaves at every angle: just under the display when
@@ -1606,16 +1685,16 @@ mod tests {
         let at = |t: f64| screens_at(DuoPose::Closed, 0.0, &markers, t);
         // Shut: the cover's lit, the inner display off.
         assert_eq!(at(0.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
-        // Opening: the cover goes first, neither is lit through the turn, the inner comes on last.
-        assert!(at(1.1).cover > 0.2 && at(1.1).cover < 0.8 && at(1.1).inner_lead == 1.0);
-        assert_eq!(at(1.4), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 1.0 });
-        assert!(at(1.62).inner_lead < at(1.62).inner_lag && at(1.62).inner_lag < 1.0);
+        // Opening: both stay lit through the turn. The cover softens as it turns away, the half
+        // that stays put is sharp, the half swinging in arrives soft.
+        assert!(at(1.3).cover > 0.2 && at(1.3).cover < 0.7);
+        let mid = at(1.4);
+        assert!(mid.inner_lag == 0.0 && mid.inner_lead > 0.3 && mid.inner_lead < 0.9 && mid.cover < 1.0);
         assert_eq!(at(3.0), DuoScreens { inner_lead: 0.0, inner_lag: 0.0, cover: 1.0 });
-        // Shutting: the half that swings over goes first, the other after it, then the cover
-        // lights once it's shut.
-        assert!(at(5.15).inner_lead > 0.3 && at(5.15).inner_lag == 0.0 && at(5.15).cover == 1.0);
-        assert!(at(5.6).inner_lead == 1.0 && at(5.6).inner_lag > 0.8 && at(5.6).cover == 1.0);
-        assert!(at(5.75).cover < 0.9 && at(5.75).cover > 0.1);
+        // Shutting: the half that swings over softens, the other stays lit until it's covered,
+        // and the cover comes round lit.
+        assert!(at(5.3).inner_lead > 0.3 && at(5.3).inner_lead < 0.9 && at(5.3).inner_lag == 0.0);
+        assert!(at(5.6).cover < 0.7 && at(5.6).cover > 0.1 && at(5.6).inner_lag < 1.0);
         assert_eq!(at(6.5), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
         // Nothing jumps: a frame apart is never far apart.
         let mut t = 0.0;

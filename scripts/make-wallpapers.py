@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the background wallpapers Orbito ships (app/Resources/Wallpapers/*.jpg).
+"""Makes the background wallpapers Bezelcut ships (app/Resources/Wallpapers/*.jpg).
 
 Each is a soft mesh of coloured light with a few silk-like bands across it, square so it can be
 cropped to any of the app's shapes. Deterministic: the same script makes the same files.

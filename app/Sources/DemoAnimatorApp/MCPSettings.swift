@@ -1,23 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// Settings section (⌘,) for connecting Orbito's built-in MCP server (`orbito-mcp`) to Claude
-/// Desktop, Claude Code, Cursor, ChatGPT and VS Code with one click.
+/// Settings › AI & MCP: connects Bezelcut's built-in MCP server (`bezelcut-mcp`) to Claude
+/// Desktop, Claude Code, Cursor, ChatGPT, and VS Code.
 struct MCPSettings: View {
+    private enum CopiedKind { case claudeCode, json }
+
     @State private var status = ""
+    @State private var statusIsError = false
+    @State private var copied: CopiedKind?
+    @State private var claudeDesktopInstalled = false
+    @State private var cursorInstalled = false
     @AppStorage(AgentBridge.enabledKey) private var agentsWork = true
 
-    /// Where the bundled `orbito-mcp` binary lives.
+    private static var claudeDesktopConfigURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json")
+    }
+
+    private static var cursorConfigURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cursor/mcp.json")
+    }
+
+    /// Where the bundled `bezelcut-mcp` binary lives.
     static var serverPath: String {
-        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("orbito-mcp"),
+        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("bezelcut-mcp"),
            FileManager.default.fileExists(atPath: sibling.path) {
             return sibling.path
         }
-        return "/Applications/Orbito.app/Contents/MacOS/orbito-mcp"
+        return "/Applications/Bezelcut.app/Contents/MacOS/bezelcut-mcp"
     }
 
     static var isBundled: Bool {
-        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("orbito-mcp") {
+        if let sibling = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("bezelcut-mcp") {
             return FileManager.default.fileExists(atPath: sibling.path)
         }
         return false
@@ -27,7 +43,7 @@ struct MCPSettings: View {
         """
         {
           "mcpServers": {
-            "orbito": {
+            "bezelcut": {
               "command": "\(serverPath)"
             }
           }
@@ -36,72 +52,187 @@ struct MCPSettings: View {
     }
 
     static var claudeCodeCommand: String {
-        "claude mcp add orbito -- \"\(serverPath)\""
+        "claude mcp add bezelcut -- \"\(serverPath)\""
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Label("AI & MCP Server", systemImage: "sparkles")
-                    .font(.headline)
-                Spacer()
-                Text(Self.isBundled ? "Ready" : "App Bundle Needed")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(Self.isBundled ? .green : .secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill((Self.isBundled ? Color.green : Color.secondary).opacity(0.14)))
-            }
-            Text("Let Claude, Cursor, or ChatGPT inspect recordings, run on-device tap/privacy/caption analysis, build .orbito projects, and render 3D demos directly on your Mac.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    SettingsIconBadge(
+                        systemImage: "sparkles",
+                        tint: Self.isBundled ? .green : .secondary,
+                        size: 32
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("AI & MCP Server")
+                            .font(.headline)
+                        Text("Inspect recordings, run on-device analysis, and render 3D demos locally from AI clients.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    SettingsStatusPill(
+                        title: Self.isBundled ? "Ready" : "Bundle Needed",
+                        tint: Self.isBundled ? .green : .secondary,
+                        showDot: Self.isBundled
+                    )
+                }
+                .padding(.vertical, 2)
 
-            Toggle("Let agents work on open projects", isOn: $agentsWork)
+                Toggle(isOn: $agentsWork) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Let agents work on open projects")
+                        Text("Agents can edit the active window directly; each change is a named step in Edit › Undo.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 .onChange(of: agentsWork) { AgentBridge.shared.update() }
                 .disabled(FileAccess.sandboxed)
-                .help("An agent can change the project in a window, as you would: each change is a step in Edit › Undo, named for the agent")
-
-            HStack(spacing: 8) {
-                Button("Install for Claude Desktop") {
-                    installConfig(at: FileManager.default.homeDirectoryForCurrentUser
-                        .appendingPathComponent("Library/Application Support/Claude/claude_desktop_config.json"),
-                        appName: "Claude Desktop")
-                }
-                Button("Install for Cursor") {
-                    installConfig(at: FileManager.default.homeDirectoryForCurrentUser
-                        .appendingPathComponent(".cursor/mcp.json"),
-                        appName: "Cursor")
-                }
             }
-            .disabled(FileAccess.sandboxed)
 
-            HStack(spacing: 8) {
-                Button("Copy Claude Code Command") {
-                    copyToPasteboard(Self.claudeCodeCommand, note: "Copied `claude mcp add` command.")
+            Section("Connect a Client") {
+                clientRow(
+                    title: "Claude Desktop",
+                    subtitle: "claude_desktop_config.json",
+                    icon: "bubble.left.and.text.bubble.right",
+                    tint: .orange,
+                    installed: claudeDesktopInstalled
+                ) {
+                    Button(claudeDesktopInstalled ? "Reinstall" : "Install") {
+                        installConfig(at: Self.claudeDesktopConfigURL, appName: "Claude Desktop")
+                    }
+                    .disabled(FileAccess.sandboxed)
                 }
-                Button("Copy JSON Config") {
-                    copyToPasteboard(Self.configJSON, note: "Copied MCP JSON config for ChatGPT / VS Code.")
+
+                clientRow(
+                    title: "Cursor",
+                    subtitle: "~/.cursor/mcp.json",
+                    icon: "chevron.left.forwardslash.chevron.right",
+                    tint: .blue,
+                    installed: cursorInstalled
+                ) {
+                    Button(cursorInstalled ? "Reinstall" : "Install") {
+                        installConfig(at: Self.cursorConfigURL, appName: "Cursor")
+                    }
+                    .disabled(FileAccess.sandboxed)
+                }
+
+                clientRow(
+                    title: "Claude Code",
+                    subtitle: "Terminal CLI via claude mcp add",
+                    icon: "terminal",
+                    tint: .purple
+                ) {
+                    copyButton(title: "Copy Command", kind: .claudeCode) {
+                        copyToPasteboard(Self.claudeCodeCommand, kind: .claudeCode, note: "Copied `claude mcp add` command.")
+                    }
+                }
+
+                clientRow(
+                    title: "ChatGPT, VS Code & Others",
+                    subtitle: "Standard mcpServers JSON snippet",
+                    icon: "curlybraces",
+                    tint: .teal
+                ) {
+                    copyButton(title: "Copy JSON", kind: .json) {
+                        copyToPasteboard(Self.configJSON, kind: .json, note: "Copied MCP JSON config for ChatGPT / VS Code.")
+                    }
                 }
             }
 
             if !status.isEmpty {
-                Text(status)
+                Section {
+                    SettingsFeedbackRow(message: status, isError: statusIsError)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear { refreshInstalledStates() }
+    }
+
+    @ViewBuilder
+    private func clientRow<Action: View>(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        installed: Bool = false,
+        @ViewBuilder action: () -> Action
+    ) -> some View {
+        HStack(spacing: 10) {
+            SettingsIconBadge(systemImage: icon, tint: tint, size: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(title)
+                    if installed {
+                        Text("Installed")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.green.opacity(0.14)))
+                    }
+                }
+                Text(subtitle)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            action()
+        }
+    }
+
+    @ViewBuilder
+    private func copyButton(title: String, kind: CopiedKind, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            if copied == kind {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
+                    Text("Copied")
+                }
+                .foregroundStyle(.green)
+            } else {
+                Text(title)
             }
         }
     }
 
-    private func copyToPasteboard(_ text: String, note: String) {
+    private func refreshInstalledStates() {
+        guard !FileAccess.sandboxed else { return }
+        claudeDesktopInstalled = Self.hasBezelcutEntry(at: Self.claudeDesktopConfigURL)
+        cursorInstalled = Self.hasBezelcutEntry(at: Self.cursorConfigURL)
+    }
+
+    private static func hasBezelcutEntry(at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let servers = root["mcpServers"] as? [String: Any],
+              let entry = servers["bezelcut"] as? [String: Any],
+              let cmd = entry["command"] as? String else { return false }
+        return cmd.hasSuffix("/bezelcut-mcp")
+    }
+
+    private func copyToPasteboard(_ text: String, kind: CopiedKind, note: String) {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)
+        statusIsError = false
         status = note
+        copied = kind
+        Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            if copied == kind { copied = nil }
+        }
     }
 
-    /// Safely merges `"orbito": { "command": serverPath }` into a client's `mcpServers` JSON file.
+    /// Safely merges `"bezelcut": { "command": serverPath }` into a client's `mcpServers` JSON file,
+    /// in place of an `"orbito"` entry that ran this server under its old name (so the tools aren't
+    /// there twice).
     /// A file it can't read as a JSON object (comments, a trailing comma) is left as it is, since
     /// writing it back would lose the client's other servers and settings.
     private func installConfig(at url: URL, appName: String) {
@@ -113,19 +244,27 @@ struct MCPSettings: View {
                 if !String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                           obj["mcpServers"] == nil || obj["mcpServers"] is [String: Any] else {
-                        status = "\(url.lastPathComponent) isn't plain JSON Orbito can safely change (it may have comments or a trailing comma), so it was left alone. Use Copy JSON Config and add Orbito by hand."
+                        statusIsError = true
+                        status = "\(url.lastPathComponent) isn't plain JSON Bezelcut can safely change (it may have comments or a trailing comma), so it was left alone. Use Copy JSON and add Bezelcut by hand."
                         return
                     }
                     root = obj
                 }
             }
             var servers = (root["mcpServers"] as? [String: Any]) ?? [:]
-            servers["orbito"] = ["command": Self.serverPath]
+            if let old = servers["orbito"] as? [String: Any], let command = old["command"] as? String,
+               command.hasSuffix("/orbito-mcp") || command.hasSuffix("/bezelcut-mcp") {
+                servers["orbito"] = nil
+            }
+            servers["bezelcut"] = ["command": Self.serverPath]
             root["mcpServers"] = servers
             let encoded = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
             try encoded.write(to: url, options: .atomic)
-            status = "Installed Orbito MCP in \(appName). Restart \(appName) to connect."
+            statusIsError = false
+            status = "Installed Bezelcut MCP in \(appName). Restart \(appName) to connect."
+            refreshInstalledStates()
         } catch {
+            statusIsError = true
             status = "Couldn't write \(url.lastPathComponent): \(error.localizedDescription)"
         }
     }

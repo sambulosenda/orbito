@@ -24,7 +24,7 @@ struct TrimPausesButton: View {
     }
 }
 
-private struct PausePopover: View {
+struct PausePopover: View {
     @Environment(AppModel.self) private var model
     @Binding var keep: Double
     let done: () -> Void

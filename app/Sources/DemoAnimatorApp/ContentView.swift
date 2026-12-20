@@ -82,6 +82,26 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 10)
                     .accessibilityElement(children: .contain)
+                } else if let p = model.agentProgress {
+                    // What an agent says it's doing between its calls (its progress tool).
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("\(p.agent): \(p.step)").font(.callout).foregroundStyle(.secondary)
+                            .lineLimit(1).truncationMode(.tail)
+                            .frame(maxWidth: 300, alignment: .leading)
+                            .help("\(p.agent): \(p.step)")
+                        Button {
+                            model.agentProgress = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Hide")
+                        .accessibilityLabel("Hide what \(p.agent) is doing")
+                    }
+                    .padding(.horizontal, 10)
+                    .accessibilityElement(children: .contain)
                 } else if let done = model.directedSummary {
                     // What opening the recording (or Polish Whole Video) did on its own, with a way back.
                     HStack(spacing: 8) {
@@ -140,7 +160,7 @@ struct ContentView: View {
                     Button {
                         model.showMakeVideo = true
                     } label: {
-                        Label("Auto-Create & Export…", systemImage: "wand.and.sparkles")
+                        Label("Auto-Create…", systemImage: "wand.and.sparkles")
                             .labelStyle(.titleAndIcon)
                     }
                     .disabled(!model.canPolish)
@@ -149,15 +169,25 @@ struct ContentView: View {
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
             ToolbarItem(placement: .primaryAction) {
-                if model.mode != .share && model.input != nil {
-                Button {
-                    model.switchMode(to: .share)
-                } label: {
-                    Label("Export…", systemImage: "square.and.arrow.up")
-                        .labelStyle(.titleAndIcon)
-                }
-                .modifier(ProminentToolbarButton())
-                .help("Choose where it's going and export (⌘E)")
+                if model.input != nil {
+                    if model.mode == .share {
+                        Button {
+                            model.switchMode(to: .edit)
+                        } label: {
+                            Label("Back to Edit", systemImage: "chevron.backward")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .help("Return to the timeline editor (⌘2)")
+                    } else {
+                        Button {
+                            model.switchMode(to: .share)
+                        } label: {
+                            Label("Export…", systemImage: "square.and.arrow.up")
+                                .labelStyle(.titleAndIcon)
+                        }
+                        .modifier(ProminentToolbarButton())
+                        .help("Choose where it's going and export (⌘E)")
+                    }
                 }
             }
             if #available(macOS 26.0, *) { ToolbarSpacer(.fixed, placement: .primaryAction) }
@@ -220,8 +250,9 @@ struct StyleChip: View {
             model.switchMode(to: .style)
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "paintpalette")
-                Text("\(model.currentPreset.title) · \(look)")
+                // A rendered scene has its own camera move and light: name it, not the 3D ones.
+                Image(systemName: model.scene == nil ? "paintpalette" : "photo")
+                Text(model.scene?.title ?? "\(model.currentPreset.title) · \(look)")
             }
             .font(.callout)
             .padding(.horizontal, 10)

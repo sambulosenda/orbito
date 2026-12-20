@@ -216,9 +216,19 @@ struct SelectionKeys: ViewModifier {
             model.select(nil)
             return nil // Esc
         case 51, 117:
-            guard model.selection != nil else { return e }
-            model.deleteAllSelected()
-            return nil // ⌫, ⌦
+            // ⌫, ⌦: what's selected; else the clip picked in the timeline.
+            if case .deviceTrack(let id)? = model.selection, model.alsoSelected.isEmpty,
+               e.modifierFlags.contains(.shift) {
+                model.rippleDeleteDeviceClip(id) // ⇧⌫: the row closes up
+            } else if model.selection != nil {
+                model.deleteAllSelected()
+            } else if model.selectedClip != nil {
+                // ⌫ leaves a gap; ⇧⌫ closes up (a ripple delete).
+                if e.modifierFlags.contains(.shift) { model.deleteClipAtPlayhead() } else { model.deleteClipLeavingGap() }
+            } else {
+                return e
+            }
+            return nil
         default:
             return e
         }

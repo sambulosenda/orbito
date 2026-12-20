@@ -1,0 +1,46 @@
+---
+import DownloadArrowIcon from './DownloadArrowIcon.astro';
+import { SITE } from '../data/site';
+
+interface Props {
+  line1: string;
+  line2: string;
+  sub?: string;
+}
+
+const {
+  line1,
+  line2,
+  sub = `Free to use. $${SITE.price} once to remove the mark. macOS 14+ on Apple silicon.`,
+} = Astro.props;
+---
+<footer class="closer-band closer-dark">
+  <div class="wrap closer-body">
+    <img class="closer-icon" src="/media/icon.webp" width="120" height="120" alt="" loading="lazy" />
+    <h2>{line1}<br />{line2}</h2>
+    <div class="closer-cta">
+      <a class="btn-primary btn-closer" href="/start?dl" data-get>
+        <DownloadArrowIcon />
+        <span>Download free for Mac</span>
+      </a>
+      <p class="closer-sub">{sub}</p>
+    </div>
+  </div>
+  <div class="wrap">
+    <div class="closer-foot">
+      <div class="foot-brand-group">
+        <a class="brand brand-sm brand-ink" href="/" aria-label="Bezelcut, home">
+          <img src="/media/icon-60.webp" width="26" height="26" alt="" loading="lazy" />
+          <span>{SITE.name}</span>
+        </a>
+        <span class="foot-copy">© {SITE.copyrightYear}</span>
+      </div>
+      <nav class="foot-links" aria-label="More">
+        <a href="/whats-new">What's new</a>
+        <a href="/support">Support</a>
+        <a href="/privacy">Privacy</a>
+        <a href={SITE.polarPortalUrl}>Manage your licence</a>
+      </nav>
+    </div>
+  </div>
+</footer>

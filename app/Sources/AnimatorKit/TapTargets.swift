@@ -26,7 +26,7 @@ public struct TapTarget: Sendable, Equatable, Codable {
     }
 }
 
-/// A control known for certain to be what a tap was on: Orbito made the tap itself (zero touch)
+/// A control known for certain to be what a tap was on: Bezelcut made the tap itself (zero touch)
 /// and read the control off the app, so its place and name needn't be guessed from the picture.
 public struct KnownControl: Sendable, Equatable {
     /// Where the finger landed, 0...1 of the screen from its top left.

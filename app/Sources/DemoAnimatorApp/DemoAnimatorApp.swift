@@ -2,8 +2,10 @@ import AnimatorKit
 import AppKit
 import SwiftUI
 
-/// The app's display name from Info.plist ("Orbito Studio" on the Mac App Store, "Orbito" elsewhere).
+/// The app's display name from Info.plist ("Bezelcut", on the Mac App Store too).
 enum AppInfo {
+    static let supportEmail = "sambulosendas@gmail.com"
+
     static let name: String = {
         if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
             return display
@@ -11,12 +13,43 @@ enum AppInfo {
         if let bundle = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String, !bundle.isEmpty {
             return bundle
         }
-        #if APP_STORE
-        return "Orbito Studio"
-        #else
-        return "Orbito"
-        #endif
+        return "Bezelcut"
     }()
+
+    static var versionSummary: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+        return build.map { "\(short) (\($0))" } ?? short
+    }
+
+    static var hardwareModel: String {
+        var size = 0
+        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 1 else { return "Mac" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return "Mac" }
+        return String(cString: bytes)
+    }
+
+    /// Opens the default mail client with version, macOS and Mac model prefilled.
+    static var feedbackMailURL: URL? {
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = supportEmail
+        let body = """
+        What happened:
+
+
+        ---
+        \(name): \(versionSummary)
+        macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)
+        Mac: \(hardwareModel)
+        """
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: "\(name) \(versionSummary) feedback"),
+            URLQueryItem(name: "body", value: body),
+        ]
+        return components.url
+    }
 }
 
 @main
@@ -48,9 +81,15 @@ struct DemoAnimatorApp: App {
 }
 
 /// The menus. They act on the project whose window is in front (none: they're disabled).
+/// Split across two `Commands` groups so `CommandsBuilder` stays within Xcode 26's 10-argument limit.
 struct ProjectCommands: Commands {
-    @AppStorage("showDeviceHandles") private var deviceHandles = false
+    var body: some Commands {
+        ProjectFileCommands()
+        ProjectEditAndViewCommands()
+    }
+}
 
+private struct ProjectFileCommands: Commands {
     var body: some Commands {
         let model = ActiveProject.shared.model
         // A recording or project is open in the window in front.
@@ -95,17 +134,20 @@ struct ProjectCommands: Commands {
                 if model.screenRecording != nil {
                     Button("Stop Recording and Open") { model.stopRecording() }
                         .keyboardShortcut("r", modifiers: [.command, .shift])
-                } else if model.recordingSources.count > 1 || !MacWindowRecorder.allowed {
-                    Menu("Record") {
-                        RecordingSourceItems(sources: model.recordingSources)
-                            .environment(model)
-                    }
                 } else {
-                    Button(model.recordingSources.first.map { "Record \($0.kind)" } ?? "Record") {
-                        if let source = model.recordingSources.first { model.record(source) }
+                    // A window or the screen: point at it. Simulators and iPhones from their own menu.
+                    Button("Record Window or Screen…") { model.pickWindowToRecord() }
+                        .keyboardShortcut("r", modifiers: [.command, .shift])
+                        .disabled(model.startingRecording)
+                    Button("Record Again") { model.recordAgain() }
+                        .keyboardShortcut("r", modifiers: [.command, .option])
+                        .disabled(model.startingRecording)
+                    if model.recordingSources.contains(where: \.isDevice) {
+                        Menu("Record Simulator or iPhone") {
+                            RecordingSourceItems(sources: model.recordingSources, devicesOnly: true)
+                                .environment(model)
+                        }
                     }
-                    .keyboardShortcut("r", modifiers: [.command, .shift])
-                    .disabled(model.recordingSources.isEmpty || model.startingRecording)
                 }
             }
             Divider()
@@ -166,6 +208,16 @@ struct ProjectCommands: Commands {
                 .keyboardShortcut("e")
                 .disabled(!open)
         }
+    }
+}
+
+private struct ProjectEditAndViewCommands: Commands {
+    @AppStorage("showDeviceHandles") private var deviceHandles = false
+
+    var body: some Commands {
+        let model = ActiveProject.shared.model
+        let open = model?.input != nil
+
         CommandGroup(replacing: .undoRedo) {
             Button(model?.undoTitle ?? "Undo") {
                 // Text fields keep their own typing undo.
@@ -223,10 +275,13 @@ struct ProjectCommands: Commands {
                 .disabled(model == nil)
             Divider()
             Button("\(AppInfo.name) Support…") {
-                if let url = URL(string: "https://orbitostudio.app/support") { NSWorkspace.shared.open(url) }
+                if let url = URL(string: "https://bezelcut.com/support") { NSWorkspace.shared.open(url) }
+            }
+            Button("Report a Problem…") {
+                if let url = AppInfo.feedbackMailURL { NSWorkspace.shared.open(url) }
             }
             Button("Privacy Policy…") {
-                if let url = URL(string: "https://orbitostudio.app/privacy") { NSWorkspace.shared.open(url) }
+                if let url = URL(string: "https://bezelcut.com/privacy") { NSWorkspace.shared.open(url) }
             }
         }
         // What the timeline's Overlays and Animations menus add, plus the two generated passes.
@@ -280,9 +335,34 @@ struct ProjectCommands: Commands {
                     .keyboardShortcut("b")
                     .disabled(!(model?.canEdit ?? false))
             }
-            Button("Delete Clip at Playhead") { model?.deleteClipAtPlayhead() }
+            Button("Trim Start to Playhead") { model?.trimClipToPlayhead(start: true) }
+                .keyboardShortcut("[", modifiers: [.option])
+                .disabled(!(model?.canEdit ?? false))
+            Button("Trim End to Playhead") { model?.trimClipToPlayhead(start: false) }
+                .keyboardShortcut("]", modifiers: [.option])
+                .disabled(!(model?.canEdit ?? false))
+            Button("Nudge Left One Frame  (,)") { model?.nudgeSelection(frames: -1) }
+                .disabled(model?.input == nil)
+            Button("Nudge Right One Frame  (.)") { model?.nudgeSelection(frames: 1) }
+                .disabled(model?.input == nil)
+            Button("Previous Cut  (↑)") { model?.jumpToEditPoint(next: false) }
+                .disabled(model?.input == nil)
+            Button("Next Cut  (↓)") { model?.jumpToEditPoint(next: true) }
+                .disabled(model?.input == nil)
+            Button("Previous Tap  (⇧↑)") { model?.jumpToTap(next: false) }
+                .disabled(model?.tapTimes.isEmpty ?? true)
+            Button("Next Tap  (⇧↓)") { model?.jumpToTap(next: true) }
+                .disabled(model?.tapTimes.isEmpty ?? true)
+            Button("Split All Tracks at Playhead") { model?.splitAllTracks() }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
+                .disabled(model?.input == nil)
+            Button("Ripple Delete Clip at Playhead") { model?.deleteClipAtPlayhead() }
                 .keyboardShortcut(.delete, modifiers: [.command])
                 .disabled(!(model?.canDeleteClip ?? false))
+            Button("Delete Clip, Leaving a Gap  (⌫)") { model?.deleteClipLeavingGap() }
+                .disabled(!(model?.canDeleteClip ?? false))
+            Button("Close Gaps in Track") { model?.closeGaps() }
+                .disabled(!(model?.hasGaps ?? false))
             Button("Cut Out In–Out Range") { model?.cutTrimmedRange() }
                 .keyboardShortcut("x", modifiers: [.command, .shift])
                 .disabled(!(model?.canEdit ?? false))
@@ -330,34 +410,6 @@ struct ProjectCommands: Commands {
     }
 }
 
-/// Settings (⌘,): what the app does on its own.
-struct SettingsView: View {
-    @AppStorage(AppModel.firstPassSetting) private var firstPass = true
-
-    var body: some View {
-        // Plain stacked views of a fixed width: nothing here scrolls or sizes itself to the window.
-        VStack(alignment: .leading, spacing: 8) {
-            Toggle("Edit new recordings automatically", isOn: $firstPass)
-            Text("When a recording opens, long pauses are shortened, zooms are added where things happen and the device leaves at the end. One Undo brings back the plain recording. Projects you saved open as you left them.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider().padding(.vertical, 8)
-            BezelSettings()
-            if Licence.offered {
-                Divider().padding(.vertical, 8)
-                LicenceSettings()
-            }
-            #if !APP_STORE
-            Divider().padding(.vertical, 8)
-            MCPSettings()
-            #endif
-        }
-        .padding(20)
-        .frame(width: 460, alignment: .leading)
-    }
-}
-
 final class AppDelegate: NSObject, NSApplicationDelegate {
     /// What a launch opens is decided once (see `startUp`).
     private var startedUp = false
@@ -372,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if canImport(Sparkle)
         Updater.start()
         #endif
-        // Agents (orbito-mcp) can work on the open projects, unless Settings says not.
+        // Agents (bezelcut-mcp) can work on the open projects, unless Settings says not.
         MainActor.assumeIsolated { AgentBridge.shared.update() }
         // AppKit asks for an empty window (below) once it knows none were brought back and no
         // file was opened. In case that question never reaches here, decide a moment later.

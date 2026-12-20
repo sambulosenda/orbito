@@ -1,7 +1,7 @@
 import AnimatorKit
 import AppKit
 
-/// Lets agents (the agent server, orbito-mcp) work on the projects open in Orbito's windows, as
+/// Lets agents (the agent server, bezelcut-mcp) work on the projects open in Bezelcut's windows, as
 /// Matte lets its agents: they read a window's project as it stands, and each change they make
 /// is one undo step in that window, named for them ("Claude: Add Title"), which their own Undo
 /// takes back and which never takes back the user's. They reach the app over AgentLink.
@@ -17,6 +17,8 @@ final class AgentBridge {
     private var server: AgentLink.Server?
     /// The hands on each simulator an agent has touched, by its UDID (see AgentRecording).
     var hands: [String: SimulatorHands] = [:]
+    /// Where each agent last saw each window's project (see AgentContext).
+    var marks: [Mark: AppModel.Snapshot] = [:]
 
     /// Listens while agents may work on open projects, and stops when they may not.
     func update() {
@@ -62,7 +64,14 @@ final class AgentBridge {
                   let op = request["op"] as? String else { throw Refusal("BAD_REQUEST", "not a request") }
             let args = request["args"] as? [String: Any] ?? [:]
             let agent = (request["agent"] as? String).flatMap { $0.isEmpty ? nil : String($0.prefix(40)) } ?? "Agent"
-            reply = ["ok": true, "result": try await perform(op, args: args, agent: agent)]
+            // A call on a named window reports what the user changed there since this agent's
+            // last call on it, and is where it last saw it from then on.
+            let model = args["project"] is String ? try? window(args) : nil
+            let changes = model.flatMap { userChanges(in: $0, agent: agent) }
+            var result = try await perform(op, args: args, agent: agent)
+            if let changes { result.merge(changes) { $1 } }
+            if let model { remember(model, agent: agent) }
+            reply = ["ok": true, "result": result]
         } catch let refusal as Refusal {
             reply = ["ok": false, "code": refusal.code, "error": refusal.message]
         } catch let error as AppModel.AgentStepError {
@@ -122,6 +131,17 @@ final class AgentBridge {
                 },
                 "total": model.preview.cardTiming.total,
             ]) { $1 }
+        case "user_context":
+            let model = try window(args)
+            return describe(model).merging(userContext(model)) { $1 }
+        case "navigate":
+            let model = try window(args)
+            try navigate(model, args)
+            return describe(model).merging(userContext(model)) { $1 }
+        case "progress":
+            let model = try window(args)
+            try progress(model, args, agent: agent)
+            return describe(model)
         case "record":
             return try await record(args)
         case "gesture":
@@ -151,13 +171,15 @@ final class AgentBridge {
                 }
                 return result
             }
-            throw Refusal("UNKNOWN_OP", "Orbito doesn't know “\(op)”. Update Orbito, or the agent server, so both are the same version.")
+            throw Refusal("UNKNOWN_OP", "Bezelcut doesn't know “\(op)”. Update Bezelcut, or the agent server, so both are the same version.")
         }
     }
 
     // MARK: Windows
 
-    var models: [AppModel] { ProjectDocumentController.current.projects.map(\.model) }
+    /// Optional override used by unit tests to inject `AppModel` instances without opening NSWindows.
+    var testModels: [AppModel]?
+    var models: [AppModel] { testModels ?? ProjectDocumentController.current.projects.map(\.model) }
 
     /// The window `args["project"]` names: "live" (the one window with a video in it) or
     /// "live:<id>". With `change`, `expected_revision` (when given) must still be its revision.
@@ -166,7 +188,7 @@ final class AgentBridge {
         let model: AppModel
         if name == "live" {
             let open = models.filter { $0.input != nil }
-            guard !open.isEmpty else { throw Refusal("NO_PROJECT", "No window in Orbito has a recording open. Open one (open_project, or File › Open).") }
+            guard !open.isEmpty else { throw Refusal("NO_PROJECT", "No window in Bezelcut has a recording open. Open one (open_project, or File › Open).") }
             guard open.count == 1 else {
                 throw Refusal("AMBIGUOUS_PROJECT", "\(open.count) windows have recordings open: name one, as \(open.map { "live:\($0.agentID) (\(title($0)))" }.joined(separator: ", ")).")
             }
@@ -174,7 +196,7 @@ final class AgentBridge {
         } else if name.hasPrefix("live:"), let found = models.first(where: { $0.agentID == name.dropFirst(5).lowercased() }) {
             model = found
         } else {
-            throw Refusal("NO_SUCH_PROJECT", "No open window is “\(name)”. orbito_status lists them.")
+            throw Refusal("NO_SUCH_PROJECT", "No open window is “\(name)”. bezelcut_status lists them.")
         }
         if change, let expected = (args["expected_revision"] as? NSNumber)?.intValue, expected != model.revision {
             throw Refusal("STALE_STATE", "The project has changed since revision \(expected) (it's at \(model.revision) now): look again before changing it.")
@@ -217,7 +239,7 @@ final class AgentBridge {
         let open = models.filter { $0.input != nil }
         let kit = AppWide.shared.presets.brand ?? BrandKit()
         return [
-            "app": ["name": "Orbito", "version": info["CFBundleShortVersionString"] ?? "", "build": info["CFBundleVersion"] ?? ""],
+            "app": ["name": "Bezelcut", "version": info["CFBundleShortVersionString"] ?? "", "build": info["CFBundleVersion"] ?? ""],
             "windows": windows,
             // The user's brand kit (set_style apply_brand puts a video in it); null: none set up.
             "brand_kit": kit.isEmpty ? NSNull() : Self.brandKit(kit),
@@ -243,7 +265,7 @@ final class AgentBridge {
         let document: NSDocument? = await withCheckedContinuation { done in
             controller.openDocument(withContentsOf: url, display: true) { document, _, _ in done.resume(returning: document) }
         }
-        guard let model = (document as? ProjectDocument)?.model else { throw Refusal("FAILED", "Orbito couldn't open \(url.lastPathComponent).") }
+        guard let model = (document as? ProjectDocument)?.model else { throw Refusal("FAILED", "Bezelcut couldn't open \(url.lastPathComponent).") }
         // Ready once the recording is loaded and its first pass (taps, pauses) is done; a saved
         // project, once it's all on screen (a change made sooner was dropped as its history began:
         // a template set straight after opening came back "changed: false" and half applied).

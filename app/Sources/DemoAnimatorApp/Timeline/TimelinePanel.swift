@@ -1,16 +1,25 @@
 import AnimatorKit
+import Combine
 import SwiftUI
 
 /// The bottom panel: tools, transport and zoom on top; then the ruler, the event track (titles,
 /// camera moves, blurs), the video with its taps, and the music. Drag the top edge to resize:
-/// extra height goes to the filmstrip.
+/// extra height goes to the filmstrip. It takes at most `maxShare` of the column it's in, so the
+/// preview keeps its room however many tracks there are: past that, the tracks scroll.
 struct TimelinePanel: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
+    /// The canvas column's height (preview and timeline); 0 before it's measured.
+    var available: CGFloat = 0
+    static let maxShare: CGFloat = 0.55
     @AppStorage("timelineHeight") private var storedHeight: Double = 236
     @State private var pinchBase: CGFloat = 1
     @State private var resizeOrigin: Double?
     @State private var scrollBox = ScrollViewBox()
+    /// ⌥ + scroll over the timeline zooms it.
+    @State private var wheelMonitor: Any?
+    /// While playing zoomed in, how often to check the playhead is still in view.
+    private let follow = Timer.publish(every: 0.12, on: .main, in: .common).autoconnect()
 
     var body: some View {
         let events = EventTrack.events(model, preview: preview)
@@ -25,15 +34,25 @@ struct TimelinePanel: View {
         // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
         let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
         let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + maxVideo
-        let height = min(max(CGFloat(storedHeight), minHeight), maxHeight)
-        let videoHeight = height - TimelineMetrics.gripHeight - TimelineMetrics.headerHeight - fixed
+        // Never more than its share of the column, nor less than the bar and a couple of rows.
+        let chrome = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight
+        let floor = chrome + TimelineMetrics.rulerHeight + 2 * TimelineMetrics.eventRow + TimelineMetrics.trackGap * 2
+        let cap = available > 0 ? max(floor, available * Self.maxShare) : .greatestFiniteMagnitude
+        // As short as its tracks allow, unless the cap is shorter still.
+        let hi = min(maxHeight, cap), lo = min(minHeight, hi)
+        let height = min(max(CGFloat(storedHeight), lo), hi)
+        // Shorter than every track needs: the filmstrip at its smallest and the tracks scroll.
+        let overflows = height < minHeight - 0.5
+        let videoHeight = overflows ? (preview.isStill ? 40 : TimelineMetrics.minVideo) : height - chrome - fixed
+        let tracksHeight = fixed + videoHeight
 
         VStack(spacing: 0) {
-            grip(min: minHeight, max: maxHeight, current: height)
+            grip(min: lo, max: hi, current: height)
             TimelineHeader(preview: preview)
                 .frame(height: TimelineMetrics.headerHeight)
                 .padding(.horizontal, TimelineMetrics.horizontalInset)
                 .overlay(alignment: .bottom) { Divider() } // the bar ends here; the ruler starts below
+            ScrollView(.vertical, showsIndicators: overflows) {
             HStack(alignment: .top, spacing: 0) {
             TrackLabels(preview: preview, videoHeight: videoHeight)
                 .frame(width: TrackLabels.width)
@@ -51,6 +70,42 @@ struct TimelinePanel: View {
                         .background(EnclosingScrollView(box: scrollBox))
                 }
                 .scrollDisabled(model.timelineZoom <= 1.01)
+                // Playing zoomed in: when the playhead nears the right edge (or is out of view), page on
+                // so it sits a little in from the left, as Final Cut does.
+                .onReceive(follow) { _ in
+                    // What's in view, for an agent asking what the user is looking at.
+                    if let sv = scrollBox.view {
+                        let seen = sv.contentView.bounds, off = scale.leadingPad + TimelineMetrics.horizontalInset
+                        model.timelineSeen = (scale.t(seen.minX - off), scale.t(seen.maxX - off))
+                    }
+                    guard preview.isPlaying, model.timelineZoom > 1.01, let sv = scrollBox.view else { return }
+                    let x = scale.x(preview.time) + scale.leadingPad + TimelineMetrics.horizontalInset
+                    let seen = sv.contentView.bounds
+                    guard x > seen.maxX - seen.width * 0.08 || x < seen.minX else { return }
+                    let maxOffset = max(0, width + TimelineMetrics.horizontalInset * 2 - geo.size.width)
+                    let target = min(max(0, x - seen.width * 0.1), maxOffset)
+                    NSAnimationContext.runAnimationGroup { c in
+                        c.duration = 0.25
+                        sv.contentView.animator().setBoundsOrigin(NSPoint(x: target, y: seen.origin.y))
+                    }
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
+                // An agent taking the user to something (navigate): bring it into view, centred,
+                // when it's out of view.
+                .onChange(of: model.revealTime) { _, t in
+                    guard let t else { return }
+                    model.revealTime = nil
+                    guard model.timelineZoom > 1.01, let sv = scrollBox.view else { return }
+                    let x = scale.x(t) + scale.leadingPad + TimelineMetrics.horizontalInset
+                    let seen = sv.contentView.bounds
+                    guard x < seen.minX + seen.width * 0.05 || x > seen.maxX - seen.width * 0.05 else { return }
+                    let maxOffset = max(0, width + TimelineMetrics.horizontalInset * 2 - geo.size.width)
+                    NSAnimationContext.runAnimationGroup { c in
+                        c.duration = 0.3
+                        sv.contentView.animator().setBoundsOrigin(NSPoint(x: min(max(0, x - seen.width / 2), maxOffset), y: seen.origin.y))
+                    }
+                    sv.reflectScrolledClipView(sv.contentView)
+                }
                 // Zoom around the playhead, not the left edge. SwiftUI's scrollTo ignores its anchor
                 // on macOS, so set the NSScrollView's offset directly, after the wider layout lands.
                 .onChange(of: width) { _, w in
@@ -67,6 +122,10 @@ struct TimelinePanel: View {
                 .onChanged { v in model.timelineZoom = min(12, max(1, pinchBase * v.magnification)) }
                 .onEnded { _ in pinchBase = model.timelineZoom })
             }
+            // Its own height: in a scroll view the lanes' GeometryReader is offered none.
+            .frame(height: tracksHeight, alignment: .top)
+            }
+            .scrollDisabled(!overflows)
         }
         .frame(height: height)
         .background(.bar)
@@ -77,6 +136,21 @@ struct TimelinePanel: View {
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
         }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
+        .onAppear {
+            guard wheelMonitor == nil else { return }
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [scrollBox] e in
+                guard e.modifierFlags.contains(.option), let sv = scrollBox.view, e.window === sv.window,
+                      sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return e }
+                let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 8
+                guard dy != 0 else { return nil }
+                model.zoomTimeline(by: exp(dy * 0.01))
+                return nil
+            }
+        }
+        .onDisappear {
+            if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+            wheelMonitor = nil
+        }
     }
 
     private func grip(min lo: CGFloat, max hi: CGFloat, current: CGFloat) -> some View {
@@ -476,10 +550,12 @@ struct HeaderLayout: Layout {
     }
 }
 
-/// Icon-only tools, one style: split, speed, freeze, delete, pauses.
+/// Icon-only tools, one style: mode, split, speed, plus secondary clip actions grouped under a menu.
 struct ClipTools: View {
     @Environment(AppModel.self) private var model
     var labels = 0
+    @State private var showingPauses = false
+    @AppStorage("pauseKeep") private var pauseKeep = 0.6
 
     var body: some View {
         HStack(spacing: 2) {
@@ -488,53 +564,79 @@ struct ClipTools: View {
             ToolButton(symbol: "scissors", title: labels > 0 ? "Split" : nil, help: "Split at the playhead (⌘B): a clip, or the selected audio clip") { model.splitAtPlayhead() }
             // Speed, freeze, delete clip and pauses only mean something for recordings.
             if !model.preview.isStill {
-            Group {
-            Menu {
-                ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
-                    Toggle(String(format: "%g×", x), isOn: Binding(
-                        get: { model.speedAtPlayhead == x },
-                        set: { _ in model.setClipSpeed(x) }))
-                }
-            } label: {
-                ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil, name: "Speed")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Speed of the selected clip")
-            .accessibilityLabel("Speed")
-            Menu {
-                ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
-                    Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
-                }
-            } label: {
-                ToolIcon(symbol: "snowflake", title: labels > 0 ? "Freeze" : nil, name: "Freeze frame")
-            }
-            .menuStyle(.button)
-            .buttonStyle(.borderless)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Hold the frame at the playhead (⇧⌘F)")
-            .accessibilityLabel("Freeze frame")
-            ToolButton(symbol: "rectangle.badge.minus", title: labels > 1 ? "Delete Clip" : nil, help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
-                .disabled(!model.canDeleteClip)
-            if labels > 1 {
-                TrimPausesButton()
-                    .labelStyle(.titleAndIcon)
+                Group {
+                    Menu {
+                        ForEach([0.25, 0.5, 1, 1.5, 2, 4], id: \.self) { x in
+                            Toggle(String(format: "%g×", x), isOn: Binding(
+                                get: { model.speedAtPlayhead == x },
+                                set: { _ in model.setClipSpeed(x) }))
+                        }
+                    } label: {
+                        ToolIcon(symbol: "gauge.with.dots.needle.67percent", title: labels > 0 ? "Speed" : nil, name: "Speed")
+                    }
+                    .menuStyle(.button)
                     .buttonStyle(.borderless)
-                    .font(.system(size: 12))
-                    .padding(.horizontal, 5)
-                    .frame(height: 26)
-            } else {
-                TrimPausesButton()
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 14))
-                    .frame(width: 30, height: 26)
-            }
-            }
-            .disabled(!model.canEdit)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Speed of the selected clip")
+                    .accessibilityLabel("Speed")
+
+                    if labels > 0 {
+                        Menu {
+                            ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                                Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                            }
+                        } label: {
+                            ToolIcon(symbol: "snowflake", title: "Freeze", name: "Freeze frame")
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.borderless)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Hold the frame at the playhead (⇧⌘F)")
+                        .accessibilityLabel("Freeze frame")
+                        ToolButton(symbol: "rectangle.badge.minus", title: labels > 1 ? "Delete Clip" : nil, help: "Delete the video clip at the playhead (⌘⌫)") { model.deleteClipAtPlayhead() }
+                            .disabled(!model.canDeleteClip)
+                        TrimPausesButton()
+                            .labelStyle(.titleAndIcon)
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 12))
+                            .padding(.horizontal, 5)
+                            .frame(height: 26)
+                    } else {
+                        // Compact mode keeps secondary clip operations tucked in one menu so the
+                        // header stays readable for non-editors and leaves room for Overlays/Animations labels.
+                        Menu {
+                            Menu("Freeze Frame") {
+                                ForEach([1.0, 2.0, 3.0, 5.0], id: \.self) { s in
+                                    Button(String(format: "Hold %g s", s)) { model.freezeAtPlayhead(seconds: s) }
+                                }
+                            }
+                            Button("Trim Pauses…") {
+                                showingPauses = true
+                                if model.pauses == nil { model.findPauses() }
+                            }
+                            Divider()
+                            Button("Delete Clip at Playhead", role: .destructive) { model.deleteClipAtPlayhead() }
+                                .disabled(!model.canDeleteClip)
+                        } label: {
+                            ToolIcon(symbol: "ellipsis.circle", title: nil, name: "More Clip Actions")
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.borderless)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .help("Freeze frame (⇧⌘F), trim pauses, or delete clip (⌘⌫)")
+                        .accessibilityLabel("More clip actions")
+                        .popover(isPresented: $showingPauses, arrowEdge: .bottom) {
+                            PausePopover(keep: $pauseKeep) { showingPauses = false }
+                                .environment(model)
+                        }
+                        .onChange(of: showingPauses) { _, open in model.pausePreviewKeep = open ? pauseKeep : nil }
+                        .onChange(of: pauseKeep) { _, k in if showingPauses { model.pausePreviewKeep = k } }
+                    }
+                }
+                .disabled(!model.canEdit)
             }
         }
         .foregroundStyle(.primary)
@@ -817,7 +919,7 @@ struct Transport: View {
                 }
                 .buttonStyle(.borderless)
                 .disabled(model.input == nil)
-                .help("Tell Orbito what to change here (⇧⌘K)")
+                .help("Tell Bezelcut what to change here (⇧⌘K)")
                 .accessibilityLabel("Give a note")
             }
         }
@@ -931,6 +1033,7 @@ struct ToolModes: View {
             mode(.select, "cursorarrow", "Select (V): click to select, drag to move clips")
             mode(.blade, "scissors.badge.ellipsis", "Blade (B): click a clip to cut it there")
             mode(.slip, "arrow.left.and.right.square", "Slip (Y): drag a clip to slide its footage under it")
+            mode(.position, "arrow.left.and.right", "Position (P): drag a clip in time, leaving a gap; ⇧ moves the clips after it too")
         }
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.06)))

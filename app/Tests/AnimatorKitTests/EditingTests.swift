@@ -192,7 +192,7 @@ final class PerValueKeyframeTests: XCTestCase {
     /// the keyframe stays; dropped on another keyframe they join it.
     func testAGroupOfValuesMovesOnItsOwn() {
         var m = move()
-        m.keyframe(at: 0.5, snap: 0)
+        _ = m.keyframe(at: 0.5, snap: 0)
         let mid = m.keys.first { $0.at == 0.5 }!.id
         let rotation = CameraChannel.yaw.bit | CameraChannel.pitch.bit | CameraChannel.roll.bit
         let split = m.moveChannels(rotation, ofKey: mid, to: 0.75)
@@ -221,7 +221,7 @@ final class PerValueKeyframeTests: XCTestCase {
         one.keys[0].keyed &= ~CameraChannel.yaw.bit
         XCTAssertFalse(one.clear(CameraChannel.yaw.bit, ofKey: one.keys[1].id), "the only keyframe setting yaw")
         var three = move()
-        three.keyframe(at: 0.5, snap: 0)
+        _ = three.keyframe(at: 0.5, snap: 0)
         three.keys[0].keyed &= ~CameraChannel.yaw.bit
         three.keys[2].keyed &= ~CameraChannel.yaw.bit
         three.settle()

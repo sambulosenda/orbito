@@ -10,23 +10,37 @@ public struct MacWindow: Identifiable, Equatable, Sendable {
     public let id: CGWindowID
     public let appName: String
     public let title: String
+    /// Set when this is a whole display, not a window: its id (then `id` is 0).
+    public var display: CGDirectDisplayID?
+
+    public init(id: CGWindowID, appName: String, title: String, display: CGDirectDisplayID? = nil) {
+        self.id = id
+        self.appName = appName
+        self.title = title
+        self.display = display
+    }
+
+    /// A whole display, named as the system names it ("Built-in Retina Display").
+    public static func display(_ id: CGDirectDisplayID, name: String) -> MacWindow {
+        MacWindow(id: 0, appName: name, title: "", display: id)
+    }
 
     /// "Safari — Apple", or the app's name when the window has no title of its own.
     public var name: String { title.isEmpty || title == appName ? appName : "\(appName) — \(title)" }
 }
 
 public enum MacWindowRecorder {
-    /// Whether Orbito may record the screen. Asks nothing.
+    /// Whether Bezelcut may record the screen. Asks nothing.
     public static var allowed: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Asks to record the screen: the system's question the first time, nothing after that (the
     /// answer is then changed in System Settings). True if allowed now; a newly given permission
-    /// usually counts only after Orbito is reopened.
+    /// usually counts only after Bezelcut is reopened.
     @discardableResult
     public static func requestAccess() -> Bool { CGRequestScreenCaptureAccess() }
 
     /// The windows open on screen that are worth recording: other apps' ordinary windows, not
-    /// Orbito's own, nor menus, panels or the Dock. Empty when recording isn't allowed.
+    /// Bezelcut's own, nor menus, panels or the Dock. Empty when recording isn't allowed.
     public static func windows() async -> [MacWindow] {
         guard allowed,
               let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true) else { return [] }
@@ -55,7 +69,7 @@ public enum MacWindowRecorder {
 
 /// A recording of one window in progress, written to a movie as it goes, with every click and
 /// drag inside the window noted (they become the recording's taps, for ripples and zooms) and the
-/// pointer's path recorded beside it: the movie leaves the system's pointer out, and Orbito draws
+/// pointer's path recorded beside it: the movie leaves the system's pointer out, and Bezelcut draws
 /// its own along the path (smoothed, larger, fading when still). The window is recorded on its
 /// own: what covers it isn't, and it can move.
 public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
@@ -91,7 +105,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     private var ownerPID: pid_t?
 
     /// Whether shortcuts are recorded (Mac › Record › Show Keyboard Shortcuts); they also need
-    /// Orbito to be allowed to use Accessibility, which seeing keys pressed in another app takes.
+    /// Bezelcut to be allowed to use Accessibility, which seeing keys pressed in another app takes.
     public static var recordsShortcuts: Bool {
         get { UserDefaults.standard.bool(forKey: "recordKeyboardShortcuts") }
         set { UserDefaults.standard.set(newValue, forKey: "recordKeyboardShortcuts") }
@@ -107,15 +121,36 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
 
     /// Starts recording `window` to `url` (a .mov), brings its app to the front, and returns
     /// once the first frame is written.
-    public static func start(_ window: MacWindow, to url: URL) async throws -> MacWindowRecording {
+    ///
+    /// A display (`window.display`) is recorded whole, less `excluding` (Bezelcut's own overlay
+    /// windows) and, with `hideDesktopIcons`, the icons on the desktop: they're left out of the
+    /// movie only, the desktop itself is never touched.
+    public static func start(_ window: MacWindow, to url: URL, excluding: [CGWindowID] = [],
+                             hideDesktopIcons: Bool = false) async throws -> MacWindowRecording {
         guard MacWindowRecorder.allowed else {
-            throw SimulatorError.failed("Orbito isn't allowed to record the screen. Turn it on under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Orbito.")
+            throw SimulatorError.failed("Bezelcut isn't allowed to record the screen. Turn it on under Screen & System Audio Recording in System Settings › Privacy & Security, then quit and reopen Bezelcut.")
         }
-        let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-        guard let scWindow = content.windows.first(where: { $0.windowID == window.id }) else {
-            throw SimulatorError.failed("“\(window.name)” isn't open any more.")
+        let content = try await SCShareableContent.excludingDesktopWindows(window.display == nil, onScreenWindowsOnly: false)
+        let filter: SCContentFilter
+        var owner: SCRunningApplication?
+        if let displayID = window.display {
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
+                throw SimulatorError.failed("“\(window.name)” isn't connected any more.")
+            }
+            let iconLevel = Int(CGWindowLevelForKey(.desktopIconWindow))
+            let left = content.windows.filter { w in
+                excluding.contains(w.windowID)
+                    || (hideDesktopIcons && w.owningApplication?.bundleIdentifier == "com.apple.finder" && w.windowLayer == iconLevel)
+            }
+            filter = SCContentFilter(display: display, excludingWindows: left)
+            recordLog.info("display \(displayID): \(left.count) windows left out, desktop icons \(hideDesktopIcons ? "hidden" : "shown", privacy: .public)")
+        } else {
+            guard let scWindow = content.windows.first(where: { $0.windowID == window.id }) else {
+                throw SimulatorError.failed("“\(window.name)” isn't open any more.")
+            }
+            filter = SCContentFilter(desktopIndependentWindow: scWindow)
+            owner = scWindow.owningApplication
         }
-        let filter = SCContentFilter(desktopIndependentWindow: scWindow)
         let scale = CGFloat(filter.pointPixelScale)
         // Even sizes, as encoders want; at most 5K wide.
         let fit = min(1, 5120 / max(1, filter.contentRect.width * scale))
@@ -126,7 +161,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         config.width = width
         config.height = height
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
-        // Orbito draws the pointer itself, along the path recorded below.
+        // Bezelcut draws the pointer itself, along the path recorded below.
         config.showsCursor = false
         config.pixelFormat = kCVPixelFormatType_32BGRA
         config.colorSpaceName = CGColorSpace.sRGB
@@ -170,9 +205,9 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
             recording.cancel()
             throw error
         }
-        recording.ownerPID = scWindow.owningApplication?.processID
+        recording.ownerPID = owner?.processID
         await recording.watchClicks()
-        if let pid = scWindow.owningApplication?.processID {
+        if let pid = owner?.processID {
             await MainActor.run { _ = NSRunningApplication(processIdentifier: pid)?.activate() }
         }
         return recording
@@ -252,8 +287,9 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
 
     /// Notes a shortcut pressed in the recorded app (a key held down counts once).
     @MainActor private func noteKey(_ event: NSEvent) {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard !event.isARepeat, let start = lock.withLock({ first }),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == ownerPID else { return }
+              window.display == nil ? front == ownerPID : front != ProcessInfo.processInfo.processIdentifier else { return }
         let flags = event.modifierFlags
         guard let shown = Keystrokes.shortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
                                               command: flags.contains(.command), control: flags.contains(.control),
@@ -269,12 +305,21 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// measured in, and the main screen's top; looked up at most every quarter second.
     @MainActor private func windowBounds(now: Double) -> (rect: CGRect, top: CGFloat)? {
         if let b = bounds, now - b.at < 0.25 { return (b.rect, b.top) }
-        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]])?.first,
-              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-              let rect = CGRect(dictionaryRepresentation: boundsDict), rect.width > 0, rect.height > 0,
-              let top = NSScreen.screens.first?.frame.maxY else { return nil }
+        guard let rect = currentRect(), let top = NSScreen.screens.first?.frame.maxY else { return nil }
         bounds = (rect, top, now)
         return (rect, top)
+    }
+
+    /// The window's frame now, or the display's, in global top-left-origin points.
+    @MainActor private func currentRect() -> CGRect? {
+        if let display = window.display {
+            let rect = CGDisplayBounds(display)
+            return rect.width > 0 ? rect : nil
+        }
+        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]])?.first,
+              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+              let rect = CGRect(dictionaryRepresentation: boundsDict), rect.width > 0, rect.height > 0 else { return nil }
+        return rect
     }
 
     /// Notes where the pointer is, when it has moved (or a quarter second has passed).
@@ -296,10 +341,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     @MainActor private func note(_ event: NSEvent) {
         guard let start = lock.withLock({ first }) else { return }
         // Where the window is now (it may have moved), in the same top-left-origin points as the pointer.
-        guard let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], window.id) as? [[String: Any]])?.first,
-              let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
-              let bounds = CGRect(dictionaryRepresentation: boundsDict), bounds.width > 0, bounds.height > 0,
-              let top = NSScreen.screens.first?.frame.maxY else { return }
+        guard let bounds = currentRect(), let top = NSScreen.screens.first?.frame.maxY else { return }
         let p = NSEvent.mouseLocation
         let x = (p.x - bounds.minX) / bounds.width, y = (top - p.y - bounds.minY) / bounds.height
         let inside = (0...1).contains(x) && (0...1).contains(y)

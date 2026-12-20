@@ -23,6 +23,7 @@ public enum DeviceModels {
 
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
+        AppleModels.prepare()
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.
@@ -70,11 +71,32 @@ extension DeviceSize {
     /// Any of the Android phones: Pixel 10 Pro (`.android`), Pixel 10 Pro XL, Galaxy S26 Ultra.
     public var isAndroid: Bool { [.android, .pixelXl, .galaxy].contains(self) }
 
+    /// Any laptop: the MacBook Pro 14-inch (`.laptop`) or 16-inch with the notch, or either OLED
+    /// model.
+    public var isLaptop: Bool { [.laptop, .laptop16, .laptopOled, .laptop16Oled].contains(self) }
+
+    /// The laptop a computer's recording plays on: Apple's newest, the OLED MacBook Pro, 16-inch
+    /// at that screen's own size (3456 × 2234, or half that), 14-inch otherwise.
+    public static func laptop(pixels: CGSize) -> DeviceSize {
+        let size = [Int(pixels.width.rounded()), Int(pixels.height.rounded())]
+        return [[3456, 2234], [1728, 1117]].contains(size) ? .laptop16Oled : .laptopOled
+    }
+
+    /// A device that comes in its own finishes: an Android, iPhone 17, iPhone Air or the iMac.
+    public var hasOwnFinishes: Bool { isAndroid || [.iphone17, .air, .imac].contains(self) }
+
+    /// Any display on a stand: Studio Display (`.monitor`), Studio Display XDR, or the iMac.
+    public var isMonitor: Bool { [.monitor, .monitorXdr, .imac].contains(self) }
+
     /// The finishes it comes in, the first the one it starts in.
     public var colors: [DeviceColor] {
         switch self {
         case .android, .pixelXl: [.obsidian, .porcelain, .moonstone, .jade]
         case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
+        case .iphone17: [.lavender, .sage, .mistBlue, .white, .black]
+        case .air: [.skyBlue, .lightGold, .cloudWhite, .spaceBlack]
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr: [.silver, .black]
+        case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
     }
@@ -89,11 +111,31 @@ extension DeviceSize {
         }
     }
 
+    /// The name of the drawn frame of it, for a phone the Flat look draws as itself: an Android
+    /// phone, iPhone 17 or iPhone Air (the Pros share theirs by size).
+    public var phoneFrameName: String? {
+        switch self {
+        case .iphone17: "iPhone 17"
+        case .air: "iPhone Air"
+        default: androidFrameName
+        }
+    }
+
+    /// The name of the drawn frame of it, for a display on a stand.
+    public var displayFrameName: String? {
+        switch self {
+        case .monitor: "Studio Display"
+        case .monitorXdr: "Studio Display XDR"
+        case .imac: "iMac 24\""
+        default: nil
+        }
+    }
+
     /// `color` if it comes in it, else the nearest finish it does: a light one for a light one, a
     /// dark one for a dark one (an older project's plain Android phone, silver or black, is a
     /// Pixel 10 Pro in Porcelain or Obsidian). Mirrors `DeviceSize::fit` in the renderer.
     public func fitting(_ color: DeviceColor) -> DeviceColor {
-        let light = [DeviceColor.silver, .porcelain, .silverShadow, .white].contains(color)
+        let light = [DeviceColor.silver, .porcelain, .silverShadow, .white, .lavender, .sage, .mistBlue, .skyBlue, .lightGold, .cloudWhite].contains(color)
         switch self {
         case .android, .pixelXl:
             if colors.contains(color) { return color }
@@ -101,13 +143,34 @@ extension DeviceSize {
         case .galaxy:
             if colors.contains(color) { return color }
             return [.blue, .burgundy, .moonstone].contains(color) ? .cobaltViolet : light ? .silverShadow : .black
+        case .iphone17:
+            if colors.contains(color) { return color }
+            if [.burgundy, .orange, .cobaltViolet].contains(color) { return .lavender }
+            if [.glacier, .blue, .moonstone, .skyBlue].contains(color) { return .mistBlue }
+            return color == .jade ? .sage : light ? .white : .black
+        case .air:
+            if colors.contains(color) { return color }
+            if [.glacier, .blue, .mistBlue, .moonstone, .cobaltViolet].contains(color) { return .skyBlue }
+            if [.orange, .porcelain, .burgundy, .lavender].contains(color) { return .lightGold }
+            return light ? .cloudWhite : .spaceBlack
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr:
+            return light ? .silver : .black
+        case .imac:
+            if colors.contains(color) { return color }
+            switch color {
+            case .glacier, .moonstone: return .blue
+            case .jade: return .green
+            case .cobaltViolet: return .purple
+            case .burgundy: return .pink
+            default: return .silver
+            }
         default:
             // The iPhone's six.
             switch color {
-            case .obsidian: return .black
-            case .porcelain, .silverShadow, .white: return .silver
-            case .moonstone, .jade: return .glacier
-            case .cobaltViolet: return .blue
+            case .obsidian, .spaceBlack: return .black
+            case .porcelain, .silverShadow, .white, .lavender, .sage, .cloudWhite, .lightGold, .pink, .yellow: return .silver
+            case .moonstone, .jade, .mistBlue, .skyBlue, .green: return .glacier
+            case .cobaltViolet, .purple: return .blue
             default: return color
             }
         }
@@ -148,8 +211,9 @@ extension DeviceSize {
     /// The phone a recording most likely came from, by its pixel size.
     /// - An iPhone Duo's inner (2007×2853; the Simulator records 2006×2852) or outer (1398×2034) display: `.duo`.
     /// - A watch's small, nearly square screen: `.watch`, or at the larger watch's sizes `.watchUltra`.
-    /// - An iPhone's exact size: the Pro Max at 2700 pixels or more on the long side (the larger
-    ///   phones record at 2778 or more, the others at 2622 or less), the Pro otherwise.
+    /// - An iPhone's exact size: the Air at its own 1260 × 2736, the Pro Max at 2700 pixels or
+    ///   more on the long side (the larger phones record at 2778 or more, the others at 2622 or
+    ///   less), the Pro otherwise. (The 17 records at the Pro's size, so it's only ever chosen.)
     /// - An Android phone's exact size: that phone.
     /// - A tall recording at a width Android phones use and no iPhone does: Pixel 10 Pro.
     /// - Anything else (a scaled-down recording, a tablet): by its long side, as for an iPhone.
@@ -190,6 +254,7 @@ extension DeviceSize {
         let tall = short > 0 && Double(long) / Double(short) >= 1.9
         if !iPhoneScreens.contains([short, long]), let phone = androidScreens.first(where: { $0.1.contains([short, long]) }) { return phone.0 }
         if !iPhoneScreens.contains([short, long]) && tall && androidWidths.contains(short) { return .android }
+        if [short, long] == [1260, 2736] { return .air }
         return long >= 2700 ? .proMax : .pro
     }
 }

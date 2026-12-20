@@ -100,7 +100,7 @@ struct PictureInspector: View {
         }
 
         InspectorGroupHeader("Transform")
-        InspectorSection("Transform", id: "picture.transform") {
+        InspectorSection("Size & Position", id: "picture.transform") {
             InspectorSegmented("Layering", selection: $title.depth, items: [
                 SegmentItem(LayerDepth.scene, "3D"), SegmentItem(LayerDepth.front, "Front"), SegmentItem(LayerDepth.back, "Back"),
             ])

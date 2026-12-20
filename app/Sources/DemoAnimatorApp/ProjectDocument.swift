@@ -8,7 +8,7 @@ import SwiftUI
 let documentLog = Logger(subsystem: "com.sambulosenda.orbito", category: "document")
 
 /// Runs `body` on the main thread and returns what it gives: AppKit calls a document's reading
-/// and writing outside the main actor, though (as Orbito saves) on the main thread.
+/// and writing outside the main actor, though (as Bezelcut saves) on the main thread.
 nonisolated func onMain<T: Sendable>(_ body: @MainActor () throws -> T) rethrows -> T {
     if Thread.isMainThread { return try MainActor.assumeIsolated(body) }
     return try DispatchQueue.main.sync { try MainActor.assumeIsolated(body) }

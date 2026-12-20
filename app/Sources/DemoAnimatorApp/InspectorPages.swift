@@ -1,6 +1,70 @@
 import AnimatorKit
+import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Loads and caches downsampled thumbnails for user-picked files off the main thread, so SwiftUI
+/// `body` never performs synchronous disk I/O when re-evaluating inspector rows.
+private enum InspectorImageCache {
+    @MainActor private static let cache: NSCache<NSURL, NSImage> = {
+        let c = NSCache<NSURL, NSImage>()
+        c.countLimit = 48
+        return c
+    }()
+
+    @MainActor static func cached(for url: URL) -> NSImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    @MainActor static func store(_ image: NSImage, for url: URL) {
+        cache.setObject(image, forKey: url as NSURL)
+    }
+
+    nonisolated static func loadThumbnail(url: URL, maxPixel: Int = 256) -> NSImage? {
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            ]
+            if let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+            }
+        }
+        return NSImage(contentsOf: url)
+    }
+}
+
+private struct CachedFileImage<Placeholder: View>: View {
+    let url: URL
+    @ViewBuilder let placeholder: () -> Placeholder
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let img = image ?? InspectorImageCache.cached(for: url) {
+                Image(nsImage: img).resizable().scaledToFill()
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: url) {
+            if let hit = InspectorImageCache.cached(for: url) {
+                image = hit
+                return
+            }
+            let target = url
+            let decoded = await Task.detached(priority: .userInitiated) {
+                InspectorImageCache.loadThumbnail(url: target)
+            }.value
+            if let decoded {
+                InspectorImageCache.store(decoded, for: target)
+                image = decoded
+            }
+        }
+    }
+}
 
 // The inspector's pages, laid out like Matte's: Canvas (the frame and what's behind the
 // device), Scene (effects and the studio light), and Video (the device and the recording in
@@ -8,7 +72,7 @@ import UniformTypeIdentifiers
 
 // MARK: - Canvas: background
 
-/// Matte's four kinds of background. Orbito's own (colours from the video, the recording
+/// Matte's four kinds of background. Bezelcut's own (colours from the video, the recording
 /// blurred) sit inside them.
 enum BackgroundKind: Hashable {
     case media, colour, gradient, clear
@@ -145,8 +209,10 @@ struct BackgroundSection: View {
                     }
                 },
                 TileItem("image", "Image", help: ownImage?.lastPathComponent ?? "Choose an image of your own") {
-                    if let url = ownImage, let img = NSImage(contentsOf: url) {
-                        Image(nsImage: img).resizable().scaledToFill()
+                    if let url = ownImage {
+                        CachedFileImage(url: url) {
+                            Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(.secondary)
+                        }
                     } else {
                         Image(systemName: "photo").font(.system(size: 17)).foregroundStyle(.secondary)
                     }
@@ -365,8 +431,9 @@ struct PatternSection: View {
     }
 }
 
-/// The background alive: colour fields drifting, a light sweeping, orbs floating; and how far it
-/// answers the camera, as a distant backdrop does (Matte's stays flat as the camera moves).
+/// The background alive: colour fields drifting, satin folding, a light sweeping, orbs floating;
+/// and how far it answers the camera, as a distant backdrop does (Matte's stays flat as the
+/// camera moves).
 struct BackgroundMotionSection: View {
     @Environment(AppModel.self) private var model
 
@@ -377,30 +444,48 @@ struct BackgroundMotionSection: View {
         InspectorSection("Background Motion", isOn: Binding(
             get: { model.style.bgMotion != .none },
             set: { model.style.bgMotion = $0 ? (colours ? .aurora : .sweep) : .none })) {
-            let kinds: [BackgroundMotion] = colours ? [.aurora, .sweep, .orbs] : [.sweep, .orbs]
-            InspectorSegmented(nil, selection: $model.style.bgMotion, items: kinds.map { SegmentItem($0, $0.title) })
+            // Pictures and video have their own colours: only what goes over them.
+            let kinds = BackgroundMotion.choices.filter { colours || $0.goesOverPictures }
+            InspectorTiles(title: "Background Motion", selection: $model.style.bgMotion,
+                           items: kinds.map { m in
+                               TileItem(m, m.title, help: m.detail) { Image(systemName: m.symbol).font(.system(size: 15)) }
+                           }, columns: 4, height: 50, onHover: { m in
+                               guard let m else { model.previewStyle(nil); return }
+                               var look = model.style
+                               look.bgMotion = m
+                               model.previewStyle(look, name: m.title)
+                           })
             Text(model.style.bgMotion.detail)
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            ValueSlider("Speed", value: $model.style.bgMotionSpeed, in: 0.25...3, format: .multiplier, default: 1)
+            InspectorPair {
+                ValueSlider("Speed", value: $model.style.bgMotionSpeed, in: 0.25...3, format: .multiplier, default: 1)
+                ValueSlider("Intensity", value: $model.style.bgMotionAmount, in: 0.1...2, format: .percent, default: 1)
+                    .help("How strongly the motion shows: below 100% it stays closer to the plain background")
+            }
         }
         .help("Moves the background slowly, looping over the whole video so a looping video has no seam")
         InspectorSection("Depth") {
             ValueSlider("Parallax", value: $model.style.bgParallax, in: 0...1, format: .percent, default: AppModel.restingParallax)
                 .help("The background shifts as the camera turns and pans, and grows a touch as it pushes in, like a distant backdrop. At 0 it stays flat to the frame.")
-            ValueSlider("Grain", value: $model.style.bgGrain, in: 0...1, format: .percent, default: 0)
-                .help("Fine moving grain over the background, as film has; it also smooths banding in soft gradients")
         }
     }
 }
 
 extension BackgroundMotion {
+    /// Every motion, in the order the inspector shows them.
+    static var choices: [BackgroundMotion] { [.aurora, .silk, .flow, .sweep, .rays, .orbs, .horizon] }
+
     var title: String {
         switch self {
         case .none: return "None"
         case .aurora: return "Aurora"
         case .sweep: return "Light Sweep"
         case .orbs: return "Orbs"
+        case .silk: return "Silk"
+        case .flow: return "Flow"
+        case .rays: return "Rays"
+        case .horizon: return "Horizon"
         }
     }
 
@@ -410,8 +495,29 @@ extension BackgroundMotion {
         case .aurora: return "Soft fields of the background's colours drifting and blending."
         case .sweep: return "A soft band of light crossing the frame now and then."
         case .orbs: return "Out-of-focus orbs floating up; nearer ones move more with the camera."
+        case .silk: return "Folds of satin in the background's colours, rolling slowly, a sheen on the crests."
+        case .flow: return "The background's colours marbling into each other like slow ink."
+        case .rays: return "Soft beams of light fanning down from above, slowly turning."
+        case .horizon: return "A glowing grid floor running to a horizon, gliding towards you."
         }
     }
+
+    var symbol: String {
+        switch self {
+        case .none: return "minus"
+        case .aurora: return "aqi.medium"
+        case .sweep: return "line.diagonal"
+        case .orbs: return "bubbles.and.sparkles"
+        case .silk: return "water.waves"
+        case .flow: return "swirl.circle.righthalf.filled"
+        case .rays: return "rays"
+        case .horizon: return "perspective"
+        }
+    }
+
+    /// Whether it adds to the background (and so shows over a picture or video) rather than
+    /// remaking it from the background's colours.
+    var goesOverPictures: Bool { [.sweep, .rays, .orbs, .horizon].contains(self) }
 }
 
 /// A small drawing of a background pattern, for its tile.
@@ -576,6 +682,10 @@ struct ScenePage: View {
         @Bindable var model = model
         let resting = model.restingStyle
         MultiDeviceSection()
+        InspectorGroupHeader("Stage")
+            .task(id: "\(model.studioImageKey)|\(model.style.stageProps)") { model.refreshStageImages() }
+        StageSection()
+        RenderedSceneSection()
         InspectorGroupHeader("Camera")
         SceneCameraSection()
         InspectorGroupHeader("Effects")
@@ -588,8 +698,15 @@ struct ScenePage: View {
                                                     set: { model.style.lensBlur = $0 ? 0.3 : 0 })) {
             InspectorPair {
                 ValueSlider("Amount", value: $model.style.lensBlur, in: 0.05...1, format: .percent, default: 0.3)
-                ValueSlider("Focus", value: $model.style.focusOffset, in: -1...1, format: .multiplier, default: 0)
+                ValueSlider("Focus", value: $model.style.focusOffset, in: -2...2, format: .multiplier, default: 0)
             }
+            Button {
+                model.pickingFocus.toggle()
+            } label: {
+                Label(model.pickingFocus ? "Click a Device…" : "Click to Focus", systemImage: "scope")
+            }
+            .buttonStyle(InspectorPillButtonStyle())
+            .help("Then click the canvas: what you click comes into focus")
         }
         InspectorSection("Bloom", isOn: Binding(get: { model.style.bloom > 0 },
                                                 set: { model.style.bloom = $0 ? 0.4 : 0 })) {
@@ -600,6 +717,21 @@ struct ScenePage: View {
                 ValueSlider("Spread", value: $model.style.bloomSpread, in: 0...1, format: .percent, default: resting.bloomSpread)
             }
         }
+        InspectorSection("Grain", isOn: Binding(get: { model.style.bgGrain > 0 },
+                                                set: { model.style.bgGrain = $0 ? 0.25 : 0 })) {
+            ValueSlider("Amount", value: $model.style.bgGrain, in: 0.02...1, format: .percent, default: 0.25)
+            Toggle("Over the Device and Titles", isOn: $model.style.grainWholeFrame)
+                .help("Grain over the whole picture, as film has. Off, it's only on the background, where it also smooths banding in soft gradients.")
+        }
+        .help("Fine moving grain, new each frame")
+        InspectorSection("Vignette", isOn: Binding(get: { model.style.vignette > 0 },
+                                                   set: { model.style.vignette = $0 ? 0.4 : 0 })) {
+            InspectorPair {
+                ValueSlider("Amount", value: $model.style.vignette, in: 0.05...1, format: .percent, default: 0.4)
+                ValueSlider("Softness", value: $model.style.vignetteSoftness, in: 0...1, format: .percent, default: 0.5)
+            }
+        }
+        .help("Darkens the picture towards its corners, under titles in front. Not on transparent exports.")
         InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
                                                      set: { model.style.reflection = $0 ? 0.6 : 0 })) {
             ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent, default: 0.6)
@@ -630,7 +762,7 @@ struct ScenePage: View {
                         StudioArt(studio: s)
                     }
                 }
-            }, columns: 5, height: 60, fills: true, onHover: { hovered in
+            }, columns: 3, height: 60, fills: true, highlightSelection: model.scene == nil && model.style.stage != .none, onHover: { hovered in
                 guard let hovered, let s = hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.studio = s
@@ -639,14 +771,22 @@ struct ScenePage: View {
             EnvironmentPictureRow()
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 12) {
-                    ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...2.5, format: .multiplier,
+                    ValueSlider("Brightness", value: $model.style.envIntensity, in: 0.2...6, format: .multiplier,
                                 default: resting.envIntensity)
+                    ValueSlider("Contrast", value: $model.style.envContrast, in: 0.5...2, format: .multiplier,
+                                default: resting.envContrast)
+                        .help("Darker darks and brighter lights, on the device and in the background")
                     ValueSlider("Screen glow", value: $model.style.screenLight, in: 0...1, format: .percent,
                                 default: resting.screenLight)
                         .help("Light from the screen falling on the device's frame")
                 }
-                AngleDial(title: "Turn", degrees: $model.style.envYawDeg, range: -180...180, size: 70)
+                RotationBall(title: "Light direction", yaw: $model.style.envYawDeg, pitch: $model.style.envPitchDeg,
+                             yawRange: -180...180, pitchRange: -90...90)
+                    .frame(width: 84)
+                    .help("Drag to turn and tilt the light round the device")
             }
+            Toggle("Show as Background", isOn: $model.style.envBackground)
+                .help("The light itself behind the device: turning the camera swings it round")
         }
         Button("Reset All Styling") { model.style = model.restingStyle }
             .buttonStyle(.plain)
@@ -666,12 +806,8 @@ struct EnvironmentPictureRow: View {
     var body: some View {
         if let url = model.environmentImage {
             HStack(spacing: 8) {
-                Group {
-                    if let img = NSImage(contentsOf: url) {
-                        Image(nsImage: img).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: "photo")
-                    }
+                CachedFileImage(url: url) {
+                    Image(systemName: "photo")
                 }
                 .frame(width: 52, height: 30)
                 .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
@@ -719,6 +855,7 @@ extension Studio {
         case .ring: "Ring"
         case .rim: "Rim"
         case .bright: "Bright"
+        case .halo: "Halo"
         }
     }
 }
@@ -753,11 +890,143 @@ struct StudioArt: View {
             case .bright:
                 glow.fill(Path(roundedRect: CGRect(x: w * 0.06, y: h * 0.06, width: w * 0.4, height: h * 0.4), cornerRadius: 4), with: white)
                 glow.fill(Path(roundedRect: CGRect(x: w * 0.54, y: h * 0.06, width: w * 0.4, height: h * 0.4), cornerRadius: 4), with: white)
+            case .halo:
+                var halo = ctx
+                halo.addFilter(.blur(radius: 6))
+                halo.fill(Path(ellipseIn: CGRect(x: w * 0.42, y: h * 0.02, width: h * 0.72, height: h * 0.72)), with: white)
             }
             // The floor's horizon.
             var floor = Path()
             floor.move(to: CGPoint(x: 0, y: h * 0.78)); floor.addLine(to: CGPoint(x: w, y: h * 0.78))
             ctx.stroke(floor, with: .color(.white.opacity(0.12)), lineWidth: 1)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// 3D architectural desk environments (`Stage`) in the Scene inspector.
+struct StageSection: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Desk Stage", id: "Desk Stage") {
+            InspectorTiles(title: "Desk Stage", selection: Binding(
+                get: { model.style.stage },
+                set: { next in
+                    model.style.stage = next
+                    if next != .none {
+                        // A desk stage is drawn round the 3D devices: it takes the place of a rendered scene.
+                        model.scene = nil
+                        if next == .oak { model.style.studio = .bright }
+                        else if next == .obsidian || next == .midnight { model.style.studio = .rim }
+                        else if model.style.studio == .bright || model.style.studio == .rim { model.style.studio = .soft }
+                    }
+                }), items: Stage.allCases.map { st in
+                TileItem(st, st.title, help: st.summary) {
+                    if st == .none {
+                        ZStack {
+                            LinearGradient(colors: [Color(white: 0.22), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)
+                            Image(systemName: "rectangle.dashed")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                    } else if let img = model.stageImages[st] {
+                        Color.clear
+                            .overlay { Image(decorative: img, scale: 2).resizable().scaledToFill() }
+                            .clipped()
+                    } else {
+                        StageArt(stage: st)
+                    }
+                }
+            }, columns: 3, height: 60, fills: true, highlightSelection: model.scene == nil && model.style.stage != .none, onHover: { hovered in
+                guard let hovered else { model.previewStyle(nil); return }
+                var look = model.style
+                look.stage = hovered
+                model.previewStyle(look, name: hovered.title)
+            })
+            if model.style.stage != .none {
+                InspectorSegmented("Lighting", selection: $model.style.stageMood, items: StageMood.allCases.map {
+                    SegmentItem($0, $0.title)
+                })
+                .help("Overrides the time-of-day lighting across any desk: Auto, crisp Daylight, warm Golden Hour blinds, or late-night studio")
+
+                Toggle("Workspace Props", isOn: $model.style.stageProps)
+                    .help("Places the architectural desk lamp, botanical planter, wall art, keyboard, trackpad, coffee cup, or MagSafe stand in the studio")
+
+                if model.style.stageProps {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                        ForEach(StageProp.allCases) { prop in
+                            let on = (model.style.stagePropMask & prop.rawValue) != 0
+                            Button {
+                                model.checkpoint()
+                                if on {
+                                    model.style.stagePropMask &= ~prop.rawValue
+                                } else {
+                                    model.style.stagePropMask |= prop.rawValue
+                                }
+                            } label: {
+                                Label(prop.title, systemImage: prop.symbol)
+                                    .font(.system(size: 11, weight: .medium))
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .fill(on ? Color.accentColor.opacity(0.20) : Color.primary.opacity(0.05))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(on ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 1)
+                                    )
+                                    .foregroundStyle(on ? Color.primary : Color.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                if model.hasMultipleDevices {
+                    Button {
+                        model.applyMultiDeviceLayout(.ecosystemDesk)
+                    } label: {
+                        Label("Arrange Ecosystem Desk", systemImage: "laptopcomputer.and.iphone")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Seats your Studio Display or MacBook alongside your companion iPhone on a MagSafe stand on the same desk")
+                } else {
+                    Button {
+                        model.chooseCompanionDeviceForDesk()
+                    } label: {
+                        Label("Pair Phone on Desk…", systemImage: "laptopcomputer.and.iphone")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(InspectorPillButtonStyle())
+                    .help("Adds a companion iPhone recording or screenshot docked on a MagSafe stand right beside your primary device")
+                }
+            }
+        }
+    }
+}
+
+private struct StageArt: View {
+    let stage: Stage
+
+    var body: some View {
+        let (wall, desk): (Color, Color) = switch stage {
+        case .concrete: (Color(white: 0.44), Color(white: 0.54))
+        case .walnut: (Color(red: 0.24, green: 0.20, blue: 0.17), Color(red: 0.30, green: 0.18, blue: 0.11))
+        case .oak: (Color(white: 0.84), Color(red: 0.72, green: 0.62, blue: 0.49))
+        case .obsidian: (Color(white: 0.10), Color(white: 0.16))
+        case .loft: (Color(red: 0.72, green: 0.58, blue: 0.46), Color(red: 0.48, green: 0.30, blue: 0.16))
+        case .midnight: (Color(red: 0.14, green: 0.13, blue: 0.24), Color(red: 0.10, green: 0.11, blue: 0.14))
+        case .none: (Color(white: 0.16), Color(white: 0.10))
+        }
+        VStack(spacing: 0) {
+            wall
+            desk.frame(height: 22)
         }
         .accessibilityHidden(true)
     }
@@ -845,6 +1114,17 @@ extension DeviceColor {
         case .cobaltViolet: "Cobalt Violet"
         case .silverShadow: "Silver Shadow"
         case .white: "White"
+        case .lavender: "Lavender"
+        case .sage: "Sage"
+        case .mistBlue: "Mist Blue"
+        case .skyBlue: "Sky Blue"
+        case .lightGold: "Light Gold"
+        case .cloudWhite: "Cloud White"
+        case .spaceBlack: "Space Black"
+        case .green: "Green"
+        case .pink: "Pink"
+        case .yellow: "Yellow"
+        case .purple: "Purple"
         }
     }
 
@@ -863,6 +1143,17 @@ extension DeviceColor {
         case .cobaltViolet: Color(red: 0.36, green: 0.32, blue: 0.53)
         case .silverShadow: Color(red: 0.67, green: 0.68, blue: 0.70)
         case .white: Color(red: 0.93, green: 0.93, blue: 0.92)
+        case .lavender: Color(red: 0.84, green: 0.81, blue: 0.85)
+        case .sage: Color(red: 0.69, green: 0.74, blue: 0.69)
+        case .mistBlue: Color(red: 0.65, green: 0.73, blue: 0.82)
+        case .skyBlue: Color(red: 0.78, green: 0.80, blue: 0.82)
+        case .lightGold: Color(red: 0.80, green: 0.79, blue: 0.76)
+        case .cloudWhite: Color(red: 0.92, green: 0.92, blue: 0.91)
+        case .spaceBlack: Color(red: 0.15, green: 0.15, blue: 0.15)
+        case .green: Color(red: 0.45, green: 0.72, blue: 0.56)
+        case .pink: Color(red: 0.94, green: 0.62, blue: 0.67)
+        case .yellow: Color(red: 0.97, green: 0.81, blue: 0.38)
+        case .purple: Color(red: 0.62, green: 0.56, blue: 0.82)
         }
     }
 }
@@ -895,8 +1186,8 @@ struct DeviceLookSection: View {
             let screenOnly = model.style.screenOnly
             // A computer's screen (a Mac app, a website) goes on a laptop; a phone's or a tablet's
             // on the phone or tablet its shape says.
-            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || model.style.deviceSize == .laptop
-            // The Flat look shows the recording in a device frame: one of Orbito's own, or one the
+            let computer = DeviceSize.isComputerScreen(pixels: preview.videoSize) || model.style.deviceSize.isLaptop || [.monitor, .monitorXdr, .imac].contains(model.style.deviceSize)
+            // The Flat look shows the recording in a device frame: one of Bezelcut's own, or one the
             // user added (Settings › Device Frames).
             let bezel = Bezels.bezelID(deviceModel: model.style.deviceModel) != nil
             let modelFile = !model.style.deviceModel.isEmpty && !bezel
@@ -950,10 +1241,10 @@ struct DeviceLookSection: View {
                     .controlSize(.small)
                     .help("Smoothly fold or unfold the iPhone Duo at the playhead")
                 }
-                if !model.foldMarkers.isEmpty {
-                    ForEach(model.foldMarkers) { m in
+                if !model.foldMarkers.filter({ !$0.isLid }).isEmpty {
+                    ForEach(model.foldMarkers.filter { !$0.isLid }) { m in
                         HStack(spacing: 6) {
-                            Image(systemName: m.pose.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
+                            Image(systemName: m.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
                             Text(m.label).font(.caption)
                             Spacer()
                             Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -973,7 +1264,7 @@ struct DeviceLookSection: View {
                     model.style.screenOnly = kind == .screen
                     if kind != .screen {
                         model.style.flat = kind == .flat
-                        if computer { model.style.deviceSize = .laptop }
+                        if computer && !model.style.deviceSize.isMonitor && !model.style.deviceSize.isLaptop { model.style.deviceSize = .laptopOled }
                     }
                     // Flat is a device picture where one of the recording's kind is added;
                     // the realistic device is drawn.
@@ -1011,7 +1302,7 @@ struct DeviceLookSection: View {
                 })
             }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && model.style.deviceSize != .laptop && ![.watch, .watchUltra].contains(model.style.deviceSize) {
+                if !model.style.flat && !model.style.clay && !model.style.deviceSize.isLaptop && ![.monitor, .monitorXdr, .imac, .watch, .watchUltra].contains(model.style.deviceSize) {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help(model.style.deviceSize.isAndroid && preview.deviceName != "Tablet"
                               ? "The maker's mark on the back (Google's G, or SAMSUNG). It is the maker's trademark: turn it off for a plain back."
@@ -1081,7 +1372,7 @@ struct DeviceTransformSection: View {
         @Bindable var model = model
         let resting = model.restingStyle
         let frame = model.aspect.size(.hd1080)
-        InspectorSection("Transform", id: "Transform") {
+        InspectorSection("Size & Position", id: "Transform") {
             ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent,
                         default: resting.deviceScale, ends: ("iphone", "iphone"))
             DevicePlacementControls()
@@ -1256,7 +1547,9 @@ struct SceneCameraSection: View {
     var body: some View {
         @Bindable var model = model
         let keyed = model.keyedCameraAtPlayhead
-        let yaw = shown(keyed.yaw, \.cameraYawDeg)
+        // The orbit goes all the way round: shown and kept within a half turn either way.
+        let yaw = Binding<Float>(get: { Style.wrappedYaw(keyed.yaw + model.style.cameraYawDeg) },
+                                 set: { model.style.cameraYawDeg = Style.wrappedYaw($0 - keyed.yaw) })
         let pitch = shown(keyed.pitch, \.cameraPitchDeg)
         // Distance: the keyframes' (1/zoom) times the adjustment. Focal: the keyframes' times it.
         let distance = Binding<Float>(get: { model.style.cameraDistance / max(0.05, keyed.zoom) },
@@ -1267,10 +1560,10 @@ struct SceneCameraSection: View {
         InspectorSection("Camera", id: "scene.camera") {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    AxisField(letter: "X", name: "Camera tilt", value: pitch, range: -60...60, format: .degrees, resetTo: keyed.pitch)
-                    AxisField(letter: "Y", name: "Camera orbit", value: yaw, range: -80...80, format: .degrees, resetTo: keyed.yaw)
+                    AxisField(letter: "X", name: "Camera tilt", value: pitch, range: -85...85, format: .degrees, resetTo: keyed.pitch)
+                    AxisField(letter: "Y", name: "Camera orbit", value: yaw, range: -180...180, format: .degrees, resetTo: keyed.yaw)
                 }
-                RotationBall(title: "Camera angle", yaw: yaw, pitch: pitch, yawRange: -80...80, pitchRange: -60...60)
+                RotationBall(title: "Camera angle", yaw: yaw, pitch: pitch, yawRange: -180...180, pitchRange: -85...85)
                     .frame(maxWidth: .infinity)
                 ResetButton(help: move == nil ? "Reset camera angle" : "Back to the keyframes' angle") {
                     model.style.cameraYawDeg = 0
@@ -1377,6 +1670,35 @@ struct DeviceMotionSection: View {
                 ValueSlider("Speed", value: $model.style.motionSpeed, in: 0.5...2, format: .multiplier, default: resting.motionSpeed)
                 ValueSlider("Bounce", value: $model.style.motionBounce, in: 0...1, format: .bounce, default: resting.motionBounce)
             }
+            if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly && model.style.deviceModel.isEmpty {
+                Toggle("Open the Lid", isOn: $model.style.lidIntro)
+                    .help("The laptop starts shut and its lid swings open as it enters")
+                HStack {
+                    Text("Lid")
+                    Spacer()
+                    Button {
+                        model.addLidMarker()
+                    } label: {
+                        Label("Add at Playhead", systemImage: "laptopcomputer")
+                    }
+                    .controlSize(.small)
+                    .help("Shut or open the lid from the playhead on: set its angle and how long it takes")
+                }
+                ForEach(model.foldMarkers.filter(\.isLid)) { m in
+                    HStack(spacing: 6) {
+                        Image(systemName: m.symbol).font(.caption).foregroundStyle(EventKind.fold.color)
+                        Text(m.label).font(.caption)
+                        Spacer()
+                        Text(formatTime(m.at)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Button { model.select(.fold(m.id)) } label: { Image(systemName: "slider.horizontal.3").font(.caption) }
+                            .buttonStyle(.borderless)
+                            .help("Edit lid keyframe")
+                        Button { model.removeFoldMarker(m.id) } label: { Image(systemName: "xmark.circle.fill").font(.caption).foregroundStyle(.secondary) }
+                            .buttonStyle(.borderless)
+                            .help("Remove lid keyframe")
+                    }
+                }
+            }
             Text(model.currentPreset.summary)
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1424,6 +1746,14 @@ struct ClipPrivacyAndTaps: View {
             InspectorPair {
                 ValueSlider("Left", value: edge(\.left), in: 0...0.4, format: .percent, default: 0)
                 ValueSlider("Right", value: edge(\.right), in: 0...0.4, format: .percent, default: 0)
+            }
+            HStack {
+                Text(model.crop.turns == 0 ? "Turn" : "Turned \(model.crop.turns * 90)°")
+                Spacer()
+                Button { model.turnRecording(by: 3) } label: { Image(systemName: "rotate.left") }
+                    .help("Turn the recording a quarter turn to the left")
+                Button { model.turnRecording(by: 1) } label: { Image(systemName: "rotate.right") }
+                    .help("Turn the recording a quarter turn to the right, for footage recorded sideways")
             }
         }
         InspectorSection("Private Info", id: "clip.private") {

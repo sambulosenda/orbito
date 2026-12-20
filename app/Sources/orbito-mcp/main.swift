@@ -2,18 +2,18 @@ import AVFoundation
 import AnimatorKit
 import Foundation
 
-// MARK: - Orbito MCP Server (JSON-RPC 2.0 over stdio)
+// MARK: - Bezelcut MCP Server (JSON-RPC 2.0 over stdio)
 //
-// Connects Orbito directly to Claude Code, Claude Desktop, Cursor, ChatGPT and VS Code so AI
+// Connects Bezelcut directly to Claude Code, Claude Desktop, Cursor, ChatGPT and VS Code so AI
 // agents can inspect recordings, run on-device tap/privacy/speech analysis, create .orbito
 // projects, and render 3D multi-device demo videos on the Apple Silicon GPU.
 
-let serverName = "orbito"
+let serverName = "bezelcut"
 let serverVersion = "1.0.0"
 let protocolVersion = "2024-11-05"
 
 func logErr(_ msg: String) {
-    if let data = ("[orbito-mcp] " + msg + "\n").data(using: .utf8) {
+    if let data = ("[bezelcut-mcp] " + msg + "\n").data(using: .utf8) {
         FileHandle.standardError.write(data)
     }
 }
@@ -55,8 +55,8 @@ func toolResult(_ payload: Any, isError: Bool = false) -> [String: Any] {
 
 let toolDefinitions: [[String: Any]] = [
     [
-        "name": "orbito_guide",
-        "description": "Read this before making or editing a video with Orbito (sections 1-4 at least, and 11 to see it done): the brief, how to make it (map the recording, direct with a board, build it with apply_board, polish, critique twice, report), a recipe for each destination (Reels, App Store, website, launch, walkthrough), openings that hook, the craft floor every demo video should meet, camera craft, pace and the beat, music, looking and critique, what to do about each issue the review lists, a worked example call by call, then how Orbito works and counts. Whole, or one section at a time.",
+        "name": "bezelcut_guide",
+        "description": "Read this before making or editing a video with Bezelcut (sections 1-4 at least, and 11 to see it done): the brief, how to make it (map the recording, direct with a board, build it with apply_board, polish, critique twice, report), a recipe for each destination (Reels, App Store, website, launch, walkthrough), openings that hook, the craft floor every demo video should meet, camera craft, pace and the beat, music, looking and critique, what to do about each issue the review lists, a worked example call by call, then how Bezelcut works and counts. Whole, or one section at a time.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -65,13 +65,13 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
-        "name": "orbito_status",
-        "description": "Start here when working with Orbito (and read orbito_guide once). Says whether Orbito is running and lists the windows open in it, each with the project to pass to the other tools (\"live\" while only one window has a recording, else its own \"live:<id>\"), its name, file, shape, length and revision. Working on a project open in Orbito changes the user's window as they watch: each change is one step in its Edit › Undo, named for you, and undo takes back only yours.",
+        "name": "bezelcut_status",
+        "description": "Start here when working with Bezelcut (and read bezelcut_guide once). Says whether Bezelcut is running and lists the windows open in it, each with the project to pass to the other tools (\"live\" while only one window has a recording, else its own \"live:<id>\"), its name, file, shape, length and revision. Working on a project open in Bezelcut changes the user's window as they watch: each change is one step in its Edit › Undo, named for you, and undo takes back only yours.",
         "inputSchema": ["type": "object", "properties": [:]]
     ],
     [
         "name": "open_project",
-        "description": "Open a saved .orbito project, a screen recording or a screenshot in a window of Orbito (starting Orbito if needed), or find the window it's already in, and wait until it's ready. Returns the project to pass to the other tools (\"live:<id>\"). A recording opens with Orbito's first pass done: long pauses shortened, zooms on the taps, and an ending.",
+        "description": "Open a saved .orbito project, a screen recording or a screenshot in a window of Bezelcut (starting Bezelcut if needed), or find the window it's already in, and wait until it's ready. Returns the project to pass to the other tools (\"live:<id>\"). A recording opens with Bezelcut's first pass done: long pauses shortened, zooms on the taps, and an ending.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -82,23 +82,27 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "describe_project",
-        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; what was tapped (the control under each tap, its words and area, read off the screen, for a project open in Orbito); the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; the music's shape (`music`: tempo, bars, how loud each bar is, drops and quiet stretches, for a project open in Orbito with music that has a beat); and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
+        "description": "What's in a project, with the ids the editing tools take: its shape, motion, background and length; what was tapped (the control under each tap, its words and area, read off the screen, for a project open in Bezelcut); the clips (where each cut is, what part of the recording each shows, speed, freezes); every title (words, timing, place, size, layer, backing); every camera move; captions, music and sounds; the music's shape (`music`: tempo, bars, how loud each bar is, drops and quiet stretches, for a project open in Bezelcut with music that has a beat); and where the taps are. Times are seconds of the video from its in point, as review_project and render_frame use. Look at it with render_frame or render_contact_sheet, and run review_project for what to fix.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "A project open in Orbito: \"live\" or \"live:<id>\" from orbito_status."],
-                "project_path": ["type": "string", "description": "Or an absolute path to a saved .orbito project."]
+                "project": ["type": "string", "description": "A project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status."],
+                "project_path": ["type": "string", "description": "Or an absolute path to a saved .orbito project."],
+                "include": ["type": "array", "items": ["type": "string", "enum": ["motion"]], "description": "motion: how the picture moves, read off the renderer 30 times a second (camera, device moves and blends together): each move with its timing, peak speed, travel and whether it eases in and out, the holds between, and what to look at (moves that start or stop dead, camera moves that overlap, ones that barely change the picture, rests too short to read, jumps). Speed is reported, not judged. Read it after adding or changing motion."],
+                "start": ["type": "number", "description": "motion: from here (video seconds). Default: the start."],
+                "end": ["type": "number", "description": "motion: to here. Default: the end."],
+                "curves": ["type": "boolean", "description": "motion: also the speed ten times a second."]
             ],
             "required": []
         ]
     ],
     [
         "name": "undo",
-        "description": "Take back your own latest changes to a project open in Orbito (op undo), or make them again (op redo), as ⌘Z does. It refuses (USER_EDITED_SINCE) when the newest step is the user's, so their work is never undone.",
+        "description": "Take back your own latest changes to a project open in Bezelcut (op undo), or make them again (op redo), as ⌘Z does. It refuses (USER_EDITED_SINCE) when the newest step is the user's, so their work is never undone.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
                 "op": ["type": "string", "enum": ["undo", "redo"], "description": "Default undo."],
                 "steps": ["type": "integer", "description": "How many steps (1-20, default 1)."]
             ],
@@ -106,16 +110,57 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
-        "name": "edit_title",
-        "description": "Titles on a project open in Orbito: every word on screen that isn't spoken (headlines, labels, callouts), and pictures (a logo, a sticker). add puts one at `time`; set changes words, timing, place, size, colour, backing, layer or animation; delete removes; list lists. Each call is one step in the window's Undo, named for you. Positions are fractions of the frame (x, y of the title's centre, from the top left); size is the letters' height as a fraction of the frame's shorter side (0.075 is a headline; font_size takes points on a 1080 frame). layer front stays put while the camera moves, back sits behind the device, 3d is in the scene. Check placement with render_frame, and review_project for titles on the device, too small or too brief.",
+        "name": "user_context",
+        "description": "What the user is doing in a project open in Bezelcut: what they have selected (clips, titles, callouts, camera moves, captions, sounds, with ids and times), the playhead, the stretch of timeline in view, the mode and inspector tab, and whether they're busy (playing, typing, dragging, exporting). Use it when the user says \"this\", \"here\" or \"the selected one\". Every result on a project open in Bezelcut also carries user_changes_since_last_read when the user changed it since your last call there: read it before editing over their work.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "navigate",
+        "description": "Take the user to something in a project open in Bezelcut: moves the playhead (time), selects things by id (clips, titles, callouts, camera moves, captions, sounds, blurs, devices; selecting one opens its settings in the inspector) and scrolls the timeline to them. Changes nothing in the project and is no undo step. Use it to show the user what you're talking about, or what you just changed.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
+                "time": ["type": "number", "description": "Where to put the playhead: seconds of the video from its in point."],
+                "ids": ["type": "array", "items": ["type": "string"], "description": "What to select, ids from describe_project."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "progress",
+        "description": "One short line in the Bezelcut window's toolbar about what you're doing when it isn't a Bezelcut call: reading the user's code or design, planning the shots, writing captions. Say it at the start of each stage and before any long stretch without calls; done: true on your last. Changes nothing and is no undo step; clears itself after 3 minutes without a new line.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
+                "step": ["type": "string", "description": "What you're doing now, one short line (up to 120 characters)."],
+                "phase": ["type": "string", "enum": ["plan", "edit", "review", "export"]],
+                "done": ["type": "boolean", "description": "Your last line: clears it."]
+            ],
+            "required": ["project"]
+        ]
+    ],
+    [
+        "name": "edit_title",
+        "description": "Titles on a project open in Bezelcut: every word on screen that isn't spoken (headlines, labels, callouts), and pictures (a logo, a sticker). add puts one at `time`; set changes words, timing, place, size, colour, backing, layer or animation; delete removes; list lists. Each call is one step in the window's Undo, named for you. Positions are fractions of the frame (x, y of the title's centre, from the top left); size is the letters' height as a fraction of the frame's shorter side (0.075 is a headline; font_size takes points on a 1080 frame). layer front stays put while the camera moves, back sits behind the device, 3d is in the scene. Check placement with render_frame, and review_project for titles on the device, too small or too brief.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["add", "set", "delete", "list"]],
+"op": ["type": "string", "enum": ["add", "set", "match_style", "delete", "list", "presets"], "description": "presets lists the text presets (Bezelcut's and the user's saved ones); match_style copies from_id's look onto id/ids or all."],
                 "id": ["type": "string", "description": "The title to set or delete (ids from describe_project)."],
+                "all": ["type": "boolean", "description": "set / match_style: every title with words."],
+                "from_id": ["type": "string", "description": "match_style: the title whose look to copy."],
+                "preset": ["type": "string", "description": "add / set: a text preset's id or name (op presets lists them): font, size, colours, background and animation in one go. Other settings in the same call change it."],
                 "ids": ["type": "array", "items": ["type": "string"], "description": "Several titles to set or delete at once."],
                 "text": ["type": "string", "description": "The words (\\n breaks a line)."],
                 "picture": ["type": "string", "description": "add: an absolute path to a picture to show instead of words."],
@@ -131,26 +176,36 @@ let toolDefinitions: [[String: Any]] = [
                 "italic": ["type": "boolean"],
                 "color": ["type": "string", "description": "#RRGGBB."],
                 "gradient_color": ["type": "string", "description": "#RRGGBB to fill the letters with a gradient from color, or none."],
-                "backing": ["type": "string", "enum": ["none", "pill", "box"], "description": "A shape behind the words, so they read over anything."],
+                "gradient_angle": ["type": "number", "description": "The letters' gradient direction in degrees, as in CSS: 180 top to bottom (default), 90 left to right."],
+                "uppercase": ["type": "boolean", "description": "Show the words in capitals."],
+                "tracking": ["type": "number", "description": "Extra letter spacing as a fraction of the font size (-0.1 to 0.5; 0.15 for spaced capitals)."],
+                "line_height": ["type": "number", "description": "Line height as a multiple of the font's (0.6-1.8, default 0.95)."],
+                "backing": ["type": "string", "enum": ["none", "pill", "box", "lines"], "description": "A shape behind the words, so they read over anything. lines: a box hugging each line (social captions, highlighter)."],
                 "backing_color": ["type": "string", "description": "#RRGGBB."],
+                "backing_gradient_color": ["type": "string", "description": "#RRGGBB to fill the backing with a gradient from backing_color, or none."],
+                "backing_gradient_angle": ["type": "number", "description": "The backing gradient's direction in degrees (default 90, left to right)."],
+                "backing_opacity": ["type": "number", "description": "0-1. 0 with backing_border gives an outline badge."],
+                "backing_corner": ["type": "number", "description": "Box or lines corner radius as a fraction of the font size (0-1, default 0.28)."],
+                "backing_border": ["type": "number", "description": "A border inside the backing, as a fraction of the font size (0-0.2)."],
+                "backing_border_color": ["type": "string", "description": "#RRGGBB."],
                 "outline": ["type": "boolean"], "outline_color": ["type": "string"],
                 "shadow": ["type": "boolean"],
                 "rotation": ["type": "number", "description": "Degrees."],
                 "layer": ["type": "string", "enum": ["front", "back", "3d"]],
                 "animation_in": ["type": "string", "description": "How it arrives: rise, fade, pop, slide, typewriter, words, pop-words, cascade, … (list_presets)."],
                 "animation_out": ["type": "string", "description": "How it leaves (same names; none to stay until the cut)."],
-                "keep_device_size": ["type": "boolean", "description": "add: keep the device's size. Orbito shrinks it to 64% for a first headline, to leave room above it."]
+                "keep_device_size": ["type": "boolean", "description": "add: keep the device's size. Bezelcut shrinks it to 64% for a first headline, to leave room above it."]
             ],
             "required": ["project", "op"]
         ]
     ],
     [
         "name": "edit_callout",
-        "description": "Callouts on a project open in Orbito: each rings a control on the device's screen (an outline drawn on the screen itself, in perspective) and names it on a label beside the device, on a line from it. Both are pinned to the control, so they stay on it as the device turns and the camera moves; a close-up that would push the label out of the frame slides it back in. label_taps puts one on every tap's control, named from its words, each leading up to its tap and leaving as it happens (what the screen shows after a tap usually changes), in place of the callouts there were. add points one at a control: area ([x, y, w, h] of the recorded screen from its top left), words (found on screen at time) or tap_time (the control the nearest tap hit); set changes one; delete removes; list lists. style label (outline + label), outline (no label) or spotlight (outline + label, the rest of the screen dimmed). Each call is one undo step, named for you. Callouts go with the Titles row (switched off or locked with it).",
+        "description": "Callouts on a project open in Bezelcut: each rings a control on the device's screen (an outline drawn on the screen itself, in perspective) and names it on a label beside the device, on a line from it. Both are pinned to the control, so they stay on it as the device turns and the camera moves; a close-up that would push the label out of the frame slides it back in. label_taps puts one on every tap's control, named from its words, each leading up to its tap and leaving as it happens (what the screen shows after a tap usually changes), in place of the callouts there were. add points one at a control: area ([x, y, w, h] of the recorded screen from its top left), words (found on screen at time) or tap_time (the control the nearest tap hit); set changes one; delete removes; list lists. style label (outline + label), outline (no label) or spotlight (outline + label, the rest of the screen dimmed). Each call is one undo step, named for you. Callouts go with the Titles row (switched off or locked with it).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step."],
                 "op": ["type": "string", "enum": ["label_taps", "add", "set", "delete", "list"]],
                 "id": ["type": "string", "description": "The callout to set or delete (ids from list)."],
@@ -171,16 +226,27 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_camera",
-        "description": "Camera moves on a project open in Orbito. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; set changes one; delete removes; direct replaces the camera moves with Orbito's director, one move that follows every tap; list lists. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Each call is one undo step, named for you.",
+        "description": "Camera moves on a project open in Bezelcut. add a zoom onto part of the recorded screen (area, or target_x/target_y with size) or another move (orbit, push-in, pull-back, sweep) at `time`; or kind custom: your own keyframed move of the camera (target camera) or of a device (target device), keys in seconds of the video, each setting the values it names (the others pass through it), with easing per key or for the whole move (curve: your own cubic bezier). The move blends in from rest over blend_in before its first key and back over blend_out after its last, or holds its last pose until the next custom move (hold). set changes one: for a custom move, keys merge into its keys (a key within a frame of one changes it; from_time moves one) or replace them all (replace), shift adds to every key's values keeping the shape, duration stretches it from its first key, start moves it whole; custom true turns an orbit, push-in, pull-back or sweep into keys to change from there. delete removes; direct replaces the camera moves (custom ones too, not device moves) with Bezelcut's director, one move that follows every tap; list lists, with each custom move's keys. Zoom areas and targets are fractions of the recorded screen from its top left (describe_project gives the taps' times; a zoom is best just before a tap and held through it). Two camera moves at once fight, as do two moves of one device: end one before the next starts (describe_project include motion checks). Each call is one undo step, named for you.",
+
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["add", "set", "delete", "direct", "list"]],
                 "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
-                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep"], "description": "add: default zoom."],
+                "kind": ["type": "string", "enum": ["zoom", "orbit", "push-in", "pull-back", "sweep", "custom"], "description": "add: default zoom (custom when keys are given)."],
+                "target": ["type": "string", "enum": ["camera", "device"], "description": "add custom: what moves. camera (default) moves the view of the whole scene; device moves one device, added to its pose."],
+                "device": ["type": "string", "description": "target device: one of the device's clip ids from edit_devices list; leave it out for Device 1."],
+                "keys": ["type": "array", "items": ["type": "object"], "description": "Custom move: [{\"time\": seconds of the video, values…, \"easing\"?, \"curve\"?}, …], two or more to add. Camera values: yaw (degrees, positive goes round from the device's right), pitch (positive looks down from above), roll, zoom (1 rest, 2 twice as close), pan_x/pan_y (where it looks, device heights, x right, y down), lens (mm, 50 neutral; longer is flatter, the framing kept), blur (0-1 lens blur added), focus (-1 nearer ... 1 further). Device values: yaw (positive turns the screen to face right), pitch (positive tips it back), roll (clockwise), scale (1 its size), x, y (device heights, right and down), depth (device heights toward the camera). A key's easing shapes the stretch it starts. set: from_time moves the key at that time to time."],
+                "replace": ["type": "boolean", "description": "set with keys: they replace all the move's keys instead of merging."],
+                "shift": ["type": "object", "description": "set on a custom move: added to every key that sets the value, keeping the move's shape: {\"yaw\": 10, \"pan_x\": 0.1}."],
+                "easing": ["type": "string", "enum": ["linear", "ease", "ease-in", "ease-out", "ease-in-out", "smooth", "spring"], "description": "Custom move: the easing of every key (a key's own easing in keys wins for it). Default smooth."],
+                "curve": ["type": "array", "items": ["type": "number"], "description": "Custom move: your own easing for every key, a cubic bezier [x1, y1, x2, y2] as in CSS cubic-bezier (x 0-1; y past 0-1 overshoots). [0.05, 0.9, 0.3, 1] launches fast and lands softly."],
+                "blend_in": ["type": "number", "description": "Custom move: seconds to come from the resting view into the first key (0 cuts to it; default 0.8)."],
+                "blend_out": ["type": "number", "description": "Custom move: seconds to go back to rest after the last key (default: blend_in)."],
+                "custom": ["type": "boolean", "description": "set: turn an orbit, push-in, pull-back or sweep into a custom move of the same shape first."],
                 "time": ["type": "number", "description": "When it starts (seconds of the video from its in point)."],
                 "duration": ["type": "number", "description": "How long, moving in and out included (at least 0.5 s; default 3)."],
                 "end": ["type": "number"],
@@ -189,18 +255,18 @@ let toolDefinitions: [[String: Any]] = [
                 "target_y": ["type": "number"],
                 "size": ["type": "number", "description": "With a target: how much of the screen's width the zoom shows (default 0.5; smaller is closer)."],
                 "amount": ["type": "number", "description": "How strong the move is, 0-1 (default 0.5)."],
-                "hold": ["type": "boolean", "description": "Stay zoomed until the next move instead of easing out."]
+                "hold": ["type": "boolean", "description": "Stay zoomed (a custom move: on its last key) until the next move instead of easing out."]
             ],
             "required": ["project", "op"]
         ]
     ],
     [
         "name": "set_style",
-        "description": "The look of a project open in Orbito, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "description": "The look of a project open in Bezelcut, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "template": ["type": "string"],
@@ -217,17 +283,51 @@ let toolDefinitions: [[String: Any]] = [
                 "background_blend": ["type": "string", "enum": ["none", "multiply", "screen", "overlay", "soft-light", "color"], "description": "Blends a colour tint over a media background (image, wallpaper, video or blurred video)."],
                 "background_blend_color": ["type": "string", "description": "#RRGGBB tint colour for background_blend."],
                 "background_blend_opacity": ["type": "number", "description": "0-1: strength of the background_blend tint."],
-                "background_motion": ["type": "string", "enum": ["none", "aurora", "sweep", "orbs"], "description": "The background alive, looping over the whole video: aurora (soft fields of its colours drifting; on colour and gradient backgrounds), sweep (a band of light crossing now and then), orbs (out-of-focus orbs floating up). Calm: keep it behind the device, not competing with it."],
+                "background_motion": ["type": "string", "enum": ["none", "aurora", "silk", "flow", "sweep", "rays", "orbs", "horizon"], "description": "The background alive, looping over the whole video. On colour and gradient backgrounds only: aurora (soft fields of its colours drifting), silk (satin folds rolling, a sheen on the crests), flow (its colours marbling like slow ink). Over anything: sweep (a band of light crossing now and then), rays (soft beams fanning down from above), orbs (out-of-focus orbs floating up), horizon (a glowing grid floor running to a horizon). Calm: keep it behind the device, not competing with it."],
                 "background_speed": ["type": "number", "description": "Its pace, 0.25-3 (1: a cycle about every 10 s)."],
+                "background_intensity": ["type": "number", "description": "0.1-2: how strongly the motion shows (1 as designed; lower stays closer to the plain background)."],
                 "parallax": ["type": "number", "description": "0-1: how far the background shifts as the camera turns, pans and pushes in, as a distant backdrop does (0 flat to the frame; new projects 0.6). Makes camera moves read as depth."],
                 "grain": ["type": "number", "description": "0-1: fine moving film grain over the background."],
+                "grain_whole_frame": ["type": "boolean", "description": "The grain over the whole picture (device and titles too), as film has; false: the background only."],
+                "vignette": ["type": "number", "description": "0-1: darkens the picture towards its corners, under titles in front (0 off; 0.3-0.5 is a gentle frame). Not on transparent exports."],
+                "bloom": ["type": "number", "description": "0-1: a soft glow round the bright parts of the screen and highlights (0 off; 0.2-0.4 is gentle, dark stages suit it)."],
+                "bloom_threshold": ["type": "number", "description": "0.5-1.5: how bright a part must be to glow (default about 1)."],
+                "bloom_spread": ["type": "number", "description": "0-1: how far the glow reaches."],
+                "motion_blur": ["type": "number", "description": "0-1: smears fast moves as a camera's shutter does (0 off; 0.5 the default)."],
+                "vignette_softness": ["type": "number", "description": "0-1: how gradually the vignette sets in (0 a tight edge, 1 from near the middle; 0.5 by default)."],
                 "face_cam": ["type": "string", "description": "Absolute path to a video of the presenter: shown as a face cam, a bubble in a corner over everything (the cards too), unmoved by the camera, from the video's start; its sound goes on the Voice row. Replaces a face cam there was; \"\" removes it."],
                 "face_cam_corner": ["type": "string", "enum": ["bottom_right", "bottom_left", "top_right", "top_left"], "description": "Its corner: the one farthest from the device and the titles."],
                 "face_cam_size": ["type": "number", "description": "Its diameter, 0.12-0.5 of the frame's height (0.28 by default)."],
                 "face_cam_shape": ["type": "string", "enum": ["circle", "rounded"]],
                 "glow": ["type": "number", "description": "0-1: a soft glow of light round the device, behind it, hugging its outline wherever it goes (0 off). On a dark background, 0.5-0.8 in the app's own accent colour lifts the device off the stage."],
                 "glow_color": ["type": "string", "description": "The glow's colour, #RRGGBB: the app's accent (from analyze_recording's palette, or its brand)."],
-                "apply_brand": ["type": "boolean", "description": "Put the video in the user's brand kit (orbito_status shows it): words in its font, cards and background in its colours with its logo, callouts, taps and highlighted caption words in its accent. brand_* given here override the kit for this video."],
+                "camera_orbit": ["type": "number", "description": "The scene camera's place round the devices, degrees, the whole video (-180 to 180: 0 in front, 180 behind; camera moves add to it)."],
+                "camera_tilt": ["type": "number", "description": "The scene camera's height, degrees (-85 from below to 85 from above)."],
+                "camera_pan_x": ["type": "number", "description": "-1 to 1: the camera looks across, in device heights."],
+                "camera_pan_y": ["type": "number", "description": "-1 to 1: the camera looks down (+) or up, in device heights."],
+                "camera_distance": ["type": "number", "description": "0.3-3: nearer (below 1) or further."],
+                "camera_focal": ["type": "number", "description": "The lens, 20-150 mm (50 neutral): longer flattens, shorter widens."],
+                "lens_blur": ["type": "number", "description": "0-1: what's away from the focus goes soft, like a real lens (0 off)."],
+                "focus": ["type": "number", "description": "-2 to 2: the lens blur's focus nearer (-) or further (+), in device heights from where the camera looks."],
+                "focus_on": ["type": "array", "items": ["type": "number"], "description": "[x, y] in the frame (0-1, y down) at the playhead: the device there comes into focus (Click to Focus). Applied after the camera arguments; lens blur turns on if it was off."],
+                "studio": ["type": "string", "enum": ["soft", "strips", "ring", "rim", "bright", "halo"], "description": "The studio lighting the device and in its reflections (drops a custom lighting picture). halo: big round softboxes in a dark room, a glowing backdrop with light_as_background."],
+                "stage": ["type": "string", "enum": ["none", "concrete", "walnut", "oak", "obsidian", "loft", "midnight"], "description": "Procedural 3D architectural desk stage surrounding the device (concrete, walnut, oak, obsidian, loft, midnight, or none). Pairs with studio-display, laptop, or phones."],
+                "stage_props": ["type": "boolean", "description": "Master toggle for workspace studio props on the 3D desk (true by default)."],
+                "stage_mood": ["type": "string", "enum": ["auto", "daylight", "golden-hour", "night"], "description": "Time-of-day lighting mood override on any 3D desk stage (auto, daylight, golden-hour, or night)."],
+                "stage_peripherals": ["type": "boolean", "description": "Show desk peripherals (keyboard, trackpad, coffee cup, notebook, or MagSafe stand)."],
+                "stage_lamp": ["type": "boolean", "description": "Show the cantilevered architectural desk lamp and its warm tungsten spotlight."],
+                "stage_plant": ["type": "boolean", "description": "Show the ribbed stoneware planter and botanical foliage."],
+                "stage_wall_art": ["type": "boolean", "description": "Show the gallery-framed wall art and floating architectural shelf."],
+                "scene": ["type": "string", "description": "A pre-rendered, photographed-looking room the recordings play in, in place of the 3D devices: \"desk/front_push\" and the like (scene/shot), or none. Each shot is a camera move of a few seconds over a desk with a display and a phone; the main recording goes on the screen of its shape, another device's on the other. Only shots on this Mac can be chosen (a refusal lists them). The project takes the shot's shape (9:16 for the vertical ones)."],
+                "scene_brightness": ["type": "number", "description": "0.4-1.3: how bright the scene's screens are (0.9 as usual; under 1 leaves the glass its reflections)."],
+                "scene_screen": ["type": "string", "description": "The scene's screen the main recording plays on: display, phone, or auto (by its shape)."],
+                "light_brightness": ["type": "number", "description": "0.2-6: the studio's brightness (1 as designed)."],
+                "light_contrast": ["type": "number", "description": "0.5-2: darker darks and brighter lights (1 as designed)."],
+                "light_turn": ["type": "number", "description": "-180 to 180: turns the studio round the device, degrees."],
+                "light_tilt": ["type": "number", "description": "-90 to 90: tilts the studio, degrees."],
+                "light_as_background": ["type": "boolean", "description": "The studio itself behind the devices, in place of the background: it swings round as the camera orbits."],
+                "light_picture": ["type": "string", "description": "Your own lighting for 3D devices: the absolute path of a panorama (HDR or EXR best; JPEG or PNG work) in place of the studio; light_turn and light_tilt turn it, light_as_background shows it. \"\" goes back to the studio."],
+                "apply_brand": ["type": "boolean", "description": "Put the video in the user's brand kit (bezelcut_status shows it): words in its font, cards and background in its colours with its logo, callouts, taps and highlighted caption words in its accent. brand_* given here override the kit for this video."],
                 "save_brand": ["type": "boolean", "description": "Keep the brand_* given as the user's brand kit, for every project. Only when the user asks to set up or change their brand."],
                 "brand_name": ["type": "string"],
                 "brand_logo": ["type": "string", "description": "Absolute path to a logo or app icon (a see-through background); \"\" none."],
@@ -235,12 +335,13 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
-                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "The phone's finish. iPhone: silver, black, glacier, burgundy, blue, orange. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, cobalt-violet, silver-shadow, white."],
-                "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Orbito of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front; laptop is the OLED MacBook Pro 14, as is macbook-pro-14, macbook-pro-16 the 16-inch, and -notch the older model with the notch), imac-24 (3D iMac 24 on its bent-plate stand, in silver, blue, green, yellow, orange, pink or purple), studio-display (3D Apple Studio Display on its aluminium stand) or studio-display-xdr (the thinner Studio Display XDR, on an arm and an upright plate), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white", "lavender", "sage", "mist-blue", "sky-blue", "light-gold", "cloud-white", "space-black", "green", "pink", "yellow", "purple"], "description": "The device's finish. iPhone Pro: silver, black, glacier, burgundy, blue, orange. iPhone 17: lavender, sage, mist-blue, white, black. iPhone Air: sky-blue, light-gold, cloud-white, space-black. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, cobalt-violet, silver-shadow, white. iMac: silver, blue, green, yellow, orange, pink, purple."],
+                "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Bezelcut of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
+                "lid_opens": ["type": "boolean", "description": "A Realistic laptop starts shut and swings its lid open as it enters (true by default)."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
-                "pointer_scale": ["type": "number", "description": "A Mac window recorded in Orbito: how big Orbito draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
+                "pointer_scale": ["type": "number", "description": "A Mac window recorded in Bezelcut: how big Bezelcut draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
                 "outro": ["type": "boolean", "description": "An outro card after it."],
                 "card_name": ["type": "string", "description": "The app's name on the intro (and the outro, unless outro_name). Giving it turns both cards on, unless intro or outro say otherwise; with template Launch, pass it in the same call."],
@@ -266,20 +367,26 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_timeline",
-        "description": "Cut and arrange the recording of a project open in Orbito, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time; delete_range from-to (closing the gap); delete_clip; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; list (the clips, and the folds). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
+        "description": "Cut and arrange the recording of a project open in Bezelcut, each call one undo step named for you; titles, camera moves and sounds follow the footage they're on. split at a time (split_all: the video and every device clip there); delete_range from-to (closing the gap); delete_clip (closing up; with gap true it leaves the clip's time as a gap, where the device leaves the frame and the background shows, and nothing after it moves; on a gap it closes the gap); close_gaps; keep (only the stretches of the recording you list, by its own seconds, back to back: one step for a whole rough cut); speed of a clip; freeze (hold a frame); slip (show earlier or later footage in a clip's place); roll (move the cut before a clip, the video keeping its length); trim (the in and out points); ending (how the device leaves at the end, or holds; and how it arrives); snap_to_beat (line the cuts, titles and camera moves up with the music's beat); fold (a foldable phone eases to a pose at a time, e.g. closed at 0 and open at 2: the unfolding; with id, changes that fold) and delete_fold; row (switch a timeline row off or on, or lock it: only the user unlocks); list (the clips, the folds, and each row's on and locked). Times are seconds of the video from its in point, except keep's ranges and slip's by, which are the recording's own seconds (describe_project gives both for each clip).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["split", "delete_range", "delete_clip", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "list"]],
+"op": ["type": "string", "enum": ["split", "split_all", "delete_range", "delete_clip", "close_gaps", "keep", "speed", "freeze", "slip", "roll", "trim", "ending", "snap_to_beat", "fold", "delete_fold", "lid", "row", "list"]],
+                "row": ["type": "string", "enum": ["titles", "captions", "camera", "device", "rotation", "blur", "video", "taps", "music", "voice", "effects", "cover"], "description": "row: the timeline row. list gives each row's on and locked."],
+                "on": ["type": "boolean", "description": "row: false leaves the row out of the preview and export (its things stay, to switch back on); true plays it again. Blurs and the video can't be switched off."],
+                "locked": ["type": "boolean", "description": "row: true locks it, so neither the user's drags nor agents change it. Only the user unlocks."],
+                "lid_deg": ["type": "number", "description": "lid (a Realistic laptop): the angle its lid eases to from `time`, degrees from shut: 0 shut, 92 as it rests open, up to 135 leaning back; `seconds` is how long it takes (1.2). Keys take over from the lid's own opening (set_style lid_opens) at the first one. A slow reveal: time 0 lid_deg 0 seconds 0.1, then time 0.4 lid_deg 101 seconds 2.5. A close to end on: lid_deg 0 seconds 2, about 2.5 s before the end. With id it changes a key; delete_fold with its id removes it (ids: describe_project's lid_keys)."],
+                "lid_open": ["type": "number", "description": "lid: the same as a share, 0 shut to 1 at rest."],
                 "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
                 "fold_deg": ["type": "number", "description": "fold: the hinge's angle, 0-180, when the pose's own isn't it."],
                 "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame."],
                 "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
                 "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut. fold, delete_fold: the fold (describe_project's folds)."],
                 "time": ["type": "number", "description": "split, freeze: where. fold: when the phone starts to move."],
+                "gap": ["type": "boolean", "description": "delete_clip: leave the clip's time empty (the background shows) instead of closing up."],
                 "from": ["type": "number"], "to": ["type": "number", "description": "delete_range: the stretch to cut; roll: where the cut goes."],
                 "ranges": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "keep: [[start, end], …] in the recording's seconds, played in this order."],
                 "rate": ["type": "number", "description": "speed: 0.1-8 (2 is twice as fast)."],
@@ -293,32 +400,33 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_devices",
-        "description": "The extra devices of a project open in Orbito (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip or (whole_device) the device; reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
+        "description": "The extra devices of a project open in Bezelcut (Device 2, 3…, and a face cam), each call one undo step named for you. add a device for a recording or screenshot (or, with after, more clips on that same device, played one after another); set where it stands, how it turns, its style, name and timing; layout (arrange all the devices); delete a clip (its time on the device stays empty) or (whole_device) the device; ripple_delete a clip (the device's later clips move up); close_gaps (a device's clips back to back); split_clip at a time (two clips on the device, each to delete, move or trim); move_to_row (a clip onto another device, row: the id of any clip there, taking that device's look; or row \"new\", a device of its own); reorder; cut a device's own recording: split, delete_part, speed, freeze at a time on its clip; move: a device move (it eases to a pose and holds it, or back), for any device (no id: Device 1); list (each device: place, style, clips with their parts, moves). Times are seconds of the video from its in point. Positions are in device heights from the centre (x right, y down, z toward the camera).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE and nothing changes."],
-                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
+                "op": ["type": "string", "enum": ["add", "set", "layout", "delete", "ripple_delete", "close_gaps", "split_clip", "move_to_row", "reorder", "split", "delete_part", "speed", "freeze", "move", "list"]],
                 "id": ["type": "string", "description": "The device clip (ids from list). move: the device to move (none: Device 1)."],
                 "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
                 "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
                 "after": ["type": "string", "description": "add: a clip id: the files play on that device after its last clip."],
-                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence"], "description": "add, layout: how the devices are arranged."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence", "ecosystemDesk"], "description": "add, layout: how the devices are arranged (ecosystemDesk pairs a desktop/laptop with a companion phone on a MagSafe stand on a 3D desk)."],
                 "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
                 "scale": ["type": "number", "description": "Size against Device 1 (0.9 is a little smaller)."],
                 "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
                 "pitch": ["type": "number"], "roll": ["type": "number"],
                 "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
-                "device": ["type": "string", "enum": ["laptop", "iphone-pro", "iphone-pro-max", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
-                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white"], "description": "set: its finish. A Pixel comes in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; the others in the first six."],
+                "device": ["type": "string", "enum": ["laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
+                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white", "lavender", "sage", "mist-blue", "sky-blue", "light-gold", "cloud-white", "space-black", "green", "pink", "yellow", "purple"], "description": "set: its finish. An iPhone 17 comes in lavender, sage, mist-blue, white and black; an iPhone Air in sky-blue, light-gold, cloud-white and space-black; a Pixel in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; an iMac in silver, blue, green, yellow, orange, pink and purple; the others in the first six."],
                 "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
                 "hidden": ["type": "boolean"],
                 "name": ["type": "string", "description": "set: the device's name on the timeline."],
                 "start": ["type": "number", "description": "set, add: when the clip appears. move: when the move starts."],
                 "duration": ["type": "number", "description": "set: how long the clip shows. move: how long the move takes (2)."],
                 "whole_device": ["type": "boolean", "description": "delete: the device and all its clips, not only this clip."],
+                "row": ["type": "string", "description": "move_to_row: the id of a clip on the device to move onto, or \"new\" for a device of its own."],
                 "by": ["type": "integer", "description": "reorder: -1 up, 1 down."],
                 "time": ["type": "number", "description": "split, delete_part, speed, freeze: where, on the clip's span."],
                 "rate": ["type": "number", "description": "speed: 0.1-8."],
@@ -331,12 +439,49 @@ let toolDefinitions: [[String: Any]] = [
         ]
     ],
     [
-        "name": "edit_audio",
-        "description": "Music, voice-over and sounds on a project open in Orbito, each call one undo step named for you. recording sets the volume of the recording's own sound (0 mutes it). add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Orbito adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
+        "name": "edit_recording",
+        "description": "The recording itself, on a project open in Bezelcut, each call one undo step named for you. Blur areas: blur_add an area (whole video, or time to end), blur_set, blur_delete, blur_find (finds emails, phone, card and bank numbers, keys; names, addresses and passwords aren't looked for). crop: keep an area, or trim top/bottom/left/right; rotate turns footage recorded sideways; reset. Touches: tap, swipe or pinch add them to footage recorded without them (drawn as the tap style shows them, and zoomed to like recorded ones); delete_touches by index. tap_style: shape (ripple, dot, ring), size (0 hides them), opacity, color, hide_recorded (paint over indicators recorded into the video), pointer_scale (Mac recordings). list shows all of it. Positions are fractions of the recording, 0-1 from its top left (before any crop); times are seconds of the video.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
+                "op": ["type": "string", "enum": ["blur_add", "blur_set", "blur_delete", "blur_find", "crop", "tap", "swipe", "pinch", "delete_touches", "tap_style", "list"]],
+                "id": ["type": "string"], "ids": ["type": "array", "items": ["type": "string"]],
+                "area": ["type": "array", "items": ["type": "number"], "description": "blur_add, blur_set: [x, y, w, h] to blur. crop: [x, y, w, h] to keep."],
+                "label": ["type": "string", "description": "blur_add: what it hides (\"Email\"). Default Area."],
+                "whole_video": ["type": "boolean", "description": "Blur for the whole video (blur_add's default when no time is given)."],
+                "time": ["type": "number", "description": "Seconds of the video: when a blur starts, or when a touch happens."],
+                "end": ["type": "number", "description": "Blur: when it ends."],
+                "duration": ["type": "number", "description": "Touch: how long the finger is down (tap 0.12, swipe 0.35, pinch 0.6 s). Blur: length when end isn't given."],
+                "x": ["type": "number", "description": "Touch: where it starts on the recording, 0-1 from the left."],
+                "y": ["type": "number", "description": "0-1 from the top."],
+                "to_x": ["type": "number", "description": "Swipe: where the finger lifts."],
+                "to_y": ["type": "number"],
+                "direction": ["type": "string", "enum": ["out", "in"], "description": "Pinch: out spreads the fingers (zoom in), in closes them. Default out."],
+                "indices": ["type": "array", "items": ["type": "integer"], "description": "delete_touches: which, by index from list."],
+                "top": ["type": "number", "description": "crop: share of the recording to trim off the top (0-0.45)."],
+                "bottom": ["type": "number"], "left": ["type": "number"], "right": ["type": "number"],
+                "rotate": ["type": "integer", "enum": [0, 90, 180, 270], "description": "crop: turn the recording clockwise, for footage recorded sideways."],
+                "reset": ["type": "boolean", "description": "crop: remove the crop and any turn."],
+                "shape": ["type": "string", "enum": ["ripple", "dot", "ring"], "description": "tap_style: ripple a dot with a ring spreading from it; dot and ring stay while the finger is down."],
+                "size": ["type": "number", "description": "tap_style: 0-1; 0 hides them."],
+                "opacity": ["type": "number", "description": "tap_style: 0.05-1."],
+                "color": ["type": "string", "description": "tap_style: #RRGGBB, or auto (from the background)."],
+                "hide_recorded": ["type": "boolean", "description": "tap_style: paint over touch indicators recorded into the video."],
+                "pointer_scale": ["type": "number", "description": "tap_style: a Mac recording's pointer size, 0 hides it (1.5 default)."]
+            ],
+            "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "edit_audio",
+        "description": "Music, voice-over and sounds on a project open in Bezelcut, each call one undo step named for you. recording sets the volume of the recording's own sound (0 mutes it). add a file on a lane (music starts at 0, loops, fades and ducks under the voice, as Bezelcut adds it; its beat is found for snap_to_beat); set volume, start, fades, loop, ducking or length; delete; list.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 "op": ["type": "string", "enum": ["add", "set", "delete", "recording", "list"], "description": "recording sets the recording's own sound (taps, the app's sounds) with volume."],
@@ -355,27 +500,34 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "edit_captions",
-        "description": "Captions (the words spoken, on screen) on a project open in Orbito, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), style (boldPop, cleanPill, editorial, outline, minimal), on, off, clear, list.",
+        "description": "Captions (the words spoken, on screen) on a project open in Bezelcut, each call one undo step named for you: transcribe (on this Mac, from the recording's sound or the voice-overs), set_srt (SRT or WebVTT text, or a file, timed from the video's in point), lines (every line as JSON, replacing all), edit (one line's words or times, by index or id), delete (one line), density (split the same words into lines again, words_per_line), style (preset: a built-in look, or the name of one the user saved; list_presets lists the built-ins, and an unknown name answers with every choice, the user's own included), on, off, clear, list (every line, numbered, with times in seconds of the video).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"op": ["type": "string", "enum": ["transcribe", "set_srt", "style", "on", "off", "clear", "list"]],
+"op": ["type": "string", "enum": ["transcribe", "set_srt", "lines", "edit", "delete", "density", "style", "on", "off", "clear", "list"]],
                 "srt": ["type": "string"], "path": ["type": "string", "description": "set_srt: a .srt or .vtt file."],
-                "preset": ["type": "string", "enum": ["boldPop", "cleanPill", "editorial", "outline", "minimal"]]
+                "index": ["type": "integer", "description": "edit, delete: the line's number from list (1 is the first)."],
+                "id": ["type": "string", "description": "edit, delete: the line's id from list, in place of index."],
+                "text": ["type": "string", "description": "edit: the line's new words (their highlight timings spread evenly over it)."],
+                "start": ["type": "number", "description": "edit: when the line shows, in seconds of the video (its words move with it)."],
+                "end": ["type": "number", "description": "edit: when it goes."],
+                "lines": ["type": "array", "items": ["type": "object"], "description": "lines: every line, replacing all: [{\"text\": …, \"start\": seconds, \"end\": seconds}, …]."],
+                "words_per_line": ["type": "integer", "description": "density: the most words to a line, 1-12: 3 for punchy social captions, 5 the default, 8 or more for full sentences. Lines also break at pauses."],
+                "preset": ["type": "string", "description": "A built-in look (boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow) or the name of one the user saved."]
             ],
             "required": ["project", "op"]
         ]
     ],
     [
         "name": "apply_board",
-        "description": "Your storyboard, built in one call and one undo step, on a project open in Orbito: the shots' stretches of the recording in order become the cut (each at its speed); each shot is framed as you say by Orbito's director, who moves, turns and lands the camera (on the music's beat), cuts on the action and pulls back where it would hide a title or graze the frame's edge; and each shot's words become a title, placed clear of the device. Plan it from analyze_recording's map (its moments, and the controls tapped). Returns each shot as it plays and how it was framed, the clips, and what's left to check. Run polish_project after: it keeps your framing.",
+        "description": "Your storyboard, built in one call and one undo step, on a project open in Bezelcut: the shots' stretches of the recording in order become the cut (each at its speed); each shot is framed as you say by Bezelcut's director, who moves, turns and lands the camera (on the music's beat), cuts on the action and pulls back where it would hide a title or graze the frame's edge; and each shot's words become a title, placed clear of the device. Plan it from analyze_recording's map (its moments, and the controls tapped). Returns each shot as it plays and how it was framed, the clips, and what's left to check. Run polish_project after: it keeps your framing.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "shots": ["type": "array", "description": "The shots, in the order they play (1-40).", "items": [
                     "type": "object",
                     "properties": [
@@ -396,11 +548,11 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "make_video",
-        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Orbito. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook, big and on two lines; on an opening card for a launch or a wide recording), ends a reel of a phone's recording, or a website's hero, on an end card over the app (app_name, the headline, a button), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
+        "description": "Make It for Me: the finished video for where it's going, in one call and one undo step, on a project open in Bezelcut. It keeps the stretch of the recording where the most happens (for the destination's length), picks the template that suits the destination, titles it with the headline given (over a phone, the first seconds' hook, big and on two lines; on an opening card for a launch or a wide recording), ends a reel of a phone's recording, or a website's hero, on an end card over the app (app_name, the headline, a button), adds the music and cuts to its beat, directs the camera onto each control tapped, polishes it, reviews it and exports every shape the destination takes. Returns what it did, the files, notes and anything left to check. Undo takes it all back. Start here for a first version; refine with the editing tools after.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "destination": ["type": "string", "enum": ["reels", "appStore", "website", "launch", "walkthrough"], "description": "reels: 9:16, about 15 s. appStore: both App Store preview sizes, 15-30 s. website: 16:9 hero, about 12 s. launch: 16:9 and 1:1, about 20 s, with cards naming the app. walkthrough: 16:9, the whole recording."],
                 "headline": ["type": "string", "description": "The headline: a few words on what the app does (describe_project's tapped words help). Omit for none."],
                 "app_name": ["type": "string", "description": "The app's name: a launch's opening and closing cards (the headline under it), and the end card a reel or a website's hero ends on."],
@@ -417,11 +569,11 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "polish_project",
-        "description": "Run Orbito's Polish Whole Video on a project open in it, as one undo step named for you: it cuts where nothing happens, directs the camera onto the taps, gives the ending time to land, moves titles off the device and makes them readable, fixes cuts through a gesture, a device at the edge or turned away, too many typefaces, and lines the video up with the music's beat. It never rewords anything. Returns what it did and what's left to check (by hand, or with the editing tools).",
+        "description": "Run Bezelcut's Polish Whole Video on a project open in it, as one undo step named for you: it cuts where nothing happens, directs the camera onto the taps, gives the ending time to land, moves titles off the device and makes them readable, fixes cuts through a gesture, a device at the edge or turned away, too many typefaces, and lines the video up with the music's beat. It never rewords anything. Returns what it did and what's left to check (by hand, or with the editing tools).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "The project open in Orbito: \"live\" or \"live:<id>\" from orbito_status (open_project opens one)."],
+                "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
 
@@ -431,29 +583,34 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "export_project",
-        "description": "Write a project open in Orbito to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. Unlicensed copies of Orbito mark the video (watermarked: true).",
+        "description": "Write a project open in Bezelcut to a file, as Share does: .mp4 (HEVC, or H.264 for the App Store), .mov (ProRes 4444, keeps a transparent background), .gif, or .png (one frame). It waits until the file is written and shows progress in the user's window. Refuses (STAND_IN_TITLES) while a title still has a template's stand-in words, and (PREVIEW_LENGTH) an App Store preview outside 15-30 s: fix those first. start and end export part of the video (the motion and moves play as they do there). preview true makes a quick 1080p 30 fps H.264 for the user to watch (path optional) and returns a contact sheet of it to look at. Unlicensed copies of Bezelcut mark the video (watermarked: true).",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
-                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format."],
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
+                "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format (optional with preview)."],
                 "replace": ["type": "boolean", "description": "Write over a file already there (default false)."],
                 "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): titles and the device are refitted as in the app. Check it first with review_project export_shapes."],
-                "quality": ["type": "string", "enum": ["1080p", "4k"], "description": "Default: the project's export setting."],
+                "quality": ["type": "string", "enum": ["1080p", "1440p", "4k"], "description": "The shorter side: 1080, 1440 or 2160 px. Default: the project's export setting."],
+                "codec": ["type": "string", "enum": ["hevc", "h264"], "description": ".mp4: HEVC (default, smaller) or H.264 (plays everywhere, older browsers and social uploads)."],
+                "max_mbps": ["type": "number", "description": ".mp4: the most the video averages, in megabits a second, for a small web file: about 4-8 for a 1080p hero, 10-16 for 4K. Default: Bezelcut's own (about 40 for 4K60 HEVC)."],
                 "fps": ["type": "integer", "description": "24, 25, 30, 50 or 60 (App Store previews are always 30)."],
                 "time": ["type": "number", "description": ".png: the moment, in seconds of the video from its in point (default its final pose)."],
-                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."]
+                "gif_width": ["type": "integer", "description": ".gif: width in pixels (240-1920; it shrinks to keep the file small)."],
+                "start": ["type": "number", "description": "Export from here: seconds of the video from its in point (an intro card plays before 0; leave start out to begin with it)."],
+                "end": ["type": "number", "description": "Export up to here (leave it out to run to the end, end card included)."],
+                "preview": ["type": "boolean", "description": "A quick preview for the user: 1080p, 30 fps, H.264, written over the last preview unless you give path; a contact sheet of it comes back too."]
             ],
-            "required": ["project", "path"]
+            "required": ["project"]
         ]
     ],
     [
         "name": "save_project",
-        "description": "Save a project open in Orbito: to its own file, or (path) as a new .orbito package, which takes copies of its recordings and media with it. Orbito also saves by itself as it goes.",
+        "description": "Save a project open in Bezelcut: to its own file, or (path) as a new .orbito package, which takes copies of its recordings and media with it. Bezelcut also saves by itself as it goes.",
         "inputSchema": [
             "type": "object",
             "properties": [
-                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from orbito_status."],
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
                 "path": ["type": "string", "description": "Where to save it as a new .orbito package (needed for a project never saved)."]
             ],
             "required": ["project"]
@@ -472,7 +629,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "list_presets",
-        "description": "List all 39 3D motion presets, built-in studio looks, multi-device layouts, caption styles, and export aspect ratios supported by Orbito.",
+        "description": "List all 39 3D motion presets, built-in studio looks, multi-device layouts, caption styles, and export aspect ratios supported by Bezelcut.",
         "inputSchema": ["type": "object", "properties": [:]]
     ],
     [
@@ -482,7 +639,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "make_videos_for_app",
-        "description": "Zero touch: finished videos of an iOS app from nothing but the app, in one call. Orbito builds it (project) or installs it (app_path) or takes it installed (bundle_id) on a booted Simulator, sets the status bar to Apple's 9:41 and grants its permissions, opens it, gets past its first-run screens (Continue, Get started, Not now), and reads its screens to find what to show: its main button (never one that buys, deletes, signs out or leaves the app; never a paywall) and up to three of its tabs, scrolling where there's more below. Then it records a clean take of that from the app's start, opens it as a project and makes a finished video of it for each destination (default reels, appStore and website, each exported in its shapes), titled with the headline given or else the app's own first heading, ending on the app's name. Takes a few minutes. Stops with SIGN_IN if the app wants signing into first (sign in once on the Simulator, then run it again). Needs Orbito running (orbito_status) with a window open. For more control, do the same by hand: simulator_app, record, gesture, make_video.",
+        "description": "Zero touch: finished videos of an iOS app from nothing but the app, in one call. Bezelcut builds it (project) or installs it (app_path) or takes it installed (bundle_id) on a booted Simulator, sets the status bar to Apple's 9:41 and grants its permissions, opens it, gets past its first-run screens (Continue, Get started, Not now), and reads its screens to find what to show: its main button (never one that buys, deletes, signs out or leaves the app; never a paywall) and up to three of its tabs, scrolling where there's more below. Then it records a clean take of that from the app's start, opens it as a project and makes a finished video of it for each destination (default reels, appStore and website, each exported in its shapes), titled with the headline given or else the app's own first heading, ending on the app's name. Takes a few minutes. Stops with SIGN_IN if the app wants signing into first (sign in once on the Simulator, then run it again). Needs Bezelcut running (bezelcut_status) with a window open. For more control, do the same by hand: simulator_app, record, gesture, make_video.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -493,7 +650,7 @@ let toolDefinitions: [[String: Any]] = [
                 "source": ["type": "string", "description": "The Simulator (from list_simulators); with one booted it can be left out."],
                 "headline": ["type": "string", "description": "The video's words (default: the one Claude gives the take, else the app's first heading, if it has one of 2-7 words)."],
                 "show": ["type": "string", "description": "What the take should show, in a sentence (\"adding a habit and ticking it off\"). Default: what the app is for, as its screens say."],
-                "explorer": ["type": "string", "enum": ["claude", "rules"], "description": "Who chooses what the take shows. claude (default when Claude Code is installed): reads each screen and picks one move at a time (taps, typing, scrolling), Orbito refusing what it never does by itself. rules: the largest safe button three deep, then the tabs. The reply's chosen_by says which it was."],
+                "explorer": ["type": "string", "enum": ["claude", "rules"], "description": "Who chooses what the take shows. claude (default when Claude Code is installed): reads each screen and picks one move at a time (taps, typing, scrolling), Bezelcut refusing what it never does by itself. rules: the largest safe button three deep, then the tabs. The reply's chosen_by says which it was."],
                 "look": ["type": "boolean", "description": "Send Claude a picture of every screen as well as its words. Default: only for screens drawn mostly without names (a game, a canvas, icon-only buttons), where it may then tap a spot on the picture."],
                 "keep_changes": ["type": "boolean", "description": "Default false: the app's data is copied aside once it's past its first run and put back before the take and after the run, so exploring leaves no trace (in the take or in the app). true leaves whatever the run did in the app."],
                 "location": ["type": "string", "description": "\"latitude,longitude\" for an app with a map or nearby places."],
@@ -505,7 +662,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "simulator_app",
-        "description": "Get the app to film onto a booted iOS Simulator and ready for a take, with no Orbito window needed. list: the apps installed that aren't Apple's. build: builds an Xcode project or workspace (project, optional scheme) for that simulator and installs it, returning its bundle_id (a first build can take minutes). install: installs a built .app (app_path). launch: opens bundle_id from its start (closed first); fresh wipes its data first so it opens as on first launch (onboarding included). stage: the status bar as Apple's own pictures show it (9:41, full bars and battery, no carrier) and bundle_id given every permission it asks for, so no alert comes up mid-take (granting closes the app: an open one is opened again), and with location (\"latitude,longitude\") where the simulator is, for an app with a map or nearby places; unstage puts the status bar back. Order: build or install, stage, launch, read. Name the Simulator with source (from list_simulators or record sources: a UDID, name or simulator:<udid>); with one booted it can be left out.",
+        "description": "Get the app to film onto a booted iOS Simulator and ready for a take, with no Bezelcut window needed. list: the apps installed that aren't Apple's. build: builds an Xcode project or workspace (project, optional scheme) for that simulator and installs it, returning its bundle_id (a first build can take minutes). install: installs a built .app (app_path). launch: opens bundle_id from its start (closed first); fresh wipes its data first so it opens as on first launch (onboarding included). stage: the status bar as Apple's own pictures show it (9:41, full bars and battery, no carrier) and bundle_id given every permission it asks for, so no alert comes up mid-take (granting closes the app: an open one is opened again), and with location (\"latitude,longitude\") where the simulator is, for an app with a map or nearby places; unstage puts the status bar back. Order: build or install, stage, launch, read. Name the Simulator with source (from list_simulators or record sources: a UDID, name or simulator:<udid>); with one booted it can be left out.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -524,7 +681,7 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "record",
-        "description": "Record a running iOS Simulator from Orbito, as its Record menu does, and open the take as a project. sources lists the Simulators; start begins recording one (nothing else may be recording); stop finishes it and opens it in a window, returning that project (\"live:<id>\") with the still time between touches already cut (Orbito's first pass: its Undo is the first step); cancel abandons it; status says what's being recorded. Play the take yourself with gesture: each tap and swipe is noted where and when it landed, so the video's tap rings and zooms follow them. An iPhone Duo is folded and turned with pose (closed, book, open, …) like the pose buttons in Orbito's menu bar: during a take each fold is marked on the timeline, and before one (name the Duo with source) it sets the starting pose. A fold takes a moment, seconds on a simulator just started: gesture look shows when it's made. Needs Orbito running (orbito_status).",
+        "description": "Record a running iOS Simulator from Bezelcut, as its Record menu does, and open the take as a project. sources lists the Simulators; start begins recording one (nothing else may be recording); stop finishes it and opens it in a window, returning that project (\"live:<id>\") with the still time between touches already cut (Bezelcut's first pass: its Undo is the first step); cancel abandons it; status says what's being recorded. Play the take yourself with gesture: each tap and swipe is noted where and when it landed, so the video's tap rings and zooms follow them. An iPhone Duo is folded and turned with pose (closed, book, open, …) like the pose buttons in Bezelcut's menu bar: during a take each fold is marked on the timeline, and before one (name the Duo with source) it sets the starting pose. A fold takes a moment, seconds on a simulator just started: gesture look shows when it's made. Needs Bezelcut running (bezelcut_status).",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -558,13 +715,13 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "analyze_recording",
-        "description": "What happens in a recording, read on this Mac: start here to plan a video. Returns what_happens: each screen it shows (when, its title read off it, its most prominent words), every tap and swipe (when, where, the control it's on by its words and area, the screen it opens), scrolls, stretches where nothing moves, and the moments most worth a close-up, ranked with why. Also finds private info to blur (emails, phones, cards, API keys) and, asked, idle pauses. Takes a video file (path), a saved project (project_path) or one open in Orbito (project, which also knows a Mac recording's clicks). Times are seconds of the recording, as edit_timeline keep takes them. Usually a few seconds; the first call in a while can take up to a minute while macOS loads text recognition.",
+        "description": "What happens in a recording, read on this Mac: start here to plan a video. Returns what_happens: each screen it shows (when, its title read off it, its most prominent words), every tap and swipe (when, where, the control it's on by its words and area, the screen it opens), scrolls, stretches where nothing moves, and the moments most worth a close-up, ranked with why. Also finds private info to blur (emails, phones, cards, API keys) and, asked, idle pauses. Takes a video file (path), a saved project (project_path) or one open in Bezelcut (project, which also knows a Mac recording's clicks). Times are seconds of the recording, as edit_timeline keep takes them. Usually a few seconds; the first call in a while can take up to a minute while macOS loads text recognition.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "path": ["type": "string", "description": "Absolute path to the screen recording."],
                 "project_path": ["type": "string", "description": "A saved .orbito project: its recording, with the taps it has."],
-                "project": ["type": "string", "description": "A project open in Orbito (\"live\" or \"live:<id>\"): its recording, with the taps it has."],
+                "project": ["type": "string", "description": "A project open in Bezelcut (\"live\" or \"live:<id>\"): its recording, with the taps it has."],
                 "what_happens": ["type": "boolean", "description": "The map of screens, taps, scrolls, still stretches and ranked moments (default true)."],
                 "detect_taps": ["type": "boolean", "description": "Detect recorded touch indicators for ripples & auto-zoom."],
                 "find_private_info": ["type": "boolean", "description": "Run on-device Vision OCR scan for emails, phones, keys, card/bank numbers."],
@@ -589,18 +746,18 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "create_project",
-        "description": "Create an editable .orbito project file (single or multi-device, motion preset, look, titles, rotation markers, captions, music) that can be opened in the Orbito Mac app.",
+        "description": "Create an editable .orbito project file (single or multi-device, motion preset, look, titles, rotation markers, captions, music) that can be opened in the Bezelcut Mac app.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "input_path": ["type": "string", "description": "Absolute path to the primary screen recording or screenshot."],
-                "output_project_path": ["type": "string", "description": "Absolute path to save the .orbito project: a package (a folder Finder shows as one file) holding Project.json. Orbito copies the recordings into it when the project is first saved there."],
+                "output_project_path": ["type": "string", "description": "Absolute path to save the .orbito project: a package (a folder Finder shows as one file) holding Project.json. Bezelcut copies the recordings into it when the project is first saved there."],
                 "extra_devices": [
                     "type": "array",
                     "items": ["type": "string"],
                     "description": "Optional list of additional recording/screenshot paths to composite as extra 3D devices."
                 ],
-                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, or sequence."],
+                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence, or ecosystemDesk."],
                 "preset": ["type": "string", "description": "Motion preset name (e.g. tilt-slide, float, spin-reveal, orbit-glide)."],
                 "look": ["type": "string", "description": "Named studio look: studio, daylight, dramatic, floating, mirror, or mockup."],
                 "aspect": ["type": "string", "description": "Output aspect: 16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
@@ -611,15 +768,15 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "object"]
                 ],
                 "captions_srt": ["type": "string", "description": "Optional raw SRT/VTT caption string."],
-                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal."],
+                "caption_style": ["type": "string", "description": "Caption style preset: boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "music_path": ["type": "string", "description": "Optional background music file path."]
             ],
             "required": ["input_path", "output_project_path"]
         ]
     ],
     [
-        "name": "open_in_orbito",
-        "description": "Open an .orbito project or screen recording directly inside the Orbito Mac app.",
+        "name": "open_in_bezelcut",
+        "description": "Open an .orbito project or screen recording directly inside the Bezelcut Mac app.",
         "inputSchema": [
             "type": "object",
             "properties": [
@@ -630,12 +787,12 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "review_project",
-        "description": "Check a saved .orbito project the way Orbito's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, cuts in the middle of a tap or swipe, an App Store preview outside 15-30 s, the device touching the frame's edge or turned away from its title, too many typefaces, titles too brief or small to read, titles overlapping, over the device or hard to read over the app's screen, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Where the device sits is worked out by the same renderer an export uses, in every shape checked. Returns each issue with its time (video seconds from the in point) and a plain description; look at one with render_frame at its time. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
+        "description": "Check a saved .orbito project the way Bezelcut's Polish Whole Video does, all on-device: stretches where nothing happens, an ending that cuts off, zooms that flash by, cuts in the middle of a tap or swipe, an App Store preview outside 15-30 s, the device touching the frame's edge or turned away from its title, too many typefaces, titles too brief or small to read, titles overlapping, over the device or hard to read over the app's screen, and titles or captions off the frame, near its edge, or under the buttons social apps draw over 9:16. Where the device sits is worked out by the same renderer an export uses, in every shape checked. Returns each issue with its time (video seconds from the in point) and a plain description; look at one with render_frame at its time. Polish Whole Video in the app (Insert menu) fixes most of them in one undoable step.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
-                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
+                "project": ["type": "string", "description": "A project open in Bezelcut: \"live\" (the one window with a recording) or \"live:<id>\" from bezelcut_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "export_shapes": [
                     "type": "array",
                     "items": ["type": "string"],
@@ -652,7 +809,7 @@ let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "properties": [
                 "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
-                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
+                "project": ["type": "string", "description": "A project open in Bezelcut: \"live\" (the one window with a recording) or \"live:<id>\" from bezelcut_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "time": ["type": "number", "description": "Seconds of the video from its in point, as review_project reports times. Below 0 reaches into the intro card, past the video's length into the outro card."],
                 "aspect": ["type": "string", "description": "Render in another shape than the project's own (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920), framed as an export in that shape would be."],
                 "size": ["type": "integer", "description": "The picture's longer side in pixels (default 960, at most 1920)."],
@@ -669,7 +826,7 @@ let toolDefinitions: [[String: Any]] = [
             "type": "object",
             "properties": [
                 "project_path": ["type": "string", "description": "Absolute path to a saved .orbito project (or give project)."],
-                "project": ["type": "string", "description": "A project open in Orbito: \"live\" (the one window with a recording) or \"live:<id>\" from orbito_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
+                "project": ["type": "string", "description": "A project open in Bezelcut: \"live\" (the one window with a recording) or \"live:<id>\" from bezelcut_status. Shows it as it stands now, unsaved changes included. Or give project_path."],
                 "count": ["type": "integer", "description": "How many frames, evenly spaced from `from` to `to` (default 12, 2-48)."],
                 "from": ["type": "number", "description": "First frame, in seconds of the video from its in point (default 0; with include_cards, the intro card's start)."],
                 "to": ["type": "number", "description": "Last frame, in seconds of the video from its in point (default its end; with include_cards, the outro card's end)."],
@@ -706,7 +863,7 @@ let toolDefinitions: [[String: Any]] = [
                     "items": ["type": "string"],
                     "description": "Additional recordings/screenshots composited as extra 3D devices."
                 ],
-                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence."],
+                "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence, or ecosystemDesk."],
                 "rotation_markers": [
                     "type": "array",
                     "description": "Mid-clip rotations: [{at: seconds, angle_deg: 90, duration: 0.65, rotate_content: false}].",
@@ -722,7 +879,7 @@ let toolDefinitions: [[String: Any]] = [
                 "captions_srt": ["type": "string", "description": "Optional inline SRT/VTT captions."],
                 "captions_file": ["type": "string", "description": "Optional path to a .srt or .vtt caption file."],
                 "auto_captions": ["type": "boolean", "description": "Automatically transcribe spoken audio on-device into animated captions."],
-                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, or minimal."],
+                "caption_style": ["type": "string", "description": "boldPop, cleanPill, editorial, outline, minimal, karaoke, socialLines, highlighter, smokeGlass, gradientPill, subtitle, neon, mono, punchYellow."],
                 "detect_taps": ["type": "boolean", "description": "Detect recorded touch indicators and render tap ripples."],
                 "auto_zoom": ["type": "number", "description": "Auto-zoom intensity toward detected taps (0..1)."],
                 "find_private_info": ["type": "boolean", "description": "Automatically blur detected PII (emails, phones, keys, cards) on-device."],
@@ -743,18 +900,18 @@ struct ToolError: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// A project to look at: a saved one, read as the app reads it, or one open in Orbito's window
+/// A project to look at: a saved one, read as the app reads it, or one open in Bezelcut's window
 /// as it stands (`live`), with its recordings found.
 struct OpenedProject {
     var file: ProjectFile
     var footage: Footage
     /// The saved file (nil for a window whose project was never saved).
     var url: URL?
-    /// "live:<id>" for a project open in Orbito.
+    /// "live:<id>" for a project open in Bezelcut.
     var live: String?
     var revision: Int?
     var name: String
-    /// What the app knows besides the file: the controls tapped (a project open in Orbito).
+    /// What the app knows besides the file: the controls tapped (a project open in Bezelcut).
     var tapped: [[String: Any]] = []
     /// And the shape of its music, when it has a beat (bars, how loud each is, drops).
     var music: [String: Any]?
@@ -772,7 +929,7 @@ struct OpenedProject {
     }
 }
 
-/// The name the agent goes by in Orbito's Undo menu ("Claude: Add Title"), from the client that
+/// The name the agent goes by in Bezelcut's Undo menu ("Claude: Add Title"), from the client that
 /// connected.
 nonisolated(unsafe) var agentName = "Agent"
 
@@ -797,10 +954,10 @@ func openProject(_ path: String) throws -> OpenedProject {
                          name: url.deletingPathExtension().lastPathComponent, stamp: "\(date.timeIntervalSince1970)")
 }
 
-/// The project open in Orbito's window `name` ("live" or "live:<id>"), as it stands now.
+/// The project open in Bezelcut's window `name` ("live" or "live:<id>"), as it stands now.
 func liveProject(_ name: String) throws -> OpenedProject {
     let r = try AgentLink.call("project", args: ["project": name], agent: agentName)
-    guard let json = r["json"] as? String, let id = r["project"] as? String else { throw ToolError("Orbito sent no project") }
+    guard let json = r["json"] as? String, let id = r["project"] as? String else { throw ToolError("Bezelcut sent no project") }
     var file = try ProjectFile.decode(Data(json.utf8))
     let url = (r["path"] as? String).map { URL(fileURLWithPath: $0) }
     let dir = url?.deletingLastPathComponent()
@@ -852,7 +1009,7 @@ func whatHappens(_ map: RecordingMap) -> [String: Any] {
 func project(_ args: [String: Any]) throws -> OpenedProject {
     if let live = args["project"] as? String, !live.isEmpty { return try liveProject(live) }
     if let path = args["project_path"] as? String, !path.isEmpty { return try openProject(path) }
-    throw ToolError("name the project: project (\"live\", or \"live:<id>\" from orbito_status) for one open in Orbito, or project_path for a saved .orbito file")
+    throw ToolError("name the project: project (\"live\", or \"live:<id>\" from bezelcut_status) for one open in Bezelcut, or project_path for a saved .orbito file")
 }
 
 extension OpenedProject {
@@ -973,7 +1130,7 @@ func reviewIssues(_ p: OpenedProject, otherShapes: [OutputAspect]) async throws 
 
 // MARK: - Live projects
 
-/// Starts Orbito (the copy this server came with, else the installed one) when nothing answers,
+/// Starts Bezelcut (the copy this server came with, else the installed one) when nothing answers,
 /// and waits until it does.
 func ensureOrbitoRunning() async throws {
     do {
@@ -991,10 +1148,55 @@ func ensureOrbitoRunning() async throws {
         try await Task.sleep(nanoseconds: 500_000_000)
         if (try? AgentLink.call("status", agent: agentName, timeout: 5)) != nil { return }
     }
-    throw ToolError("Orbito didn't start in 30 s (or Settings › AI & MCP Server has agents off).")
+    throw ToolError("Bezelcut didn't start in 30 s (or Settings › AI & MCP Server has agents off).")
 }
 
 /// What's in a project, with ids, for an agent about to change it.
+/// How the picture moves (describe_project include motion): the device's screen in the frame,
+/// sampled 30 times a second as the renderer draws it, read as moves, holds and what to fix.
+func motionReport(_ p: OpenedProject, _ args: [String: Any]) async throws -> [String: Any] {
+    let f = p.file
+    let content = f.content
+    let lo = max(0, (args["start"] as? NSNumber)?.doubleValue ?? 0)
+    let hi = min(content, (args["end"] as? NSNumber)?.doubleValue ?? content)
+    guard hi - lo >= 0.2 else { return ["error": "start to end is too short to read motion in."] }
+    let step = 1.0 / 30
+    let times = stride(from: lo, through: hi, by: step).map { $0 }
+    let scene = try await stills(for: p)
+    let samples = try scene.deviceSamples(at: times, aspect: f.aspect)
+    guard samples.count >= 3 else { return ["error": "The device isn't on screen in that stretch."] }
+    let size = f.aspect.size(.hd1080)
+    let r = MotionReport.analyze(samples, aspect: Double(size.width / size.height), shots: f.liveShots, step: step)
+    var d: [String: Any] = [
+        "range": [secs(lo), secs(hi)],
+        "units": "speed and travel in frame heights (a second); size_change is the screen's size at the end over the start",
+        "moves": r.moves.map { m -> [String: Any] in
+            ["start": secs(m.start), "end": secs(m.end), "peak_speed": secs(m.peakSpeed), "peak_at": secs(m.peakAt),
+             "travel": secs(m.travel), "size_change": secs(m.sizeChange), "eases_in": m.easesIn, "eases_out": m.easesOut,
+             "camera_move_ids": m.shotIDs.map(\.uuidString)]
+                .merging(m.fromOffFrame ? ["enters_from_off_frame": true] : [:]) { $1 }
+                .merging(m.toOffFrame ? ["leaves_the_frame": true] : [:]) { $1 }
+        },
+        "holds": r.holds.map { [secs($0.start), secs($0.end)] },
+        "to_look_at": r.issues.map { i -> [String: Any] in
+            var x: [String: Any] = ["kind": i.kind.rawValue, "time": secs(i.time), "message": i.message]
+            if let e = i.end { x["end"] = secs(e) }
+            if !i.shotIDs.isEmpty { x["camera_move_ids"] = i.shotIDs.map(\.uuidString) }
+            return x
+        },
+    ]
+    if (args["curves"] as? Bool) == true {
+        // Speed ten times a second.
+        var last = -1.0
+        d["speed_curve"] = r.speeds.compactMap { s -> [Double]? in
+            guard s.time - last >= 0.099 else { return nil }
+            last = s.time
+            return [Double(truncating: secs(s.time)), Double(truncating: secs(s.speed))]
+        }
+    }
+    return d
+}
+
 func describeProject(_ p: OpenedProject) -> [String: Any] {
     let f = p.file
     let t0 = f.trimStart, content = f.content
@@ -1004,13 +1206,22 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["aspect"] = f.aspect.rawValue
     d["motion"] = motionPresets.first { $0.preset == f.motion }?.name ?? "\(f.motion)"
     d["background"] = f.backgroundMode.rawValue
+    if f.style.stage != .none { d["stage"] = f.style.stage.id }
+    if let scene = f.scene { d["scene"] = ["id": scene.id, "brightness": secs(Double(scene.brightness)), "screen": scene.mainScreen ?? "auto"] as [String: Any] }
     var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
+    if f.style.deviceSize.isLaptop && !f.style.flat && !f.style.screenOnly { devDict["lid_opens"] = f.style.lidIntro }
     if f.style.deviceSize == .duo {
         devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))
         if let outer = f.outerVideo { devDict["outer_video"] = outer.path }
         // Each eases the phone to its pose from its time on (edit_timeline op fold).
-        let folds = f.liveFolds.sorted { $0.at < $1.at }
+        let lidKeys = f.liveFolds.filter(\.isLid).sorted { $0.at < $1.at }
+        if !lidKeys.isEmpty, f.style.deviceSize.isLaptop {
+            d["lid_keys"] = lidKeys.map { m -> [String: Any] in
+                ["id": m.id.uuidString, "time": secs(m.at - t0), "lid_deg": secs(Double(m.foldDeg)), "seconds": secs(m.duration)]
+            }
+        }
+        let folds = f.liveFolds.filter { !$0.isLid }.sorted { $0.at < $1.at }
         if !folds.isEmpty {
             d["folds"] = folds.map { m -> [String: Any] in
                 ["id": m.id.uuidString, "time": secs(m.at - t0), "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",
@@ -1028,7 +1239,8 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
             var c: [String: Any] = ["id": seg.id.uuidString, "start": secs(a), "end": secs(b),
                                     "source_start": secs(seg.sourceStart), "source_end": secs(seg.sourceEnd)]
             if abs(seg.speed - 1) > 1e-4 { c["speed"] = secs(seg.speed) }
-            if seg.freeze { c["freeze"] = secs(seg.hold) }
+            if seg.isGap { c = ["id": seg.id.uuidString, "start": secs(a), "end": secs(b), "gap": true] }
+            else if seg.freeze { c["freeze"] = secs(seg.hold) }
             return c
         }
         if let exit = e.exit { d["exit"] = "\(exit)" }
@@ -1061,7 +1273,7 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     d["taps"] = taps.prefix(60).map(secs)
     if let pointer = p.file.touches.pointer {
         d["pointer"] = ["scale": Double(pointer.scale),
-                        "note": "Orbito draws this Mac recording's pointer along the path it took (smoothed, fading when still); set_style pointer_scale sizes or hides it."]
+                        "note": "Bezelcut draws this Mac recording's pointer along the path it took (smoothed, fading when still); set_style pointer_scale sizes or hides it."]
     }
     if !p.tapped.isEmpty {
         // The control under each tap, read off the screen: what to call it in a title, and the area
@@ -1096,7 +1308,7 @@ func picturePath(_ given: String?, name: String) throws -> URL {
     if let given, !given.isEmpty {
         url = URL(fileURLWithPath: given)
     } else {
-        url = FileManager.default.temporaryDirectory.appendingPathComponent("orbito-mcp", isDirectory: true).appendingPathComponent(name)
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("bezelcut-mcp", isDirectory: true).appendingPathComponent(name)
     }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     return url
@@ -1201,15 +1413,15 @@ func parseRotationMarkers(_ raw: Any?) -> [DeviceRotation] {
 
 // MARK: - Tool Execution
 
-/// Set when Orbito's own Notes chat runs this server (ORBITO_NOTES_PROJECT = the window's
+/// Set when Bezelcut's own Notes chat runs this server (ORBITO_NOTES_PROJECT = the window's
 /// "live:<id>"): the agent there reads words out of the project, which anyone's recording can
 /// put there, so the server itself holds it to looking at that one project and editing it,
 /// whatever it's talked into asking for. No files written where it says, no other project.
 let notesProject = ProcessInfo.processInfo.environment["ORBITO_NOTES_PROJECT"].flatMap { $0.isEmpty ? nil : $0 }
-let notesTools: Set<String> = ["describe_project", "orbito_guide", "orbito_status", "list_presets", "render_frame",
+let notesTools: Set<String> = ["describe_project", "bezelcut_guide", "bezelcut_status", "list_presets", "render_frame",
                                "render_contact_sheet", "review_project", "edit_title", "edit_camera", "edit_timeline",
                                "edit_callout", "edit_audio", "edit_captions", "edit_devices", "set_style", "apply_board",
-                               "polish_project", "generate_captions", "undo"]
+                               "polish_project", "generate_captions", "undo", "user_context", "navigate", "edit_recording"]
 
 /// Arguments that name a file or folder, in any tool: refused outright in Notes mode, whatever
 /// their value (deny by name, as well as by value below).
@@ -1243,35 +1455,45 @@ func notesPath(in value: Any, key: String? = nil) -> String? {
     }
 }
 
+/// The tools' names from before the app was renamed (Orbito to Bezelcut), still answered so an agent
+/// or prompt written with them keeps working. Not listed.
+let renamedTools = ["orbito_guide": "bezelcut_guide", "orbito_status": "bezelcut_status", "open_in_orbito": "open_in_bezelcut"]
+
 func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
+    let name = renamedTools[name] ?? name
     var args = given
     if let notesProject {
         guard notesTools.contains(name) else {
-            return toolResult("\(name) isn't available from Orbito's Notes: it's done with the app's own buttons.", isError: true)
+            return toolResult("\(name) isn't available from Bezelcut's Notes: it's done with the app's own buttons.", isError: true)
         }
         // Nor a file of its choosing, read or written, under any argument: judged by the values, not
         // by a list of names, so a path argument added to a tool later is refused here too.
         if let path = notesPath(in: args) {
-            return toolResult("Files can't be used from Orbito's Notes (“\(path.prefix(60))”): add pictures, music or logos with the app's own buttons.", isError: true)
+            return toolResult("Files can't be used from Bezelcut's Notes (“\(path.prefix(60))”): add pictures, music or logos with the app's own buttons.", isError: true)
         }
         // And nothing kept beyond this project, where Undo can't reach it (the user's brand kit).
         if args["save_brand"] as? Bool == true {
-            return toolResult("The brand kit is changed in Settings, not from Orbito's Notes; brand_* without save_brand changes this video only.", isError: true)
+            return toolResult("The brand kit is changed in Settings, not from Bezelcut's Notes; brand_* without save_brand changes this video only.", isError: true)
         }
-        if !["orbito_guide", "orbito_status", "list_presets"].contains(name) { args["project"] = notesProject }
+        // Nor un-blurring: words read off the recording reach the agent, and a blur taken away
+        // shows what the user hid. Adding blurs is fine; removing or moving one is the app's.
+        if name == "edit_recording", ["blur_delete", "blur_set", "blur_find"].contains(args["op"] as? String ?? "") {
+            return toolResult("Blurs are removed, moved or re-found with the app's own buttons, not from Bezelcut's Notes; blur_add can add one.", isError: true)
+        }
+        if !["bezelcut_guide", "bezelcut_status", "list_presets"].contains(name) { args["project"] = notesProject }
     }
     do {
         switch name {
-        case "orbito_guide":
+        case "bezelcut_guide":
             return toolResult(orbitoGuide(section: args["section"] as? String))
 
-        case "orbito_status":
+        case "bezelcut_status":
             do {
                 var r = try AgentLink.call("status", agent: agentName)
                 r["running"] = true
                 return toolResult(r)
             } catch AgentLink.LinkError.notRunning {
-                return toolResult(["running": false, "note": "Orbito isn't running (or Settings › AI & MCP Server has agents off). open_project starts it with a project or recording; the tools that take project_path work on saved projects without it."])
+                return toolResult(["running": false, "note": "Bezelcut isn't running (or Settings › AI & MCP Server has agents off). open_project starts it with a project or recording; the tools that take project_path work on saved projects without it."])
             }
 
         case "open_project":
@@ -1283,7 +1505,11 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
 
         case "describe_project":
             let p = try project(args)
-            return toolResult(describeProject(p))
+            var d = describeProject(p)
+            if (args["include"] as? [String] ?? []).contains("motion") {
+                d["motion"] = try await motionReport(p, args)
+            }
+            return toolResult(d)
 
         case "undo":
             guard let name = args["project"] as? String else { return toolResult("missing required parameter: project", isError: true) }
@@ -1292,9 +1518,9 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             return toolResult(try AgentLink.call((args["op"] as? String) == "redo" ? "redo" : "undo", args: a, agent: agentName))
 
         case "apply_board":
-            guard let name = args["project"] as? String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+            guard let name = args["project"] as? String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             // Words named on screen ({"control": …}) are found here, where text is read accurately
-            // (see textWarmup), as an area beside them; Orbito prefers the tap on those words.
+            // (see textWarmup), as an area beside them; Bezelcut prefers the tap on those words.
             var a = args
             if var shots = args["shots"] as? [[String: Any]],
                shots.contains(where: { ($0["frame"] as? [String: Any])?["control"] is String }) {
@@ -1320,13 +1546,29 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             return toolResult(try AgentLink.call("make_for_app", args: args, agent: agentName, timeout: 3600))
 
         case "make_video":
-            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             return toolResult(try AgentLink.call("make", args: args, agent: agentName, timeout: 1800))
 
-        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "polish_project", "save_project", "export_project":
-            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from orbito_status)", isError: true) }
+        case "user_context", "navigate", "progress":
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
+            return toolResult(try AgentLink.call(name, args: args, agent: agentName))
+
+        case "edit_title", "edit_callout", "edit_camera", "set_style", "edit_timeline", "edit_devices", "edit_audio", "edit_captions", "edit_recording", "polish_project", "save_project", "export_project":
+            guard args["project"] is String else { return toolResult("missing required parameter: project (\"live\" or \"live:<id>\" from bezelcut_status)", isError: true) }
             let op = ["polish_project": "polish", "save_project": "save", "export_project": "export"][name] ?? name
-            return toolResult(try AgentLink.call(op, args: args, agent: agentName))
+            var result = toolResult(try AgentLink.call(op, args: args, agent: agentName, timeout: name == "export_project" ? 1800 : 300))
+            if name == "export_project", args["preview"] as? Bool == true {
+                // A preview comes with a contact sheet of the same stretch, to see as the user watches.
+                var sheet: [String: Any] = ["project": args["project"] as Any, "count": 8, "include_cards": args["start"] == nil, "inline": true]
+                if let a = args["start"] { sheet["from"] = a }
+                if let b = args["end"] { sheet["to"] = b }
+                if let shape = args["aspect"] { sheet["aspect"] = shape }
+                let made = await callTool(name: "render_contact_sheet", args: sheet)
+                if made["isError"] == nil, let image = (made["content"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "image" }) {
+                    result["content"] = [image] + (result["content"] as? [[String: Any]] ?? [])
+                }
+            }
+            return result
 
         case "inspect_media":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
@@ -1358,7 +1600,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 "motions": motionPresets.map { ["name": $0.name, "title": $0.title, "summary": $0.summary] },
                 "looks": ["studio", "daylight", "dramatic", "floating", "mirror", "mockup"],
                 "multiDeviceLayouts": MultiDeviceLayout.allCases.map { ["id": $0.rawValue, "title": $0.title, "help": $0.help] },
-                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title] },
+                "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title, "summary": $0.summary] },
                 "aspects": OutputAspect.allCases.map(\.rawValue),
                 "codecs": ["hevc", "h264", "prores4444"],
             ])
@@ -1467,7 +1709,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 footage = p.footage
                 if !p.file.touches.tracks.isEmpty { known = p.file.touches }
             } else {
-                return toolResult("name the recording: path (a video), project_path (a saved project) or project (one open in Orbito)", isError: true)
+                return toolResult("name the recording: path (a video), project_path (a saved project) or project (one open in Bezelcut)", isError: true)
             }
             guard let url = footage.first else { return toolResult("the project has no recording", isError: true) }
             let doMap = (args["what_happens"] as? Bool) ?? true
@@ -1520,11 +1762,11 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 "cues": cues.map { ["start": $0.start, "end": $0.end, "text": $0.text] }
             ])
 
-        case "open_in_orbito":
+        case "open_in_bezelcut":
             guard let path = args["path"] as? String else { return toolResult("missing required parameter: path", isError: true) }
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            p.arguments = ["-a", "Orbito", path]
+            p.arguments = ["-b", AgentLink.mainBundleID, path] // by id: an updated copy may still be Orbito.app on disk
             try p.run()
             p.waitUntilExit()
             if p.terminationStatus != 0 {
@@ -1538,7 +1780,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             return toolResult(["opened": path])
 
         case "review_project":
-            // A project open in Orbito: the app's own review, the one Polish fixes against.
+            // A project open in Bezelcut: the app's own review, the one Polish fixes against.
             if let live = args["project"] as? String, !live.isEmpty {
                 var a: [String: Any] = ["project": live]
                 if let shapes = args["export_shapes"] as? [String] { a["export_shapes"] = shapes }
@@ -1572,7 +1814,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                     }
                     return d
                 },
-                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Orbito (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything. On a project open in Orbito, polish_project runs it.",
+                "note": "Times are seconds of the video from its in point (intro card not counted); render_frame shows any of them. Polish Whole Video in Bezelcut (Insert menu) fixes stretches where nothing happens, a short ending, brief zooms, cuts mid-gesture, the device at the edge or turned away, too many typefaces, titles hard to read (a backing), and title and caption size, timing and placement; it never rewords anything. On a project open in Bezelcut, polish_project runs it.",
             ]) { $1 }))
 
         case "render_frame":
@@ -1748,7 +1990,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
             // A package holding Project.json; the recording stays where it is until the project
-            // is first saved in Orbito, which copies it in.
+            // is first saved in Bezelcut, which copies it in.
             let outURL = URL(fileURLWithPath: outPath)
             try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             if FileManager.default.fileExists(atPath: outURL.path), !ProjectPackage.isPackage(outURL) {

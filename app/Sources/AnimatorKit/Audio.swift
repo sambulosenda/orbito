@@ -313,8 +313,19 @@ final class AudioWriter {
     private let queue = DispatchQueue(label: "demo-animator.audio")
     private let done = DispatchGroup()
 
-    init(mix: AudioMix) throws {
+    /// Moves every sample this much earlier: a window of the output starts at 0 in its file.
+    private let shift: CMTime
+
+    /// `window`: only that stretch of the mix (output seconds), written from 0.
+    init(mix: AudioMix, window: ClosedRange<Double>? = nil) throws {
         reader = try AVAssetReader(asset: mix.composition)
+        if let window {
+            let from = CMTime(seconds: window.lowerBound, preferredTimescale: 48_000)
+            reader.timeRange = CMTimeRange(start: from, end: CMTime(seconds: window.upperBound, preferredTimescale: 48_000))
+            shift = from
+        } else {
+            shift = .zero
+        }
         output = AVAssetReaderAudioMixOutput(audioTracks: mix.composition.tracks(withMediaType: .audio), audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: 48_000,
@@ -343,7 +354,7 @@ final class AudioWriter {
         input.requestMediaDataWhenReady(on: queue) { [self] in
             while input.isReadyForMoreMediaData, !finished {
                 if let sample = output.copyNextSampleBuffer() {
-                    input.append(sample)
+                    input.append(Self.shifted(sample, by: shift) ?? sample)
                 } else {
                     finished = true
                     input.markAsFinished()
@@ -356,6 +367,23 @@ final class AudioWriter {
     func wait() { done.wait() }
 
     func cancel() { reader.cancelReading() }
+
+    /// The sample `by` earlier (nil: no shift, or it couldn't be retimed).
+    private static func shifted(_ sample: CMSampleBuffer, by shift: CMTime) -> CMSampleBuffer? {
+        guard shift != .zero else { return nil }
+        var count: CMItemCount = 0
+        guard CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count) == noErr, count > 0 else { return nil }
+        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
+        guard CMSampleBufferGetSampleTimingInfoArray(sample, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count) == noErr else { return nil }
+        for i in timing.indices {
+            timing[i].presentationTimeStamp = CMTimeSubtract(timing[i].presentationTimeStamp, shift)
+            if timing[i].decodeTimeStamp.isValid { timing[i].decodeTimeStamp = CMTimeSubtract(timing[i].decodeTimeStamp, shift) }
+        }
+        var out: CMSampleBuffer?
+        guard CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: sample, sampleTimingEntryCount: count,
+                                                    sampleTimingArray: &timing, sampleBufferOut: &out) == noErr else { return nil }
+        return out
+    }
 }
 
 /// Peak levels of an audio file for drawing its waveform: one value (0..1) per 1/`perSecond`

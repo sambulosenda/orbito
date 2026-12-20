@@ -1,0 +1,15 @@
+// Sends every request for the old name and for www to the same path on bezelcut.com, with a 301.
+// It keeps the Worker name "orbito-site" on purpose: that Worker already holds orbitostudio.app
+// and www.orbitostudio.app as custom domains, so deploying this replaces the old site in place.
+// Deployed by scripts/deploy-site.sh after the site itself.
+{
+  "name": "orbito-site",
+  "compatibility_date": "2026-11-01",
+  "main": "redirect.js",
+  "routes": [
+    { "pattern": "orbitostudio.app", "custom_domain": true },
+    { "pattern": "www.orbitostudio.app", "custom_domain": true },
+    { "pattern": "www.bezelcut.com", "custom_domain": true }
+  ],
+  "workers_dev": false
+}

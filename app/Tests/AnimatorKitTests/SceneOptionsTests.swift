@@ -17,10 +17,28 @@ final class SceneOptionsTests: XCTestCase {
         XCTAssertEqual(s.cameraPitchDeg, 0)
         XCTAssertEqual(s.cameraDistance, 1)
         XCTAssertEqual(s.cameraLens, 1)
+        XCTAssertEqual(s.stage, .none)
         // And a default style writes none of them, so its file reads the same as before.
         let written = String(decoding: try JSONEncoder().encode(defaultStyle), as: UTF8.self)
-        for key in ["shadowBelow", "shadowDistance", "shadowTint", "cameraYawDeg", "cameraLens"] {
+        for key in ["shadowBelow", "shadowDistance", "shadowTint", "cameraYawDeg", "cameraLens", "stage"] {
             XCTAssertFalse(written.contains(key), "\(key) is written for a default style")
+        }
+    }
+
+    func testDeskStageAndStudioDisplaySurviveSaving() throws {
+        for stage in Stage.allCases {
+            for mood in StageMood.allCases {
+                var s = defaultStyle
+                s.stage = stage
+                s.stageMood = mood
+                s.stagePropMask = StageProp.peripherals.rawValue | StageProp.plant.rawValue
+                s.deviceSize = .monitor
+                let again = try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(s))
+                XCTAssertEqual(again.stage, stage)
+                XCTAssertEqual(again.stageMood, mood)
+                XCTAssertEqual(again.stagePropMask, s.stagePropMask)
+                XCTAssertEqual(again.deviceSize, .monitor)
+            }
         }
     }
 
@@ -30,17 +48,27 @@ final class SceneOptionsTests: XCTestCase {
         s.shadowDistance = 2
         s.shadowTinted = true
         s.shadowTint = Rgb(r: 0.2, g: 0.5, b: 1)
-        s.cameraYawDeg = 30
-        s.cameraPitchDeg = -12
+        s.cameraYawDeg = 170
+        s.envBackground = true
+        s.envPitchDeg = 20
+        s.envContrast = 1.4
+        s.studio = .halo
+        s.cameraPitchDeg = 80
         s.cameraPanX = 0.25
         s.cameraLens = 1.6
         let again = try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(again, s)
 
-        let bad = #"{"shadowDistance":1e30,"cameraYawDeg":-1e30,"cameraLens":0,"cameraDistance":1e9}"#
+        let bad = #"{"shadowDistance":1e30,"cameraYawDeg":-1e30,"cameraLens":0,"cameraDistance":1e9,"envContrast":99,"envPitchDeg":-400,"cameraPitchDeg":90}"#
         let clamped = try JSONDecoder().decode(Style.self, from: Data(bad.utf8))
         XCTAssertLessThanOrEqual(clamped.shadowDistance, 3)
-        XCTAssertGreaterThanOrEqual(clamped.cameraYawDeg, -80)
+        XCTAssertGreaterThanOrEqual(clamped.cameraYawDeg, -180)
+        XCTAssertFalse(clamped.envBackground)
+        XCTAssertLessThanOrEqual(clamped.envContrast, 4)
+        XCTAssertGreaterThanOrEqual(clamped.envPitchDeg, -90)
+        XCTAssertLessThanOrEqual(clamped.cameraPitchDeg, 85)
+        XCTAssertEqual(Style.wrappedYaw(190), -170, accuracy: 1e-4)
+        XCTAssertEqual(Style.wrappedYaw(-540), -180, accuracy: 1e-4)
         XCTAssertGreaterThanOrEqual(clamped.cameraLens, 0.4)
         XCTAssertLessThanOrEqual(clamped.cameraDistance, 3)
     }

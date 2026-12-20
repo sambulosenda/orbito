@@ -58,9 +58,9 @@ public enum TrackLane: String, Codable, CaseIterable, Sendable {
 
 /// A saved project: everything you edit, plus where the recording is. JSON, so it's readable:
 /// Project.json in an `.orbito` package (version 4), or the whole `.orbito` file before that.
-/// The app, its exports and the agent server (orbito-mcp) all read projects through this, and
+/// The app, its exports and the agent server (bezelcut-mcp) all read projects through this, and
 /// render them through `renderOptions`, so what each draws is the same.
-/// A note given on the cut, and what Orbito said it did about it.
+/// A note given on the cut, and what Bezelcut said it did about it.
 public struct ProjectNote: Codable, Sendable, Equatable {
     public var text: String
     /// Seconds of the video where the playhead was, and the same moment on the timeline's clock.
@@ -130,6 +130,8 @@ public struct ProjectFile: Codable, Sendable {
     public var lockedDeviceTracks: [UUID]? = nil
     /// A picture lighting the device in place of the studio.
     public var environmentImage: URL? = nil
+    /// The pre-rendered scene the recordings play in, in place of the 3D devices.
+    public var scene: SceneChoice? = nil
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
     /// app. Nil when saved by the copy that isn't sandboxed.
     public var bookmarks: [String: Data]? = nil
@@ -248,7 +250,7 @@ public struct ClipRef: Codable, Sendable {
 public enum ProjectError: Error, CustomStringConvertible, LocalizedError {
     case missingVideo(String)
     case newer
-    /// Not a project file Orbito can read (damaged, or not JSON of a project at all).
+    /// Not a project file Bezelcut can read (damaged, or not JSON of a project at all).
     case unreadable
     /// Nothing open to save.
     case empty
@@ -271,12 +273,12 @@ public enum ProjectError: Error, CustomStringConvertible, LocalizedError {
 
     public var description: String {
         switch self {
-        case .newer: return "It was saved by a newer version of Orbito. Opening it here could lose what this version doesn't know about, so it's left alone. Update Orbito to open it."
-        case .unreadable: return "The project file couldn't be read. It may be damaged, or not an Orbito project."
+        case .newer: return "It was saved by a newer version of Bezelcut. Opening it here could lose what this version doesn't know about, so it's left alone. Update Bezelcut to open it."
+        case .unreadable: return "The project file couldn't be read. It may be damaged, or not a Bezelcut project."
         case .empty: return "There's nothing to save yet."
         case .missingVideo(let path):
             return Self.sandboxed
-                ? "Orbito can't get to the recording this project uses (\(path)). If it is still there, open the recording itself once with File > Open, then open the project again."
+                ? "Bezelcut can't get to the recording this project uses (\(path)). If it is still there, open the recording itself once with File > Open, then open the project again."
                 : "Can't find the recording this project uses (\(path)). Move it back, or open the video and redo the edit."
         }
     }
@@ -417,6 +419,7 @@ extension ProjectFile {
         o.motion = motion
         o.background = background
         o.environment = environmentImage
+        o.scene = scene?.options
         o.style = style
         o.primaryPlacement = primaryPlacement ?? PrimaryPlacement()
         o.primaryVisibleEnd = primaryVisibleEnd

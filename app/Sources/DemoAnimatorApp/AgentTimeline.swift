@@ -25,7 +25,71 @@ extension AgentBridge {
     private func editTimeline(_ args: [String: Any], agent: String) async throws -> [String: Any] {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
-        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model)]) { $1 } }
+        if op == "list" { return describe(model).merging(["clips": clips(model), "folds": folds(model), "lid_keys": lidKeys(model), "rows": rows(model)]) { $1 } }
+        if op == "row" {
+            // A timeline row: switched off (left out of the preview and export) or locked.
+            let name = args["row"] as? String ?? ""
+            guard let lane = TrackLane(rawValue: name) else {
+                throw Refusal("BAD_REQUEST", "row is \(TrackLane.allCases.map(\.rawValue).joined(separator: ", ")).")
+            }
+            let on = args["on"] as? Bool
+            let locked = args["locked"] as? Bool
+            guard on != nil || locked != nil else { throw Refusal("BAD_REQUEST", "Give on (true or false) or locked (true).") }
+            if locked == false, model.isLocked(lane) {
+                // The user's lock keeps a row from changing, agents included: theirs to lift.
+                throw Refusal("LOCKED", "Only the user unlocks a row: ask them to click the lock beside \(lane.title) on the timeline.")
+            }
+            if let on {
+                guard lane.canSwitchOff else {
+                    throw Refusal("BAD_REQUEST", lane == .blur ? "Blurs can't be switched off: they hide private things. Delete one instead (edit_recording)." : "The video can't be switched off.")
+                }
+                try unlocked(model, lane)
+                if model.isOff(lane) == on {
+                    _ = try await model.agentStep(on ? "Show \(lane.title)" : "Hide \(lane.title)", agent: agent, group: group(args)) {
+                        model.setOff(lane, !on)
+                    }
+                }
+            }
+            // A lock is how the timeline behaves, not part of the video: no undo step (as in the app).
+            if locked == true { model.setLocked(lane, true) }
+            return describe(model).merging(["rows": rows(model)]) { $1 }
+        }
+        if op == "lid" {
+            // A laptop's lid: each key eases it to an angle from its time on.
+            try unlocked(model, .rotation)
+            let id = (args["id"] as? String).flatMap(UUID.init(uuidString:))
+            if let id {
+                guard model.foldMarkers.contains(where: { $0.id == id && $0.isLid }) else {
+                    throw Refusal("NOT_FOUND", "Say which lid key: id, from describe_project's lid_keys.")
+                }
+            }
+            guard model.style.deviceSize.isLaptop, !model.style.flat, !model.style.screenOnly else {
+                throw Refusal("NOT_A_LAPTOP", "Only a Realistic laptop has a lid: set_style device laptop first.")
+            }
+            let t0 = model.preview.trimStart
+            let at = Self.number(args["time"]).map { max(0, min(t0 + $0, model.preview.duration)) }
+            var degrees = Self.number(args["lid_deg"]).map { Float(min(max($0, 0), Double(DeviceFold.lidMaxDeg))) }
+            if let open = Self.number(args["lid_open"]) { degrees = Float(min(max(open, 0), 1)) * DeviceFold.lidRestDeg }
+            let length = Self.number(args["seconds"]).map { min(max($0, 0.1), 8) }
+            if let id {
+                guard at != nil || degrees != nil || length != nil else { throw Refusal("BAD_REQUEST", "Say what to change: time, lid_deg (or lid_open) or seconds.") }
+                _ = try await model.agentStep("Change Lid", agent: agent, group: group(args)) {
+                    guard let i = model.foldMarkers.firstIndex(where: { $0.id == id }) else { return }
+                    if let at { model.foldMarkers[i].at = at }
+                    if let degrees { model.foldMarkers[i].foldDeg = degrees }
+                    if let length { model.foldMarkers[i].duration = length }
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            } else {
+                guard model.input != nil else { throw Refusal("BAD_REQUEST", "There's nothing on the timeline.") }
+                guard let at, let degrees else { throw Refusal("BAD_REQUEST", "lid needs time (seconds of the video from its in point) and lid_deg (0 shut, 92 open) or lid_open (0-1); or id, to change a key that's there.") }
+                _ = try await model.agentStep("Add Lid Key", agent: agent, group: group(args)) {
+                    model.foldMarkers.append(DeviceFold(lidAt: at, degrees: degrees, duration: length ?? 1.2))
+                    model.foldMarkers.sort { $0.at < $1.at }
+                }
+            }
+            return describe(model).merging(["lid_keys": lidKeys(model)]) { $1 }
+        }
         if op == "fold" || op == "delete_fold" {
             // A foldable's folds: each eases the phone to a pose from its time on.
             try unlocked(model, .rotation)
@@ -121,6 +185,13 @@ extension AgentBridge {
             }
             return describe(model).merging(["exit": model.exitMove.map { k in TransitionKind.names.first { $0.1 == k }?.0 ?? "" } ?? "hold"]) { $1 }
         }
+        if op == "split_all" {
+            guard let at = Self.number(args["time"]) else { throw Refusal("BAD_REQUEST", "time is needed (seconds of the video from its in point)") }
+            let t = model.preview.trimStart + at
+            guard model.canSplitAllTracks(at: t) else { throw Refusal("BAD_REQUEST", "No clip on any track is under \(at) s (away from its ends).") }
+            _ = try await model.agentStep("Split All Tracks", agent: agent, group: group(args)) { await model.splitAllTracks(at: t) }
+            return describe(model).merging(["clips": clips(model)]) { $1 }
+        }
         guard model.canEdit else { throw Refusal("NOT_A_RECORDING", "A screenshot has no timeline to cut; only recordings do.") }
         var e = model.workingEdits
         let starts = e.starts
@@ -151,9 +222,22 @@ extension AgentBridge {
             name = "Cut"
         case "delete_clip":
             let i = try clip(args)
-            guard e.segments.count > 1 else { throw Refusal("BAD_REQUEST", "That's the only clip: delete_range takes a part of it.") }
-            e.delete(segment: i)
-            name = "Delete Clip"
+            if e.segments[i].isGap {
+                e.deleteGap(segment: i)
+                name = "Delete Gap"
+            } else if (args["gap"] as? Bool) == true {
+                guard e.deleteLeavingGap(segment: i) else {
+                    throw Refusal("BAD_REQUEST", "No gap to leave: it's the only clip or the last one (delete it without gap).")
+                }
+                name = "Delete Clip"
+            } else {
+                guard e.clipCount > 1 else { throw Refusal("BAD_REQUEST", "That's the only clip: delete_range takes a part of it.") }
+                e.delete(segment: i)
+                name = "Ripple Delete"
+            }
+        case "close_gaps":
+            guard e.closeGaps() else { throw Refusal("BAD_REQUEST", "There are no gaps on the video track.") }
+            name = "Close Gaps"
         case "keep":
             guard let ranges = args["ranges"] as? [[NSNumber]], !ranges.isEmpty,
                   ranges.allSatisfy({ $0.count == 2 && $0[1].doubleValue - $0[0].doubleValue >= 0.1 && $0[0].doubleValue >= 0
@@ -190,11 +274,20 @@ extension AgentBridge {
             }
             name = "Roll Cut"
         default:
-            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold or list")
+            throw Refusal("BAD_REQUEST", "op is split, delete_range, delete_clip, close_gaps, keep, speed, freeze, slip, roll, trim, ending, snap_to_beat, fold, delete_fold, lid, row or list")
         }
         let edited = e
         _ = try await model.agentStep(name, agent: agent, group: group(args)) { await model.applyEdits(edited) }
         return describe(model).merging(["clips": clips(model)]) { $1 }
+    }
+
+    /// Every row of the timeline: whether it plays and whether the user locked it.
+    func rows(_ model: AppModel) -> [[String: Any]] {
+        TrackLane.allCases.map { lane in
+            var d: [String: Any] = ["row": lane.rawValue, "locked": model.isLocked(lane)]
+            if lane.canSwitchOff { d["on"] = !model.isOff(lane) }
+            return d
+        }
     }
 
     /// The clips as they play: where each is in the video and what part of the recording it shows.
@@ -205,15 +298,23 @@ extension AgentBridge {
             guard b > 0, a < content else { return nil }
             var c: [String: Any] = ["id": seg.id.uuidString, "start": a, "end": b, "source_start": seg.sourceStart, "source_end": seg.sourceEnd]
             if abs(seg.speed - 1) > 1e-4 { c["speed"] = seg.speed }
-            if seg.freeze { c["freeze"] = seg.hold }
+            if seg.isGap { c["gap"] = true; c.removeValue(forKey: "source_start"); c.removeValue(forKey: "source_end") }
+            else if seg.freeze { c["freeze"] = seg.hold }
             return c
         }
     }
 
     /// A foldable's folds, in video seconds from the in point.
+    private func lidKeys(_ model: AppModel) -> [[String: Any]] {
+        let t0 = model.preview.trimStart
+        return model.foldMarkers.filter(\.isLid).map { m in
+            ["id": m.id.uuidString, "time": m.at - t0, "lid_deg": Double(m.foldDeg), "seconds": m.duration]
+        }
+    }
+
     private func folds(_ model: AppModel) -> [[String: Any]] {
         let t0 = model.preview.trimStart
-        return model.foldMarkers.map { m in
+        return model.foldMarkers.filter { !$0.isLid }.map { m in
             ["id": m.id.uuidString, "time": m.at - t0, "pose": DuoPose.names.first { $0.1 == m.pose }?.0 ?? "open",
              "fold_deg": Double(m.foldDeg), "seconds": m.duration]
         }
@@ -306,14 +407,88 @@ extension AgentBridge {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
         let t0 = model.preview.trimStart
+        // Every line, numbered from 1 in time order, in seconds of the video from its in point.
+        func lines() -> [[String: Any]] {
+            model.captions.cues.sorted { $0.start < $1.start }.enumerated().map { i, c in
+                ["index": i + 1, "id": c.id.uuidString, "start": c.start - t0, "end": c.end - t0, "text": c.text]
+            }
+        }
         if op == "list" {
-            return describe(model).merging(["captions": [
-                "on": model.captions.enabled,
-                "cues": model.captions.cues.map { ["start": $0.start - t0, "end": $0.end - t0, "text": $0.text] },
-            ]]) { $1 }
+            return describe(model).merging(["captions": ["on": model.captions.enabled, "words_per_line": model.captions.style.maxWordsPerCue, "lines": lines()]]) { $1 }
         }
         try unlocked(model, .captions)
+        let content = max(0.1, model.preview.trimEnd - t0)
+        /// The line `index` (1-based, as list numbers them) or `id` names.
+        func line() throws -> UUID {
+            let sorted = model.captions.cues.sorted { $0.start < $1.start }
+            if let name = args["id"] as? String {
+                guard let c = sorted.first(where: { $0.id.uuidString == name }) else { throw Refusal("NOT_FOUND", "No caption line has id \(name): list gives them.") }
+                return c.id
+            }
+            guard let n = Self.number(args["index"]).map({ Int($0) }), n >= 1, n <= sorted.count else {
+                throw Refusal("NOT_FOUND", sorted.isEmpty ? "There are no captions yet." : "index is a line number from list, 1 to \(sorted.count).")
+            }
+            return sorted[n - 1].id
+        }
+        var showLines = false
         switch op {
+        case "edit":
+            // One line: its words, and when it shows (its words' timings go with it).
+            let id = try line()
+            guard var cue = model.captions.cues.first(where: { $0.id == id }) else { throw Refusal("NOT_FOUND", "That line is gone.") }
+            let start = Self.number(args["start"]).map { min(max(0, $0), content) + t0 } ?? cue.start
+            let end = Self.number(args["end"]).map { min(max(0, $0), content + 1) + t0 } ?? (cue.end + start - cue.start)
+            guard end >= start + 0.1 else { throw Refusal("BAD_REQUEST", "A caption line shows for at least 0.1 s: end after start.") }
+            if start != cue.start || end != cue.end { cue.retime(start: start, end: end) }
+            if let text = args["text"] as? String {
+                let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !words.isEmpty else { throw Refusal("BAD_REQUEST", "text is empty: delete the line instead.") }
+                if words != cue.text { cue.setText(words) }
+            }
+            let edited = cue
+            _ = try await model.agentStep("Caption Change", agent: agent, group: group(args)) {
+                if let i = model.captions.cues.firstIndex(where: { $0.id == id }) { model.captions.cues[i] = edited }
+                model.captions.cues.sort { $0.start < $1.start }
+            }
+            showLines = true
+        case "delete":
+            let id = try line()
+            _ = try await model.agentStep("Delete Caption", agent: agent, group: group(args)) {
+                model.captions.cues.removeAll { $0.id == id }
+            }
+            showLines = true
+        case "lines":
+            // Every line given, in place of the captions there were.
+            guard let raw = args["lines"] as? [[String: Any]], !raw.isEmpty else {
+                throw Refusal("BAD_REQUEST", "lines is every line: [{\"text\": …, \"start\": seconds, \"end\": seconds}, …], in seconds of the video.")
+            }
+            let cues = try raw.map { d -> CaptionCue in
+                guard let text = (d["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                      let a = Self.number(d["start"]), let b = Self.number(d["end"]), b >= a + 0.1 else {
+                    throw Refusal("BAD_REQUEST", "Each line has text, start and end (seconds, end at least 0.1 s after start).")
+                }
+                var c = CaptionCue(start: min(max(0, a), content) + t0, end: min(max(0, b), content + 1) + t0, text: text)
+                c.setText(text)
+                return c
+            }
+            _ = try await model.agentStep("Add Captions", agent: agent, group: group(args)) {
+                model.captions.cues = cues.sorted { $0.start < $1.start }
+                model.captions.enabled = true
+            }
+            showLines = true
+        case "density":
+            // The same words split into lines again: punchy (3 words) to full sentences.
+            guard let n = Self.number(args["words_per_line"]).map({ Int($0.rounded()) }) else {
+                throw Refusal("BAD_REQUEST", "words_per_line is needed: the most words to a line, 1-12 (3 punchy, 5 the default, 8+ full sentences).")
+            }
+            guard !model.captions.cues.isEmpty else { throw Refusal("NOT_FOUND", "There are no captions to split: transcribe first.") }
+            let words = min(12, max(1, n))
+            let cues = CaptionSRT.regroup(model.captions.cues, maxWords: words)
+            _ = try await model.agentStep("Caption Lines", agent: agent, group: group(args)) {
+                model.captions.cues = cues
+                model.captions.style.maxWordsPerCue = words
+            }
+            showLines = true
         case "transcribe":
             // On this Mac, from the recording's sound or the voice-overs.
             var failed: String?
@@ -341,10 +516,18 @@ extension AgentBridge {
                 model.captions.enabled = true
             }
         case "style":
-            guard let name = args["preset"] as? String, let preset = CaptionPreset(rawValue: name) else {
-                throw Refusal("BAD_REQUEST", "preset is one of \(CaptionPreset.allCases.map(\.rawValue).joined(separator: ", "))")
+            let name = (args["preset"] as? String) ?? ""
+            let saved = model.presets.captionLooks ?? []
+            let builtIn = CaptionPreset(rawValue: name)
+                ?? CaptionPreset.allCases.first { $0.title.caseInsensitiveCompare(name) == .orderedSame }
+            let mine = saved.first { $0.id == name || $0.name.caseInsensitiveCompare(name) == .orderedSame }
+            guard builtIn != nil || mine != nil else {
+                let ids = CaptionPreset.allCases.map(\.rawValue) + saved.map { "\($0.name) (\($0.id))" }
+                throw Refusal("NOT_FOUND", "preset is one of \(ids.joined(separator: ", "))")
             }
-            _ = try await model.agentStep("Caption Style", agent: agent, group: group(args)) { preset.apply(to: &model.captions.style) }
+            _ = try await model.agentStep("Caption Style", agent: agent, group: group(args)) {
+                if let builtIn { builtIn.apply(to: &model.captions.style) } else if let mine { model.captions.style.takeLook(mine.style) }
+            }
         case "on", "off":
             _ = try await model.agentStep(op == "on" ? "Show Captions" : "Hide Captions", agent: agent, group: group(args)) {
                 model.captions.enabled = op == "on"
@@ -352,9 +535,11 @@ extension AgentBridge {
         case "clear":
             _ = try await model.agentStep("Delete Captions", agent: agent, group: group(args)) { model.captions.cues = [] }
         default:
-            throw Refusal("BAD_REQUEST", "op is transcribe, set_srt, style, on, off, clear or list")
+            throw Refusal("BAD_REQUEST", "op is transcribe, set_srt, lines, edit, delete, density, style, on, off, clear or list")
         }
-        return describe(model).merging(["captions": ["on": model.captions.enabled, "cues": model.captions.cues.count]]) { $1 }
+        var caps: [String: Any] = ["on": model.captions.enabled, "cues": model.captions.cues.count]
+        if showLines { caps["lines"] = lines() }
+        return describe(model).merging(["captions": caps]) { $1 }
     }
 
     // MARK: Polish and save
@@ -363,7 +548,7 @@ extension AgentBridge {
         let model = try window(args, change: true)
         var ran = false
         _ = try await model.agentStep("Polish Whole Video", agent: agent, group: group(args)) { ran = await model.polishNow() }
-        guard ran else { throw Refusal("BUSY", "Orbito is still looking at the recording (or polishing already): try again in a moment.") }
+        guard ran else { throw Refusal("BUSY", "Bezelcut is still looking at the recording (or polishing already): try again in a moment.") }
         let left = await model.fullReview()
         return describe(model).merging([
             "did": model.directedSummary ?? "Nothing needed changing.",
@@ -378,7 +563,7 @@ extension AgentBridge {
         guard let raw = args["destination"] as? String, let destination = Destination(rawValue: raw) else {
             throw Refusal("BAD_REQUEST", "destination is one of \(Destination.allCases.map(\.rawValue).joined(separator: ", ")).")
         }
-        guard !model.detectingTaps, !model.polishing else { throw Refusal("BUSY", "Orbito is still looking at the recording (or polishing): try again in a moment.") }
+        guard !model.detectingTaps, !model.polishing else { throw Refusal("BUSY", "Bezelcut is still looking at the recording (or polishing): try again in a moment.") }
         var music: URL?
         if let path = args["music"] as? String, !path.isEmpty {
             guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path) else { throw Refusal("NOT_FOUND", "No file at \(path) (an absolute path is needed).") }
@@ -556,6 +741,18 @@ extension AgentBridge {
                     t.text = words
                     t.start = a + 0.15
                     t.duration = max(Review.readingTime(words), b - a - 0.3)
+                    // Over a close shot, in front with a backing of its own: behind the device (a
+                    // tall template's headline) the close-up hides it, and the director then pulls
+                    // the shot back wide to show it, so the board framed close played wide.
+                    if close[i], t.depth == .back {
+                        t.depth = .front
+                        if !Review.carriesItsOwnContrast(t) {
+                            let light = 0.3 * t.color.r + 0.59 * t.color.g + 0.11 * t.color.b > 0.5
+                            t.background = .pill
+                            t.backgroundColor = light ? Rgb(r: 0.07, g: 0.07, b: 0.09) : Rgb(r: 1, g: 1, b: 1)
+                            t.shadow = false
+                        }
+                    }
                     added.append(t)
                 }
                 // With the device to one side of a wide frame, the words go on the other side (as a
@@ -571,7 +768,14 @@ extension AgentBridge {
                 model.selectedTitle = nil
                 model.editingTitle = nil
             }
-            if let name = cardName { model.endOnCard(name: name, line: made.first { $0.words != nil }?.words ?? "") }
+            if let name = cardName {
+                // An end card already made (its line and length set with edit_cards) keeps them:
+                // a board made again after it reset both.
+                let had = model.cards.outro && model.cards.outroStyle == .endCard ? model.cards : nil
+                let line = had.map(\.outroLine).flatMap { $0.isEmpty ? nil : $0 } ?? made.first { $0.words != nil }?.words ?? ""
+                model.endOnCard(name: name, line: line)
+                if let had { model.cards.outroDuration = had.outroDuration }
+            }
             model.applyDirector(plan: finalPlan)
             if !model.isLocked(.titles), !model.offLanes.contains(.titles) {
                 let content = max(0.1, model.preview.trimEnd - model.preview.trimStart)
@@ -608,32 +812,74 @@ extension AgentBridge {
     /// The video written to a file, as Share would write it (the licence's mark included).
     private func export(_ args: [String: Any]) async throws -> [String: Any] {
         let model = try window(args)
-        guard let path = args["path"] as? String, path.hasPrefix("/") else {
+        // A preview: quick (1080p, 30 fps, H.264) for the user to watch, by default in a folder of its own.
+        let preview = args["preview"] as? Bool ?? false
+        var path = args["path"] as? String
+        if preview, path == nil {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Bezelcut Previews", isDirectory: true)
+            let name = ((describe(model)["name"] as? String) ?? "Bezelcut").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+            path = folder.appendingPathComponent("\(name) preview.mp4").path
+        }
+        guard let path, path.hasPrefix("/") else {
             throw Refusal("BAD_REQUEST", "path is needed: an absolute path ending in .mp4, .mov, .gif or .png.")
         }
         let url = URL(fileURLWithPath: path)
         let ext = url.pathExtension.lowercased()
         guard ["mp4", "m4v", "mov", "gif", "png"].contains(ext) else { throw Refusal("BAD_REQUEST", "The file ends in .mp4, .mov (ProRes 4444, keeps transparency), .gif or .png (one frame).") }
-        if FileManager.default.fileExists(atPath: url.path), args["replace"] as? Bool != true {
+        if preview, ext != "mp4" { throw Refusal("BAD_REQUEST", "A preview is an .mp4.") }
+        if FileManager.default.fileExists(atPath: url.path), args["replace"] as? Bool != true, !(preview && args["path"] == nil) {
             throw Refusal("EXISTS", "Something is already at \(url.path): pass replace true to write over it, or choose another path.")
+        }
+        // Part of the video: start and end in seconds of the video from its in point (an intro
+        // card plays before 0, an end card after the video).
+        let timing = model.preview.cardTiming
+        var window: ClosedRange<Double>?
+        if args["start"] != nil || args["end"] != nil {
+            guard ext != "png" else { throw Refusal("BAD_REQUEST", "A .png is one frame: give time, not start and end.") }
+            let a = min(max(Self.number(args["start"]) ?? -timing.lead, -timing.lead), timing.total - timing.lead)
+            let b = min(max(Self.number(args["end"]) ?? timing.total - timing.lead, -timing.lead), timing.total - timing.lead)
+            guard b - a >= 0.1 else { throw Refusal("BAD_REQUEST", "end comes at least 0.1 s after start (seconds of the video from its in point).") }
+            window = (a + timing.lead)...(b + timing.lead)
         }
         var shape: OutputAspect?
         if let a = args["aspect"] as? String {
             guard let s = OutputAspect(rawValue: a) else { throw Refusal("BAD_REQUEST", "aspect is one of \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))") }
             shape = s
         }
-        let quality = (args["quality"] as? String).flatMap(OutputPreset.init(rawValue:))
+        var quality: OutputPreset?
+        if let q = args["quality"] as? String {
+            guard let p = OutputPreset(rawValue: q) else { throw Refusal("BAD_REQUEST", "quality is 1080p, 1440p or 4k.") }
+            quality = p
+        }
+        var codec: OutputCodec?
+        if let c = args["codec"] as? String {
+            guard c == "h264" || c == "hevc" else { throw Refusal("BAD_REQUEST", "codec is h264 or hevc (a .mov is ProRes 4444).") }
+            guard ext == "mp4" || ext == "m4v" else { throw Refusal("BAD_REQUEST", "codec is for an .mp4: a .mov is always ProRes 4444.") }
+            codec = OutputCodec(rawValue: c)
+        }
+        var cap: Int?
+        if let mbps = Self.number(args["max_mbps"]) {
+            guard mbps >= 0.5, mbps <= 200 else { throw Refusal("BAD_REQUEST", "max_mbps is 0.5-200 megabits a second (about 4-8 for a 1080p web hero, 10-16 for 4K).") }
+            cap = Int(mbps * 1_000_000)
+        }
         let fps = Self.number(args["fps"]).map { Int($0) }
         let still = Self.number(args["time"])
         let lead = model.preview.cardTiming.lead
         let gifWidth = Self.number(args["gif_width"]).map { Int($0) }
+        if window != nil, (shape ?? model.aspect).isAppStore {
+            throw Refusal("BAD_REQUEST", "An App Store preview is the whole video (15-30 s): cut it with edit_timeline rather than exporting part of it.")
+        }
         let stats: ExportStats
         do {
             stats = try await model.agentExport(to: url) { o in
+                o.window = window
+                if preview { o.preset = .hd1080; o.fps = 30; o.codec = .h264; o.tenBit = false }
                 if let shape { o.aspect = shape }
                 if let quality { o.preset = quality }
                 if let fps, [24, 25, 30, 50, 60].contains(fps) { o.fps = fps }
                 if ext == "mov" { o.codec = .prores4444 } else if o.codec == .prores4444 { o.codec = .hevc }
+                if let codec { o.codec = codec }
+                o.maxBitrate = cap
                 if o.aspect.isAppStore { o.codec = .h264; o.fps = 30; o.tenBit = false }
                 if ext == "png" { o.stillTime = still.map { $0 + lead } }
                 if let gifWidth { o.gifWidth = min(max(gifWidth, 240), 1920) }
@@ -647,10 +893,13 @@ extension AgentBridge {
             }
         }
         let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-        return describe(model).merging([
+        var r = describe(model).merging([
             "exported": url.path, "bytes": bytes, "frames": stats.frames, "seconds": stats.outputSeconds,
             "took": stats.wallSeconds, "watermarked": Licence.shared.marksExports,
         ]) { $1 }
+        if let window { r["range"] = [window.lowerBound - timing.lead, window.upperBound - timing.lead] }
+        if preview { r["preview"] = true }
+        return r
     }
 
     private func save(_ args: [String: Any]) async throws -> [String: Any] {

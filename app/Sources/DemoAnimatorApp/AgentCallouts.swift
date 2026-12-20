@@ -22,7 +22,7 @@ extension AgentBridge {
                 return c
             }
             guard !made.isEmpty else {
-                throw Refusal("NOTHING_TO_DO", model.touches.isEmpty ? "The recording has no taps (edit_timeline can add them)."
+                throw Refusal("NOTHING_TO_DO", model.touches.isEmpty ? "The recording has no taps (edit_recording op tap adds them)."
                     : "None of the taps landed on a control a callout can point at.")
             }
             touched = made.map(\.id)

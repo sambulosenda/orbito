@@ -50,14 +50,14 @@ if args.contains("--list-devices") {
 }
 if let id = take("--device") { options.style.deviceModel = id }
 if let v = take("--device-color") {
-    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy)"); exit(2) }
+    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone Pro), lavender, sage, mist-blue, white or black (iPhone 17), sky-blue, light-gold, cloud-white or space-black (iPhone Air), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy), silver, blue, green, yellow, orange, pink or purple (iMac)"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max|duo|android|pixel-xl|galaxy|laptop|watch|watch-ultra (android is Pixel 10 Pro): which built-in device. Without it the device is
+// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop-oled|laptop-16-oled|laptop|laptop-16|imac|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; imac is iMac 24; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
 // chosen from the recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop, watch or watch-ultra"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
 }
@@ -77,7 +77,7 @@ if let v = take("--outer-video") {
     options.outerVideo = URL(fileURLWithPath: v)
 }
 // --duo-folds 9:open,15.3:closed: the foldable changes pose at those seconds of the video.
-// (12:open-portrait:turned where the recording was turned with the phone, as Orbito records it.)
+// (12:open-portrait:turned where the recording was turned with the phone, as Bezelcut records it.)
 if let v = take("--duo-folds") {
     options.style.deviceSize = .duo
     deviceSizeGiven = true
@@ -89,15 +89,24 @@ if let v = take("--duo-folds") {
         options.foldMarkers.append(DeviceFold(at: at, pose: pose, turned: bits.count == 3 ? true : nil))
     }
 }
+// --lid 0:0:0.1,0.4:92:2.5,11:0:2: a laptop's lid keys, SECONDS:DEGREES[:TAKES] (0 shut, 92 open, to 135).
+if let v = take("--lid") {
+    for part in v.split(separator: ",") {
+        let bits = part.split(separator: ":").compactMap { Double($0) }
+        guard bits.count == 2 || bits.count == 3 else { print("unknown --lid \(part); use SECONDS:DEGREES[:TAKES], e.g. 0.4:92:2.5 (0 shut, 92 open)"); exit(2) }
+        options.foldMarkers.append(DeviceFold(lidAt: bits[0], degrees: Float(bits[1]), duration: bits.count == 3 ? max(0.05, bits[2]) : 1.2))
+    }
+}
 if let i = args.firstIndex(of: "--no-logo") { options.style.deviceLogo = false; args.remove(at: i) }
 if let i = args.firstIndex(of: "--clay") { options.style.clay = true; args.remove(at: i) }
 if let v = take("--clay-color") { guard let c = Rgb(hex: v) else { print("--clay-color needs #RRGGBB"); exit(2) }; options.style.clayColor = c }
 if let v = float("--reflection") { options.style.reflection = v }
 if let v = take("--bg-motion") {
-    guard let m = BackgroundMotion.names.first(where: { $0.0 == v })?.1 else { print("unknown --bg-motion \(v); use none, aurora, sweep or orbs"); exit(2) }
+    guard let m = BackgroundMotion.names.first(where: { $0.0 == v })?.1 else { print("unknown --bg-motion \(v); use none, aurora, silk, flow, sweep, rays, orbs or horizon"); exit(2) }
     options.style.bgMotion = m
 }
 if let v = float("--bg-speed") { options.style.bgMotionSpeed = min(3, max(0.25, v)) }
+if let v = float("--bg-intensity") { options.style.bgMotionAmount = min(2, max(0.1, v)) }
 if let v = take("--gradient-style") {
     guard let g = GradientKind.named(v) else { print("unknown --gradient-style \(v); use linear, radial or mesh"); exit(2) }
     options.style.bgGradient = g
@@ -116,6 +125,9 @@ if let v = take("--bg-blend-color") {
 if let v = float("--bg-blend-opacity") { options.style.bgBlendOpacity = min(1, max(0, v)) }
 if let v = float("--parallax") { options.style.bgParallax = min(1, max(0, v)) }
 if let v = float("--grain") { options.style.bgGrain = min(1, max(0, v)) }
+if let i = args.firstIndex(of: "--grain-all") { options.style.grainWholeFrame = true; args.remove(at: i) }
+if let v = float("--vignette") { options.style.vignette = min(1, max(0, v)) }
+if let v = float("--vignette-softness") { options.style.vignetteSoftness = min(1, max(0, v)) }
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
 if let v = float("--motion-blur") { options.style.motionBlur = v }
@@ -272,6 +284,36 @@ if let a = take("--aspect") {
     // App Store Connect accepts H.264 (or ProRes) previews, not HEVC.
     if found.isAppStore && codecArg == nil { options.codec = .h264 }
 }
+// --scene PACK_DIR: play the recording in a pre-rendered scene (a folder scenes/pack_shot.sh makes)
+// in place of a 3D device. --scene-also FILE puts another recording on the scene's other screen,
+// --scene-screen display|phone names the screen the input goes on (default: the one of its shape),
+// --scene-brightness 0..1.5 is how bright the screens are (default 0.9).
+var sceneAlso: [URL] = []
+while let f = take("--scene-also") { sceneAlso.append(URL(fileURLWithPath: f)) }
+let sceneScreen = take("--scene-screen")
+let sceneBrightness = take("--scene-brightness").flatMap(Float.init)
+if let dir = take("--scene") {
+    let folder = URL(fileURLWithPath: dir, isDirectory: true)
+    let pack: ScenePack
+    do { pack = try ScenePack.load(folder) } catch { print("\(error)"); exit(1) }
+    if let sceneScreen, !pack.screens.contains(where: { $0.id == sceneScreen }) {
+        print("the scene has no screen \(sceneScreen); it has: \(pack.screens.map(\.id).joined(separator: ", "))"); exit(2)
+    }
+    options.scene = SceneOptions(pack: folder, brightness: min(max(sceneBrightness ?? 0.9, 0), 1.5), mainScreen: sceneScreen)
+    // The scene's own shape and size, unless another was asked for.
+    if !CommandLine.arguments.contains("--aspect") { options.aspect = pack.isPortrait ? .portrait : .landscape }
+    if !CommandLine.arguments.contains("--res"), min(pack.width, pack.height) <= 1080 { options.preset = .hd1080 }
+    // The camera moves at the scene's frame rate: more frames would only repeat its pictures.
+    if !fpsGiven { options.fps = pack.fps }
+    for url in sceneAlso {
+        do {
+            let m = try await MediaInput.load(url)
+            options.extraTracks.append(DeviceTrack(url: url, duration: m.duration, start: 0))
+        } catch { print("can't read \(url.path): \(error)"); exit(1) }
+    }
+} else if !sceneAlso.isEmpty || sceneScreen != nil || sceneBrightness != nil {
+    print("--scene-also, --scene-screen and --scene-brightness go with --scene PACK_DIR"); exit(2)
+}
 if let m = take("--preset") {
     guard let found = motionPresets.first(where: { $0.name == m }) else {
         print("unknown preset \(m); choose one of: \(motionPresets.map(\.name).joined(separator: ", "))")
@@ -280,7 +322,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|sweep|orbs] [--bg-speed 0.25..3] [--parallax 0..1] [--grain 0..1]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--grain-all]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--lid SECONDS:DEGREES[:TAKES],...  a laptop's lid: 0 shut, 101 open, to 135]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])

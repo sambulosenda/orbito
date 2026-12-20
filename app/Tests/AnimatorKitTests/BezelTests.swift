@@ -188,7 +188,7 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(seen, ["black", "green", "red", "green", "black"])
     }
 
-    /// Orbito's own frames are always there: listed with the installed ones, picked for a
+    /// Bezelcut's own frames are always there: listed with the installed ones, picked for a
     /// recording when nothing's installed, and named by their whole device model id.
     func testOrbitosOwnFramesAreAlwaysThere() throws {
         let empty = try scratchFolder(self)
@@ -213,6 +213,12 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(1080, 2400, size: .android), "frame:pixel-10-pro/obsidian")
         XCTAssertEqual(model(1344, 2992, size: .pixelXl), "frame:pixel-10-pro-xl/obsidian")
         XCTAssertEqual(model(3120, 1440, size: .galaxy), "frame:galaxy-s26-ultra/black/landscape")
+        // iPhone 17 and iPhone Air are drawn as themselves, whichever iPhone frame was shown before.
+        XCTAssertEqual(model(1206, 2622, size: .iphone17), "frame:iphone-17/lavender")
+        XCTAssertEqual(model(2736, 1260, size: .air), "frame:iphone-air/sky-blue/landscape")
+        let wasPro = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices))
+        XCTAssertEqual(Bezels.pick(forScreen: CGSize(width: 1206, height: 2622), among: devices, current: wasPro,
+                                   size: .iphone17, color: "Sage").map(Bezels.modelID), "frame:iphone-17/sage")
         // Picking another Android phone changes the frame, in that phone's colour where it has it.
         let pixel = try XCTUnwrap(Bezels.pick(forScreen: CGSize(width: 1280, height: 2856), among: devices, size: .android, color: "Jade"))
         XCTAssertEqual(Bezels.modelID(pixel), "frame:pixel-10-pro/jade")
@@ -222,8 +228,26 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(model(1398, 2034), "frame:iphone-duo-outer/night-sky")
         XCTAssertEqual(model(1668, 2420), "frame:ipad-pro-11/silver")
         XCTAssertEqual(model(2752, 2064), "frame:ipad-pro-13/silver/landscape")
-        XCTAssertEqual(model(3024, 1964), "frame:macbook-pro-14/silver")
+        XCTAssertEqual(model(3024, 1964), "frame:macbook-pro-14-oled/silver", "the newest of two the same shape")
         XCTAssertEqual(model(1920, 1080), "frame:imac-24/silver", "a computer, not the display of the same shape")
+        // A display picked as the device is shown in its own frame, in its finish.
+        XCTAssertEqual(model(1920, 1080, size: .monitor), "frame:studio-display/silver")
+        XCTAssertEqual(model(1920, 1080, size: .monitorXdr), "frame:studio-display-xdr/silver")
+        let xdr = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, size: .monitorXdr, color: "Black")
+        XCTAssertEqual(xdr.map(Bezels.modelID), "frame:studio-display-xdr/black")
+        // Picking the other display changes the frame; a laptop's recording keeps the frame shown.
+        let other = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .monitor)
+        XCTAssertEqual(other.map(Bezels.modelID), "frame:studio-display/silver")
+        let kept = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .laptop)
+        XCTAssertEqual(kept.map(Bezels.modelID), "frame:studio-display-xdr/black")
+        // A computer's frame chosen for a display's recording stays.
+        let imac = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices)
+        let stays = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: imac, size: .monitorXdr)
+        XCTAssertEqual(stays.map(Bezels.modelID), "frame:imac-24/silver")
+        // The iMac picked as the device is shown in its frame, in its colour, whatever was shown.
+        XCTAssertEqual(model(1920, 1080, size: .imac), "frame:imac-24/silver")
+        let blue = Bezels.pick(forScreen: CGSize(width: 1920, height: 1080), among: devices, current: xdr, size: .imac, color: "Blue")
+        XCTAssertEqual(blue.map(Bezels.modelID), "frame:imac-24/blue")
         XCTAssertEqual(model(374, 446), "frame:apple-watch/jet-black")
         XCTAssertEqual(model(410, 502), "frame:apple-watch-ultra/natural")
 
@@ -233,8 +257,8 @@ final class BezelTests: XCTestCase {
         XCTAssertNil(Bezels.bezel(id: "frame:iphone-18-pro/mauve", in: empty))
     }
 
-    /// A device that's both installed and Orbito's own is one device: the installed pictures
-    /// are used in the colours both come in, Orbito's in the colours only it has.
+    /// A device that's both installed and Bezelcut's own is one device: the installed pictures
+    /// are used in the colours both come in, Bezelcut's in the colours only it has.
     func testAnInstalledFrameComesBeforeOrbitosOwn() throws {
         let folder = try scratchFolder(self), frames = folder.appendingPathComponent("Frames")
         let png = folder.appendingPathComponent("iPhone 18 Pro - Silver - Portrait.png")
@@ -244,10 +268,10 @@ final class BezelTests: XCTestCase {
         XCTAssertEqual(phone.bezel(color: "Silver", aspect: 1206.0 / 2622)?.id, "iPhone 18 Pro - Silver - Portrait")
         XCTAssertEqual(phone.bezel(color: "Orange", aspect: 1206.0 / 2622)?.id, "frame:iphone-18-pro/orange")
         XCTAssertEqual(phone.bezel(color: "Silver", aspect: 2622.0 / 1206)?.id, "frame:iphone-18-pro/silver/landscape",
-                       "only Orbito's comes on its side here")
+                       "only Bezelcut's comes on its side here")
     }
 
-    /// A style naming one of Orbito's own frames draws the recording in it with nothing
+    /// A style naming one of Bezelcut's own frames draws the recording in it with nothing
     /// installed: silver rim, black border, then the recording, centred.
     func testARecordingIsDrawnInsideOrbitosOwnFrame() throws {
         let folder = try scratchFolder(self)

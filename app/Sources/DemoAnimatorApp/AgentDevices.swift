@@ -105,6 +105,37 @@ extension AgentBridge {
             _ = try await model.agentStep(whole ? "Delete Device Track" : "Delete Clip", agent: agent, group: group(args)) {
                 if whole { model.removeDeviceRow(t.id) } else { model.removeDeviceTrack(t.id) }
             }
+        case "ripple_delete":
+            let t = try track()
+            _ = try await model.agentStep("Ripple Delete", agent: agent, group: group(args)) { model.rippleDeleteDeviceClip(t.id) }
+        case "move_to_row":
+            let t = try track()
+            let target = args["row"] as? String ?? "new"
+            if target == "new" {
+                guard model.clipsInRow(of: t.id) > 1 else { throw Refusal("BAD_REQUEST", "That clip is alone on its device already.") }
+                _ = try await model.agentStep("Move to New Track", agent: agent, group: group(args)) { model.moveDeviceClipToNewTrack(t.id) }
+            } else {
+                guard let other = UUID(uuidString: target), let row = model.extraTracks.first(where: { $0.id == other })?.row,
+                      model.rowsToMoveTo(t.id).contains(where: { $0.id == row }) else {
+                    throw Refusal("NOT_FOUND", "row is the id of a clip on another device (list), or \"new\".")
+                }
+                let before = model.extraTracks.first { $0.id == t.id }?.row
+                _ = try await model.agentStep("Move to Track", agent: agent, group: group(args)) { model.moveDeviceClip(t.id, toRow: row) }
+                guard model.extraTracks.first(where: { $0.id == t.id })?.row != before else {
+                    throw Refusal("BAD_REQUEST", "A clip on that device plays at the same time: move this one in time first.")
+                }
+            }
+        case "close_gaps":
+            let t = try track()
+            guard model.rowHasGaps(t.id) else { throw Refusal("BAD_REQUEST", "That device's clips already play back to back.") }
+            _ = try await model.agentStep("Close Gaps", agent: agent, group: group(args)) { model.closeGapsInRow(t.id) }
+        case "split_clip":
+            let t = try track(), at = try time()
+            _ = try await model.agentStep("Split Clip", agent: agent, group: group(args)) {
+                guard model.splitDeviceClip(t.id, at: at) != nil else {
+                    throw Refusal("BAD_REQUEST", "time is inside the clip, away from its ends.")
+                }
+            }
         case "reorder":
             let t = try track()
             let by = Int(Self.number(args["by"]) ?? 0)
@@ -158,7 +189,7 @@ extension AgentBridge {
                 model.shots.append(made)
             }
             var r = describe(model)
-            r["device_move"] = Self.move(made).merging(["device": target.map { id in model.extraTracks.first { $0.id == id }.map(model.trackTitle) ?? "" } ?? "Device 1"]) { $1 }
+            r["device_move"] = Self.move(made, model)
             return r
         default:
             throw Refusal("BAD_REQUEST", "op is add, set, layout, delete, reorder, split, delete_part, speed, freeze, move or list")
@@ -188,7 +219,7 @@ extension AgentBridge {
         // Which device it is, and its finish (as set_style's are for Device 1).
         if let name = args["device"] as? String {
             guard let size = Self.deviceChoices[name]?.size else {
-                throw Refusal("BAD_REQUEST", "device is laptop, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
+                throw Refusal("BAD_REQUEST", "device is laptop (the OLED MacBook Pro 14), macbook-pro-14, macbook-pro-16, macbook-pro-14-notch, macbook-pro-16-notch, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
             }
             guard !t.isFaceCam else { throw Refusal("BAD_REQUEST", "A face cam has no device round it.") }
             t.deviceSize = size
@@ -246,7 +277,7 @@ extension AgentBridge {
                 return clip
             }
             let moves = model.shots.filter { s in clips.contains { s.moves(track: $0.id) } }
-            if !moves.isEmpty { d["moves"] = moves.map(Self.move) }
+            if !moves.isEmpty { d["moves"] = moves.map { Self.move($0, model) } }
             return d
         }
     }

@@ -1,0 +1,205 @@
+---
+import DownloadArrowIcon from '../../components/DownloadArrowIcon.astro';
+import SubpageCloser from '../../components/SubpageCloser.astro';
+import SubpageLayout from '../../layouts/SubpageLayout.astro';
+import { breadcrumbSchema, MCP_TOOL_COUNT, SITE, softwareAppSchema } from '../../data/site';
+
+const schemaGraph = [
+  breadcrumbSchema([
+    { name: SITE.name, url: `${SITE.url}/` },
+    { name: 'Matte Alternative', url: `${SITE.url}/vs/matte` },
+  ]),
+  softwareAppSchema(),
+];
+---
+<SubpageLayout
+  title="Bezelcut vs Matte — A $49 Matte Alternative for Mac"
+  description="All the 3D device mockup polish of Matte without wrestling with keyframes first, at a quarter of the lifetime price: $49 once vs $199."
+  ogTitle="Bezelcut — A $49 One-Time Matte Alternative for Mac"
+  ogDescription="Native Mac app demo maker with automatic tap zooms, App Store preview validation, built-in MCP server for coding agents, and $49 paid once—no subscription."
+  ogImageAlt="Bezelcut vs Matte — $49 One-Time Mac Demo Maker"
+  twitterDescription="Native Apple silicon app demo video maker. Every feature free to try, $49 once for three Macs, 100% offline, with built-in MCP server."
+  canonicalPath="/vs/matte"
+  schemaGraph={schemaGraph}
+>
+  <main id="main">
+    <section class="lp-hero" aria-labelledby="lp-h1">
+      <div class="wrap">
+        <nav class="lp-crumb" aria-label="Breadcrumb">
+          <a href="/">Bezelcut</a>
+          <span aria-hidden="true">/</span>
+          <span>Bezelcut vs Matte</span>
+        </nav>
+        <div class="lp-hero-grid">
+          <div class="lp-hero-copy">
+            <h1 id="lp-h1">The polish of Matte, at a quarter of the lifetime price.</h1>
+            <p class="hero-lede">All the 3D device mockup polish of Matte without wrestling with keyframes first, for $49 once instead of $199. Bezelcut runs entirely on your Mac with no account, and ships with an MCP server for coding agents.</p>
+            <div class="lp-hero-cta">
+              <a class="btn-primary btn-hero" href="/start?dl" data-get>
+                <DownloadArrowIcon />
+                <span>Download free for Mac</span>
+              </a>
+              <p class="hero-meta">Every feature free to try<span aria-hidden="true"> · </span>$49 once, no subscription<span aria-hidden="true"> · </span>macOS 14+</p>
+            </div>
+          </div>
+          <div class="lp-media-frame is-1610">
+            <img src="/media/step-motion.webp" width="1440" height="900" alt="Bezelcut motion picker previewing spring motions on an app demo" fetchpriority="high" />
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="diff-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="diff-h">Bezelcut and Matte, side by side.</h2>
+          <p>Both are native Mac apps that turn screen recordings into 3D demo videos, both free to try with a watermark. Here is where they differ.</p>
+        </div>
+        <div class="lp-table-wrap">
+          <table class="lp-table">
+            <thead>
+              <tr>
+                <th>Area</th>
+                <th>Bezelcut</th>
+                <th>Matte</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Price</td>
+                <td><strong>$49 once</strong> for up to three Macs, every 1.x update included.</td>
+                <td>$96 a year (or $10 a month), or $199 lifetime with every future update.</td>
+              </tr>
+              <tr>
+                <td>Free tier</td>
+                <td><strong>Every feature</strong>, no time limit, a small mark on exports.</td>
+                <td>Every feature, a small watermark on exports.</td>
+              </tr>
+              <tr>
+                <td>macOS</td>
+                <td><strong>macOS 14 Sonoma or later</strong> on Apple silicon.</td>
+                <td>macOS 15 Sequoia or later on Apple silicon.</td>
+              </tr>
+              <tr>
+                <td>Camera on taps</td>
+                <td><strong>Moves in on every tap automatically</strong>, and trims the pauses.</td>
+                <td>Auto Zoom follows the action.</td>
+              </tr>
+              <tr>
+                <td>Recording</td>
+                <td><strong>iOS Simulator, cabled iPhone/iPad and any Mac window.</strong></td>
+                <td>iOS Simulator, iPhone/iPad over USB, any window, full screen, iPhone Mirroring.</td>
+              </tr>
+              <tr>
+                <td>Every shape at once</td>
+                <td><strong>16:9, 1:1, 4:5, 9:16, GIF, PNG and ProRes 4444 in one export</strong>, each framed for its own shape.</td>
+                <td>App Store and custom sizes. One-pass export of several shapes not listed.</td>
+              </tr>
+              <tr>
+                <td>App Store rules</td>
+                <td><strong>Checked before export</strong>: 886×1920 and 1080×1920, and the 15–30 s preview length.</td>
+                <td>Not listed.</td>
+              </tr>
+              <tr>
+                <td>AI agents</td>
+                <td><strong>Built-in <code>bezelcut-mcp</code> server</strong> for Claude Code, Claude Desktop, Cursor, ChatGPT and VS Code.</td>
+                <td>Built-in MCP server.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="compare-note">Matte details from matte.app, checked 13 December 2026, when its lifetime licence was on sale for $139.30.</p>
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="honest-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="honest-h">When Bezelcut is the right pick.</h2>
+        </div>
+        <div class="lp-cards">
+          <article class="lp-card">
+            <h3>Choose Bezelcut if…</h3>
+            <p>You want a focused native Mac app for mobile app demos and App Store previews, love automatic first-pass editing and MCP automation, and prefer paying $49 once instead of an ongoing subscription.</p>
+          </article>
+          <article class="lp-card">
+            <h3>You may still prefer Matte if…</h3>
+            <p>You want full-screen or iPhone Mirroring capture, a Mac and an iPhone recorded in one take, or every future version included in a lifetime licence.</p>
+          </article>
+          <article class="lp-card">
+            <h3>Try it on your own footage first</h3>
+            <p>Download Bezelcut free without creating an account, drop in a 10-second recording of your own app, and judge the exported video yourself before deciding whether to buy a licence.</p>
+          </article>
+        </div>
+        <div class="lp-related">
+          <a href="/vs/rotato">Compare with Rotato</a>
+          <a href="/app-store-preview-video">App Store preview videos</a>
+          <a href="/tools/app-store-preview-checker">Free preview checker</a>
+          <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
+          <a href="/mcp-video-agent">MCP video agent</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="cost-matte-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="cost-matte-h">Pricing, compatibility and shipping speed compared.</h2>
+          <p>Both apps render locally on Apple silicon with no cloud uploads. The practical gap is price, macOS requirement and how quickly one take turns into every format you need on launch day.</p>
+        </div>
+        <div class="lp-cards">
+          <article class="lp-card">
+            <h3>$49 once vs $96/year or $199 lifetime</h3>
+            <p>Over three years, Matte's annual subscription totals $288 and its full-price lifetime licence is $199. Bezelcut is $49 paid once, covers up to three Macs, includes commercial and client work, and includes every 1.x release with no subscription.</p>
+          </article>
+          <article class="lp-card">
+            <h3>Runs on macOS 14 Sonoma and newer</h3>
+            <p>Matte requires macOS 15 Sequoia or later. Bezelcut runs natively on macOS 14 Sonoma or later on any Apple silicon Mac (M1 or newer), rendering a 12.5-second 1080p 60 fps demo in 3.4 seconds on an M4 Pro.</p>
+          </article>
+          <article class="lp-card">
+            <h3>App Store rules &amp; every shape in one render</h3>
+            <p>Bezelcut validates Apple's <code>886×1920</code> / <code>1080×1920</code> dimensions and 15–30 second window before you export, and batch-exports 16:9, 1:1, 4:5, 9:16, GIF, PNG and ProRes 4444 together — each framed for its own shape rather than cropped.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="matte-faq-h">
+      <div class="wrap faq-grid">
+        <div class="faq-left">
+          <h2 id="matte-faq-h">Questions when comparing Bezelcut and Matte</h2>
+          <p>Have a specific question about devices, formats or licences? <a href="/support">Write to us</a>.</p>
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary>
+              <span>Does Bezelcut include 3D studio desks and multi-device scenes?</span>
+              <span class="faq-icon" aria-hidden="true"></span>
+            </summary>
+            <p>Yes. Bezelcut includes 16 editable templates — 7 of them architectural 3D desks (including Ecosystem Desk, which pairs a Studio Display or MacBook with a companion iPhone on a MagSafe stand) — plus iPhone Duo, Pixel 10 Pro, Galaxy S26 Ultra, Apple Watch Ultra and Mac windows.</p>
+          </details>
+          <details>
+            <summary>
+              <span>How does Bezelcut's MCP server compare for Claude Code and Cursor?</span>
+              <span class="faq-icon" aria-hidden="true"></span>
+            </summary>
+            <p>Bezelcut bundles <code>bezelcut-mcp</code> with {MCP_TOOL_COUNT} local tools: your agent can discover running Simulators, drive your app with <code>make_videos_for_app</code>, detect taps and private info, inspect rendered contact sheets, check App Store rules and export locally. See the full <a href="/mcp-video-agent">MCP tool reference</a>.</p>
+          </details>
+          <details>
+            <summary>
+              <span>Can I test Bezelcut before paying anything?</span>
+              <span class="faq-icon" aria-hidden="true"></span>
+            </summary>
+            <p>Yes. Download Bezelcut without creating an account and use every feature, device and export shape with no time limit. Free exports include a small "Made with Bezelcut" mark; a $49 one-time licence removes it, backed by a 15-day refund.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <SubpageCloser
+    line1="One recording."
+    line2="No subscription."
+    sub="Every feature free. $49 once to remove the mark. macOS 14+ on Apple silicon."
+  />
+</SubpageLayout>

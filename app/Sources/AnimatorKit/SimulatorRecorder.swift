@@ -45,7 +45,7 @@ public final class SimulatorRecording: @unchecked Sendable {
     private var hinge: DuoHinge?
     /// The pose a button asked for, until the follower has folded the simulator to it.
     private var asked: DuoPose?
-    /// The fold Orbito has asked the simulator for and not yet seen it make. Until it has (or
+    /// The fold Bezelcut has asked the simulator for and not yet seen it make. Until it has (or
     /// has plainly not), the screen that's lit isn't followed, since the one about to light is
     /// already being recorded and the other is still on, and the next pose waits: a simulator
     /// just started can take seconds over a fold, and one folded again mid-fold gets stuck.
@@ -68,7 +68,7 @@ public final class SimulatorRecording: @unchecked Sendable {
     /// The screens lit at the follower's last look.
     private var lastLit: Set<Int>?
 
-    /// The pose Orbito last saw the simulator make for it, while nothing's folded it since:
+    /// The pose Bezelcut last saw the simulator make for it, while nothing's folded it since:
     /// asked for again, there's nothing to do.
     private var made: DuoPose?
 
@@ -101,11 +101,11 @@ public final class SimulatorRecording: @unchecked Sendable {
     /// A pose has been asked for and the simulator hasn't finished making it.
     public var isFolding: Bool { foldLock.withLock { asked != nil } || awaited != nil }
 
-    /// The touches Orbito made on the screen while recording (an agent's taps and swipes), as
+    /// The touches Bezelcut made on the screen while recording (an agent's taps and swipes), as
     /// (seconds into the take, 0-1 of the picture, began / moved / ended).
     private var touched: [(t: Double, x: Float, y: Float, phase: String)] = []
 
-    /// Notes a touch Orbito is making now: the finger's path as the take shows it (seconds
+    /// Notes a touch Bezelcut is making now: the finger's path as the take shows it (seconds
     /// after it comes down, 0-1 of the picture from its top left). A foldable's take shows its
     /// inner screen, so a touch on its cover isn't noted.
     public func note(touch path: [(after: Double, x: Double, y: Double)], inner: Bool) {
@@ -254,7 +254,7 @@ public final class SimulatorRecording: @unchecked Sendable {
             looks += 1
             guard looks % 5 == 0, !Task.isCancelled, let listed = await Self.displays(device), !Task.isCancelled,
                   let lit = Self.duoScreen(listedIn: listed) else { continue }
-            // A fold Orbito asked for: nothing's read into the screens until it's been made, or
+            // A fold Bezelcut asked for: nothing's read into the screens until it's been made, or
             // enough time has gone that it won't be.
             lastLit = Self.litScreens(listedIn: listed)
             var folded = true
@@ -274,7 +274,7 @@ public final class SimulatorRecording: @unchecked Sendable {
             }
             guard lit.id != screenID, foldLock.withLock({ asked == nil }) else { continue }
             // A fold made by hand, unless the last one marked already has this screen lit (a
-            // slow simulator finishing a fold Orbito gave up waiting on).
+            // slow simulator finishing a fold Bezelcut gave up waiting on).
             if folded {
                 made = nil
                 if let last = foldLock.withLock({ folds.last }), Self.lights(last.pose) == lit.inner { folded = false }
@@ -486,7 +486,7 @@ public final class SimulatorRecording: @unchecked Sendable {
             showing = part.piece.inner
         }
         // A piece whose screen was off throughout is left out, so the screen's last picture
-        // holds instead of going black: a simulator that takes longer over a fold than Orbito
+        // holds instead of going black: a simulator that takes longer over a fold than Bezelcut
         // waits is recorded on the screen that's still on, and that piece can begin just as
         // the screen goes off. (Unless the screen never showed anything at all.)
         let shown = loaded.indices.filter { n in

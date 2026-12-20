@@ -1,7 +1,7 @@
 import AnimatorKit
 import SwiftUI
 
-/// The Flat look's device: a device frame (one of Orbito's own, or one the user added in
+/// The Flat look's device: a device frame (one of Bezelcut's own, or one the user added in
 /// Settings › Device Frames), by kind, and its colour; or the simple drawn device. Which way
 /// round follows the recording.
 struct BezelPicker: View {
@@ -53,12 +53,18 @@ struct BezelPicker: View {
         .onReceive(NotificationCenter.default.publisher(for: .bezelsChanged)) { _ in devices = Bezels.devices() }
     }
 
-    /// Shows `b`. An Android phone's frame picks that phone and finish for the Realistic look too.
+    /// Shows `b`. An Android phone's frame, an iPhone 17's or an Air's, or a display's, picks that
+    /// device and finish for the Realistic look too; a Pro's, over an iPhone 17 or an Air, the Pro.
     private func use(_ b: Bezels.Bezel) {
         model.style.deviceModel = Bezels.modelID(b)
-        if let size = [DeviceSize.android, .pixelXl, .galaxy].first(where: { $0.androidFrameName == b.device }) {
+        let named: [DeviceSize] = [.iphone17, .air, .android, .pixelXl, .galaxy, .monitor, .monitorXdr, .imac]
+        if let size = named.first(where: { ($0.phoneFrameName ?? $0.displayFrameName) == b.device }) {
             model.style.deviceSize = size
             model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
+        } else if [.iphone17, .air].contains(model.style.deviceSize), b.isBuiltIn, b.device.hasPrefix("iPhone 18 Pro") {
+            let size: DeviceSize = b.device.hasSuffix("Max") ? .proMax : .pro
+            model.style.deviceSize = size
+            model.style.deviceColor = size.fitting(model.style.deviceColor)
         }
     }
 }

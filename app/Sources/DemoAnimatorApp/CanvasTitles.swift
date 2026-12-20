@@ -41,7 +41,8 @@ struct CanvasTitles: View {
     /// Titles visible at the playhead (plus the one being dragged or edited inline). None while
     /// the Titles row is switched off (nothing's drawn to grab) or locked (not to be moved).
     private var onScreen: [Title] {
-        guard !model.isOff(.titles), !model.isLocked(.titles) else { return [] }
+        guard !model.isOff(.titles), !model.isLocked(.titles),
+              model.titles.contains(where: { $0.depth != .scene }) else { return [] }
         let t = preview.time - preview.trimStart
         return model.titles.filter { title in
             guard title.depth != .scene else { return false }

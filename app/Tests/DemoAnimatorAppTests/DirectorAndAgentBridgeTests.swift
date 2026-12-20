@@ -1,0 +1,291 @@
+import AnimatorKit
+import AppKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+@testable import DemoAnimatorApp
+import XCTest
+
+@MainActor
+final class DirectorAndAgentBridgeTests: XCTestCase {
+
+    override func tearDown() {
+        AgentBridge.shared.testModels = nil
+        AgentBridge.shared.marks.removeAll()
+        super.tearDown()
+    }
+
+    private func makeModel() -> AppModel {
+        let model = AppModel()
+        model.startUndo()
+        return model
+    }
+
+    /// Creates a minimal PNG in /tmp via pure CoreGraphics so `PreviewController` and `Director`
+    /// have real dimensions and duration without requiring an active NSApplication or VideoToolbox.
+    private func makeTempStill(width: Int = 120, height: Int = 260) throws -> URL {
+        let url = URL(fileURLWithPath: "/tmp/bezelcut-app-test-\(UUID().uuidString.prefix(8)).png")
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(red: 0.2, green: 0.4, blue: 0.9, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let image = try XCTUnwrap(ctx.makeImage())
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func makeLoadedModel(duration: Double = 10, width: Int = 120, height: Int = 260) async throws -> AppModel {
+        let url = try makeTempStill(width: width, height: height)
+        let model = makeModel()
+        let footage = Footage.single(url, duration: duration)
+        model.footage = footage
+        model.sourceDuration = duration
+        model.preview.stillDuration = duration
+        let loaded = await model.preview.load(footage)
+        XCTAssertTrue(loaded, "preview.load failed: \(model.preview.error ?? "unknown")")
+        model.resetHistory()
+        return model
+    }
+
+    private func callBridge(_ op: String, args: [String: Any] = [:], agent: String = "Claude") async throws -> [String: Any] {
+        let req = try JSONSerialization.data(withJSONObject: ["op": op, "args": args, "agent": agent])
+        let raw = await AgentBridge.shared.answer(req)
+        return try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
+    }
+
+    // MARK: - AgentBridge Contract Tests
+
+    func testStatusAndWindowLookupRefusals() async throws {
+        AgentBridge.shared.testModels = []
+
+        let status = try await callBridge("status")
+        XCTAssertEqual(status["ok"] as? Bool, true)
+        let res = try XCTUnwrap(status["result"] as? [String: Any])
+        XCTAssertEqual((res["windows"] as? [[String: Any]])?.count, 0)
+
+        let noProject = try await callBridge("edit_title", args: ["op": "list"])
+        XCTAssertEqual(noProject["ok"] as? Bool, false)
+        XCTAssertEqual(noProject["code"] as? String, "NO_PROJECT")
+
+        let noSuch = try await callBridge("edit_title", args: ["project": "live:zzzzzz", "op": "list"])
+        XCTAssertEqual(noSuch["ok"] as? Bool, false)
+        XCTAssertEqual(noSuch["code"] as? String, "NO_SUCH_PROJECT")
+
+        let unknown = try await callBridge("nonexistent_tool")
+        XCTAssertEqual(unknown["ok"] as? Bool, false)
+        XCTAssertEqual(unknown["code"] as? String, "UNKNOWN_OP")
+    }
+
+    func testEditTitleLifecycleSystemFontsAndUndoOverBridge() async throws {
+        let model = try await makeLoadedModel(duration: 10)
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+
+        // Add title using system font (New York) — verifies 1.8 system font acceptance.
+        let added = try await callBridge("edit_title", args: [
+            "project": proj,
+            "op": "add",
+            "text": "Walk every street",
+            "font": "New York",
+            "time": 1.0,
+            "duration": 3.0,
+        ])
+        XCTAssertEqual(added["ok"] as? Bool, true, "\(added)")
+        let addRes = try XCTUnwrap(added["result"] as? [String: Any])
+        XCTAssertEqual(addRes["changed"] as? Bool, true)
+        let titleDict = try XCTUnwrap(addRes["title"] as? [String: Any])
+        let titleID = try XCTUnwrap(titleDict["id"] as? String)
+        XCTAssertEqual(model.titles.count, 1)
+        XCTAssertEqual(model.titles[0].font, "New York")
+        XCTAssertEqual(model.titles[0].text, "Walk every street")
+
+        // Edit existing title via op: set.
+        let edited = try await callBridge("edit_title", args: [
+            "project": proj,
+            "op": "set",
+            "id": titleID,
+            "text": "Updated headline",
+            "font": "SF Mono",
+        ])
+        XCTAssertEqual(edited["ok"] as? Bool, true, "\(edited)")
+        XCTAssertEqual(model.titles[0].text, "Updated headline")
+        XCTAssertEqual(model.titles[0].font, "SF Mono")
+
+        // Undo reverts the set back to "Walk every street".
+        let undone = try await callBridge("undo", args: ["project": proj])
+        XCTAssertEqual(undone["ok"] as? Bool, true, "\(undone)")
+        XCTAssertEqual(model.titles[0].text, "Walk every street")
+
+        // Delete removes it.
+        let deleted = try await callBridge("edit_title", args: [
+            "project": proj,
+            "op": "delete",
+            "id": titleID,
+        ])
+        XCTAssertEqual(deleted["ok"] as? Bool, true, "\(deleted)")
+        XCTAssertTrue(model.titles.isEmpty)
+    }
+
+    func testExpectedRevisionRejectsStaleState() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+
+        let staleRev = model.revision
+        model.style.bloom = 0.35
+        model.checkpoint()
+        XCTAssertGreaterThan(model.revision, staleRev)
+
+        let reply = try await callBridge("edit_title", args: [
+            "project": proj,
+            "expected_revision": staleRev,
+            "op": "add",
+            "text": "Should be rejected",
+        ])
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+        XCTAssertEqual(reply["code"] as? String, "STALE_STATE")
+        XCTAssertTrue(model.titles.isEmpty)
+    }
+
+    func testLockedTitlesTrackRefusesAgentEdit() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        model.setLocked(.titles, true)
+        AgentBridge.shared.testModels = [model]
+
+        let reply = try await callBridge("edit_title", args: [
+            "project": "live:\(model.agentID)",
+            "op": "add",
+            "text": "Blocked by lock",
+        ])
+        XCTAssertEqual(reply["ok"] as? Bool, false)
+        XCTAssertEqual(reply["code"] as? String, "LOCKED")
+        XCTAssertTrue(model.titles.isEmpty)
+    }
+
+    func testBridgeUndoRefusesUserEditedSinceAndReportsUserChanges() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+
+        let r1 = try await callBridge("edit_title", args: [
+            "project": proj,
+            "op": "add",
+            "text": "Agent headline",
+        ])
+        XCTAssertEqual(r1["ok"] as? Bool, true)
+
+        // User edits after the agent's call.
+        model.style.vignette = 0.6
+        model.checkpoint()
+
+        // Agent's undo refuses with USER_EDITED_SINCE and keeps the user's vignette intact.
+        let r2 = try await callBridge("undo", args: ["project": proj])
+        XCTAssertEqual(r2["ok"] as? Bool, false)
+        XCTAssertEqual(r2["code"] as? String, "USER_EDITED_SINCE")
+        XCTAssertEqual(model.style.vignette, 0.6, accuracy: 0.001)
+    }
+
+    func testUserContextAndProgressOverBridge() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+
+        let prog = try await callBridge("progress", args: ["project": proj, "step": "Checking framing"])
+        XCTAssertEqual(prog["ok"] as? Bool, true)
+        XCTAssertEqual(model.agentProgress?.step, "Checking framing")
+
+        let emptyStep = try await callBridge("progress", args: ["project": proj, "step": ""])
+        XCTAssertEqual(emptyStep["ok"] as? Bool, false)
+        XCTAssertEqual(emptyStep["code"] as? String, "BAD_REQUEST")
+
+        let cleared = try await callBridge("progress", args: ["project": proj, "done": true])
+        XCTAssertEqual(cleared["ok"] as? Bool, true)
+        XCTAssertNil(model.agentProgress)
+
+        let ctx = try await callBridge("user_context", args: ["project": proj])
+        XCTAssertEqual(ctx["ok"] as? Bool, true)
+        let res = try XCTUnwrap(ctx["result"] as? [String: Any])
+        XCTAssertNotNil(res["playhead"])
+    }
+
+    // MARK: - Director Tests
+
+    func testSharpestCapsPhoneMagnificationTighterThanLandscapeWindow() async throws {
+        // Portrait phone recording (1206×2622 -> scaled down proportionally 603×1311 or 120×260)
+        let phoneModel = try await makeLoadedModel(duration: 8, width: 120, height: 260)
+        phoneModel.aspect = .landscape
+        let phoneCap = phoneModel.sharpest(screenWidth: 0.25)
+
+        // Landscape Mac window recording (260×120)
+        let windowModel = try await makeLoadedModel(duration: 8, width: 260, height: 120)
+        windowModel.aspect = .landscape
+        let windowCap = windowModel.sharpest(screenWidth: 0.25)
+
+        XCTAssertTrue(phoneCap.isFinite && phoneCap > 0)
+        XCTAssertTrue(windowCap.isFinite && windowCap > 0)
+        XCTAssertGreaterThan(windowCap, phoneCap * 2, "Landscape windows allow higher zoom before softening than phone UI")
+    }
+
+    func testPointerReadyStartDelaysBlankTapZoomAndLeadsPointerEntry() async throws {
+        let model = try await makeLoadedModel(duration: 10)
+        // Record a tap at t = 4.0 inside the zoom box, marked as a blank tap (nothing to see before).
+        let tap = TouchTrack(points: [TouchPoint(t: 4.0, x: 0.5, y: 0.5)])
+        model.touches = TouchSet(tracks: [tap])
+        model.blankTaps = [4.0]
+
+        var shot = CameraShot(kind: .zoomToArea, start: 1.0, duration: 4.0)
+        shot.rect = [0.3, 0.3, 0.4, 0.4]
+
+        // Without pointer, zoom waits until ~0.6 s before tap (3.4 s).
+        let delayed = try XCTUnwrap(model.pointerReadyStart(shot))
+        XCTAssertEqual(delayed, 3.4, accuracy: 0.05)
+
+        // With a Mac pointer outside the box until t = 2.6, zoom leads in ~0.3 s earlier (2.3 s).
+        let pointer = TouchTrack(points: [
+            TouchPoint(t: 2.0, x: 0.1, y: 0.1),
+            TouchPoint(t: 2.6, x: 0.15, y: 0.15),
+            TouchPoint(t: 3.8, x: 0.48, y: 0.48),
+        ])
+        var withPointer = TouchSet(tracks: [tap])
+        withPointer.pointer = PointerPath(path: pointer, height: 0.04)
+        model.touches = withPointer
+        let pointerLed = try XCTUnwrap(model.pointerReadyStart(shot))
+        XCTAssertEqual(pointerLed, 2.3, accuracy: 0.05)
+    }
+
+    func testDirectCameraGeneratesSingleKeyframedShotVisitingTaps() async throws {
+        let model = try await makeLoadedModel(duration: 12, width: 600, height: 1300)
+        model.touches = TouchSet(tracks: [
+            TouchTrack(points: [TouchPoint(t: 2.5, x: 0.3, y: 0.25)]),
+            TouchTrack(points: [TouchPoint(t: 6.5, x: 0.7, y: 0.75)]),
+        ])
+
+        model.directCamera()
+
+        let cameraShots = model.shots.filter { !$0.isDevice }
+        XCTAssertEqual(cameraShots.count, 1, "Director replaces camera moves with one flowing move")
+        let move = try XCTUnwrap(cameraShots.first)
+        XCTAssertEqual(move.kind, .keyframes)
+        XCTAssertGreaterThanOrEqual(move.keys.count, 3)
+
+        // Keyframes must be strictly finite and sorted in normalized time [0, 1].
+        var prevAt = -Double.infinity
+        for k in move.keys {
+            XCTAssertTrue(k.at.isFinite && k.zoom.isFinite && k.yaw.isFinite && k.pitch.isFinite)
+            XCTAssertGreaterThanOrEqual(k.at, prevAt - 1e-6)
+            XCTAssertGreaterThanOrEqual(k.at, 0)
+            XCTAssertLessThanOrEqual(k.at, 1.0001)
+            prevAt = k.at
+        }
+    }
+}

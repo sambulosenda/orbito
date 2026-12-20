@@ -8,9 +8,16 @@ pub mod duo;
 pub mod envmap;
 pub mod frames;
 pub mod hand;
+pub mod imac;
 mod hardware;
 mod keyfont;
 pub mod laptop;
+pub mod laptop_model;
+pub mod measured;
+pub mod phone_model;
+pub mod monitor;
+pub mod monitor_xdr;
+pub mod stage;
 pub mod watch;
 mod logo;
 pub mod mesh;
@@ -18,458 +25,33 @@ pub mod model;
 pub mod motion;
 pub mod overlay;
 pub mod palette;
+pub mod plate;
 pub mod touch;
 pub mod transition;
 pub mod touch_detect;
 
+mod post;
+pub mod types;
+#[cfg(test)]
+mod tests;
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 pub use motion::{Pose, Preset};
 pub use palette::Rgb;
+pub use plate::{PlateFrame, PlateScreen};
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
 pub use duo::{DuoPose, FoldMarker};
 pub use overlay::{Anim, Depth, OverlayLayer, Piece};
+pub use stage::{Stage, StageMood};
 pub use touch::{TouchPoint, TouchTrack};
 pub use transition::{DeviceTransition, TransitionKind};
 pub use wgpu;
 
-#[derive(Debug, thiserror::Error)]
-pub enum EngineError {
-    #[error("no Metal GPU adapter: {0}")]
-    NoAdapter(String),
-    #[error("could not open GPU device: {0}")]
-    Device(String),
-}
+use post::{fullscreen_pipeline, Bloom, Dof, MotionBlur, Occlusion, LINEAR};
+pub use types::*;
 
-#[derive(Clone, Debug)]
-pub struct EngineConfig {
-    pub width: u32,
-    pub height: u32,
-    /// Width / height of the video that goes on the screen.
-    pub screen_aspect: f32,
-    pub background: Background,
-    pub style: Style,
-    /// sRGB colours, 0..1. Gradient stops (Solid uses `bg_top`); for every background they also
-    /// tint reflections and the shadow.
-    pub bg_top: [f32; 3],
-    pub bg_bottom: [f32; 3],
-    pub preset: Preset,
-    pub msaa: u32,
-    /// Clockwise quarter turns to apply to the input frame for display (track preferredTransform).
-    pub input_quarter_turns: u32,
-    /// Part of the displayed video shown on the screen: x, y, width, height (0..1, y down).
-    /// `screen_aspect` must be the aspect of this part.
-    pub crop: [f32; 4],
-    /// Must be an *_srgb format; the shaders output linear colour.
-    pub output_format: wgpu::TextureFormat,
-    /// A loaded device in place of the procedural phone (corner radius and Flat don't apply).
-    pub device_model: Option<std::sync::Arc<model::DeviceModel>>,
-}
-
-/// Look controls that can change while rendering (see [`Engine::set_style`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Style {
-    /// 0..1, from nearly square to very round corners.
-    pub corner_radius: f32,
-    /// Share of the frame height the resting phone fills (0.3..2.2; above 1 it's cropped by the
-    /// frame, for framings that show part of it). Lower means more padding.
-    pub device_scale: f32,
-    /// 0..1, from a crisp contact shadow to a wide, diffuse one.
-    pub shadow_softness: f32,
-    /// 0..1.
-    pub shadow_opacity: f32,
-    /// Where the light comes from, in degrees clockwise from straight up (shadow falls opposite).
-    pub light_angle_deg: f32,
-    /// Floor reflection under the device, 0 (off) ..1.
-    pub reflection: f32,
-    /// Flat device: a thin, matte 2D-style bezel instead of the 3D metal-and-glass phone.
-    pub flat: bool,
-    /// The screen alone, with no device around it: a window or a page floating in the scene
-    /// (Mac apps, websites). Overrides `flat`, the phone's size and colour, and a loaded model.
-    pub screen_only: bool,
-    /// How round the screen's corners are when it is shown alone, as a share of its shorter side
-    /// (0 square .. 0.5).
-    pub screen_corner: f32,
-    /// Motion clock multiplier (1 = as designed).
-    pub motion_speed: f32,
-    /// Spring bounciness 0..1 (0.5 = as designed).
-    pub motion_bounce: f32,
-    /// Tap ripple size 0 (off) ..1.
-    pub ripple_size: f32,
-    /// sRGB ripple colour, used unless `ripple_auto_color`.
-    pub ripple_color: [f32; 3],
-    /// Tint ripples from the background palette.
-    pub ripple_auto_color: bool,
-    /// Paint over touch indicators that were recorded into the video.
-    pub hide_indicators: bool,
-    /// Auto-zoom towards taps, 0 (off) ..1.
-    pub auto_zoom: f32,
-    /// Seconds to stay zoomed in after the last tap of a cluster.
-    pub zoom_hold: f32,
-    /// Seconds before the motion preset starts (an intro card covers the start).
-    pub motion_delay: f32,
-    /// Where the resting device sits: its centre's offset from the frame centre, as fractions
-    /// of the frame width (x, right) and height (y, down). A lens shift, so perspective is kept.
-    pub device_x: f32,
-    pub device_y: f32,
-    /// Resting turn of the device on top of the preset's motion, degrees: yaw (screen faces
-    /// right when positive), pitch (top tips back) and roll (clockwise).
-    pub device_yaw_deg: f32,
-    pub device_pitch_deg: f32,
-    pub device_roll_deg: f32,
-    /// The colour of the procedural device (a loaded model keeps its own).
-    pub device_color: mesh::DeviceColor,
-    /// Which phone the procedural device is (a loaded model, a tablet and the flat look ignore it).
-    pub device_size: mesh::DeviceSize,
-    /// Foldable iPhone Duo posture (Open, Book, Closed, Tabletop, Tent).
-    pub duo_pose: DuoPose,
-    /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
-    pub duo_fold_deg: f32,
-    /// The maker's mark on the back of the procedural phone.
-    pub device_logo: bool,
-    /// The island the recording shows of its own (width, height, middle from the top, as shares
-    /// of the screen; zeros: none): the phone's island grows to cover it.
-    pub island: [f32; 3],
-    /// The studio that lights the device and shows in its reflections (unless an HDR file is set
-    /// with [`Engine::set_environment_hdr`]).
-    pub studio: envmap::Studio,
-    /// Environment light multiplier (1 = as designed).
-    pub env_intensity: f32,
-    /// Turns the studio around the vertical axis, degrees.
-    pub env_yaw_deg: f32,
-    /// Shutter as a share of the frame time (0 off, 0.5 = a 180 degree film shutter, 1 = smear).
-    /// Only [`Engine::render_blurred`] applies it.
-    pub motion_blur: f32,
-    /// Lens blur 0 (off) ..1: what is away from the focus distance goes soft, like a real lens.
-    pub lens_blur: f32,
-    /// Moves the focus from where the camera looks, in device heights (+ further away).
-    pub focus_offset: f32,
-    /// Glow around bright parts (screens, highlights) 0 (off) ..1.
-    pub bloom: f32,
-    /// Linear brightness above which things glow (0.5..1.5; 1 = white).
-    pub bloom_threshold: f32,
-    /// 0 tight .. 1 wide glow.
-    pub bloom_spread: f32,
-    /// How much the screen lights its surroundings, 0 (off) ..1.
-    pub screen_light: f32,
-    /// A pattern drawn over the background (not over images or video).
-    pub pattern: Pattern,
-    /// sRGB colour of the pattern.
-    pub pattern_color: [f32; 3],
-    /// 0..1.
-    pub pattern_opacity: f32,
-    /// Spacing between repeats, as a share of the frame height.
-    pub pattern_size: f32,
-    /// Width of lines and size of dots, as a share of the spacing (0..1).
-    pub pattern_weight: f32,
-    /// Degrees clockwise.
-    pub pattern_rotation_deg: f32,
-    /// Background video: softening 0..1 and darkening 0..0.9, so the device stays the subject.
-    pub bg_video_blur: f32,
-    pub bg_video_dim: f32,
-    /// Background image: softening 0..1 and darkening 0..0.9.
-    pub bg_image_blur: f32,
-    pub bg_image_dim: f32,
-    /// Gradient shape (linear, radial, mesh) and angle in degrees (0 = top to bottom).
-    pub bg_gradient: GradientKind,
-    pub bg_gradient_angle_deg: f32,
-    /// Colour blend mode over media backgrounds (image, video, blurred video).
-    pub bg_blend: BgBlend,
-    /// sRGB tint colour for `bg_blend`, and its strength 0..1.
-    pub bg_blend_color: [f32; 3],
-    pub bg_blend_opacity: f32,
-    /// The background alive: soft colour fields drifting, a light sweeping across, or orbs
-    /// floating up (from the background's own colours), at `bg_motion_speed` (1: a cycle about
-    /// every 10 s). It loops over `bg_loop` seconds (the host's: the whole video), so a looping
-    /// video has no seam.
-    pub bg_motion: BgMotion,
-    pub bg_motion_speed: f32,
-    pub bg_loop: f32,
-    /// Fine moving grain over the background, 0 (off) ..1.
-    pub bg_grain: f32,
-    /// How far the background answers the camera, 0 (a flat card) ..1: shifting as a distant
-    /// backdrop does when the camera turns or pans, and a little larger as it pushes in.
-    pub bg_parallax: f32,
-    /// Clay: the whole body in one soft matte colour (the screen still shows the video).
-    pub clay: bool,
-    /// sRGB colour of the clay.
-    pub clay_color: [f32; 3],
-    /// Scroll a long screenshot inside the screen: the host's switch (it sets the rest).
-    pub scroll_screen: bool,
-    /// How far the screen's window travels down the picture, as a share of its height (0: none).
-    pub scroll_travel: f32,
-    /// When the scroll starts and how long it takes (output seconds).
-    pub scroll_start: f32,
-    pub scroll_duration: f32,
-    /// The shadow falls on a floor under the device instead of a wall behind it.
-    pub shadow_below: bool,
-    /// How far behind (or under) the device the shadow falls, as a multiple of the usual (0.3..3).
-    pub shadow_distance: f32,
-    /// The shadow in a colour of its own (sRGB, `shadow_tint`) instead of a darkened background
-    /// colour. A bright tint on a dark background reads as a glow.
-    pub shadow_tinted: bool,
-    pub shadow_tint: [f32; 3],
-    /// A soft glow of light round the device, behind it (0 none .. 1 strong), in `glow_color`
-    /// (sRGB): a halo hugging its outline wherever it is, apart from the light and the shadow.
-    pub glow: f32,
-    pub glow_color: [f32; 3],
-    /// The scene's camera, on top of the motion and the timeline's camera moves: orbit around
-    /// the device (degrees), look aside (device heights, x right, y down), distance (a multiple)
-    /// and lens (a multiple of the usual focal length: longer flattens, shorter widens).
-    pub camera_yaw_deg: f32,
-    pub camera_pitch_deg: f32,
-    pub camera_pan_x: f32,
-    pub camera_pan_y: f32,
-    pub camera_distance: f32,
-    pub camera_lens: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pattern {
-    None,
-    Dots,
-    Grid,
-    Lines,
-    Checks,
-    Diagonal,
-    Waves,
-}
-
-/// How a gradient background is shaped (see `Style::bg_gradient`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GradientKind {
-    Linear,
-    Radial,
-    Mesh,
-}
-
-impl GradientKind {
-    fn code(self) -> f32 {
-        match self {
-            GradientKind::Linear => 0.0,
-            GradientKind::Radial => 1.0,
-            GradientKind::Mesh => 2.0,
-        }
-    }
-}
-
-/// How a colour tint is blended over a media background (image, video or blurred video).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BgBlend {
-    None,
-    Multiply,
-    Screen,
-    Overlay,
-    SoftLight,
-    Color,
-}
-
-impl BgBlend {
-    fn code(self) -> f32 {
-        match self {
-            BgBlend::None => 0.0,
-            BgBlend::Multiply => 1.0,
-            BgBlend::Screen => 2.0,
-            BgBlend::Overlay => 3.0,
-            BgBlend::SoftLight => 4.0,
-            BgBlend::Color => 5.0,
-        }
-    }
-}
-
-/// How a background moves (see `Style::bg_motion`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BgMotion {
-    None,
-    /// Soft colour fields drifting and blending, like a slow aurora.
-    Aurora,
-    /// A soft band of light sweeping across, resting between passes.
-    Sweep,
-    /// Out-of-focus orbs floating up, nearer ones larger and faster.
-    Orbs,
-}
-
-impl BgMotion {
-    fn code(self) -> f32 {
-        match self {
-            BgMotion::None => 0.0,
-            BgMotion::Aurora => 1.0,
-            BgMotion::Sweep => 2.0,
-            BgMotion::Orbs => 3.0,
-        }
-    }
-}
-
-impl Pattern {
-    fn code(self) -> f32 {
-        match self {
-            Pattern::None => 0.0,
-            Pattern::Dots => 1.0,
-            Pattern::Grid => 2.0,
-            Pattern::Lines => 3.0,
-            Pattern::Checks => 4.0,
-            Pattern::Diagonal => 5.0,
-            Pattern::Waves => 6.0,
-        }
-    }
-}
-
-impl Default for Style {
-    fn default() -> Self {
-        Style {
-            corner_radius: 0.65,
-            device_scale: 0.78,
-            shadow_softness: 0.5,
-            shadow_opacity: 0.75,
-            light_angle_deg: -35.0,
-            reflection: 0.0,
-            flat: false,
-            screen_only: false,
-            screen_corner: 0.02,
-            motion_speed: 1.0,
-            motion_bounce: 0.5,
-            ripple_size: 0.4,
-            ripple_color: [1.0, 1.0, 1.0],
-            ripple_auto_color: true,
-            hide_indicators: false,
-            auto_zoom: 0.0,
-            zoom_hold: 1.0,
-            motion_delay: 0.0,
-            device_x: 0.0,
-            device_y: 0.0,
-            device_yaw_deg: 0.0,
-            device_pitch_deg: 0.0,
-            device_roll_deg: 0.0,
-            device_color: mesh::DeviceColor::Silver,
-            device_size: mesh::DeviceSize::Pro,
-            duo_pose: DuoPose::Open,
-            duo_fold_deg: 180.0,
-            device_logo: true,
-            island: [0.0; 3],
-            studio: envmap::Studio::Soft,
-            env_intensity: 1.0,
-            env_yaw_deg: 0.0,
-            motion_blur: 0.5,
-            lens_blur: 0.0,
-            focus_offset: 0.0,
-            bloom: 0.0,
-            bloom_threshold: 0.85,
-            bloom_spread: 0.5,
-            screen_light: 0.0,
-            pattern: Pattern::None,
-            pattern_color: [1.0, 1.0, 1.0],
-            pattern_opacity: 0.12,
-            pattern_size: 0.04,
-            pattern_weight: 0.18,
-            pattern_rotation_deg: 0.0,
-            bg_video_blur: 0.25,
-            bg_video_dim: 0.2,
-            bg_image_blur: 0.0,
-            bg_image_dim: 0.0,
-            bg_gradient: GradientKind::Linear,
-            bg_gradient_angle_deg: 10.0,
-            bg_blend: BgBlend::None,
-            bg_blend_color: [0.36, 0.42, 0.98],
-            bg_blend_opacity: 0.45,
-            bg_motion: BgMotion::None,
-            bg_motion_speed: 1.0,
-            bg_loop: 0.0,
-            bg_grain: 0.0,
-            bg_parallax: 0.0,
-            clay: false,
-            clay_color: [0.93, 0.93, 0.92],
-            scroll_screen: true,
-            scroll_travel: 0.0,
-            scroll_start: 0.0,
-            scroll_duration: 0.0,
-            shadow_below: false,
-            shadow_distance: 1.0,
-            shadow_tinted: false,
-            shadow_tint: [0.0, 0.0, 0.0],
-            glow: 0.0,
-            glow_color: [1.0, 0.62, 0.25],
-            camera_yaw_deg: 0.0,
-            camera_pitch_deg: 0.0,
-            camera_pan_x: 0.0,
-            camera_pan_y: 0.0,
-            camera_distance: 1.0,
-            camera_lens: 1.0,
-        }
-    }
-}
-
-impl Style {
-    fn corner_r(&self) -> f32 {
-        0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
-    }
-
-    /// The procedural device's shape for a screen of `screen_aspect`.
-    fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
-        if self.screen_only {
-            mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
-        } else if self.device_size == mesh::DeviceSize::Duo {
-            let st = duo::state_at(self.duo_pose, self.duo_fold_deg, &[], 0.0);
-            duo::dims(&st, self.flat)
-        } else {
-            mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
-        }
-    }
-
-    /// Matte shading for the body: the flat look, and the screen shown alone.
-    fn matte(&self) -> bool {
-        self.flat || self.screen_only
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Background {
-    Solid,
-    Gradient,
-    /// RGBA8 sRGB pixels, cover-fitted to the frame.
-    Image { width: u32, height: u32, rgba: Vec<u8> },
-    /// The video itself, heavily blurred and dimmed, filling the frame.
-    BlurredVideo,
-    /// Nothing: the output keeps alpha (device, shadow and titles over a clear background).
-    Transparent,
-    /// A video playing behind the scene: the host passes its frame with each render
-    /// ([`Engine::render_with_background`]).
-    Video,
-}
-
-impl Background {
-    fn mode(&self) -> f32 {
-        match self {
-            Background::Solid => 0.0,
-            Background::Gradient => 1.0,
-            Background::Image { .. } => 2.0,
-            Background::BlurredVideo => 3.0,
-            Background::Transparent => 4.0,
-            Background::Video => 5.0,
-        }
-    }
-}
-
-impl EngineConfig {
-    pub fn new(width: u32, height: u32, screen_aspect: f32) -> Self {
-        EngineConfig {
-            width,
-            height,
-            screen_aspect,
-            background: Background::Gradient,
-            style: Style::default(),
-            bg_top: [0.36, 0.42, 0.98],
-            bg_bottom: [0.09, 0.07, 0.25],
-            preset: Preset::TiltSlide,
-            msaa: 4,
-            input_quarter_turns: 0,
-            crop: [0.0, 0.0, 1.0, 1.0],
-            output_format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            device_model: None,
-        }
-    }
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -503,7 +85,7 @@ struct Globals {
     dof: [f32; 4],
     /// amount, threshold, unused, screen light
     bloom: [f32; 4],
-    /// unused x3, 1 when the output takes sRGB-encoded floats
+    /// vignette amount, its softness, whole-frame grain, 1 when the output takes sRGB-encoded floats
     post: [f32; 4],
     /// kind, spacing (frame heights), weight (share of spacing), rotation (radians)
     pattern: [f32; 4],
@@ -543,10 +125,22 @@ struct Globals {
     face_style: [f32; 4],
     /// the ring's linear colour
     face_ring: [f32; 4],
-    /// gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), media blend kind (0..5), unused
+    /// gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), media blend kind (0..5), background motion amount
     bg_grad: [f32; 4],
     /// media blend colour (sRGB) and opacity (0..1)
     bg_blend_color: [f32; 4],
+    /// a laptop's lid turning shut: cos, sin of the turn, pivot y, z (`LaptopBase::lid_uniform`)
+    lid: [f32; 4],
+    /// and how far it slides back as it does: y, z, unused x2
+    lid_slide: [f32; 4],
+    /// the studio as the background (1 = on), its tilt (rad), its contrast, unused
+    env_bg: [f32; 4],
+    /// 3D desk stage world transform (places stage-local `y = 0` flush under the device).
+    stage_model: [[f32; 4]; 4],
+    /// 3D stage: kind (0 none, 1 concrete, 2 walnut, 3 oak, 4 obsidian), wall_z, has_mat, unused
+    stage: [f32; 4],
+    /// Orthographic light-space view-projection matrix for the 2048x2048 3D PCF shadow map.
+    light_vp: [[f32; 4]; 4],
     /// A hand's shadow: four limbs (forearm, palm, fingers, thumb), each a line from x, y to
     /// x, y in the device's plane
     hand_limbs: [[f32; 4]; 4],
@@ -558,6 +152,9 @@ struct Globals {
     limb_b: [[f32; 4]; MAX_LIMBS],
     /// and how many (x).
     limb_n: [f32; 4],
+    /// A hand's sizes: device units to a metre, metres to a unit of its UVs, how far the holding
+    /// hand reaches past the device (for its shadow's quad), unused.
+    hand_units: [f32; 4],
 }
 
 /// A hand to hold the main device (see `hand.rs`).
@@ -625,177 +222,6 @@ struct GpuMesh {
     count: u32,
 }
 
-/// A mid-clip rotation of a device (e.g. portrait to landscape) at output time `at`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RotationMarker {
-    /// Output seconds (from trim start) when the turn begins.
-    pub at: f64,
-    /// Target clockwise roll angle in degrees (typically 0, 90, -90, 180).
-    pub angle_deg: f32,
-    /// Length of the smooth transition in seconds.
-    pub duration: f64,
-    /// When true, also counter-rotates the screen texture's quarter turns once past the turn's
-    /// midpoint (for recordings whose content stays upright while the frame turns).
-    pub rotate_content: bool,
-}
-
-/// Evaluates rotation markers at time `t`, returning `(roll_radians, extra_quarter_turns)`.
-pub fn rotation_at(markers: &[RotationMarker], t: f64) -> (f32, u32) {
-    if markers.is_empty() {
-        return (0.0, 0);
-    }
-    let mut sorted: Vec<RotationMarker> = markers.to_vec();
-    sorted.sort_by(|a, b| a.at.total_cmp(&b.at));
-    let mut prev_deg = 0.0f32;
-    let mut turns: u32 = 0;
-    let turns_for = |deg: f32| -> u32 { (-(deg / 90.0).round() as i32).rem_euclid(4) as u32 };
-    for m in sorted {
-        if t <= m.at {
-            return (prev_deg.to_radians(), turns);
-        }
-        let dur = m.duration.max(0.05);
-        if t < m.at + dur {
-            let u = ((t - m.at) / dur).clamp(0.0, 1.0);
-            // Smooth damped spring response normalized so f(0) = 0 and f(1) = 1.
-            let raw = motion::spring(u * 1.15, 7.2, 0.86);
-            let norm = motion::spring(1.15, 7.2, 0.86).max(1e-5);
-            let k = (raw / norm) as f32;
-            let deg = prev_deg + (m.angle_deg - prev_deg) * k;
-            let active_turns = if u >= 0.5 {
-                if m.rotate_content { turns_for(m.angle_deg) } else { 0 }
-            } else {
-                turns
-            };
-            return (deg.to_radians(), active_turns);
-        }
-        prev_deg = m.angle_deg;
-        turns = if m.rotate_content { turns_for(m.angle_deg) } else { 0 };
-    }
-    (prev_deg.to_radians(), turns)
-}
-
-/// World-space offset and scale for the primary device in a multi-device scene.
-/// At default `(0, 0, 0, 1)`, single-device framing behaves identically to before.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PrimaryPlacement {
-    pub pos_x: f32,
-    pub pos_y: f32,
-    pub pos_z: f32,
-    pub scale: f32,
-}
-
-impl Default for PrimaryPlacement {
-    fn default() -> Self {
-        Self { pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0 }
-    }
-}
-
-impl PrimaryPlacement {
-    fn is_identity(&self) -> bool {
-        self.pos_x.abs() < 1e-5 && self.pos_y.abs() < 1e-5 && self.pos_z.abs() < 1e-5 && (self.scale - 1.0).abs() < 1e-5
-    }
-}
-
-/// A face cam: an extra track's video drawn flat in a bubble over everything (the cards too),
-/// pinned to the frame, unmoved by the camera, rather than on a device in the scene.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FaceCam {
-    /// Its centre (fractions of the frame, y down) and diameter (a fraction of its height).
-    pub x: f32,
-    pub y: f32,
-    pub size: f32,
-    /// A rounded square rather than a circle.
-    pub rounded: bool,
-    /// The ring round it (sRGB) and its width (a fraction of the diameter; 0: none).
-    pub ring: [f32; 3],
-    pub ring_width: f32,
-}
-
-/// Configuration for an additional 3D device composited in the same scene.
-#[derive(Clone, Debug)]
-pub struct ExtraDeviceConfig {
-    pub screen_aspect: f32,
-    pub input_quarter_turns: u32,
-    pub crop: [f32; 4],
-    /// Active output time span `[start, end)` (seconds from trim start).
-    pub start: f64,
-    pub end: f64,
-    /// Placement in device heights (x right, y down, z toward camera).
-    pub pos_x: f32,
-    pub pos_y: f32,
-    pub pos_z: f32,
-    pub scale: f32,
-    pub yaw_deg: f32,
-    pub pitch_deg: f32,
-    pub roll_deg: f32,
-    pub device_model: Option<std::sync::Arc<model::DeviceModel>>,
-    pub device_color: mesh::DeviceColor,
-    pub device_size: mesh::DeviceSize,
-    pub device_logo: bool,
-    pub flat: bool,
-    /// The screen alone, with corners `screen_corner` (see [`Style::screen_only`]).
-    pub screen_only: bool,
-    pub screen_corner: f32,
-    pub clay: bool,
-    pub clay_color: [f32; 3],
-    pub corner_radius: f32,
-    /// When true, moves rigidly with the primary device's motion, transitions, and device moves.
-    pub linked: bool,
-    pub preset: Preset,
-    pub motion_speed: f32,
-    pub motion_bounce: f32,
-    pub enter: Option<TransitionKind>,
-    pub leave: Option<TransitionKind>,
-    pub rotation_markers: Vec<RotationMarker>,
-    pub censors: Vec<Censor>,
-    pub touches: Vec<TouchTrack>,
-    pub touch_offset: f64,
-    pub indicator_radius: f32,
-    pub ripple_size: f32,
-    pub ripple_color: [f32; 3],
-    pub ripple_auto_color: bool,
-    pub hide_indicators: bool,
-    pub device_moves: Vec<CameraMove>,
-    /// Drawn as a face cam rather than a device (see `FaceCam`).
-    pub face_cam: Option<FaceCam>,
-    /// When its motion counts from (its start when None): a clip that follows another on the
-    /// same device keeps the device's motion going rather than starting it again.
-    pub motion_start: Option<f64>,
-}
-
-impl ExtraDeviceConfig {
-    fn corner_r(&self) -> f32 {
-        0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
-    }
-
-    fn dims(&self, screen_aspect: f32) -> mesh::PhoneDims {
-        if self.screen_only {
-            mesh::PhoneDims::bare(screen_aspect, self.screen_corner)
-        } else if self.device_size == mesh::DeviceSize::Duo {
-            let st = duo::state_at(DuoPose::Open, 180.0, &[], 0.0);
-            duo::dims(&st, self.flat)
-        } else {
-            mesh::PhoneDims::for_device(screen_aspect, self.corner_r(), self.flat, self.device_size)
-        }
-    }
-
-    fn is_active(&self, t: f64) -> bool {
-        let end = self.end.max(self.start + 0.01);
-        t >= self.start - 1e-4 && t <= end + 1e-4
-    }
-
-    fn transitions(&self) -> Vec<DeviceTransition> {
-        let mut out = Vec::new();
-        if let Some(kind) = self.enter {
-            // An entrance is the arriving half of a transition centred at `start`.
-            out.push(DeviceTransition { at: self.start, kind, duration: 1.2 });
-        }
-        if let Some(kind) = self.leave {
-            out.push(DeviceTransition { at: self.end, kind, duration: 1.2 });
-        }
-        out
-    }
-}
 
 struct GpuExtraDevice {
     cfg: ExtraDeviceConfig,
@@ -846,6 +272,14 @@ pub struct Engine {
     sampler: wgpu::Sampler,
     bg_pipe: wgpu::RenderPipeline,
     shadow_pipe: wgpu::RenderPipeline,
+    stage_pipe: wgpu::RenderPipeline,
+    stage_depth_pipe: wgpu::RenderPipeline,
+    shadow_device_pipe: wgpu::RenderPipeline,
+    shadow_stage_pipe: wgpu::RenderPipeline,
+    shadow_map_view: wgpu::TextureView,
+    shadow_map_bg: wgpu::BindGroup,
+    stage_mesh: GpuMesh,
+    stage_mesh_key: (bool, stage::PropLayout, u32, i32, Option<stage::CompanionStand>),
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
     hand_layout: wgpu::BindGroupLayout,
@@ -865,6 +299,8 @@ pub struct Engine {
     face_pipe: wgpu::RenderPipeline,
     dof: std::sync::OnceLock<Dof>,
     bloom: std::sync::OnceLock<Bloom>,
+    /// Pipelines for pre-rendered scenes, made on the first such frame.
+    plate: std::sync::OnceLock<plate::Plate>,
     touches: Vec<TouchTrack>,
     /// A Mac recording's pointer path (input-video seconds), drawn as a pointer, and its height in
     /// screen heights.
@@ -928,75 +364,13 @@ pub struct Engine {
     /// When the main device first shows (output seconds): an intro card on the scene's own
     /// background keeps it out of the frame until the card leaves.
     primary_visible_start: Option<f64>,
+    /// Output-time ranges `[start, end)` where the main device is out of the frame: gaps left
+    /// on its track by a deleted clip, where the background shows.
+    primary_hidden: Vec<(f64, f64)>,
     /// Additional 3D devices composited in the same scene.
     extra_devices: Vec<GpuExtraDevice>,
 }
 
-struct MotionBlur {
-    /// Running weighted sums of sub-frames: the scene and the Front layer (both linear).
-    accum: wgpu::TextureView,
-    front_accum: wgpu::TextureView,
-    accum_pipe: wgpu::RenderPipeline,
-}
-
-struct Dof {
-    /// Per pixel: blur radius (px) and distance from the camera.
-    coc: wgpu::TextureView,
-    out: wgpu::TextureView,
-    coc_pipe: wgpu::RenderPipeline,
-    dof_pipe: wgpu::RenderPipeline,
-}
-
-struct Bloom {
-    /// Half resolution and down; level 0 ends up holding the whole glow.
-    levels: Vec<wgpu::TextureView>,
-    prefilter_pipe: wgpu::RenderPipeline,
-    down_pipe: wgpu::RenderPipeline,
-    up_pipe: wgpu::RenderPipeline,
-}
-
-/// The scene renders linear, in float, so highlights above white survive for bloom.
-const LINEAR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-
-/// Adds the source scaled by the blend constant.
-const ADD_WEIGHTED: wgpu::BlendState = wgpu::BlendState {
-    color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Constant, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
-    alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Constant, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
-};
-
-#[allow(clippy::too_many_arguments)]
-fn fullscreen_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    globals_layout: &wgpu::BindGroupLayout,
-    video_layout: &wgpu::BindGroupLayout,
-    label: &str,
-    fs: &str,
-    format: wgpu::TextureFormat,
-    blend: Option<wgpu::BlendState>,
-) -> wgpu::RenderPipeline {
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some(label),
-        bind_group_layouts: &[Some(globals_layout), Some(video_layout)],
-        immediate_size: 0,
-    });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(label),
-        layout: Some(&layout),
-        vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_bg"), compilation_options: Default::default(), buffers: &[] },
-        primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: None,
-        multisample: wgpu::MultisampleState::default(),
-        fragment: Some(wgpu::FragmentState {
-            module: shader,
-            entry_point: Some(fs),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
-}
 
 struct GpuOverlay {
     layer: OverlayLayer,
@@ -1047,52 +421,6 @@ const MAX_HEADROOM: f32 = 1.12;
 /// Blurred rectangles on screen at once. Keep in step with `censor` in scene.wgsl.
 const MAX_CENSORS: usize = 32;
 
-/// A rectangle of the video blurred out for a span of video time.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Censor {
-    /// x, y, width, height in displayed-video coordinates (0..1, y down).
-    pub rect: [f32; 4],
-    /// Video seconds (the same clock as touches).
-    pub start: f64,
-    pub end: f64,
-}
-
-/// Highlights drawn on the screen at once. Keep in step with `highlight` in scene.wgsl.
-pub const MAX_HIGHLIGHTS: usize = 2;
-
-/// A control picked out on the main device's screen: an outline drawn round it on the screen
-/// itself (so it's in perspective and moves with the device), and optionally the rest of the
-/// screen dimmed, a spotlight. It settles onto the control from a little wider as it fades in.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Highlight {
-    /// x, y, width, height in displayed-video coordinates (0..1, y down).
-    pub rect: [f32; 4],
-    /// Output seconds.
-    pub start: f64,
-    pub end: f64,
-    /// The outline's colour (sRGB) and width, in screen heights (0: none).
-    pub color: [f32; 3],
-    pub width: f32,
-    /// Room left round the control and the outline's corner radius, in screen heights.
-    pub pad: f32,
-    pub radius: f32,
-    /// How far the rest of the screen dims (0: not at all, 1: to black).
-    pub dim: f32,
-}
-
-impl Highlight {
-    /// Its opacity and the extra room it settles in from at output time `t`; None while it's off.
-    pub fn state_at(&self, t: f64) -> Option<(f32, f32)> {
-        if !(t >= self.start && t < self.end) {
-            return None;
-        }
-        let ease = |p: f64| 1.0 - (1.0 - p.clamp(0.0, 1.0)).powi(3);
-        let arrive = ease((t - self.start) / 0.35);
-        let leave = ease((self.end - t) / 0.3);
-        let opacity = arrive.min(leave) as f32;
-        (opacity > 0.001).then_some((opacity, (1.0 - arrive as f32) * 0.03))
-    }
-}
 /// Gap between the resting device's bottom edge and the reflective floor.
 const FLOOR_GAP: f32 = 0.05;
 /// How much longer a laptop's lens is than a phone's (see `globals_at`).
@@ -1332,9 +660,133 @@ impl Engine {
             Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
             depth_state(false, wgpu::CompareFunction::Always),
         );
+        let shadow_map_view = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("3d shadow map"),
+                size: wgpu::Extent3d { width: 2048, height: 2048, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let shadow_map_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("3d shadow comparison"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_map_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("3d shadow map"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let shadow_map_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("3d shadow map"),
+            layout: &shadow_map_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&shadow_map_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&shadow_map_sampler) },
+            ],
+        });
+        let layout_stage = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("stage + shadow map"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&video_layout), Some(&shadow_map_layout)],
+            immediate_size: 0,
+        });
+        let stage_pipe = pipeline_with(
+            "stage",
+            &layout_stage,
+            "vs_stage",
+            "fs_stage",
+            &[Some(vertex_layout.clone())],
+            None,
+            depth_state(true, wgpu::CompareFunction::Less),
+            Some(wgpu::Face::Back),
+        );
+        let stage_depth_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("stage depth"),
+            layout: Some(&layout0),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_stage"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            depth_stencil: Some(depth_state(true, wgpu::CompareFunction::Less)),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let shadow_depth = wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.8, clamp: 0.0 },
+        };
+        let shadow_device_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow map device"),
+            layout: Some(&layout0),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow_device"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(shadow_depth.clone()),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let shadow_stage_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("shadow map stage"),
+            layout: Some(&layout0),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow_stage"),
+                compilation_options: Default::default(),
+                buffers: &[Some(vertex_layout.clone())],
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(shadow_depth),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        });
+        let init_props = Self::prop_layout_for(&cfg, &dims);
+        let stage_mesh_key = (cfg.style.stage.has_mat(), init_props, cfg.style.stage_prop_mask, 0, None);
+        let stage_mesh = upload_mesh(&device, &stage::build(stage_mesh_key.0, stage_mesh_key.1, stage_mesh_key.2, 0.0, None), "stage");
+        // (With the video's group: a laptop's base is lit by its screen, `lid_spill`.)
         let phone_pipe = pipeline(
             "phone",
-            &layout0,
+            &layout1,
             "vs_phone",
             "fs_phone",
             &[Some(vertex_layout.clone())],
@@ -1583,7 +1035,8 @@ impl Engine {
                 sample_count: cfg.msaa,
                 dimension: wgpu::TextureDimension::D2,
                 format: DEPTH,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                // Lens blur reads it back: how far each pixel is from the camera.
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             })
             .create_view(&Default::default());
@@ -1744,6 +1197,7 @@ impl Engine {
             face_pipe,
             dof: std::sync::OnceLock::new(),
             bloom: std::sync::OnceLock::new(),
+            plate: std::sync::OnceLock::new(),
             touches: Vec::new(),
             pointer: None,
             pointer_height: 0.0,
@@ -1764,6 +1218,14 @@ impl Engine {
             sampler,
             bg_pipe,
             shadow_pipe,
+            stage_pipe,
+            stage_depth_pipe,
+            shadow_device_pipe,
+            shadow_stage_pipe,
+            shadow_map_view,
+            shadow_map_bg,
+            stage_mesh,
+            stage_mesh_key,
             phone_pipe,
             screen_pipe,
             hand_layout,
@@ -1808,6 +1270,7 @@ impl Engine {
             primary_placement: PrimaryPlacement::default(),
             primary_visible_end: None,
             primary_visible_start: None,
+            primary_hidden: Vec::new(),
             extra_devices: Vec::new(),
         }
     }
@@ -1853,6 +1316,85 @@ impl Engine {
             self.env_studio = style.studio;
             self.bind_env(&envmap::studio(style.studio));
         }
+        self.sync_stage_mesh();
+    }
+
+    fn prop_layout_for(cfg: &EngineConfig, dims: &mesh::PhoneDims) -> stage::PropLayout {
+        if !cfg.style.stage.is_active() || !cfg.style.stage_props {
+            return stage::PropLayout::None;
+        }
+        if dims.model.monitor() && !cfg.style.screen_only && !cfg.style.flat {
+            return match dims.model {
+                mesh::DeviceSize::MonitorXdr => stage::PropLayout::DesktopXdr,
+                mesh::DeviceSize::Imac => stage::PropLayout::DesktopImac,
+                _ => stage::PropLayout::Desktop,
+            };
+        }
+        if dims.base.is_some() {
+            return stage::PropLayout::Laptop;
+        }
+        let quarter = (cfg.style.device_roll_deg / 90.0).round() as i32;
+        let upright = quarter.rem_euclid(2) == 0;
+        let is_phone = !dims.flat
+            && !cfg.style.screen_only
+            && !matches!(dims.model, mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
+            && cfg.screen_aspect < 0.85
+            && upright;
+        if is_phone {
+            return stage::PropLayout::PhoneStand;
+        }
+        stage::PropLayout::None
+    }
+
+    fn prop_layout(&self) -> stage::PropLayout {
+        Self::prop_layout_for(&self.cfg, &self.dims)
+    }
+
+    fn stage_floor_y(&self) -> f32 {
+        let phone_stand = self.stage_active()
+            && self.prop_layout() == stage::PropLayout::PhoneStand
+            && (self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS) != 0;
+        let floor_gap = 0.002 + if phone_stand { stage::MAGSAFE_LIFT } else { 0.0 };
+        self.dims.base.map_or(self.dims.centre_y - (self.dims.half_h + floor_gap), |b| b.front_bottom().x - 0.002)
+    }
+
+    fn companion_stand(&self) -> Option<stage::CompanionStand> {
+        if !self.stage_active() || !self.cfg.style.stage_props || (self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS) == 0 {
+            return None;
+        }
+        let dh = 2.0 * self.dims.half_h;
+        let floor_y = self.stage_floor_y();
+        for dev in &self.extra_devices {
+            if dev.cfg.face_cam.is_some() {
+                continue;
+            }
+            let is_portrait_phone = !dev.dims.flat
+                && !dev.cfg.screen_only
+                && dev.dims.base.is_none()
+                && !dev.dims.model.monitor()
+                && !matches!(dev.dims.model, mesh::DeviceSize::Duo | mesh::DeviceSize::Watch | mesh::DeviceSize::WatchUltra)
+                && dev.screen_aspect < 0.85;
+            if is_portrait_phone {
+                let x = dev.cfg.pos_x * dh;
+                let z = dev.cfg.pos_z * dh;
+                let world_y = -dev.cfg.pos_y * dh;
+                let puck_y = (world_y - floor_y).max(0.35);
+                return Some(stage::CompanionStand::new(x, z, puck_y, dev.cfg.yaw_deg, dev.cfg.scale.clamp(0.35, 1.4)));
+            }
+        }
+        None
+    }
+
+    fn sync_stage_mesh(&mut self) {
+        let dh = 2.0 * self.dims.half_h;
+        let primary_x = self.primary_placement.pos_x * dh;
+        let primary_x_milli = (primary_x * 1000.0).round() as i32;
+        let companion = self.companion_stand();
+        let key = (self.cfg.style.stage.has_mat(), self.prop_layout(), self.cfg.style.stage_prop_mask, primary_x_milli, companion);
+        if key != self.stage_mesh_key {
+            self.stage_mesh = upload_mesh(&self.device, &stage::build(key.0, key.1, key.2, primary_x, key.4), "stage");
+            self.stage_mesh_key = key;
+        }
     }
 
     fn is_duo(&self) -> bool {
@@ -1875,7 +1417,20 @@ impl Engine {
         d
     }
 
-    /// Sets timeline fold keyframes for an animated foldable iPhone Duo.
+    /// How far open the main laptop's lid is at `t` (0 shut, 1 at rest): its lid keys (the fold
+    /// markers, on a laptop) over the opening as it enters.
+    fn lid_open(&self, base: &laptop::LaptopBase, t: f64) -> f32 {
+        let st = &self.cfg.style;
+        laptop::lid_open_with(&self.fold_markers, base.rest_deg(), t, |t| {
+            if !st.lid_intro {
+                return 1.0;
+            }
+            laptop::lid_open_at((t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64)
+        })
+    }
+
+    /// Sets timeline fold keyframes for an animated foldable iPhone Duo; on a laptop they are its
+    /// lid's keys (`laptop::lid_open_with`).
     pub fn set_fold_markers(&mut self, markers: Vec<FoldMarker>) {
         self.fold_markers = markers;
         if self.is_duo() {
@@ -1966,6 +1521,7 @@ impl Engine {
         }
         self.picture = model.as_deref().and_then(|m| gpu_picture(&self.device, &self.queue, &self.overlay_layout, &self.picture_sampler, m));
         self.cfg.device_model = model;
+        self.sync_stage_mesh();
     }
 
     /// Where the hands are at `t`: the holding hand's thumb and the pointing hand, each playing
@@ -2109,6 +1665,78 @@ impl Engine {
         Some([(clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0])
     }
 
+    /// How much of the device's shadow shows, by where the camera is. On the wall behind it: all
+    /// of it from the front, fading as the camera goes round (seen side on, the wall's shadow is a
+    /// dark stripe across the background), none from the side or behind, nor with the studio as
+    /// the background (there's no wall in it). On the floor (`floor_y`): from anywhere above it,
+    /// none from underneath.
+    fn shadow_seen(&self, cam: Vec3, target: Vec3, floor_y: f32) -> f32 {
+        if self.cfg.style.shadow_below || self.dims.base.is_some() || self.stage_active() {
+            return self.above_floor(cam.y, floor_y);
+        }
+        if self.cfg.style.env_background {
+            return 0.0;
+        }
+        let c = (cam - target).normalize_or_zero().z;
+        let k = ((c - 0.35) / (0.75 - 0.35)).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    }
+
+    /// 1 with the camera above the floor at `floor_y`, fading to 0 as it goes under it: what lies
+    /// on the floor (a shadow, a reflection) can't be seen from below.
+    fn above_floor(&self, cam_y: f32, floor_y: f32) -> f32 {
+        let k = ((cam_y - floor_y) / (0.3 * self.dims.half_h)).clamp(0.0, 1.0);
+        k * k * (3.0 - 2.0 * k)
+    }
+
+    /// How much of a callout pinned to the screen shows, by how squarely the screen faces the
+    /// camera: all of it until the screen is turned about 70 degrees away, none once it's edge
+    /// on or turned past (a label pinned to a control on a screen showing its back floated over
+    /// the back of the phone).
+    fn screen_facing(&self, g: &Globals) -> f32 {
+        let model = Mat4::from_cols_array_2d(&g.model);
+        let centre = model.transform_point3(Vec3::new(0.0, 0.0, self.dims.screen_z));
+        let normal = model.transform_vector3(Vec3::Z).normalize_or_zero();
+        let to_cam = (Vec3::new(g.cam_pos[0], g.cam_pos[1], g.cam_pos[2]) - centre).normalize_or_zero();
+        let c = normal.dot(to_cam);
+        ((c - 0.12) / (0.35 - 0.12)).clamp(0.0, 1.0)
+    }
+
+    /// The lens blur Focus (`Style::focus_offset`) that brings what is at output point `(x, y)`
+    /// (0..1, x right, y down) at time `t` into focus: the nearest device there, front or back.
+    /// None when no device is there.
+    pub fn focus_at(&self, t: f64, x: f32, y: f32) -> Option<f32> {
+        let (primary, group, view_proj, cam, target) = self.scene_state_at(t);
+        let inv = Mat4::from_cols_array_2d(&primary.view_proj).inverse();
+        let ndc = glam::Vec2::new(x * 2.0 - 1.0, 1.0 - y * 2.0);
+        let near = inv.project_point3(Vec3::new(ndc.x, ndc.y, 0.0));
+        let far = inv.project_point3(Vec3::new(ndc.x, ndc.y, 1.0));
+        // The device's body as a box in its own space.
+        let hit = |model: &[[f32; 4]; 4], dims: &mesh::PhoneDims| -> Option<f32> {
+            let to_local = Mat4::from_cols_array_2d(model).inverse();
+            let (a, b) = (to_local.transform_point3(near), to_local.transform_point3(far));
+            let lo = Vec3::new(-dims.half_w, dims.centre_y - dims.half_h, -dims.half_depth);
+            let hi = Vec3::new(dims.half_w, dims.centre_y + dims.half_h, dims.half_depth);
+            let s = ray_box(a, b - a, lo, hi)?;
+            let world = Mat4::from_cols_array_2d(model).transform_point3(a + (b - a) * s);
+            Some(world.distance(cam))
+        };
+        let mut nearest = self.primary_visible(t).then(|| hit(&primary.model, &self.dims)).flatten();
+        for dev in &self.extra_devices {
+            if !dev.cfg.is_active(t) || dev.cfg.face_cam.is_some() {
+                continue;
+            }
+            let g = self.extra_globals_at(dev, t, &primary, group, view_proj, cam, target);
+            if let Some(d) = hit(&g.model, &dev.dims) {
+                nearest = Some(nearest.map_or(d, |n: f32| n.min(d)));
+            }
+        }
+        let d = nearest?;
+        // As the lens blur's focus distance is worked out in `scene_state_for`.
+        let cm = camera::offset_at(&self.camera_moves, t);
+        Some((d - (cam - target).length()) / (2.0 * self.dims.half_h) - cm.focus)
+    }
+
     /// Where the device sits in an output of `aspect` (width / height) at time `t`: its screen's
     /// four corners, then its body's (the outline around the screen), each going round from the
     /// top left, as 0..1 of the output (x right, y down). None while it isn't shown, or when a
@@ -2164,6 +1792,11 @@ impl Engine {
 
     /// Where the shadow falls: the wall's z behind the device, and the floor's y under it, both
     /// moved away by the style's shadow distance.
+    /// Whether a 3D architectural desk stage is drawn (disabled on transparent exports).
+    fn stage_active(&self) -> bool {
+        self.cfg.style.stage.is_active() && self.cfg.background != Background::Transparent
+    }
+
     fn shadow_planes(&self) -> (f32, f32) {
         let k = self.cfg.style.shadow_distance.clamp(0.3, 3.0);
         // The floor goes under the device as it stands (on its side, its width is its height).
@@ -2171,6 +1804,12 @@ impl Engine {
         if let Some(b) = self.dims.base {
             // A laptop stands on its base: the floor is at its lowest edge.
             return (SHADOW_PLANE_Z * k, b.front_bottom().x - 0.002);
+        }
+        if self.stage_active() {
+            // On a 3D desk stage the shadow lies directly on the tabletop (dropped by MAGSAFE_LIFT
+            // when a portrait phone is cradled on the MagSafe desk stand).
+            let lift = if self.prop_layout() == stage::PropLayout::PhoneStand { stage::MAGSAFE_LIFT } else { 0.0 };
+            return (SHADOW_PLANE_Z * k, self.fit_centre_y() - fit_h - lift - 0.001);
         }
         (SHADOW_PLANE_Z * k, self.fit_centre_y() - (fit_h + (FLOOR_GAP + 0.12) * k))
     }
@@ -2233,6 +1872,7 @@ impl Engine {
     /// Sets world-space offset and scale for the primary device in multi-device scenes.
     pub fn set_primary_placement(&mut self, placement: PrimaryPlacement) {
         self.primary_placement = placement;
+        self.sync_stage_mesh();
     }
 
     /// Hides the primary device after `end` seconds (None: always visible).
@@ -2244,6 +1884,11 @@ impl Engine {
 
     pub fn set_primary_visible_end(&mut self, end: Option<f64>) {
         self.primary_visible_end = end;
+    }
+
+    /// Ranges of output time (`[start, end)`) where the main device is out of the frame.
+    pub fn set_primary_hidden(&mut self, ranges: Vec<(f64, f64)>) {
+        self.primary_hidden = ranges.into_iter().filter(|(a, b)| a.is_finite() && b.is_finite() && b > a).collect();
     }
 
     /// Replaces the additional 3D devices composited into the scene.
@@ -2277,6 +1922,7 @@ impl Engine {
                 GpuExtraDevice { cfg, dims, crop, screen_aspect, body, screen, globals, globals_bg, picture }
             })
             .collect();
+        self.sync_stage_mesh();
     }
 
     /// Hit-tests output point `(x, y)` (0..1) onto extra device `index`'s screen at time `t`.
@@ -2445,7 +2091,7 @@ impl Engine {
         // slower motion takes longer to come in).
         let speed = (st.motion_speed as f64).clamp(0.25, 4.0);
         let poses: Vec<_> = (0..=120)
-            .map(|i| self.cfg.preset.pose_on(st.device_size == mesh::DeviceSize::Laptop, (3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
+            .map(|i| self.cfg.preset.pose_on(st.device_size.laptop(), (3.0 + i as f64 * 0.1) / speed, st.motion_speed as f64, st.motion_bounce as f64))
             .collect();
         // A motion that brings the device toward the camera frames it close on purpose.
         if poses.iter().map(|p| p.z as f64).sum::<f64>() / poses.len() as f64 > 0.05 {
@@ -2477,14 +2123,18 @@ impl Engine {
         let half_h_world = dist * (FOV_Y_DEG.to_radians() * 0.5).tan();
         // Layers pinned to the screen follow where the device puts their point this frame.
         let scene = self.overlays.iter().any(|o| o.layer.anchor.is_some()).then(|| self.scene_state_at(t).0);
-        let visible = self.primary_visible(t);
+        let face = scene.as_ref().map_or(1.0, |g| self.screen_facing(g));
+        let visible = self.primary_visible(t) && face > 0.0;
         // Where each layer is this frame: its state, its centre (fractions of the frame) and half
         // its size (fractions of the frame's width and height), lines left for the next pass.
         let mut placed: Vec<Option<(overlay::LayerState, [f32; 2], [f32; 2])>> = Vec::with_capacity(self.overlays.len());
         for o in &self.overlays {
             let l = &o.layer;
             let spot = match l.state_at(t) {
-                Some(st) if l.line_to.is_none() => {
+                Some(mut st) if l.line_to.is_none() => {
+                    if l.anchor.is_some() {
+                        st.opacity *= face;
+                    }
                     let origin = match (l.anchor, &scene) {
                         (Some([x, y]), Some(g)) => self.project_screen_point(g, x, y).filter(|_| visible),
                         _ => Some([0.0, 0.0]),
@@ -2514,6 +2164,9 @@ impl Engine {
                 let (mut st, (cx, cy), line) = if let Some(to) = l.line_to {
                     // A line from its point to the edge of the layer it leads to.
                     let Some(mut st) = l.state_at(t) else { return false };
+                    if l.anchor.is_some() {
+                        st.opacity *= face;
+                    }
                     let Some(Some((_, target, half))) = placed.get(to).filter(|_| to < index) else { return false };
                     let from = match (l.anchor, &scene) {
                         (Some([x, y]), Some(g)) => match self.project_screen_point(g, x, y).filter(|_| visible) {
@@ -2625,6 +2278,7 @@ impl Engine {
     fn primary_visible(&self, t: f64) -> bool {
         self.primary_visible_start.map_or(true, |start| t >= start - 1e-4)
             && self.primary_visible_end.map_or(true, |end| t <= end + 1e-4)
+            && !self.primary_hidden.iter().any(|&(a, b)| t >= a - 1e-4 && t < b - 1e-4)
     }
 
     /// Computes primary device globals, the shared group transform (for linked secondary devices),
@@ -2641,7 +2295,7 @@ impl Engine {
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let (rest_dist, lift) = self.rest_framing_for(aspect);
         let pose = self.cfg.preset.pose_on(
-            self.cfg.style.device_size == mesh::DeviceSize::Laptop,
+            self.cfg.style.device_size.laptop(),
             (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
             self.cfg.style.motion_speed as f64,
             self.cfg.style.motion_bounce as f64,
@@ -2737,7 +2391,8 @@ impl Engine {
         dist *= lens;
         let far = (dist * 4.0).max(50.0);
         let orbit = Mat4::from_rotation_y(cm.yaw + st.camera_yaw_deg.to_radians())
-            * Mat4::from_rotation_x(-(cm.pitch + st.camera_pitch_deg.to_radians()));
+            // Short of straight up or down, where the camera's up would be lost.
+            * Mat4::from_rotation_x(-(cm.pitch + st.camera_pitch_deg.to_radians()).clamp(-1.55, 1.55));
         let cam = target + orbit.transform_vector3(Vec3::new(0.0, 0.0, dist));
         // Lens shift: moves the whole rendered scene in the frame without changing its perspective.
         let shift = 1.0 - focus_k;
@@ -2748,7 +2403,7 @@ impl Engine {
         let view_proj = proj * view;
         let r0 = if self.cfg.style.ripple_size > 0.0 { 0.012 + 0.045 * self.cfg.style.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
-        let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators);
+        let visible = touch::ripple_uniforms(&self.touches, video_t, r0, self.cfg.style.hide_indicators, self.cfg.style.ripple_shape, self.cfg.style.ripple_opacity);
         for (i, pair) in visible.iter().enumerate() {
             touches[2 * i] = pair[0];
             touches[2 * i + 1] = pair[1];
@@ -2780,19 +2435,69 @@ impl Engine {
         let (shadow_z, shadow_floor_y) = self.shadow_planes();
         // On the floor (and a laptop always is): fainter the further the device is lifted off it,
         // or sunk under it as it arrives from below the frame.
-        let depth_shadow = if self.cfg.style.shadow_below || self.dims.base.is_some() {
+        let stage_on = self.stage_active();
+        let phone_stand = stage_on
+            && self.prop_layout() == stage::PropLayout::PhoneStand
+            && (st.stage_prop_mask & stage::PROP_PERIPHERALS) != 0;
+        let floor_gap = if stage_on { 0.002 + if phone_stand { stage::MAGSAFE_LIFT } else { 0.0 } } else { FLOOR_GAP };
+        let depth_shadow = if self.cfg.style.shadow_below || self.dims.base.is_some() || stage_on {
             (1.0 - model.w_axis.y.abs() / (0.6 * self.dims.half_h)).clamp(0.0, 1.0)
         } else {
             ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
         };
         let floor_y = if self.is_duo() {
-            duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t).min_y - FLOOR_GAP
+            duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t).min_y - floor_gap
         } else {
-            self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002)
+            self.dims.base.map_or(self.dims.centre_y - (self.dims.half_h + floor_gap), |b| b.front_bottom().x - 0.002)
+        };
+        let stage_model = if let Some(b) = self.dims.base {
+            // Seat the desk flush against the laptop's resting base plane.
+            let origin = b.point(0.0, b.depth * 0.5, 1.0) - b.up() * 0.002;
+            Mat4::from_translation(origin) * Mat4::from_rotation_x(b.lean)
+        } else {
+            Mat4::from_translation(Vec3::new(0.0, floor_y, 0.0))
         };
         let a = self.cfg.style.light_angle_deg.to_radians();
         let light = Vec3::new(a.sin() * 0.79, a.cos() * 0.79, 1.0).normalize();
+        // Orthographic light-space view-projection for the 2048x2048 3D shadow map: aligns with
+        // the active mood or raking architectural window sunbeam on Concrete/Oak/Loft.
+        let shadow_light = match st.stage_mood {
+            stage::StageMood::Daylight => Vec3::new(-0.55, 0.62, 0.56).normalize(),
+            stage::StageMood::GoldenHour => Vec3::new(-0.66, 0.48, 0.58).normalize(),
+            stage::StageMood::Night => Vec3::new(a.sin() * 0.68, 0.76, 0.58).normalize(),
+            stage::StageMood::Auto => match st.stage {
+                stage::Stage::Concrete | stage::Stage::Oak => Vec3::new(-0.55, 0.62, 0.56).normalize(),
+                stage::Stage::Loft => Vec3::new(-0.66, 0.48, 0.58).normalize(),
+                _ => Vec3::new(a.sin() * 0.68, 0.76, 0.58).normalize(),
+            },
+        };
+        let shadow_center = Vec3::new(0.0, floor_y + 0.65, -0.45);
+        let shadow_eye = shadow_center + shadow_light * 9.0;
+        let shadow_up = if shadow_light.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
+        let light_vp = Mat4::orthographic_rh(-5.2, 5.2, -3.6, 4.2, 0.5, 20.0) * Mat4::look_at_rh(shadow_eye, shadow_center, shadow_up);
         let highlights = self.highlight_uniforms(t);
+        let lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
+            b.lid_uniform(self.dims.half_h, self.dims.half_depth, self.lid_open(&b, t))
+        });
+        // The lens's focus goes with a laptop's lid: its middle, shut, lies on the deck well in
+        // front of where it stands open, and left behind the shut laptop was a blur.
+        let lid_focus = if self.dims.base.is_some() {
+            let ([c, s, py, pz], [sy, sz, ..]) = lid;
+            let mid = Vec3::new(0.0, 0.0, self.dims.screen_z);
+            let (qy, qz) = (mid.y - py, mid.z - pz);
+            let turned = Vec3::new(0.0, qy * c - qz * s + py + sy, qy * s + qz * c + pz + sz);
+            (cam - model.transform_point3(turned)).length() - (cam - model.transform_point3(mid)).length()
+        } else {
+            0.0
+        };
+        // Shut, the laptop lies flat across far more depth than its screen standing up, and the
+        // lens left only a stripe of the lid sharp: the blur comes in as the lid opens.
+        let lid_sharp = if self.dims.base.is_some() {
+            let o = ((lid.1[2] - 0.08) / 0.62).clamp(0.0, 1.0);
+            0.12 + 0.88 * o * o * (3.0 - 2.0 * o)
+        } else {
+            1.0
+        };
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2809,7 +2514,12 @@ impl Engine {
                 [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5 + self.scroll_offset(t)]
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, shadow_z],
-            shadow: [self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow, ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32, t as f32, aspect],
+            shadow: [
+                self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow * self.shadow_seen(cam, target, shadow_floor_y),
+                ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32,
+                t as f32,
+                aspect,
+            ],
             resolution: [
                 self.cfg.width as f32,
                 self.cfg.height as f32,
@@ -2844,14 +2554,14 @@ impl Engine {
                 None => Mat4::from_translation(Vec3::new(0.0, 2.0 * floor_y, 0.0)) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * model,
             }
             .to_cols_array_2d(),
-            refl: [reflection, floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, self.dims.centre_y],
+            refl: [reflection * self.above_floor(cam.y, floor_y), floor_y, if self.cfg.style.matte() && self.cfg.device_model.is_none() { 1.0 } else { 0.0 }, self.dims.centre_y],
             touches,
             censor,
             censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
             touch_params: [r0, self.indicator_radius, visible.len() as f32, 0.0],
             ripple_color: lin4(ripple_rgb),
             env: [
-                self.cfg.style.env_intensity.clamp(0.0, 4.0),
+                self.cfg.style.env_intensity.clamp(0.0, 8.0),
                 self.cfg.style.env_yaw_deg.to_radians(),
                 a,
                 if self.env_custom.is_some() { 0.0 } else { 1.0 },
@@ -2860,13 +2570,18 @@ impl Engine {
             inv_model: model.inverse().to_cols_array_2d(),
             // Camera keyframes can pull focus and add blur during a move.
             dof: [
-                0.016 * self.cfg.height as f32 * (st.lens_blur + cm.blur).clamp(0.0, 1.0),
-                ((cam - target).length() + (st.focus_offset + cm.focus) * 2.0 * self.dims.half_h).max(0.05),
+                0.016 * self.cfg.height as f32 * (st.lens_blur + cm.blur).clamp(0.0, 1.0) * lid_sharp,
+                ((cam - target).length() + lid_focus + (st.focus_offset + cm.focus) * 2.0 * self.dims.half_h).max(0.05),
                 self.dims.screen_z,
                 0.0,
             ],
             bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
-            post: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or(0.0, |h| h.reach()), if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 }],
+            post: [
+                st.vignette.clamp(0.0, 1.0),
+                st.vignette_softness.clamp(0.0, 1.0),
+                if st.grain_whole_frame { st.bg_grain.clamp(0.0, 1.0) } else { 0.0 },
+                if self.cfg.output_format == wgpu::TextureFormat::Rgba16Float { 1.0 } else { 0.0 },
+            ],
             pattern: [
                 st.pattern.code(),
                 st.pattern_size.clamp(0.005, 0.5),
@@ -2891,13 +2606,16 @@ impl Engine {
                 let c = lin4(st.shadow_tint);
                 [c[0], c[1], c[2], if st.shadow_tinted { 1.0 } else { 0.0 }]
             },
+            // No glow round a device that's out of the frame (a gap, a card on the scene's
+            // background): the background would draw its outline with nothing in it.
             device_glow: {
                 let c = lin4(st.glow_color);
-                [c[0], c[1], c[2], st.glow.clamp(0.0, 1.0)]
+                let strength = if self.primary_visible(t) { st.glow.clamp(0.0, 1.0) } else { 0.0 };
+                [c[0], c[1], c[2], strength]
             },
             shadow_geo: [
-                // A laptop stands on the floor, its shadow under its base.
-                if st.shadow_below || self.dims.base.is_some() { 1.0 } else { 0.0 },
+                // A laptop or a 3D desk stage stands on the floor, its shadow under its base.
+                if st.shadow_below || self.dims.base.is_some() || stage_on { 1.0 } else { 0.0 },
                 shadow_floor_y,
                 self.dims.half_w * 0.9 * st.shadow_distance.clamp(0.3, 3.0),
                 // 1 when the device is on its side: its long side lies along the floor.
@@ -2908,7 +2626,7 @@ impl Engine {
                 .as_ref()
                 .map_or([0.0; 4], |p| touch::pointer_uniform(p, video_t, self.pointer_height, &self.touches)),
             laptop: self.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]),
-            laptop_hinge: self.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]),
+            laptop_hinge: device_flags(&self.dims),
             highlight: highlights.0,
             highlight_fx: highlights.1,
             highlight_color: highlights.2,
@@ -2916,7 +2634,9 @@ impl Engine {
                 // Whole cycles in the loop, so it ends where it began; about one per 10 s at speed 1.
                 let looped = if st.bg_loop > 0.5 { st.bg_loop } else { 20.0 };
                 let cycles = (looped * st.bg_motion_speed.clamp(0.1, 4.0) / 10.0).round().max(1.0);
-                [st.bg_motion.code(), (t as f32 / looped).rem_euclid(1.0), cycles, st.bg_grain.clamp(0.0, 1.0)]
+                // Grain over the whole frame is drawn in the final pass instead.
+                let grain = if st.grain_whole_frame { 0.0 } else { st.bg_grain.clamp(0.0, 1.0) };
+                [st.bg_motion.code(), (t as f32 / looped).rem_euclid(1.0), cycles, grain]
             },
             bg_view: {
                 // A distant backdrop: turning the camera slides it across by the angle turned,
@@ -2940,7 +2660,7 @@ impl Engine {
                 st.bg_gradient.code(),
                 st.bg_gradient_angle_deg.to_radians(),
                 st.bg_blend.code(),
-                0.0,
+                st.bg_motion_amount.clamp(0.0, 2.0),
             ],
             bg_blend_color: [
                 st.bg_blend_color[0].clamp(0.0, 1.0),
@@ -2948,11 +2668,32 @@ impl Engine {
                 st.bg_blend_color[2].clamp(0.0, 1.0),
                 st.bg_blend_opacity.clamp(0.0, 1.0),
             ],
+            lid: lid.0,
+            lid_slide: lid.1,
+            env_bg: [
+                if st.env_background { 1.0 } else { 0.0 },
+                st.env_pitch_deg.clamp(-90.0, 90.0).to_radians(),
+                st.env_contrast.clamp(0.25, 4.0),
+                0.0,
+            ],
+            stage_model: stage_model.to_cols_array_2d(),
+            stage: [
+                if stage_on { st.stage.code() } else { 0.0 },
+                stage::WALL_Z,
+                st.stage_mood.code(),
+                if stage_on && self.prop_layout() != stage::PropLayout::None && (st.stage_prop_mask & stage::PROP_LAMP) != 0 {
+                    1.0
+                } else {
+                    0.0
+                },
+            ],
+            light_vp: light_vp.to_cols_array_2d(),
             hand_limbs: self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or([[0.0; 4]; 4], |h| h.limbs),
             hand_widths: self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or([0.0; 4], |h| h.widths),
             limb_a: [[0.0; 4]; MAX_LIMBS],
             limb_b: [[0.0; 4]; MAX_LIMBS],
             limb_n: [0.0; 4],
+            hand_units: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), self.hand.as_ref().and_then(|h| h.hold.as_ref()).map_or(0.0, |h| h.reach()), 0.0],
         };
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {
@@ -2972,8 +2713,8 @@ impl Engine {
         primary: &Globals,
         group_mat: Mat4,
         _view_proj: Mat4,
-        _cam: Vec3,
-        _target: Vec3,
+        cam: Vec3,
+        target: Vec3,
     ) -> Globals {
         let aspect = self.cfg.width as f32 / self.cfg.height as f32;
         let dh = 2.0 * self.dims.half_h;
@@ -3003,7 +2744,7 @@ impl Engine {
             (m, tp_s)
         } else {
             let local_t = (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0);
-            let pose = cfg.preset.pose_on(cfg.device_size == mesh::DeviceSize::Laptop, local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+            let pose = cfg.preset.pose_on(cfg.device_size.laptop(), local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
             let tp = transition::pose_at(&cfg.transitions(), t);
             let dm = camera::offset_at(&cfg.device_moves, t);
             let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
@@ -3036,7 +2777,7 @@ impl Engine {
         let video_t = (t - cfg.start).max(0.0) + cfg.touch_offset;
         let r0 = if cfg.ripple_size > 0.0 { 0.012 + 0.045 * cfg.ripple_size.min(1.0) } else { 0.0 };
         let mut touches = [[0.0f32; 4]; 2 * touch::MAX_VISIBLE];
-        let visible = touch::ripple_uniforms(&cfg.touches, video_t, r0, cfg.hide_indicators);
+        let visible = touch::ripple_uniforms(&cfg.touches, video_t, r0, cfg.hide_indicators, self.cfg.style.ripple_shape, self.cfg.style.ripple_opacity);
         for (i, pair) in visible.iter().enumerate() {
             touches[2 * i] = pair[0];
             touches[2 * i + 1] = pair[1];
@@ -3057,24 +2798,25 @@ impl Engine {
         let ripple_rgb = if cfg.ripple_auto_color { self.cfg.bg_top } else { cfg.ripple_color };
         let device_z = model.w_axis.z;
         let (shadow_z, _) = self.shadow_planes();
-        let depth_shadow = if self.cfg.style.shadow_below { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
+        let depth_shadow = if self.cfg.style.shadow_below || self.stage_active() { 1.0 } else { ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0) };
         let floor_y = if self.is_duo() {
             duo::state_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t).min_y - FLOOR_GAP
         } else {
-            self.dims.base.map_or(-(self.dims.half_h + FLOOR_GAP), |b| b.front_bottom().x - 0.002)
+            let gap = if self.stage_active() { 0.002 } else { FLOOR_GAP };
+            self.dims.base.map_or(self.dims.centre_y - (self.dims.half_h + gap), |b| b.front_bottom().x - 0.002)
         };
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         // The hand holds the main device only.
         g.hand_widths = [0.0; 4];
         g.limb_n = [0.0; 4];
-        g.post[0] = 0.0;
+        g.hand_units = [0.0; 4];
         g.model = model.to_cols_array_2d();
         g.inv_model = model.inverse().to_cols_array_2d();
         g.screen_uv = [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5];
         g.phone = [dev.dims.half_w, dev.dims.half_h, dev.dims.corner_r, shadow_z];
         g.shadow = [
-            self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp_shadow * depth_shadow,
+            self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp_shadow * depth_shadow * self.shadow_seen(cam, target, self.shadow_planes().1),
             ((cfg.input_quarter_turns + rot_turns) % 4) as f32,
             t as f32,
             aspect,
@@ -3096,7 +2838,7 @@ impl Engine {
             * model)
             .to_cols_array_2d();
         g.refl = [
-            self.cfg.style.reflection.clamp(0.0, 1.0),
+            self.cfg.style.reflection.clamp(0.0, 1.0) * self.above_floor(cam.y, floor_y),
             floor_y,
             if (cfg.flat || cfg.screen_only) && cfg.device_model.is_none() { 1.0 } else { 0.0 },
             dev.dims.centre_y,
@@ -3106,7 +2848,16 @@ impl Engine {
         g.pointer = [0.0; 4];
         g.highlight_fx = [[0.0; 4]; MAX_HIGHLIGHTS];
         g.laptop = dev.dims.base.map_or([0.0; 4], |b| [b.lean.sin(), b.lean.cos(), b.depth, b.thickness]);
-        g.laptop_hinge = dev.dims.base.map_or([0.0; 4], |b| [b.hinge.x, b.hinge.y, 1.0, 0.0]);
+        g.laptop_hinge = device_flags(&dev.dims);
+        (g.lid, g.lid_slide) = dev.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
+            let st = &self.cfg.style;
+            let motion_t = if cfg.linked {
+                (t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64
+            } else {
+                (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0) * cfg.motion_speed.clamp(0.25, 4.0) as f64
+            };
+            b.lid_uniform(dev.dims.half_h, dev.dims.half_depth, if st.lid_intro { laptop::lid_open_at(motion_t) } else { 1.0 })
+        });
         g.censor = censor;
         g.censor_params = [censor_count as f32, 0.025, 0.0, 0.0];
         g.touch_params = [r0, cfg.indicator_radius, visible.len() as f32, 0.0];
@@ -3203,7 +2954,8 @@ impl Engine {
                 // is off while the phone's open, as the phone's is.
                 outer.style[1] = duo::screens_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti).cover;
                 outer.bg_params[3] = 0.0;
-                outer.style[2] = 0.0;
+                // (-1: a foldable's cover, which darkens off its face as the inner display does.)
+                outer.style[2] = -1.0;
                 outer.style[3] = 0.0;
                 if outer_input.is_some() {
                     outer.touch_params[2] = 0.0;
@@ -3249,255 +3001,6 @@ impl Engine {
         self.queue.submit([enc.finish()])
     }
 
-    /// Lens blur, bloom, Front titles and the encode to `output`, from the linear scene `src`
-    /// and the premultiplied Front layer `front`, at output time `t`.
-    fn encode_post(&self, enc: &mut wgpu::CommandEncoder, t: f64, src: &wgpu::TextureView, front: &wgpu::TextureView, output: &wgpu::TextureView) {
-        let st = &self.cfg.style;
-        let black = &self.black_view;
-        let mut color = src;
-        // The style's blur plus a camera keyframe's, as in `globals_at`.
-        if st.lens_blur + camera::offset_at(&self.camera_moves, t).blur > 0.0 {
-            let d = self.dof.get_or_init(|| self.make_dof());
-            self.fullscreen(enc, &d.coc_pipe, [black, black, black], &d.coc, None);
-            self.fullscreen(enc, &d.dof_pipe, [src, &d.coc, black], &d.out, None);
-            color = &d.out;
-        }
-        let bloom = if st.bloom > 0.0 {
-            let b = self.bloom.get_or_init(|| self.make_bloom());
-            self.fullscreen(enc, &b.prefilter_pipe, [color, black, black], &b.levels[0], None);
-            for i in 1..b.levels.len() {
-                self.fullscreen(enc, &b.down_pipe, [&b.levels[i - 1], black, black], &b.levels[i], None);
-            }
-            let spread = 0.35 + 0.6 * st.bloom_spread.clamp(0.0, 1.0) as f64;
-            for i in (0..b.levels.len() - 1).rev() {
-                self.fullscreen(enc, &b.up_pipe, [&b.levels[i + 1], black, black], &b.levels[i], Some((false, spread)));
-            }
-            &b.levels[0]
-        } else {
-            black
-        };
-        self.fullscreen(enc, &self.final_pipe, [color, bloom, front], output, None);
-    }
-
-    /// Draws visible Front titles into `self.front` (premultiplied, cleared first). False when
-    /// there are none (nothing is drawn).
-    fn encode_front(&self, enc: &mut wgpu::CommandEncoder, visible: &[bool], t: f64, extras: &[Option<&wgpu::TextureView>]) -> bool {
-        // Face cams on now, with their frames.
-        let faces: Vec<(&GpuExtraDevice, wgpu::BindGroup)> = self
-            .extra_devices
-            .iter()
-            .enumerate()
-            .filter(|(_, dev)| dev.cfg.face_cam.is_some() && dev.cfg.is_active(t))
-            .filter_map(|(i, dev)| {
-                let tex = extras.get(i).and_then(|v| *v)?;
-                Some((dev, self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("face cam video"),
-                    layout: &self.video_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(tex) },
-                        wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                        wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.bg_view) },
-                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.blur.0) },
-                    ],
-                })))
-            })
-            .collect();
-        let any = self.overlays.iter().zip(visible).any(|(o, on)| *on && o.layer.depth == Depth::Front);
-        if !any && faces.is_empty() {
-            return false;
-        }
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("front titles"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.front,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_bind_group(0, &self.globals_bg, &[]);
-        pass.set_pipeline(&self.front_pipe);
-        for (o, on) in self.overlays.iter().zip(visible) {
-            if *on && o.layer.depth == Depth::Front {
-                for gp in &o.pieces {
-                    pass.set_bind_group(1, &gp.group, &[]);
-                    pass.draw(0..6, 0..1);
-                }
-            }
-        }
-        // Over everything, the cards too: a face cam is the presenter.
-        pass.set_pipeline(&self.face_pipe);
-        for (dev, group) in &faces {
-            pass.set_bind_group(0, &dev.globals_bg, &[]);
-            pass.set_bind_group(1, group, &[]);
-            pass.draw(0..6, 0..1);
-        }
-        true
-    }
-
-    /// How many sub-frames the shutter needs (about one per 1.5 px the device corners or a title
-    /// travel during it), and the shutter to spread them over. A move too fast for `max_samples`
-    /// gets a shorter shutter, so the sub-frames stay close enough to read as one blur: spread
-    /// over the whole shutter they show as separate ghost copies of every edge and letter.
-    fn blur_samples(&self, t: f64, shutter: f64, max_samples: u32) -> (u32, f64) {
-        if shutter <= 1e-5 || max_samples <= 1 {
-            return (1, shutter);
-        }
-        let (t0, t1) = ((t - shutter * 0.5).max(0.0), t + shutter * 0.5);
-        // A cut inside the shutter: a real camera's frame shows one shot or the other, never a blend.
-        if camera::cut_between(&self.camera_moves, t0, t1)
-            || camera::cut_between(&self.device_moves, t0, t1)
-            || self.extra_devices.iter().any(|d| camera::cut_between(&d.cfg.device_moves, t0, t1))
-        {
-            return (1, shutter);
-        }
-        let (g0, g1) = (self.globals_at(t0), self.globals_at(t1));
-        let sh = self.dims.screen_half();
-        let (w, h) = (self.cfg.width as f32, self.cfg.height as f32);
-        let px = |g: &Globals, p: Vec3| -> Option<glam::Vec2> {
-            let world = Mat4::from_cols_array_2d(&g.model).transform_point3(p);
-            let c = Mat4::from_cols_array_2d(&g.view_proj) * world.extend(1.0);
-            (c.w > 1e-4).then(|| glam::Vec2::new((c.x / c.w + 1.0) * 0.5 * w, (1.0 - c.y / c.w) * 0.5 * h))
-        };
-        let z = self.dims.screen_z;
-        let mut travel = 0.0f32;
-        for p in [
-            Vec3::new(-sh.x, -sh.y, z),
-            Vec3::new(sh.x, -sh.y, z),
-            Vec3::new(-sh.x, sh.y, z),
-            Vec3::new(sh.x, sh.y, z),
-            Vec3::new(0.0, 0.0, z),
-        ] {
-            match (px(&g0, p), px(&g1, p)) {
-                (Some(a), Some(b)) => travel = travel.max(a.distance(b)),
-                _ => return (max_samples, shutter),
-            }
-        }
-        for o in &self.overlays {
-            let (Some(a), Some(b)) = (o.layer.state_at(t0), o.layer.state_at(t1)) else { continue };
-            let d = ((a.dx - b.dx) * w).hypot((a.dy - b.dy) * h) + (a.scale - b.scale).abs() * o.layer.size * h;
-            travel = travel.max(d);
-        }
-        // Orbs floating up: the fastest of them goes 1.3 frame heights per cycle, at twice the
-        // cycle rate (see bg_orbs); a crisp disc needs a sample every pixel and a half of that.
-        // Nearer orbs also slide with the camera by up to 2.6 times the background's shift.
-        if g0.bg_motion[0] == BgMotion::Orbs.code() {
-            let looped = if self.cfg.style.bg_loop > 0.5 { self.cfg.style.bg_loop } else { 20.0 };
-            let per_second = 2.0 * g0.bg_motion[2] / looped * 1.3 * h;
-            let slide = ((g1.bg_view[0] - g0.bg_view[0]) * w).hypot((g1.bg_view[1] - g0.bg_view[1]) * h) * 2.6;
-            travel = travel.max(per_second * (t1 - t0) as f32 + slide);
-        }
-        let n = ((travel / 1.5).ceil() as u32).clamp(1, max_samples);
-        // The widest gap between sub-frames that still blends, in pixels of a 1080 px frame.
-        let reach = n as f32 * Self::BLUR_GAP * (w.min(h) / 1080.0).max(1.0);
-        (n, if travel > reach { shutter * (reach / travel) as f64 } else { shutter })
-    }
-
-    const BLUR_GAP: f32 = 2.0;
-
-    fn target(&self, label: &str, width: u32, height: u32, format: wgpu::TextureFormat) -> wgpu::TextureView {
-        self.device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
-            .create_view(&Default::default())
-    }
-
-    fn post_pipe(&self, label: &str, fs: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
-        fullscreen_pipeline(&self.device, &self.shader, &self.globals_layout, &self.video_layout, label, fs, format, blend)
-    }
-
-    fn make_motion_blur(&self) -> MotionBlur {
-        let (w, h) = (self.cfg.width, self.cfg.height);
-        MotionBlur {
-            accum: self.target("accumulation", w, h, LINEAR),
-            front_accum: self.target("front accumulation", w, h, LINEAR),
-            accum_pipe: self.post_pipe("accumulate", "fs_load", LINEAR, Some(ADD_WEIGHTED)),
-        }
-    }
-
-    fn make_dof(&self) -> Dof {
-        let (w, h) = (self.cfg.width, self.cfg.height);
-        Dof {
-            coc: self.target("circle of confusion", w, h, wgpu::TextureFormat::Rg16Float),
-            out: self.target("lens blur", w, h, LINEAR),
-            coc_pipe: self.post_pipe("coc", "fs_coc", wgpu::TextureFormat::Rg16Float, None),
-            dof_pipe: self.post_pipe("lens blur", "fs_dof", LINEAR, None),
-        }
-    }
-
-    fn make_bloom(&self) -> Bloom {
-        let (mut w, mut h) = (self.cfg.width / 2, self.cfg.height / 2);
-        let mut levels = Vec::new();
-        while levels.len() < 7 && w >= 4 && h >= 4 {
-            levels.push(self.target("bloom", w, h, LINEAR));
-            (w, h) = (w / 2, h / 2);
-        }
-        Bloom {
-            levels,
-            prefilter_pipe: self.post_pipe("bloom prefilter", "fs_bloom_prefilter", LINEAR, None),
-            down_pipe: self.post_pipe("bloom down", "fs_bloom_down", LINEAR, None),
-            up_pipe: self.post_pipe("bloom up", "fs_bloom_up", LINEAR, Some(ADD_WEIGHTED)),
-        }
-    }
-
-    /// Draws `pipe` over all of `target`, reading `sources` (group 1 bindings 0, 2 and 3).
-    /// `accumulate`: (clear first, weight) adds the result scaled by the weight.
-    fn fullscreen(
-        &self,
-        enc: &mut wgpu::CommandEncoder,
-        pipe: &wgpu::RenderPipeline,
-        sources: [&wgpu::TextureView; 3],
-        target: &wgpu::TextureView,
-        accumulate: Option<(bool, f64)>,
-    ) {
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post"),
-            layout: &self.video_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(sources[0]) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(sources[1]) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(sources[2]) },
-            ],
-        });
-        let load = match accumulate {
-            Some((false, _)) => wgpu::LoadOp::Load,
-            _ => wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-        };
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("post"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(pipe);
-        if let Some((_, w)) = accumulate {
-            pass.set_blend_constant(wgpu::Color { r: w, g: w, b: w, a: w });
-        }
-        pass.set_bind_group(0, &self.globals_bg, &[]);
-        pass.set_bind_group(1, &group, &[]);
-        pass.draw(0..3, 0..1);
-    }
-
     /// Records the background and scene (not Front titles) for the current uniforms into the
     /// linear `target`, resolving MSAA.
     #[allow(clippy::too_many_arguments)]
@@ -3524,8 +3027,9 @@ impl Engine {
                 ],
             })
         };
-        // The video averaged into a tiny texture: the blurred-video background and screen light.
-        if self.cfg.background == Background::BlurredVideo || self.cfg.style.screen_light > 0.0 {
+        // The video averaged into a tiny texture: the blurred-video background, screen light, and 3D desk bounce.
+        // (And a laptop's screen lighting its own keyboard, `lid_spill`.)
+        if self.cfg.background == Background::BlurredVideo || self.cfg.style.screen_light > 0.0 || self.stage_active() || self.dims.base.is_some() {
             // Not the small texture itself: it's this pass's target.
             let downsample_group = video_group(input, &self.bg_view, &self.black_view);
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -3597,9 +3101,58 @@ impl Engine {
             })
             .collect();
         let draw_primary = self.primary_visible(t);
-        // How the devices shade themselves, before they're drawn. A flat device has no creases.
+        // 2048x2048 directional shadow map pass for 3D desk stages: renders all devices and desk
+        // props from the light's perspective so every element casts physically accurate soft shadows.
+        if self.stage_active() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("3d shadow map"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_map_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.shadow_stage_pipe);
+            pass.set_bind_group(0, &self.globals_bg, &[]);
+            pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
+            pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+
+            pass.set_pipeline(&self.shadow_device_pipe);
+            let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                pass.set_bind_group(0, globals, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.count, 0, 0..1);
+            };
+            if draw_primary {
+                match duo_meshes {
+                    Some(d) => {
+                        draw(&mut pass, &self.globals_bg, &d.body);
+                        draw(&mut pass, &self.globals_bg, &d.inner_screen);
+                        draw(&mut pass, &self.outer_globals_bg, &d.outer_screen);
+                    }
+                    None => {
+                        draw(&mut pass, &self.globals_bg, &self.body);
+                        draw(&mut pass, &self.globals_bg, &self.screen);
+                    }
+                }
+            }
+            for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                if vbg.is_some() {
+                    draw(&mut pass, &dev.globals_bg, &dev.body);
+                    draw(&mut pass, &dev.globals_bg, &dev.screen);
+                }
+            }
+        }
+        // How the devices (and any 3D desk stage) shade themselves, before they're drawn.
         {
-            let occluding = !self.cfg.style.flat || !self.extra_devices.is_empty();
+            let stage_on = self.stage_active();
+            let occluding = !self.cfg.style.flat || !self.extra_devices.is_empty() || stage_on;
             if occluding {
                 let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("device depth"),
@@ -3613,8 +3166,15 @@ impl Engine {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
+                if stage_on {
+                    pass.set_pipeline(&self.stage_depth_pipe);
+                    pass.set_bind_group(0, &self.globals_bg, &[]);
+                    pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
+                    pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+                }
                 pass.set_pipeline(&self.depth_pipe);
-                let mut draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
                     pass.set_bind_group(0, globals, &[]);
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -3686,7 +3246,11 @@ impl Engine {
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        // Lens blur reads how far each pixel is.
+                        store: if self.lens_blur_at(t) { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                    }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -3698,6 +3262,16 @@ impl Engine {
 
             pass.set_pipeline(&self.bg_pipe);
             pass.draw(0..3, 0..1);
+
+            if self.stage_active() {
+                pass.set_pipeline(&self.stage_pipe);
+                pass.set_bind_group(0, &self.globals_bg, &[]);
+                pass.set_bind_group(1, &video_bg, &[]);
+                pass.set_bind_group(2, &self.shadow_map_bg, &[]);
+                pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
+                pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+            }
 
             let draw_overlays = |pass: &mut wgpu::RenderPass, depth: Depth| {
                 for (o, on) in self.overlays.iter().zip(visible) {
@@ -3722,12 +3296,16 @@ impl Engine {
                 }
                 pass.draw(0..6, 0..1);
             };
-            if draw_primary {
-                shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
-            }
-            for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
-                if vbg.is_some() {
-                    shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
+            // Shadows for all active devices (on a 3D desk stage, the real 2048x2048 PCF shadow
+            // map + SSAO replace the flat 2D footprint shadow).
+            if !self.stage_active() {
+                if draw_primary {
+                    shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if vbg.is_some() {
+                        shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
+                    }
                 }
             }
 
@@ -3862,6 +3440,24 @@ impl Engine {
         let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
     }
 
+    /// Renders one frame with optional extra device screen textures to RGBA8.
+    pub fn render_to_rgba_multi(&self, t: f64, input: &wgpu::TextureView, extras: &[Option<&wgpu::TextureView>]) -> Vec<u8> {
+        let (w, h) = (self.cfg.width, self.cfg.height);
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("still multi"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.cfg.output_format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let idx = self.render_multi_duo(t, 0.0, 1, input, None, extras, None, &target.create_view(&Default::default()));
+        self.wait(idx);
+        self.read_back(&target)
+    }
+
     /// Renders one frame with an optional separate Duo outer screen texture to RGBA8.
     pub fn render_to_rgba_duo(&self, t: f64, input: &wgpu::TextureView, outer_input: Option<&wgpu::TextureView>) -> Vec<u8> {
         let (w, h) = (self.cfg.width, self.cfg.height);
@@ -3947,6 +3543,17 @@ impl Engine {
     }
 }
 
+/// What the shader needs to know of the device: a laptop's hinge (y, z) and 1; else 1 in the last
+/// for a desktop display, -1 for a phone drawn from Apple's own model.
+fn device_flags(d: &mesh::PhoneDims) -> [f32; 4] {
+    match d.base {
+        Some(b) => [b.hinge.x, b.hinge.y, 1.0, 0.0],
+        None if d.model.monitor() => [0.0, 0.0, 0.0, 1.0],
+        None if d.measured_phone() => [0.0, 0.0, 0.0, -1.0],
+        None => [0.0; 4],
+    }
+}
+
 /// The part of the video that goes on the screen: `crop` as is for the procedural phone (which
 /// takes the video's shape), or narrowed about its centre to a loaded model's screen shape.
 fn fit_crop(crop: [f32; 4], aspect: f32, model: Option<&model::DeviceModel>) -> ([f32; 4], f32) {
@@ -3982,111 +3589,6 @@ fn globals_group(
     })
 }
 
-/// How much light reaches each pixel of a 3D device: less in its creases (between a laptop's
-/// keys, under its lid) and where a part of it stands between the pixel and the key light (a
-/// button's shadow on the frame). Made each frame from a depth-only drawing of the devices, then
-/// read by their shading, so they shade themselves; without it every part is lit as if alone.
-struct Occlusion {
-    /// The devices' depth, drawn alone at one sample a pixel.
-    depth: wgpu::TextureView,
-    /// The light as first worked out (noisy), and smoothed: the one shading reads.
-    raw: wgpu::TextureView,
-    light: wgpu::TextureView,
-    /// One white pixel: everything lit.
-    white: wgpu::TextureView,
-    /// Bound in turn to work it out and to smooth it.
-    raw_group: wgpu::BindGroup,
-    smooth_group: wgpu::BindGroup,
-    layout: wgpu::PipelineLayout,
-}
-
-impl Occlusion {
-    const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
-
-    fn new(device: &wgpu::Device, globals_layout: &wgpu::BindGroupLayout, width: u32, height: u32) -> Occlusion {
-        let texture = |label: &str, w: u32, h: u32, format: wgpu::TextureFormat| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: wgpu::Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let depth = texture("occlusion depth", width, height, DEPTH);
-        let raw = texture("occlusion raw", width, height, Self::FORMAT);
-        let light = texture("occlusion", width, height, Self::FORMAT);
-        let white = texture("unoccluded", 1, 1, Self::FORMAT);
-        let inputs = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("occlusion inputs"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let group = |label: &str, source: &wgpu::TextureView| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some(label),
-                layout: &inputs,
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&depth) },
-                    wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(source) },
-                ],
-            })
-        };
-        let raw_group = group("occlusion", &white);
-        let smooth_group = group("occlusion smoothing", &raw);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("occlusion"),
-            bind_group_layouts: &[Some(globals_layout), Some(&inputs)],
-            immediate_size: 0,
-        });
-        Occlusion { depth, raw, light, white, raw_group, smooth_group, layout }
-    }
-
-    /// A pass over the whole of an occlusion target with fragment shader `fs`.
-    fn pipeline(&self, device: &wgpu::Device, shader: &wgpu::ShaderModule, fs: &str) -> wgpu::RenderPipeline {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(fs),
-            layout: Some(&self.layout),
-            vertex: wgpu::VertexState { module: shader, entry_point: Some("vs_bg"), compilation_options: Default::default(), buffers: &[] },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: shader,
-                entry_point: Some(fs),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState { format: Self::FORMAT, blend: None, write_mask: wgpu::ColorWrites::ALL })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    }
-}
 
 /// Uploads a prefiltered environment as an RGBA16F texture with one mip per roughness level.
 fn env_texture(device: &wgpu::Device, queue: &wgpu::Queue, env: &envmap::EnvMap) -> wgpu::TextureView {
@@ -4315,7 +3817,7 @@ pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> came
     let dh = 2.0 * half_h;
     let pose_at = |t: f64| {
         preset.pose_on(
-            st.device_size == mesh::DeviceSize::Laptop,
+            st.device_size.laptop(),
             (t - st.motion_delay.max(0.0) as f64).max(0.0),
             st.motion_speed as f64,
             st.motion_bounce as f64,
@@ -4363,599 +3865,24 @@ pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> came
     camera::fit_keys_fewest(&samples, 30)
 }
 
-#[cfg(test)]
-mod fit_crop_tests {
-    use super::*;
-
-    fn model(screen_aspect: f32) -> model::DeviceModel {
-        let empty = || mesh::Mesh { vertices: Vec::new(), indices: Vec::new() };
-        model::DeviceModel {
-            body: empty(),
-            screen: empty(),
-            dims: mesh::PhoneDims::for_screen_aspect(screen_aspect, 0.4, false),
-            screen_aspect,
-            picture: None,
-        }
-    }
-
-    #[test]
-    fn wider_video_is_cropped_at_the_sides() {
-        // 9:16 video on a 1:2 screen: keep the middle 8/9 of the width.
-        let (c, a) = fit_crop([0.0, 0.0, 1.0, 1.0], 0.5625, Some(&model(0.5)));
-        assert!((a - 0.5).abs() < 1e-6);
-        assert!((c[2] - 0.5 / 0.5625).abs() < 1e-5 && (c[0] - (1.0 - c[2]) / 2.0).abs() < 1e-5);
-        assert_eq!((c[1], c[3]), (0.0, 1.0));
-    }
-
-    #[test]
-    fn taller_video_is_cropped_top_and_bottom_within_the_users_crop() {
-        // An existing crop (status bar off) is narrowed about its own centre.
-        let (c, a) = fit_crop([0.0, 0.1, 1.0, 0.9], 0.4, Some(&model(0.5)));
-        assert!((a - 0.5).abs() < 1e-6);
-        assert!((c[3] - 0.9 * 0.8).abs() < 1e-5);
-        assert!((c[1] - (0.1 + 0.9 * 0.1)).abs() < 1e-5);
-    }
-
-    #[test]
-    fn procedural_phone_keeps_the_crop() {
-        assert_eq!(fit_crop([0.1, 0.2, 0.5, 0.6], 0.7, None), ([0.1, 0.2, 0.5, 0.6], 0.7));
-    }
-}
-
-#[cfg(test)]
-mod bake_tests {
-    use super::*;
-
-    /// The device's placement as `globals_at` builds it from the preset pose and a device move.
-    fn placement(p: motion::Pose, dm: &camera::CameraOffset, st: &Style, dh: f32) -> Mat4 {
-        Mat4::from_translation(Vec3::new(p.x + dm.pan[0] * dh, p.y - dm.pan[1] * dh, p.z + dm.lens.max(1e-3).ln() * dh))
-            * Mat4::from_rotation_y(dm.yaw)
-            * Mat4::from_rotation_x(-dm.pitch)
-            * Mat4::from_rotation_z(-dm.roll)
-            * Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
-            * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
-            * Mat4::from_rotation_z(-st.device_roll_deg.to_radians())
-            * Mat4::from_rotation_y(p.yaw)
-            * Mat4::from_rotation_x(p.pitch)
-            * Mat4::from_rotation_z(p.roll)
-    }
-
-    #[test]
-    fn baked_motion_matches_every_preset() {
-        let rest = motion::Pose { x: 0.0, y: 0.0, z: 0.0, pitch: 0.0, yaw: 0.0, roll: 0.0 };
-        let none = camera::CameraOffset { dist_scale: 1.0, lens: 1.0, ..Default::default() };
-        let mut tilted = Style::default();
-        tilted.device_yaw_deg = 20.0;
-        tilted.device_pitch_deg = -8.0;
-        tilted.motion_speed = 1.3;
-        tilted.motion_delay = 0.4;
-        for st in [Style::default(), tilted] {
-            for preset in Preset::ALL {
-                let (half_h, length) = (1.0, 8.0);
-                let mv = bake_preset(preset, &st, half_h, length);
-                assert!(mv.keys.len() <= 30, "{}: {} keys", preset.name(), mv.keys.len());
-                let mut worst = 0.0f32;
-                for i in 0..=(length * 30.0) as usize {
-                    let t = i as f64 / 30.0;
-                    let p = preset.pose_tuned((t - st.motion_delay as f64).max(0.0), st.motion_speed as f64, st.motion_bounce as f64);
-                    let a = placement(p, &none, &st, 2.0 * half_h);
-                    let b = placement(rest, &camera::offset_at(std::slice::from_ref(&mv), t), &st, 2.0 * half_h);
-                    // Compare where the device's corners and centre land (world units; the device is 2 tall).
-                    for c in [Vec3::ZERO, Vec3::new(0.5, 1.0, 0.0), Vec3::new(-0.5, -1.0, 0.0), Vec3::new(0.5, -1.0, 0.0)] {
-                        worst = worst.max((a.transform_point3(c) - b.transform_point3(c)).length());
-                    }
-                }
-                // Idle presets keep drifting after `length`; the baked move holds, so only compare up to it.
-                assert!(worst < 0.04, "{} (style yaw {}): off by {worst}", preset.name(), st.device_yaw_deg);
+/// Where a ray from `o` along `d` first enters the box `lo..hi`, as a multiple of `d` (0..1 for
+/// a segment); None when it misses or the box is behind.
+fn ray_box(o: Vec3, d: Vec3, lo: Vec3, hi: Vec3) -> Option<f32> {
+    let (mut t0, mut t1) = (0.0f32, f32::MAX);
+    for k in 0..3 {
+        if d[k].abs() < 1e-9 {
+            if o[k] < lo[k] || o[k] > hi[k] {
+                return None;
             }
+            continue;
+        }
+        let (a, b) = ((lo[k] - o[k]) / d[k], (hi[k] - o[k]) / d[k]);
+        t0 = t0.max(a.min(b));
+        t1 = t1.min(a.max(b));
+        if t0 > t1 {
+            return None;
         }
     }
-}
-
-#[cfg(test)]
-mod multi_device_tests {
-    use super::*;
-
-    #[test]
-    fn rotation_markers_smoothly_interpolate_and_hold() {
-        let markers = vec![
-            RotationMarker { at: 2.0, angle_deg: 90.0, duration: 1.0, rotate_content: true },
-            RotationMarker { at: 5.0, angle_deg: 0.0, duration: 0.5, rotate_content: false },
-        ];
-        assert_eq!(rotation_at(&markers, 1.0), (0.0, 0));
-        let (mid_rad, mid_turns) = rotation_at(&markers, 2.5);
-        assert!(mid_rad.to_degrees() > 20.0 && mid_rad.to_degrees() < 95.0);
-        assert_eq!(mid_turns, 3); // -90 deg mod 360 = 270 deg = 3 quarter turns
-        let (held_rad, held_turns) = rotation_at(&markers, 4.0);
-        assert!((held_rad.to_degrees() - 90.0).abs() < 1e-4);
-        assert_eq!(held_turns, 3);
-        let (back_rad, back_turns) = rotation_at(&markers, 6.0);
-        assert!(back_rad.abs() < 1e-4);
-        assert_eq!(back_turns, 0);
-    }
-
-    /// Floating at 90% in 16:9 (with a reflection or without), the device's top stays
-    /// `EDGE_ROOM` clear of the frame's; a still device and a push are framed as they were.
-    #[test]
-    fn a_swaying_device_keeps_clear_of_the_frames_top() {
-        for &reflection in &[0.0f32, 0.7] {
-            let mut cfg = EngineConfig::new(1920, 1080, 0.46);
-            cfg.msaa = 1;
-            cfg.preset = Preset::Float;
-            let Ok(mut engine) = Engine::new(cfg) else { return };
-            let mut style = engine.cfg.style.clone();
-            style.device_scale = 0.9;
-            style.reflection = reflection;
-            engine.set_style(style);
-            let top = (60..300)
-                .filter_map(|i| engine.device_outline(i as f64 * 0.05, 16.0 / 9.0))
-                .map(|o| o.iter().map(|p| p[1]).fold(f32::MAX, f32::min))
-                .fold(f32::MAX, f32::min);
-            assert!(top >= EDGE_ROOM - 0.004, "reflection {reflection}: the top reaches {top}");
-            let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
-            for preset in [Preset::Static, Preset::PushCenter] {
-                engine.cfg.preset = preset;
-                let (dist, lift) = engine.size_framing_for(16.0 / 9.0);
-                assert_eq!(engine.motion_headroom(dist, lift, tan_half), 1.0, "{}", preset.name());
-            }
-        }
-    }
-
-    /// How far each motion's sway makes the camera stand back (a diagnostic: run with
-    /// `--ignored --nocapture`).
-    #[test]
-    #[ignore]
-    fn motion_headroom_by_preset() {
-        for &(w, h) in &[(1920u32, 1080u32), (1080, 1920)] {
-            for &reflection in &[0.0f32, 0.7] {
-                let mut cfg = EngineConfig::new(w, h, 0.46);
-                cfg.msaa = 1;
-                let Ok(mut engine) = Engine::new(cfg) else { return };
-                let mut style = engine.cfg.style.clone();
-                style.device_scale = 0.9;
-                style.reflection = reflection;
-                engine.set_style(style);
-                let aspect = w as f32 / h as f32;
-                let mut line = format!("{w}x{h} reflection {reflection}:");
-                for preset in Preset::ALL {
-                    engine.cfg.preset = preset;
-                    let (dist, lift) = engine.size_framing_for(aspect);
-                    let k = engine.motion_headroom(dist, lift, (FOV_Y_DEG.to_radians() * 0.5).tan());
-                    let z = (0..=120).map(|i| preset.pose_tuned(3.0 + i as f64 * 0.1, 1.0, 0.5).z as f64).sum::<f64>() / 121.0;
-                    line += &format!(" {}={k:.3}(z{z:.2})", preset.name());
-                }
-                println!("{line}");
-            }
-        }
-    }
-
-    /// The outline in the renderer's own shape is where its points land; in another shape the
-    /// device is framed for that shape (a tall frame shows it larger, as a share of the width).
-    #[test]
-    fn device_outline_frames_the_device_in_any_shape() {
-        let mut cfg = EngineConfig::new(320, 180, 0.46);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        let Ok(engine) = Engine::new(cfg) else { return };
-        let own = engine.device_outline(1.0, 320.0 / 180.0).expect("outline");
-        let top_left = engine.frame_point(1.0, 0.0, 0.0).expect("corner");
-        assert!((own[0][0] - top_left[0]).abs() < 1e-4 && (own[0][1] - top_left[1]).abs() < 1e-4, "{own:?} vs {top_left:?}");
-        // The body is round the screen.
-        assert!(own[4][0] < own[0][0] && own[4][1] < own[0][1] && own[6][0] > own[2][0] && own[6][1] > own[2][1], "{own:?}");
-        let tall = engine.device_outline(1.0, 9.0 / 16.0).expect("tall outline");
-        let width = |o: &[[f32; 2]; 8]| o[5][0] - o[4][0];
-        assert!(width(&tall) > 2.0 * width(&own), "wide {} tall {}", width(&own), width(&tall));
-        assert!(engine.device_outline(1.0, 0.0).is_none());
-    }
-
-    #[test]
-    fn multi_device_renders_both_devices_and_projects_points() {
-        let mut cfg = EngineConfig::new(320, 180, 0.5);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        let Ok(mut engine) = Engine::new(cfg) else { return };
-        engine.set_primary_placement(PrimaryPlacement { pos_x: -0.6, pos_y: 0.0, pos_z: 0.0, scale: 0.9 });
-        engine.set_extra_devices(vec![ExtraDeviceConfig {
-            screen_aspect: 0.75, // tablet alongside phone
-            input_quarter_turns: 0,
-            crop: [0.0, 0.0, 1.0, 1.0],
-            start: 0.0,
-            end: 5.0,
-            pos_x: 0.65,
-            pos_y: 0.0,
-            pos_z: -0.1,
-            scale: 0.9,
-            yaw_deg: -15.0,
-            pitch_deg: 0.0,
-            roll_deg: 0.0,
-            device_model: None,
-            device_color: mesh::DeviceColor::Black,
-            device_size: mesh::DeviceSize::Pro,
-            device_logo: false,
-            flat: false,
-            screen_only: false,
-            screen_corner: 0.02,
-            clay: false,
-            clay_color: [0.9, 0.9, 0.9],
-            corner_radius: 0.65,
-            linked: true,
-            preset: Preset::Static,
-            motion_speed: 1.0,
-            motion_bounce: 0.5,
-            enter: None,
-            leave: None,
-            rotation_markers: Vec::new(),
-            censors: Vec::new(),
-            touches: Vec::new(),
-            touch_offset: 0.0,
-            indicator_radius: 0.03,
-            ripple_size: 0.0,
-            ripple_color: [1.0, 1.0, 1.0],
-            ripple_auto_color: true,
-            hide_indicators: false,
-            device_moves: Vec::new(),
-            face_cam: None,
-            motion_start: None,
-        }]);
-        let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
-        let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
-        assert!(p0[0] < 0.45 && p1[0] > 0.55, "expected side-by-side centers, got {p0:?} and {p1:?}");
-        // Hit-testing back on the extra device's center lands near (0.5, 0.5).
-        let hit = engine.extra_screen_point(0, 1.0, p1[0], p1[1]).expect("hit extra");
-        assert!((hit[0] - 0.5).abs() < 0.05 && (hit[1] - 0.5).abs() < 0.05, "hit {hit:?}");
-        // Rendering with two solid textures completes without GPU errors.
-        let red = engine.texture_from_rgba(16, 32, &[220, 40, 40, 255].repeat(16 * 32));
-        let blue = engine.texture_from_rgba(24, 32, &[40, 100, 240, 255].repeat(24 * 32));
-        let out = engine.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("multi out"),
-            size: wgpu::Extent3d { width: 320, height: 180, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Bgra8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[],
-        });
-        let rv = red.create_view(&Default::default());
-        let bv = blue.create_view(&Default::default());
-        let ov = out.create_view(&Default::default());
-        let idx = engine.render_multi(1.0, 0.0, 1, &rv, &[Some(&bv)], None, &ov);
-        engine.wait(idx);
-    }
-
-    #[test]
-    fn a_highlight_fades_in_settling_onto_its_control_and_out() {
-        let h = Highlight { rect: [0.2, 0.3, 0.4, 0.1], start: 1.0, end: 3.0, color: [1.0, 0.5, 0.0], width: 0.01, pad: 0.01, radius: 0.01, dim: 0.5 };
-        assert!(h.state_at(0.9).is_none() && h.state_at(3.0).is_none());
-        let (o0, room0) = h.state_at(1.05).expect("arriving");
-        let (o1, room1) = h.state_at(2.0).expect("on");
-        let (o2, _) = h.state_at(2.95).expect("leaving");
-        assert!(o0 < 0.6 && room0 > 0.01, "{o0} {room0}");
-        assert!((o1 - 1.0).abs() < 1e-4 && room1 < 1e-4, "{o1} {room1}");
-        assert!(o2 < 0.6, "{o2}");
-    }
-
-    /// A highlight outlines its control on the screen and dims the rest; a layer pinned to a
-    /// screen point is drawn where the device puts that point.
-    #[test]
-    fn highlights_and_pinned_layers_follow_the_screen() {
-        let mut cfg = EngineConfig::new(320, 180, 0.46);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        let Ok(mut engine) = Engine::new(cfg) else { return };
-        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
-        let input = grey.create_view(&Default::default());
-        let pixel = |rgba: &[u8], p: [f32; 2]| {
-            let (x, y) = ((p[0] * 320.0) as usize, (p[1] * 180.0) as usize);
-            let i = (y * 320 + x) * 4;
-            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
-        };
-        let plain = engine.render_to_rgba(2.0, &input);
-        engine.set_highlights(vec![Highlight {
-            rect: [0.25, 0.4, 0.5, 0.2],
-            start: 0.0,
-            end: 10.0,
-            color: [1.0, 0.0, 0.0],
-            width: 0.02,
-            pad: 0.0,
-            radius: 0.0,
-            dim: 0.6,
-        }]);
-        let lit = engine.render_to_rgba(2.0, &input);
-        // Outside the control, the screen is dimmed; inside it, not.
-        let away = engine.frame_point(2.0, 0.5, 0.12).expect("away");
-        let inside = engine.frame_point(2.0, 0.5, 0.5).expect("inside");
-        assert!(pixel(&lit, away)[1] < pixel(&plain, away)[1] - 20, "{:?} vs {:?}", pixel(&lit, away), pixel(&plain, away));
-        assert!((pixel(&lit, inside)[1] - pixel(&plain, inside)[1]).abs() < 6, "{:?} vs {:?}", pixel(&lit, inside), pixel(&plain, inside));
-        // On its edge, the outline: red.
-        let edge = engine.frame_point(2.0, 0.5, 0.4 - 0.01).expect("edge");
-        let e = pixel(&lit, edge);
-        assert!(e[0] > e[1] + 60, "{e:?}");
-
-        engine.set_highlights(Vec::new());
-        engine.set_overlays(vec![overlay::OverlayLayer {
-            rgba: [255u8, 255, 255, 255].repeat(4 * 4),
-            width: 4,
-            height: 4,
-            x: 0.0,
-            y: 0.0,
-            size: 0.06,
-            start: 0.0,
-            end: 10.0,
-            anim_in: overlay::Anim::None,
-            anim_out: overlay::Anim::None,
-            dur_in: 0.0,
-            dur_out: 0.0,
-            depth: overlay::Depth::Front,
-            pieces: Vec::new(),
-            rotation_deg: 0.0,
-            anchor: Some([0.5, 0.75]),
-            keep_in_frame: false,
-            line_to: None,
-        }]);
-        let pinned = engine.render_to_rgba(2.0, &input);
-        let at = engine.frame_point(2.0, 0.5, 0.75).expect("anchor");
-        assert!(pixel(&pinned, at).iter().all(|&c| c > 240), "{:?}", pixel(&pinned, at));
-        assert!(pixel(&plain, at).iter().all(|&c| c < 200), "{:?}", pixel(&plain, at));
-    }
-
-    /// A callout's label pinned to a point well off the frame is slid back into it, and a line
-    /// runs from the control to the label's edge.
-    #[test]
-    fn a_line_runs_from_the_control_to_a_label_kept_in_frame() {
-        let mut cfg = EngineConfig::new(320, 180, 0.46);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        let Ok(mut engine) = Engine::new(cfg) else { return };
-        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
-        let input = grey.create_view(&Default::default());
-        let pixel = |rgba: &[u8], p: [f32; 2]| {
-            let (x, y) = ((p[0] * 320.0).clamp(0.0, 319.0) as usize, (p[1] * 180.0).clamp(0.0, 179.0) as usize);
-            let i = (y * 320 + x) * 4;
-            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
-        };
-        let solid = |rgb: [u8; 3], w: u32, h: u32| [rgb[0], rgb[1], rgb[2], 255].repeat((w * h) as usize);
-        let layer = |rgba: Vec<u8>, w: u32, h: u32, size: f32, anchor: [f32; 2], keep: bool, line_to: Option<usize>| overlay::OverlayLayer {
-            rgba, width: w, height: h, x: 0.0, y: 0.0, size, start: 0.0, end: 10.0,
-            anim_in: overlay::Anim::None, anim_out: overlay::Anim::None, dur_in: 0.0, dur_out: 0.0,
-            depth: overlay::Depth::Front, pieces: Vec::new(), rotation_deg: 0.0,
-            anchor: Some(anchor), keep_in_frame: keep, line_to,
-        };
-        // The label: pinned far to the right of the screen, out of the frame.
-        engine.set_overlays(vec![
-            layer(solid([0, 200, 0], 8, 4), 8, 4, 0.1, [6.0, 0.5], true, None),
-            layer(solid([255, 0, 0], 4, 1), 4, 1, 0.02, [0.9, 0.5], false, Some(0)),
-        ]);
-        let out = engine.render_to_rgba(2.0, &input);
-        // The label sits at the frame's right edge, in it.
-        let from = engine.frame_point(2.0, 0.9, 0.5).unwrap();
-        let green = |x: usize| {
-            let p = pixel(&out, [x as f32 / 320.0, from[1]]);
-            p[1] > 150 && p[0] < 80
-        };
-        let right = (0..320).rev().find(|&x| green(x)).expect("the label is in the frame") as f32 / 320.0;
-        assert!(right > 0.9 && right < 0.99, "{right}");
-        // Between the control and the label, the line: red.
-        let mid = [(from[0] + right - 0.15) / 2.0, from[1]];
-        let m = pixel(&out, mid);
-        assert!(m[0] > 200 && m[1] < 80, "{m:?} at {mid:?}");
-    }
-
-    /// An aurora background drifts, and is back where it began at the end of its loop (a looping
-    /// video has no seam); without motion it holds still.
-    #[test]
-    fn a_moving_background_drifts_and_loops_without_a_seam() {
-        let mut cfg = EngineConfig::new(160, 90, 0.46);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        cfg.style.bg_motion = BgMotion::Aurora;
-        cfg.style.bg_loop = 10.0;
-        let Ok(engine) = Engine::new(cfg) else { return };
-        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
-        let input = grey.create_view(&Default::default());
-        // The left eighth of the frame: background only.
-        let strip = |rgba: &[u8]| -> Vec<i32> {
-            (0..90).flat_map(|y| (0..20).map(move |x| (y * 160 + x) * 4)).flat_map(|i| [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]).collect()
-        };
-        let diff = |a: &[i32], b: &[i32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).max().unwrap_or(0);
-        let start = strip(&engine.render_to_rgba(0.0, &input));
-        let later = strip(&engine.render_to_rgba(2.5, &input));
-        let end = strip(&engine.render_to_rgba(10.0, &input));
-        assert!(diff(&start, &later) > 6, "it moves: {}", diff(&start, &later));
-        assert!(diff(&start, &end) <= 2, "it loops: {}", diff(&start, &end));
-    }
-
-    /// The glow lights the background just outside the device's edge in its colour, and fades
-    /// before the frame's edge.
-    #[test]
-    fn the_glow_hugs_the_device() {
-        let render = |glow: f32| {
-            let mut cfg = EngineConfig::new(320, 180, 0.46);
-            cfg.preset = Preset::Static;
-            cfg.msaa = 1;
-            cfg.bg_top = [0.05, 0.05, 0.06];
-            cfg.bg_bottom = [0.02, 0.02, 0.03];
-            cfg.style.shadow_opacity = 0.0;
-            cfg.style.glow = glow;
-            cfg.style.glow_color = [1.0, 0.5, 0.1];
-            let engine = Engine::new(cfg).ok()?;
-            let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
-            Some(engine.render_to_rgba(4.0, &grey.create_view(&Default::default())))
-        };
-        let (Some(off), Some(on)) = (render(0.0), render(1.0)) else { return };
-        let red = |rgba: &[u8], x: usize, y: usize| rgba[(y * 320 + x) * 4] as i32;
-        // The phone stands in the middle, about a quarter of the frame wide: just right of it,
-        // and far off at the frame's left edge.
-        let near = (0..320).rev().find(|&x| (red(&off, x, 90) - red(&off, 319, 90)).abs() > 25).map_or(200, |x| x + 4);
-        assert!(red(&on, near, 90) > red(&off, near, 90) + 20, "lit beside the device: {} vs {}", red(&on, near, 90), red(&off, near, 90));
-        assert!((red(&on, 2, 90) - red(&off, 2, 90)).abs() <= 3, "not at the frame's edge");
-    }
-
-    /// With parallax, turning the camera slides the background; without, it doesn't.
-    #[test]
-    fn parallax_slides_the_background_as_the_camera_turns() {
-        let view = |parallax: f32| {
-            let mut cfg = EngineConfig::new(160, 90, 0.46);
-            cfg.preset = Preset::Static;
-            cfg.msaa = 1;
-            cfg.style.bg_parallax = parallax;
-            cfg.style.camera_yaw_deg = 20.0;
-            let engine = Engine::new(cfg).ok()?;
-            Some(engine.globals_at(1.0).bg_view)
-        };
-        let (Some(flat), Some(deep)) = (view(0.0), view(1.0)) else { return };
-        assert_eq!(flat[0], 0.0);
-        assert!(deep[0].abs() > 0.05, "{deep:?}");
-        assert!((deep[2] - 1.0).abs() < 1e-4, "no push-in, no magnification: {deep:?}");
-    }
-
-    /// A face cam is drawn flat in its bubble where it's placed, over the scene; outside it, the
-    /// scene shows.
-    #[test]
-    fn a_face_cam_is_a_bubble_of_its_video_over_the_scene() {
-        let mut cfg = EngineConfig::new(320, 180, 0.46);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        let Ok(mut engine) = Engine::new(cfg) else { return };
-        let mut face = ExtraDeviceConfig {
-            screen_aspect: 16.0 / 9.0, input_quarter_turns: 0, crop: [0.0, 0.0, 1.0, 1.0], start: 0.0, end: 10.0,
-            pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0, yaw_deg: 0.0, pitch_deg: 0.0, roll_deg: 0.0,
-            device_model: None, device_color: mesh::DeviceColor::Black, device_size: mesh::DeviceSize::Pro,
-            device_logo: false, flat: true, screen_only: true, screen_corner: 0.02, clay: false, clay_color: [0.9; 3],
-            corner_radius: 0.65, linked: false, preset: Preset::Static, motion_speed: 1.0, motion_bounce: 0.5,
-            enter: None, leave: None, rotation_markers: Vec::new(), censors: Vec::new(), touches: Vec::new(),
-            touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
-            hide_indicators: false, device_moves: Vec::new(),
-            face_cam: Some(FaceCam { x: 0.85, y: 0.75, size: 0.3, rounded: false, ring: [1.0; 3], ring_width: 0.03 }),
-            motion_start: None,
-        };
-        face.end = 10.0;
-        engine.set_extra_devices(vec![face]);
-        let grey = engine.texture_from_rgba(46, 100, &[128, 128, 128, 255].repeat(46 * 100));
-        let red = engine.texture_from_rgba(32, 18, &[230, 20, 20, 255].repeat(32 * 18));
-        let (gv, rv) = (grey.create_view(&Default::default()), red.create_view(&Default::default()));
-        let out = engine.device().create_texture(&wgpu::TextureDescriptor {
-            label: Some("face out"), size: wgpu::Extent3d { width: 320, height: 180, depth_or_array_layers: 1 },
-            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
-            format: engine.cfg.output_format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[],
-        });
-        let ov = out.create_view(&Default::default());
-        let idx = engine.render_multi(2.0, 0.0, 1, &gv, &[Some(&rv)], None, &ov);
-        engine.wait(idx);
-        let rgba = engine.read_back(&out);
-        let px = |x: usize, y: usize| { let i = (y * 320 + x) * 4; [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32] };
-        let centre = px((0.85 * 320.0) as usize, (0.75 * 180.0) as usize);
-        assert!(centre[0] > 180 && centre[1] < 80, "the video in the bubble: {centre:?}");
-        let away = px((0.85 * 320.0) as usize, (0.2 * 180.0) as usize);
-        assert!(!(away[0] > 180 && away[1] < 80), "the scene outside it: {away:?}");
-    }
-
-    /// Linear angle turns the gradient; radial glows from the centre; mesh produces a distinct
-    /// four-lobe field.
-    #[test]
-    fn gradient_styles_and_angle_shape_the_backdrop() {
-        let render = |kind: GradientKind, angle: f32| {
-            let mut cfg = EngineConfig::new(160, 90, 0.46);
-            cfg.preset = Preset::Static;
-            cfg.msaa = 1;
-            cfg.bg_top = [0.95, 0.15, 0.15];
-            cfg.bg_bottom = [0.1, 0.15, 0.9];
-            cfg.style.device_scale = 0.01; // tiny phone in middle so background fills corners/edges
-            cfg.style.shadow_opacity = 0.0;
-            cfg.style.bg_gradient = kind;
-            cfg.style.bg_gradient_angle_deg = angle;
-            let engine = Engine::new(cfg).ok()?;
-            let grey = engine.texture_from_rgba(16, 32, &[128, 128, 128, 255].repeat(16 * 32));
-            Some(engine.render_to_rgba(1.0, &grey.create_view(&Default::default())))
-        };
-        let px = |rgba: &[u8], x: usize, y: usize| {
-            let i = (y * 160 + x) * 4;
-            [rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32]
-        };
-        let (Some(lin0), Some(lin90), Some(rad), Some(mesh)) = (
-            render(GradientKind::Linear, 0.0),
-            render(GradientKind::Linear, 90.0),
-            render(GradientKind::Radial, 0.0),
-            render(GradientKind::Mesh, 0.0),
-        ) else {
-            return;
-        };
-        // At 0 deg (top to bottom): top-left is red, bottom-left is blue.
-        assert!(px(&lin0, 8, 4)[0] > px(&lin0, 8, 4)[2] + 60, "top red: {:?}", px(&lin0, 8, 4));
-        assert!(px(&lin0, 8, 85)[2] > px(&lin0, 8, 85)[0] + 60, "bottom blue: {:?}", px(&lin0, 8, 85));
-        // At 90 deg (left to right): left is red, right is blue.
-        assert!(px(&lin90, 4, 45)[0] > px(&lin90, 4, 45)[2] + 60, "left red: {:?}", px(&lin90, 4, 45));
-        assert!(px(&lin90, 155, 45)[2] > px(&lin90, 155, 45)[0] + 60, "right blue: {:?}", px(&lin90, 155, 45));
-        // Radial: near-centre is redder than the four corners.
-        let near_center = px(&rad, 70, 45);
-        let corner = px(&rad, 2, 2);
-        assert!(near_center[0] > corner[0] + 40, "radial centre vs corner: {near_center:?} vs {corner:?}");
-        // Mesh differs meaningfully from linear across the left strip.
-        let diff: i32 = (0..90)
-            .map(|y| {
-                let a = px(&lin0, 10, y);
-                let b = px(&mesh, 10, y);
-                (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs()
-            })
-            .max()
-            .unwrap_or(0);
-        assert!(diff > 30, "mesh differs from linear: {diff}");
-    }
-
-    /// Background image softening blurs sharp edges, darkening dims it, and Multiply tints it.
-    #[test]
-    fn background_image_blur_dim_and_blend_work() {
-        // High-contrast vertical stripes (black and white) as the background image.
-        let (w, h) = (64usize, 36usize);
-        let mut img = vec![0u8; w * h * 4];
-        for y in 0..h {
-            for x in 0..w {
-                let v = if (x / 2) % 2 == 0 { 240 } else { 20 };
-                let i = (y * w + x) * 4;
-                img[i] = v;
-                img[i + 1] = v;
-                img[i + 2] = v;
-                img[i + 3] = 255;
-            }
-        }
-        let render = |blur: f32, dim: f32, blend: BgBlend| {
-            let mut cfg = EngineConfig::new(160, 90, 0.46);
-            cfg.preset = Preset::Static;
-            cfg.msaa = 1;
-            cfg.background = Background::Image { rgba: img.clone(), width: w as u32, height: h as u32 };
-            cfg.style.device_scale = 0.01;
-            cfg.style.shadow_opacity = 0.0;
-            cfg.style.bg_image_blur = blur;
-            cfg.style.bg_image_dim = dim;
-            cfg.style.bg_blend = blend;
-            cfg.style.bg_blend_color = [1.0, 0.0, 0.0];
-            cfg.style.bg_blend_opacity = 1.0;
-            let engine = Engine::new(cfg).ok()?;
-            let grey = engine.texture_from_rgba(16, 32, &[128, 128, 128, 255].repeat(16 * 32));
-            Some(engine.render_to_rgba(1.0, &grey.create_view(&Default::default())))
-        };
-        let (Some(crisp), Some(soft), Some(dimmed), Some(tinted)) = (
-            render(0.0, 0.0, BgBlend::None),
-            render(0.8, 0.0, BgBlend::None),
-            render(0.0, 0.6, BgBlend::None),
-            render(0.8, 0.0, BgBlend::Multiply),
-        ) else {
-            return;
-        };
-        let row_range = |rgba: &[u8]| {
-            let vals: Vec<i32> = (4..40).map(|x| rgba[(45 * 160 + x) * 4] as i32).collect();
-            vals.iter().max().unwrap() - vals.iter().min().unwrap()
-        };
-        let row_avg = |rgba: &[u8], ch: usize| {
-            (4..40).map(|x| rgba[(45 * 160 + x) * 4 + ch] as i32).sum::<i32>() / 36
-        };
-        assert!(row_range(&crisp) > 100, "crisp stripes: {}", row_range(&crisp));
-        // (Softer by a third or more: the blur at 0.8 reaches 1.6 of this small picture's pixels
-        // across, and its stripes are 2 wide, so it takes 44% off them. Half was never met.)
-        assert!(row_range(&soft) * 3 < row_range(&crisp) * 2, "blurred stripes: {} vs {}", row_range(&soft), row_range(&crisp));
-        assert!(row_avg(&dimmed, 0) < row_avg(&crisp, 0) - 30, "dimmed: {} vs {}", row_avg(&dimmed, 0), row_avg(&crisp, 0));
-        assert!(row_avg(&tinted, 0) > 100 && row_avg(&tinted, 1) < 15, "multiply red: r={} g={}", row_avg(&tinted, 0), row_avg(&tinted, 1));
-    }
+    Some(t0)
 }
 

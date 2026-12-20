@@ -7,348 +7,11 @@ import SwiftUI
 /// states and saves PNGs of the window, so the UI can be reviewed without screen-recording access.
 @MainActor
 enum ShotScript {
-    /// DEMO_ANIMATOR_ICON=<png>: renders the 1024 px app icon with the engine and quits.
-    ///
-    /// The icon is one idea: the phone the app films, held in space by a single ring, the way a
-    /// planet is drawn. The phone is the engine's own, turned so that it has an edge and a
-    /// thickness; the ring passes behind it at the top and in front of it below. Nothing else:
-    /// at 16 pixels it is a pale slab with a warm stroke across it, which is still this app.
-    static func renderIcon(to url: URL) {
-        let tune = IconTune.load()
-        let side = 1024
-        var style = defaultStyle
-        style.deviceScale = Float(tune.n("scale", 0.72))
-        style.deviceYawDeg = Float(tune.n("yaw", -28))
-        style.devicePitchDeg = Float(tune.n("pitch", -4))
-        style.deviceRollDeg = Float(tune.n("roll", 10))
-        style.deviceX = Float(tune.n("x", 0))
-        style.deviceY = Float(tune.n("y", 0))
-        style.cornerRadius = 0.5
-        // The flat device: a plain slab with no island, buttons or metal frame, so the icon shows
-        // a phone without showing any one maker's phone.
-        style.flat = tune.n("flat", 1) != 0
-        style.shadowOpacity = 0 // the icon draws the phone's shadow itself, where it wants it
-        style.reflection = Float(tune.n("reflection", Double(style.reflection)))
-        style.lightAngleDeg = Float(tune.n("lightAngle", Double(style.lightAngleDeg)))
-        style.envIntensity = Float(tune.n("envIntensity", Double(style.envIntensity)))
-        style.envYawDeg = Float(tune.n("envYaw", Double(style.envYawDeg)))
-        let screen = iconScreen(tune)
-        func render(_ c: Rgb) -> CGImage? {
-            let thumbs = ThumbnailRenderer(width: side, height: side)
-            thumbs.configure(poster: screen, palette: [c, c], style: style)
-            return thumbs.image(.static, at: 2.4, cached: false)
-        }
-        // The same picture on black and on white gives the phone cut out of its backdrop (the
-        // phone is the part that doesn't change), so the ring can pass behind it whatever the pose.
-        guard let a = render(Rgb(r: 0, g: 0, b: 0)), let b = render(Rgb(r: 1, g: 1, b: 1)),
-              let phone = cutOut(onBlack: a, onWhite: b, side: side) else { return }
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        // macOS icon grid: 824 pt body centred on a 1024 canvas.
-        let body = CGRect(x: 100, y: 100, width: 824, height: 824)
-        let path = CGPath(roundedRect: body, cornerWidth: 185, cornerHeight: 185, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: CGColor(gray: 0, alpha: 0.3))
-        ctx.addPath(path); ctx.setFillColor(CGColor(gray: 0, alpha: 1)); ctx.fillPath()
-        ctx.restoreGState()
-        ctx.addPath(path); ctx.clip()
-        let artRect = body.insetBy(dx: -40, dy: -40)
-        drawBackdrop(ctx, in: body, tune: tune, glow: true)
-        drawPhone(ctx, phone.image, in: artRect, tune: tune, shadowOnly: false)
-        drawRing(ctx, backdrop: phone.backdrop, artRect: artRect, tune: tune, shadows: true)
-        // A light rim along the top edge of the body.
-        ctx.saveGState()
-        ctx.addPath(path); ctx.setLineWidth(8); ctx.replacePathWithStrokedPath(); ctx.clip()
-        let rim = CGGradient(colorsSpace: space,
-                             colors: [CGColor(red: 1, green: 1, blue: 1, alpha: 0.32), CGColor(red: 1, green: 1, blue: 1, alpha: 0)] as CFArray,
-                             locations: [0, 1])!
-        ctx.drawLinearGradient(rim, start: CGPoint(x: 0, y: body.maxY), end: CGPoint(x: 0, y: body.midY + 120), options: [])
-        ctx.restoreGState()
-        if let img = ctx.makeImage() { writePNG(img, to: url) }
-        writeLayeredIcon(to: url.deletingPathExtension().appendingPathExtension("icon"), phone: phone.image,
-                         backdrop: phone.backdrop, body: body, artRect: artRect, tune: tune)
-    }
-
-    /// The numbers of the icon's design, each with the value it ships with.
-    /// DEMO_ANIMATOR_ICON_TUNE=<json file> replaces any of them, to try a change without building.
-    private struct IconTune {
-        var values: [String: Any] = [:]
-
-        static func load() -> IconTune {
-            guard let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_ICON_TUNE"],
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return IconTune() }
-            return IconTune(values: json)
-        }
-
-        func n(_ key: String, _ standard: Double) -> Double { (values[key] as? NSNumber)?.doubleValue ?? standard }
-
-        /// A colour as "r,g,b" or "r,g,b,a", each 0 to 1.
-        func colour(_ key: String, _ standard: String) -> CGColor {
-            let parts = ((values[key] as? String) ?? standard).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-            return CGColor(red: parts[0], green: parts[1], blue: parts[2], alpha: parts.count > 3 ? parts[3] : 1)
-        }
-
-        func text(_ key: String, _ standard: String) -> String { (values[key] as? String) ?? standard }
-    }
-
-    private static func writePNG(_ image: CGImage, to url: URL) {
-        guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return }
-        CGImageDestinationAddImage(dest, image, nil)
-        CGImageDestinationFinalize(dest)
-    }
-
-    /// The ground the phone floats over: an indigo (the site's), lighter towards the top left where
-    /// the light comes from, with a soft glow behind the phone so its edge never sinks into it.
-    private static func drawBackdrop(_ ctx: CGContext, in body: CGRect, tune: IconTune, glow: Bool) {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("bgTop", "0.42,0.44,0.98"), tune.colour("bgMid", "0.30,0.33,0.88"),
-                                                           tune.colour("bgBottom", "0.13,0.12,0.45")] as CFArray,
-                              locations: [0, CGFloat(tune.n("bgMidAt", 0.45)), 1])!
-        ctx.drawLinearGradient(wash, start: CGPoint(x: body.minX + body.width * 0.2, y: body.maxY),
-                               end: CGPoint(x: body.maxX - body.width * 0.2, y: body.minY), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        guard glow else { return }
-        let centre = CGPoint(x: body.midX + tune.n("glowX", -40), y: body.midY + tune.n("glowY", 90))
-        let light = CGGradient(colorsSpace: space, colors: [tune.colour("glow", "0.72,0.74,1.00,0.38"), tune.colour("glowEdge", "0.72,0.74,1.00,0")] as CFArray,
-                               locations: [0, 1])!
-        ctx.drawRadialGradient(light, startCenter: centre, startRadius: 0, endCenter: centre, endRadius: tune.n("glowRadius", 430), options: [])
-    }
-
-    /// The phone, with the shadow it throws on the ground behind it (down and to the right,
-    /// away from the light). `shadowOnly`: just the shadow, for the layered icon.
-    private static func drawPhone(_ ctx: CGContext, _ phone: CGImage, in rect: CGRect, tune: IconTune, shadowOnly: Bool) {
-        ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: tune.n("shadowX", 18), height: -tune.n("shadowY", 34)), blur: tune.n("shadowBlur", 60),
-                      color: tune.colour("shadow", "0,0,0,0.6"))
-        ctx.draw(phone, in: rect)
-        ctx.restoreGState()
-        if shadowOnly {
-            // Take the phone itself back out, leaving what fell outside it.
-            ctx.saveGState()
-            ctx.setBlendMode(.destinationOut)
-            ctx.draw(phone, in: rect)
-            ctx.restoreGState()
-        }
-    }
-
-    /// The same icon as an Icon Composer document beside the PNG, one picture per layer, so macOS
-    /// gives it the system glass and its dark, tinted and clear looks. The fill is the backdrop.
-    private static func writeLayeredIcon(to doc: URL, phone: CGImage, backdrop: CGImage, body: CGRect, artRect: CGRect, tune: IconTune) {
-        let assets = doc.appendingPathComponent("Assets")
-        try? FileManager.default.removeItem(at: doc)
-        try? FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
-        // A layer covers the whole icon shape, so the body of the PNG is scaled up to fill it.
-        func layer(_ name: String, _ draw: (CGContext) -> Void) {
-            guard let ctx = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            let k = 1024 / body.width
-            ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -body.minX, y: -body.minY)
-            draw(ctx)
-            if let image = ctx.makeImage() { writePNG(image, to: assets.appendingPathComponent(name + ".png")) }
-        }
-        layer("shadow") { drawPhone($0, phone, in: artRect, tune: tune, shadowOnly: true) }
-        layer("phone") { $0.draw(phone, in: artRect) }
-        layer("ring") { drawRing($0, backdrop: backdrop, artRect: artRect, tune: tune, shadows: false) }
-        // A group's layers are (name, takes the glass look), front to back. An icon may have four groups.
-        func group(_ layers: [(String, Bool)], shadow: String) -> [String: Any] {
-            ["layers": layers.map { ["image-name": $0.0 + ".png", "name": $0.0, "glass": $0.1] as [String: Any] },
-             "shadow": ["kind": shadow, "opacity": 0.5],
-             "translucency": ["enabled": false, "value": 0.5]]
-        }
-        func srgb(_ c: CGColor) -> String {
-            let p = c.components ?? [0, 0, 0, 1]
-            return String(format: "srgb:%.5f,%.5f,%.5f,1.00000", p[0], p[1], p[2])
-        }
-        let document: [String: Any] = [
-            // The backdrop: the PNG's gradient, and a deeper one for the dark look.
-            "fill-specializations": [
-                // (Top to bottom here, where the PNG's runs corner to corner with a glow in it, so
-                // the far end is kept lighter: straight down, the PNG's own would be a dark slab.)
-                ["value": ["linear-gradient": [srgb(tune.colour("bgTop", "0.42,0.44,0.98")), srgb(tune.colour("layeredBottom", "0.17,0.16,0.56"))]]],
-                ["appearance": "dark",
-                 "value": ["linear-gradient": [srgb(tune.colour("darkTop", "0.20,0.20,0.50")), srgb(tune.colour("darkBottom", "0.04,0.04,0.12"))]]],
-            ],
-            // Front to back.
-            "groups": [
-                group([("ring", true)], shadow: "neutral"), group([("phone", true), ("shadow", false)], shadow: "none"),
-            ],
-            "supported-platforms": ["squares": ["macOS"]],
-        ]
-        if let json = try? JSONSerialization.data(withJSONObject: document, options: [.prettyPrinted, .sortedKeys]) {
-            try? json.write(to: doc.appendingPathComponent("icon.json"))
-        }
-    }
-
-    /// The phone's screen in the icon: lit and almost empty, so the phone is the brightest thing
-    /// there and reads as a phone, not as a picture of some app.
-    private static func iconScreen(_ tune: IconTune) -> CGImage {
-        let w = 390, h = 844
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let wash = CGGradient(colorsSpace: space, colors: [tune.colour("screenTop", "1,1,1"), tune.colour("screenBottom", "0.86,0.89,0.96")] as CFArray,
-                              locations: [0, 1])!
-        ctx.drawLinearGradient(wash, start: CGPoint(x: 0, y: h), end: CGPoint(x: Double(w) * 0.35, y: 0),
-                               options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-        // (No island: the flat device has none, and the slab's shape is what says "phone".)
-        return ctx.makeImage()!
-    }
-
-    /// The phone lifted off its backdrop, from the same render on black and on white: where the two
-    /// match the picture is solid, and the difference is how much backdrop shows through. Also gives
-    /// the backdrop as a mask (white where there is no phone).
-    private static func cutOut(onBlack: CGImage, onWhite: CGImage, side: Int) -> (image: CGImage, backdrop: CGImage)? {
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        func pixels(_ image: CGImage) -> [UInt8] {
-            var data = [UInt8](repeating: 0, count: side * side * 4)
-            data.withUnsafeMutableBytes { buffer in
-                let c = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
-                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-                c?.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            }
-            return data
-        }
-        let p = pixels(onBlack), q = pixels(onWhite)
-        var rgba = [UInt8](repeating: 0, count: side * side * 4), gray = [UInt8](repeating: 0, count: side * side)
-        for i in 0..<side * side {
-            let j = i * 4
-            let through = max(0, min(255, (Int(q[j]) - Int(p[j]) + Int(q[j + 1]) - Int(p[j + 1]) + Int(q[j + 2]) - Int(p[j + 2])) / 3))
-            let alpha = 255 - through
-            // On black the picture is already multiplied by its opacity.
-            rgba[j] = UInt8(min(Int(p[j]), alpha)); rgba[j + 1] = UInt8(min(Int(p[j + 1]), alpha))
-            rgba[j + 2] = UInt8(min(Int(p[j + 2]), alpha)); rgba[j + 3] = UInt8(alpha)
-            gray[i] = UInt8(through)
-        }
-        guard let colour = CGDataProvider(data: Data(rgba) as CFData), let mask = CGDataProvider(data: Data(gray) as CFData),
-              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                  provider: colour, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
-              let backdrop = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
-                                     space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                                     provider: mask, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else { return nil }
-        return (image, backdrop)
-    }
-
-    /// The ring round the phone: its far half behind the phone, its near half in front, wider
-    /// where it is nearer. Its colour runs from gold at the front to a deep red-orange that sinks into the
-    /// ground at the back, which is what makes it go round the phone and not lie across it.
-    private static func drawRing(_ ctx: CGContext, backdrop: CGImage, artRect: CGRect, tune: IconTune, shadows: Bool) {
-        let full = CGRect(x: 0, y: 0, width: 1024, height: 1024)
-        let space = CGColorSpace(name: CGColorSpace.sRGB)!
-        let centre = CGPoint(x: tune.n("ringX", 512), y: tune.n("ringY", 548))
-        let a = tune.n("ringA", 338), b = tune.n("ringB", 128), tilt = tune.n("ringTilt", -16) * .pi / 180
-        let thickness = tune.n("ringWidth", 54), taper = tune.n("ringTaper", 22)
-        // Positions are in top-left coordinates; angles run clockwise from the right tip, so
-        // 0...π is the near half of the ring and π...2π the far half.
-        func point(_ t: Double) -> CGPoint {
-            let x = a * cos(t), y = b * sin(t)
-            return CGPoint(x: centre.x + x * cos(tilt) - y * sin(tilt), y: centre.y + x * sin(tilt) + y * cos(tilt))
-        }
-        func width(_ t: Double) -> Double { thickness + taper * sin(t) }
-        // A band along the ring between two angles. `lo` and `hi` are its edges across the ring's
-        // width (−0.5 the outer edge, 0.5 the inner), so the whole ring is −0.5...0.5.
-        func band(_ from: Double, _ to: Double, lo: (Double) -> Double = { _ in -0.5 }, hi: (Double) -> Double = { _ in 0.5 }) -> CGPath {
-            let n = 240
-            var one: [CGPoint] = [], other: [CGPoint] = []
-            for i in 0...n {
-                let t = from + (to - from) * Double(i) / Double(n)
-                let p = point(t), q = point(t + 0.001)
-                let dx = q.x - p.x, dy = q.y - p.y, len = (dx * dx + dy * dy).squareRoot()
-                let nx = -dy / len, ny = dx / len, w = width(t)
-                one.append(CGPoint(x: p.x + nx * w * hi(t), y: p.y + ny * w * hi(t)))
-                other.append(CGPoint(x: p.x + nx * w * lo(t), y: p.y + ny * w * lo(t)))
-            }
-            let path = CGMutablePath()
-            path.addLines(between: one + other.reversed())
-            path.closeSubpath()
-            return path
-        }
-
-        // Round the ring from its right tip: the near half first (0.25 is the front), then the far half.
-        let stops: [(CGFloat, CGColor)] = [
-            (0.00, tune.colour("ringRight", "1.00,0.60,0.20")),
-            (0.25, tune.colour("ringFront", "1.00,0.80,0.33")),
-            (0.50, tune.colour("ringLeft", "1.00,0.52,0.30")),
-            (0.75, tune.colour("ringBack", "0.95,0.40,0.30,0.85")),
-            (1.00, tune.colour("ringRight", "1.00,0.60,0.20")),
-        ]
-        func colour(_ f: CGFloat) -> [CGFloat] {
-            let i = max(1, stops.firstIndex { $0.0 >= f } ?? stops.count - 1)
-            let (f0, c0) = stops[i - 1], (f1, c1) = stops[i]
-            let k = (f - f0) / (f1 - f0), p = c0.components!, q = c1.components!
-            return (0..<4).map { p[$0] + (q[$0] - p[$0]) * k }
-        }
-        // The colours round the ring as a picture (each pixel coloured by its angle), drawn through the ring's shape.
-        let lut = (0..<2048).map { colour(CGFloat($0) / 2047) }
-        var pixels = [UInt8](repeating: 0, count: 1024 * 1024 * 4)
-        for y in 0..<1024 {
-            for x in 0..<1024 {
-                let dx = Double(x) + 0.5 - centre.x, dy = Double(y) + 0.5 - centre.y
-                let u = (dx * cos(tilt) + dy * sin(tilt)) / a, v = (-dx * sin(tilt) + dy * cos(tilt)) / b
-                var f = atan2(v, u) / (2 * .pi)
-                if f < 0 { f += 1 }
-                let c = lut[min(2047, Int(f * 2047))], i = (y * 1024 + x) * 4
-                pixels[i] = UInt8(c[0] * c[3] * 255); pixels[i + 1] = UInt8(c[1] * c[3] * 255)
-                pixels[i + 2] = UInt8(c[2] * c[3] * 255); pixels[i + 3] = UInt8(c[3] * 255)
-            }
-        }
-        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let trail = CGImage(width: 1024, height: 1024, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 4096, space: space,
-                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-
-        // Where the ring may draw: anywhere on its near half, and on the backdrop (not the phone) on its far half.
-        let along = CGPoint(x: cos(tilt) * 1000, y: sin(tilt) * 1000), near = CGPoint(x: -sin(tilt) * 1000, y: cos(tilt) * 1000)
-        guard let g = CGContext(data: nil, width: 1024, height: 1024, bitsPerComponent: 8, bytesPerRow: 0,
-                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
-        g.setFillColor(gray: 0, alpha: 1); g.fill(full)
-        g.draw(backdrop, in: artRect)
-        g.translateBy(x: 0, y: 1024); g.scaleBy(x: 1, y: -1)
-        g.addLines(between: [
-            CGPoint(x: centre.x - along.x, y: centre.y - along.y), CGPoint(x: centre.x + along.x, y: centre.y + along.y),
-            CGPoint(x: centre.x + along.x + near.x, y: centre.y + along.y + near.y),
-            CGPoint(x: centre.x - along.x + near.x, y: centre.y - along.y + near.y),
-        ])
-        g.setFillColor(gray: 1, alpha: 1); g.fillPath()
-        guard let allowed = g.makeImage() else { return }
-
-        ctx.saveGState()
-        ctx.clip(to: full, mask: allowed)
-        ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
-        if shadows {
-            // What the ring throws on the phone where it crosses in front of it.
-            ctx.setShadow(offset: CGSize(width: 0, height: -tune.n("ringShadowY", 16)), blur: tune.n("ringShadowBlur", 26),
-                          color: tune.colour("ringShadow", "0.05,0.05,0.10,0.45"))
-        }
-        ctx.beginTransparencyLayer(auxiliaryInfo: nil)
-        ctx.saveGState()
-        ctx.addPath(band(0, 2 * .pi)); ctx.clip()
-        ctx.translateBy(x: 0, y: 1024); ctx.scaleBy(x: 1, y: -1)
-        ctx.draw(trail, in: full)
-        ctx.restoreGState()
-        // Lit from above: a shade along the ring's lower edge and a light along its upper one,
-        // which is what makes it a rounded band with some body and not a flat stripe. (Across
-        // its width the upper edge is the inner one on the near half and the outer one on the far.)
-        ctx.addPath(band(0, 2 * .pi, lo: { -sin($0) * 0.38 - abs(sin($0)) * 0.12 }, hi: { -sin($0) * 0.38 + abs(sin($0)) * 0.12 }))
-        ctx.setFillColor(tune.colour("ringShade", "0.78,0.22,0.10,0.22")); ctx.fillPath()
-        ctx.addPath(band(0, 2 * .pi, lo: { sin($0) * 0.2 - abs(sin($0)) * 0.1 }, hi: { sin($0) * 0.2 + abs(sin($0)) * 0.1 }))
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: tune.n("ringGloss", 0.42))); ctx.fillPath()
-        ctx.endTransparencyLayer()
-        ctx.restoreGState()
-    }
-
     static func runIfRequested(_ model: AppModel) async {
         let env = ProcessInfo.processInfo.environment
-        if let icon = env["DEMO_ANIMATOR_ICON"] {
-            renderIcon(to: URL(fileURLWithPath: icon))
-            NSApp.terminate(nil)
-            return
-        }
         guard let dir = env["DEMO_ANIMATOR_SHOTS"] else { return }
         // Every run but the export one checks a plain recording, without the first pass on open.
-        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil || env["DEMO_ANIMATOR_SITE_STEPS"] != nil
+        model.directsOnOpen = env["DEMO_ANIMATOR_EXPORT"] != nil || env["DEMO_ANIMATOR_TEMPLATES"] != nil || env["DEMO_ANIMATOR_SITE_STEPS"] != nil || env["DEMO_ANIMATOR_SITE_UI"] != nil
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
@@ -364,7 +27,40 @@ enum ShotScript {
         }
         if let w = mainWindow() { w.setContentSize(NSSize(width: 1440, height: 900)); w.center() }
         await wait(1.0)
-        // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for orbitostudio.app.
+        // DEMO_ANIMATOR_SETTINGS=1: captures every Settings tab in dark and light mode.
+        if env["DEMO_ANIMATOR_SETTINGS"] != nil {
+            if let item = NSApp.mainMenu?.items.first?.submenu?.items.first(where: { $0.keyEquivalent == "," }),
+               let action = item.action {
+                NSApp.sendAction(action, to: item.target, from: item)
+            } else {
+                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+            }
+            await wait(0.8)
+            func saveSettings(_ name: String) {
+                guard let w = NSApp.windows.first(where: { $0.isVisible && $0 != mainWindow() && $0.frame.width >= 360 }),
+                      let fv = w.contentView?.superview,
+                      let rep = fv.bitmapImageRepForCachingDisplay(in: fv.bounds) else {
+                    print("MISS \(name) windows=\(NSApp.windows.map { ($0.title, $0.isVisible, $0.frame.size) })")
+                    return
+                }
+                fv.cacheDisplay(in: fv.bounds, to: rep)
+                try? rep.representation(using: .png, properties: [:])?.write(to: out.appendingPathComponent(name + ".png"))
+                print("shot \(name) size=\(Int(w.frame.width))x\(Int(w.frame.height)) title=\(w.title)")
+                fflush(stdout)
+            }
+            for (mode, dark) in [("dark", true), ("light", false)] {
+                await appearance(dark)
+                for tab in SettingsTab.allCases {
+                    if tab == .licence && !Licence.offered { continue }
+                    SettingsNavigation.shared.selectedTab = tab
+                    await wait(0.5)
+                    saveSettings("settings-\(mode)-\(tab.rawValue)")
+                }
+            }
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_SITE_STEPS=<video>: captures step-style, step-motion and step-share for bezelcut.com.
         if let video = env["DEMO_ANIMATOR_SITE_STEPS"] {
             await appearance(true)
             mainWindow()?.ignoresMouseEvents = true
@@ -412,6 +108,82 @@ enum ShotScript {
             model.preview.seek(to: t)
             await wait(0.8)
             await shot("step-share")
+
+            if let prevTab { UserDefaults.standard.set(prevTab, forKey: "presetTrayTab") }
+            else { UserDefaults.standard.removeObject(forKey: "presetTrayTab") }
+            NSApp.terminate(nil)
+            return
+        }
+        // DEMO_ANIMATOR_SITE_UI=<video>: captures ui-style, ui-edit, ui-scene and ui-export for bezelcut.com.
+        if let video = env["DEMO_ANIMATOR_SITE_UI"] {
+            await appearance(true)
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow()?.makeKeyAndOrderFront(nil)
+            mainWindow()?.ignoresMouseEvents = true
+            let prevTab = UserDefaults.standard.string(forKey: "presetTrayTab")
+            UserDefaults.standard.set("Templates", forKey: "presetTrayTab")
+            model.open(URL(fileURLWithPath: video))
+            while model.preview.duration == 0 || model.detectingTaps { await wait(0.1) }
+            await wait(1.0)
+            if let template = Template.all.first(where: { $0.name == "Midnight Studio" }) {
+                model.apply(template)
+            }
+            await wait(1.0)
+            model.endTemplatePreview()
+            model.directedSummary = nil
+            model.preview.pause()
+
+            func capture(_ name: String) async {
+                if let w = mainWindow() {
+                    NSApp.activate(ignoringOtherApps: true)
+                    w.makeKeyAndOrderFront(nil)
+                }
+                await wait(0.8)
+                let dst = out.appendingPathComponent(name + ".png")
+                if let w = mainWindow() {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    p.arguments = ["-x", "-o", "-l", "\(w.windowNumber)", dst.path]
+                    try? p.run()
+                    p.waitUntilExit()
+                    if p.terminationStatus == 0, FileManager.default.fileExists(atPath: dst.path) {
+                        print("shot \(name) (screencapture)")
+                        fflush(stdout)
+                        return
+                    }
+                }
+                save(dst, preview: model.preview)
+                print("shot \(name) (fallback)")
+                fflush(stdout)
+            }
+
+            // 1. Style mode (Templates tray + Device inspector)
+            model.switchMode(to: .style)
+            model.inspectorTab = .item
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 6.96))
+            await capture("ui-style")
+
+            // 2. Edit mode (Timeline + Device inspector showing Size & Position)
+            model.switchMode(to: .edit)
+            model.inspectorTab = .item
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 2.99))
+            await capture("ui-edit")
+
+            // 3. Edit mode + 3D Stage inspector (wide Midnight Studio desk + Oak legible + single active ring)
+            model.inspectorTab = .scene
+            scrollInspector(to: 0)
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.3), 20.6))
+            await capture("ui-scene")
+
+            // 4. Export mode (batch presets: YouTube 4K, Reels & TikTok, App Store Preview)
+            model.batchPresets = ["youtube-4k", "reels", "app-store"]
+            model.exportFolder = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Movies")
+            model.switchMode(to: .share)
+            model.preview.pause()
+            model.preview.seek(to: min(max(0, model.preview.duration - 0.5), 2.3))
+            await capture("ui-export")
 
             if let prevTab { UserDefaults.standard.set(prevTab, forKey: "presetTrayTab") }
             else { UserDefaults.standard.removeObject(forKey: "presetTrayTab") }
@@ -733,7 +505,7 @@ enum ShotScript {
             model.addTitle()
             if env["DEMO_ANIMATOR_TITLE_TWO"] != nil, let i = model.titles.indices.last {
                 model.titles[i].text = "Ship demos\nin minutes"; model.titles[i].align = .left
-                TitlePreset.all[3].apply(&model.titles[i])
+                TextPreset.named("caption")?.style.apply(to: &model.titles[i])
                 model.titles[i].size = 0.06
             }
             if let len = env["DEMO_ANIMATOR_STILL_LEN"].flatMap(Double.init) {
@@ -982,9 +754,9 @@ enum ShotScript {
             print("defaults: motion \(model.motion), taps \(model.touches.tracks.count), auto zoom \(model.style.autoZoom), moves \(model.shots.count), titles \(model.titles.count), cards intro \(model.cards.intro) outro \(model.cards.outro), length \(String(format: "%.1f", model.outputLength))s")
             // DEMO_ANIMATOR_TEMPLATE=<name>: with that template applied. DEMO_ANIMATOR_CARD_NAME,
             // DEMO_ANIMATOR_HEADLINE and DEMO_ANIMATOR_SUBTITLE give its words (the site's
-            // template clips use them); without them it is "Orbito" and "Ship faster".
+            // template clips use them); without them it is "Bezelcut" and "Ship faster".
             if let name = env["DEMO_ANIMATOR_TEMPLATE"], let template = Template.all.first(where: { $0.name == name }) {
-                model.apply(template, cardName: env["DEMO_ANIMATOR_CARD_NAME"] ?? "Orbito")
+                model.apply(template, cardName: env["DEMO_ANIMATOR_CARD_NAME"] ?? "Bezelcut")
                 await wait(1.0)
                 print("template \(name): moves \(model.shots.count), titles \(model.titles.map { String(format: "%.1f–%.1f", $0.start, $0.start + $0.duration) }), exit \(model.exitMove.map { "\($0)" } ?? "none")")
                 print("stand-in titles: \(model.standInTitles.map(\.text))")
@@ -1308,7 +1080,7 @@ enum ShotScript {
             for template in Template.all {
                 let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
                 let was = model.snapshot
-                model.apply(template, cardName: "Orbito")
+                model.apply(template, cardName: "Bezelcut")
                 await wait(1.2)
                 let length = model.preview.trimEnd - model.preview.trimStart
                 for (label, t) in [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)] {
@@ -1668,7 +1440,7 @@ enum ShotScript {
             model.selectedTitle = nil
             model.titles = []
             model.cards.intro = true
-            model.cards.name = "Orbito"
+            model.cards.name = "Bezelcut"
             model.cards.tagline = "Screen recordings, made beautiful"
             if let logo = env["DEMO_ANIMATOR_LOGO"] { model.cards.logo = URL(fileURLWithPath: logo) }
             model.preview.seek(to: model.preview.holdTime(.intro))

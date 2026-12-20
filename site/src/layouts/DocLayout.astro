@@ -1,0 +1,49 @@
+---
+import SubpageLayout from './SubpageLayout.astro';
+import { breadcrumbSchema, SITE } from '../data/site';
+
+interface Props {
+  title: string;
+  description: string;
+  slug: string;
+  crumbName: string;
+  pageType?: 'WebPage' | 'ContactPage';
+}
+
+const { title, description, slug, crumbName, pageType = 'WebPage' } = Astro.props;
+const canonicalPath = `/${slug}`;
+const pageUrl = `${SITE.url}${canonicalPath}`;
+
+const schemaGraph = [
+  breadcrumbSchema([
+    { name: SITE.name, url: `${SITE.url}/` },
+    { name: crumbName, url: pageUrl },
+  ]),
+  {
+    '@type': pageType,
+    '@id': `${pageUrl}#webpage`,
+    url: pageUrl,
+    name: title,
+    description,
+    isPartOf: { '@id': `${SITE.url}/#website` },
+    about: { '@id': `${SITE.url}/#app` },
+  },
+];
+---
+<SubpageLayout
+  title={title}
+  description={description}
+  canonicalPath={canonicalPath}
+  currentPath={canonicalPath}
+  schemaGraph={schemaGraph}
+>
+  <slot name="head" slot="head" />
+  <main class="wrap doc" id="main">
+    <slot />
+  </main>
+  <footer class="foot">
+    <div class="wrap base">
+      <span>© {SITE.copyrightYear} {SITE.name} · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a> · <a href="/tools/app-store-preview-checker">Preview checker</a> · <a href="/app-store-preview-video">App Store previews</a> · <a href="/ios-simulator-demo-video">iOS Simulator</a> · <a href="/mcp-video-agent">MCP agent</a> · <a href="/vs/rotato">vs Rotato</a> · <a href="/vs/matte">vs Matte</a></span>
+    </div>
+  </footer>
+</SubpageLayout>

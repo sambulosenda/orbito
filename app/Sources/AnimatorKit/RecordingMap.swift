@@ -172,14 +172,82 @@ public enum RecordingAnalysis {
         }
     }
 
+    /// Top-left normalised bounds of an observation, tightened to its inked glyph rows in `image`.
+    /// Vision's `.accurate` detector pads wide multi-word lines well past their cap/descender ink
+    /// (enough for 34 pt body lines to read taller than a 44 pt heading); walking out from the
+    /// box's vertical middle to the first blank rows recovers the true glyph height, and falls
+    /// back to the quad's edge height on already-tight crops or busy photo backgrounds.
+    static func tightRect(in image: CGImage, visionBox b: CGRect, fallbackHeight: CGFloat? = nil) -> CGRect {
+        let fh = fallbackHeight ?? b.height
+        let midY = 1 - (b.minY + b.maxY) / 2
+        let fallback = CGRect(x: b.minX, y: midY - fh / 2, width: b.width, height: fh)
+        let w = image.width, h = image.height
+        let x0 = max(0, Int(floor(b.minX * CGFloat(w))))
+        let x1 = min(w, Int(ceil(b.maxX * CGFloat(w))))
+        let y0 = max(0, Int(floor((1 - b.maxY) * CGFloat(h))))
+        let y1 = min(h, Int(ceil((1 - b.minY) * CGFloat(h))))
+        guard x1 > x0 + 2, y1 > y0 + 2 else { return fallback }
+        let cw = x1 - x0, ch = y1 - y0
+        var gray = [UInt8](repeating: 0, count: cw * ch)
+        guard let ctx = CGContext(data: &gray, width: cw, height: ch, bitsPerComponent: 8, bytesPerRow: cw,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue),
+              let crop = image.cropping(to: CGRect(x: x0, y: y0, width: cw, height: ch)) else { return fallback }
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: cw, height: ch))
+
+        var samples: [UInt8] = []
+        samples.reserveCapacity(81)
+        let sx = max(1, cw / 8), sy = max(1, ch / 8)
+        for r in stride(from: 0, to: ch, by: sy) {
+            for c in stride(from: 0, to: cw, by: sx) { samples.append(gray[r * cw + c]) }
+        }
+        samples.sort()
+        let bg = Int(samples[samples.count / 2])
+
+        var inked = [Bool](repeating: false, count: ch)
+        for r in 0..<ch {
+            var hits = 0
+            let base = r * cw
+            for c in 0..<cw where abs(Int(gray[base + c]) - bg) >= 24 { hits += 1 }
+            inked[r] = hits >= 2
+        }
+        let mid = ch / 2
+        guard let seed = (0..<ch).filter({ inked[$0] }).min(by: { abs($0 - mid) < abs($1 - mid) }) else { return fallback }
+        var top = seed, bot = seed
+        let upGap = max(2, Int((Double(ch) * 0.08).rounded()))
+        var r = seed - 1
+        while r >= 0 {
+            if inked[r] { top = r; r -= 1 }
+            else if let next = (max(0, r - upGap)..<r).last(where: { inked[$0] }) { top = next; r = next - 1 }
+            else { break }
+        }
+        r = seed + 1
+        while r < ch {
+            if inked[r] { bot = r; r += 1 }
+            else if r + 1 < ch, inked[r + 1] { bot = r + 1; r += 2 }
+            else { break }
+        }
+        let inkH = bot - top + 1
+        guard inkH >= 4, inkH < ch else { return fallback }
+        return CGRect(x: b.minX, y: CGFloat(y0 + top) / CGFloat(h), width: b.width, height: CGFloat(inkH) / CGFloat(h))
+    }
+
+    private static func lineRect(_ o: VNRecognizedTextObservation, in image: CGImage, aspect: CGFloat) -> CGRect {
+        let b = o.boundingBox
+        let left = hypot((o.topLeft.x - o.bottomLeft.x) * aspect, o.topLeft.y - o.bottomLeft.y)
+        let right = hypot((o.topRight.x - o.bottomRight.x) * aspect, o.topRight.y - o.bottomRight.y)
+        let edge = 0.5 * (left + right)
+        let fh = edge > 0 ? min(b.height, edge) : b.height
+        return tightRect(in: image, visionBox: b, fallbackHeight: fh)
+    }
+
     /// A screen's heading (the largest words in its top third, past the status bar and not a
     /// clock) and its other most prominent words, in reading order.
     static func heading(_ image: CGImage) -> (title: String?, words: [String]) {
+        let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
         let lines: [(rect: CGRect, text: String)] = ScreenText.read(image).compactMap { o in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces),
                   s.count >= 2, s.rangeOfCharacter(from: .letters) != nil else { return nil }
-            let b = o.boundingBox
-            return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), s)
+            return (lineRect(o, in: image, aspect: aspect), s)
         }
         let tall = image.height > image.width
         // Words, not a figure ("23.5 km") or a clock.
@@ -197,6 +265,15 @@ public enum RecordingAnalysis {
         return (title?.text, others.map(\.text))
     }
 
+    /// True when `upper` stopped far too early to have wrapped onto `lower` — e.g. a short title
+    /// ("General") above a full-width paragraph line ("Manage your overall setup and").
+    private static func paragraphBreak(upper: (rect: CGRect, text: String), lower: (rect: CGRect, text: String)) -> Bool {
+        let words = lower.text.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 3, !lower.text.isEmpty else { return false }
+        let firstWord = lower.rect.width * CGFloat(words[0].count + 1) / CGFloat(lower.text.count)
+        return upper.rect.width + firstWord < lower.rect.width * 0.75
+    }
+
     /// `line` with the lines of the same heading around it (as big, stacked close under or over
     /// it, side by side with it): "A launch film from ten" + "seconds of recording."
     static func joined(_ line: (rect: CGRect, text: String), in lines: [(rect: CGRect, text: String)])
@@ -208,12 +285,24 @@ public enum RecordingAnalysis {
             grew = false
             for l in lines where !block.contains(where: { $0.text == l.text && $0.rect == l.rect }) {
                 let h = line.rect.height
-                let alike = abs(size(l) - size(line)) < 0.2 * size(line)
+                let s = size(l)
+                // Same size as the heading, or continuing a neighbouring line that already joined
+                // (so a paragraph under a title grows past three lines and is rejected as a whole).
+                let alike = abs(s - size(line)) < 0.15 * size(line)
+                    || block.dropFirst().contains { m in abs(s - size(m)) < 0.15 * size(m) }
                 // (Lines read tight to their letters: a heading's next line starts up to about a
                 // line's height below.)
                 let near = l.rect.minY < box.maxY + 0.9 * h && l.rect.maxY > box.minY - 0.9 * h
                 let over = l.rect.minX < box.maxX && l.rect.maxX > box.minX
-                if alike, near, over {
+                let breaks: Bool
+                if l.rect.midY > box.maxY, let lowest = block.max(by: { $0.rect.maxY < $1.rect.maxY }) {
+                    breaks = paragraphBreak(upper: lowest, lower: l)
+                } else if l.rect.midY < box.minY, let highest = block.min(by: { $0.rect.minY < $1.rect.minY }) {
+                    breaks = paragraphBreak(upper: l, lower: highest)
+                } else {
+                    breaks = false
+                }
+                if alike, near, over, !breaks {
                     block.append(l)
                     box = box.union(l.rect)
                     grew = true
@@ -241,11 +330,11 @@ public enum RecordingAnalysis {
     /// The largest words anywhere on a frame (where a scroll comes to rest: the section it reaches).
     static func prominent(_ image: CGImage) -> String? {
         let tall = image.height > image.width
+        let aspect = CGFloat(image.width) / CGFloat(max(1, image.height))
         let lines = ScreenText.read(image).compactMap { o -> (rect: CGRect, text: String)? in
             guard let s = o.topCandidates(1).first?.string.trimmingCharacters(in: .whitespaces), s.count >= 3, wordy(s),
                   !tall || 1 - o.boundingBox.maxY > 0.045 else { return nil }
-            let b = o.boundingBox
-            return (CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height), s)
+            return (lineRect(o, in: image, aspect: aspect), s)
         }
         // The largest (the topmost of those as large: a list's first row).
         guard let top = lines.max(by: { (size($0), -$0.rect.minY) < (size($1), -$1.rect.minY) }) else { return nil }

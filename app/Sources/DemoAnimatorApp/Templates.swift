@@ -41,8 +41,326 @@ struct Template: Identifiable {
     /// How its background moves (a calm pace), and how much grain is on it.
     var background: BackgroundMotion = .none
     var grain: Float = 0
+    /// 3D architectural desk stage (`.none`: plain studio backdrop).
+    var stage: Stage = .none
+    /// Optional studio lighting override for the template (nil: keep project's).
+    var studio: Studio? = nil
+    /// Optional key light angle override.
+    var lightAngleDeg: Float? = nil
+    /// Optical depth-of-field blur, bloom, screen light bounce, and floor reflection overrides.
+    var lensBlur: Float = 0
+    var bloom: Float = 0
+    var screenLight: Float = 0
+    var reflection: Float? = nil
+    /// Preferred 3D device when the recording is wide/Mac (e.g. `.monitor` for Studio Display)
+    /// and optional finish override (e.g. `.black` for Obsidian Desk). Phones/tablets stay adaptive.
+    var wideDeviceOverride: DeviceSize? = nil
+    var wideColorOverride: DeviceColor? = nil
+    /// Optional multi-shot cinematic camera sequence (built across the clip's duration).
+    var choreography: DeskChoreography? = nil
 
     var id: String { name }
+
+    /// Multi-shot editorial camera choreography styles for 3D desk templates: combines smooth
+    /// dollies with razor-sharp zero-blend editorial cuts across separate timeline camera shots.
+    enum DeskChoreography {
+        case epicConcrete, warmWalnut, daylightOak, obsidianKeynote, goldenLoft, midnightStudio, ecosystemDesk
+
+        /// Preview camera pose for static template thumbnails (shows lamp + plant + sunbeam + architecture).
+        var thumbnailCamera: (yaw: Float, pitch: Float, distance: Float) {
+            switch self {
+            case .epicConcrete: (-18, 10, 1.08)
+            case .warmWalnut: (-16, 10, 1.08)
+            case .daylightOak: (16, 10, 1.08)
+            case .obsidianKeynote: (-18, 9, 1.08)
+            case .goldenLoft: (-16, 10, 1.08)
+            case .midnightStudio: (-18, 9, 1.08)
+            case .ecosystemDesk: (-14, 10, 1.12)
+            }
+        }
+
+        /// Builds a multi-cut editorial sequence of distinct timeline `CameraShot`s scaled across
+        /// `trimStart ... trimStart + length`. Short clips (< 4.5 s) use 2–3 tight beats so no cut
+        /// feels rushed; longer videos get the full 4–5 shot sequence.
+        func shots(length: Double, trimStart: Double) -> [CameraShot] {
+            let span = max(2.5, length)
+            func key(_ at: Double, yaw: Float, pitch: Float, zoom: Float, panX: Float = 0, panY: Float = 0,
+                     lens: Float = 50, blur: Float = 0, easing: CameraEasing = .easeInOut) -> CameraKeyframe {
+                var k = CameraKeyframe(at: at)
+                k.yaw = yaw; k.pitch = pitch; k.zoom = zoom
+                k.panX = panX; k.panY = panY; k.lens = lens; k.blur = blur
+                k.easing = easing
+                return k
+            }
+            func cut(_ f0: Double, _ f1: Double, _ keys: [CameraKeyframe]) -> CameraShot {
+                var s = CameraShot(kind: .keyframes, start: trimStart + span * f0, duration: max(0.35, span * (f1 - f0)))
+                s.hold = true
+                s.blend = 0
+                s.keys = keys
+                return s
+            }
+            let short = span < 4.5
+            switch self {
+            case .epicConcrete:
+                // Ultramock-grade 5-shot editorial film:
+                // 1) Tight macro corner reveal -> 2) Hero concrete wide establish (keyboard/cup/sunbeam)
+                // 3) Telephoto UI glide -> 4) High architectural 3/4 orbit -> 5) Poised center finale.
+                if short {
+                    return [
+                        cut(0.00, 0.42, [
+                            key(0.0, yaw: -24, pitch: 10, zoom: 0.94, panX: 0.02, panY: 0.04, lens: 42, blur: 0.06, easing: .easeOut),
+                            key(1.0, yaw: -14, pitch: 8, zoom: 1.06, panX: 0.0, panY: 0.02, lens: 46, blur: 0.08, easing: .easeInOut),
+                        ]),
+                        cut(0.42, 1.00, [
+                            key(0.0, yaw: 14, pitch: 4, zoom: 1.38, panX: -0.04, panY: -0.04, lens: 64, blur: 0.14, easing: .easeInOut),
+                            key(1.0, yaw: 4, pitch: 5, zoom: 1.00, panX: 0, panY: 0.01, lens: 50, blur: 0.04, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.18, [
+                        key(0.0, yaw: 32, pitch: 5, zoom: 1.52, panX: -0.08, panY: -0.05, lens: 72, blur: 0.18, easing: .easeOut),
+                        key(1.0, yaw: 24, pitch: 4, zoom: 1.40, panX: -0.04, panY: -0.03, lens: 68, blur: 0.14, easing: .linear),
+                    ]),
+                    cut(0.18, 0.44, [
+                        key(0.0, yaw: -24, pitch: 10, zoom: 0.93, panX: 0.03, panY: 0.04, lens: 42, blur: 0.06, easing: .easeInOut),
+                        key(1.0, yaw: -14, pitch: 8, zoom: 1.05, panX: 0.0, panY: 0.02, lens: 46, blur: 0.08, easing: .linear),
+                    ]),
+                    cut(0.44, 0.70, [
+                        key(0.0, yaw: 12, pitch: 3, zoom: 1.42, panX: -0.03, panY: -0.04, lens: 65, blur: 0.15, easing: .easeInOut),
+                        key(1.0, yaw: 2, pitch: 3, zoom: 1.32, panX: 0.02, panY: -0.03, lens: 62, blur: 0.12, easing: .linear),
+                    ]),
+                    cut(0.70, 0.86, [
+                        key(0.0, yaw: -28, pitch: 15, zoom: 1.08, panX: 0.04, panY: 0.03, lens: 54, blur: 0.10, easing: .easeOut),
+                        key(1.0, yaw: -20, pitch: 13, zoom: 1.14, panX: 0.02, panY: 0.02, lens: 56, blur: 0.10, easing: .linear),
+                    ]),
+                    cut(0.86, 1.00, [
+                        key(0.0, yaw: 8, pitch: 6, zoom: 1.04, panX: 0, panY: 0.02, lens: 50, blur: 0.05, easing: .easeOut),
+                        key(1.0, yaw: 3, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .warmWalnut:
+                // Cozy 4-shot studio cut sequence highlighting acoustic walnut slats, desk mat, and warm lamp light.
+                if short {
+                    return [
+                        cut(0.00, 0.45, [
+                            key(0.0, yaw: -20, pitch: 10, zoom: 0.95, panX: 0.02, panY: 0.04, lens: 44, blur: 0.06, easing: .easeOut),
+                            key(1.0, yaw: -10, pitch: 8, zoom: 1.08, panX: 0, panY: 0.02, lens: 48, blur: 0.08, easing: .linear),
+                        ]),
+                        cut(0.45, 1.00, [
+                            key(0.0, yaw: 16, pitch: 5, zoom: 1.36, panX: -0.04, panY: -0.04, lens: 64, blur: 0.14, easing: .easeInOut),
+                            key(1.0, yaw: 6, pitch: 6, zoom: 0.98, panX: 0, panY: 0.02, lens: 52, blur: 0.05, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.28, [
+                        key(0.0, yaw: -22, pitch: 10, zoom: 0.94, panX: 0.02, panY: 0.04, lens: 44, blur: 0.07, easing: .easeInOut),
+                        key(1.0, yaw: -12, pitch: 8, zoom: 1.06, panX: 0, panY: 0.02, lens: 48, blur: 0.09, easing: .linear),
+                    ]),
+                    cut(0.28, 0.56, [
+                        key(0.0, yaw: 16, pitch: 4, zoom: 1.44, panX: -0.05, panY: -0.04, lens: 66, blur: 0.16, easing: .easeInOut),
+                        key(1.0, yaw: 6, pitch: 4, zoom: 1.34, panX: 0.02, panY: -0.03, lens: 62, blur: 0.13, easing: .linear),
+                    ]),
+                    cut(0.56, 0.80, [
+                        key(0.0, yaw: -26, pitch: 14, zoom: 1.12, panX: 0.03, panY: 0.03, lens: 58, blur: 0.11, easing: .easeOut),
+                        key(1.0, yaw: -18, pitch: 12, zoom: 1.18, panX: 0.01, panY: 0.02, lens: 60, blur: 0.11, easing: .linear),
+                    ]),
+                    cut(0.80, 1.00, [
+                        key(0.0, yaw: 10, pitch: 7, zoom: 1.04, panX: 0, panY: 0.02, lens: 52, blur: 0.05, easing: .easeOut),
+                        key(1.0, yaw: 4, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .daylightOak:
+                // Bright, crisp 4-shot Scandinavian daylight film with airy morning sunbeam.
+                if short {
+                    return [
+                        cut(0.00, 0.50, [
+                            key(0.0, yaw: 20, pitch: 10, zoom: 0.94, panX: -0.02, panY: 0.04, lens: 44, blur: 0.04, easing: .easeOut),
+                            key(1.0, yaw: 10, pitch: 8, zoom: 1.06, panX: 0, panY: 0.02, lens: 48, blur: 0.06, easing: .linear),
+                        ]),
+                        cut(0.50, 1.00, [
+                            key(0.0, yaw: -12, pitch: 4, zoom: 1.34, panX: 0.02, panY: -0.04, lens: 60, blur: 0.10, easing: .easeInOut),
+                            key(1.0, yaw: -4, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.28, [
+                        key(0.0, yaw: 20, pitch: 10, zoom: 0.94, panX: -0.02, panY: 0.04, lens: 45, blur: 0.05, easing: .easeInOut),
+                        key(1.0, yaw: 11, pitch: 8, zoom: 1.06, panX: 0, panY: 0.02, lens: 48, blur: 0.06, easing: .linear),
+                    ]),
+                    cut(0.28, 0.58, [
+                        key(0.0, yaw: -10, pitch: 3, zoom: 1.38, panX: 0.03, panY: -0.04, lens: 62, blur: 0.12, easing: .easeInOut),
+                        key(1.0, yaw: 0, pitch: 3, zoom: 1.28, panX: -0.02, panY: -0.03, lens: 58, blur: 0.10, easing: .linear),
+                    ]),
+                    cut(0.58, 0.80, [
+                        key(0.0, yaw: 26, pitch: 14, zoom: 1.08, panX: -0.03, panY: 0.03, lens: 54, blur: 0.08, easing: .easeOut),
+                        key(1.0, yaw: 18, pitch: 12, zoom: 1.14, panX: -0.01, panY: 0.02, lens: 56, blur: 0.08, easing: .linear),
+                    ]),
+                    cut(0.80, 1.00, [
+                        key(0.0, yaw: -10, pitch: 6, zoom: 1.04, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                        key(1.0, yaw: -4, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .obsidianKeynote:
+                // Dramatic 5-shot Apple Keynote cut sequence: rim-lit macro -> dark fluted wide ->
+                // telephoto push -> high slate orbit -> poised keynote close.
+                if short {
+                    return [
+                        cut(0.00, 0.45, [
+                            key(0.0, yaw: -26, pitch: 7, zoom: 0.95, panX: 0.02, panY: 0.03, lens: 44, blur: 0.08, easing: .easeOut),
+                            key(1.0, yaw: -15, pitch: 6, zoom: 1.08, panX: 0, panY: 0.02, lens: 48, blur: 0.10, easing: .linear),
+                        ]),
+                        cut(0.45, 1.00, [
+                            key(0.0, yaw: 18, pitch: 4, zoom: 1.42, panX: -0.03, panY: -0.04, lens: 68, blur: 0.16, easing: .easeInOut),
+                            key(1.0, yaw: 8, pitch: 6, zoom: 0.98, panX: 0, panY: 0.02, lens: 52, blur: 0.05, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.18, [
+                        key(0.0, yaw: -34, pitch: 4, zoom: 1.55, panX: 0.08, panY: -0.04, lens: 74, blur: 0.18, easing: .easeOut),
+                        key(1.0, yaw: -25, pitch: 4, zoom: 1.42, panX: 0.04, panY: -0.02, lens: 68, blur: 0.15, easing: .linear),
+                    ]),
+                    cut(0.18, 0.44, [
+                        key(0.0, yaw: 24, pitch: 9, zoom: 0.93, panX: -0.02, panY: 0.04, lens: 42, blur: 0.07, easing: .easeInOut),
+                        key(1.0, yaw: 14, pitch: 8, zoom: 1.04, panX: 0, panY: 0.02, lens: 46, blur: 0.08, easing: .linear),
+                    ]),
+                    cut(0.44, 0.70, [
+                        key(0.0, yaw: -10, pitch: 3, zoom: 1.46, panX: 0.03, panY: -0.04, lens: 68, blur: 0.16, easing: .easeInOut),
+                        key(1.0, yaw: 0, pitch: 3, zoom: 1.34, panX: -0.02, panY: -0.03, lens: 64, blur: 0.13, easing: .linear),
+                    ]),
+                    cut(0.70, 0.86, [
+                        key(0.0, yaw: 30, pitch: 15, zoom: 1.10, panX: -0.04, panY: 0.03, lens: 56, blur: 0.12, easing: .easeOut),
+                        key(1.0, yaw: 20, pitch: 13, zoom: 1.16, panX: -0.02, panY: 0.02, lens: 58, blur: 0.11, easing: .linear),
+                    ]),
+                    cut(0.86, 1.00, [
+                        key(0.0, yaw: -10, pitch: 6, zoom: 1.04, panX: 0, panY: 0.02, lens: 52, blur: 0.06, easing: .easeOut),
+                        key(1.0, yaw: -4, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .goldenLoft:
+                // Warm golden-hour 5-shot editorial film:
+                // 1) Wide establish across brass lamp, Venetian blind sunbeams & smoked oak
+                // 2) Intimate telephoto UI push-in with dreamy foliage bokeh
+                // 3) Low sunlit 3/4 sweep -> 4) High architectural overview -> 5) Warm hero settle.
+                if short {
+                    return [
+                        cut(0.00, 0.48, [
+                            key(0.0, yaw: -20, pitch: 10, zoom: 0.93, panX: 0.02, panY: 0.04, lens: 42, blur: 0.08, easing: .easeOut),
+                            key(1.0, yaw: -11, pitch: 8, zoom: 1.06, panX: 0, panY: 0.02, lens: 48, blur: 0.10, easing: .linear),
+                        ]),
+                        cut(0.48, 1.00, [
+                            key(0.0, yaw: 14, pitch: 4, zoom: 1.38, panX: -0.04, panY: -0.04, lens: 66, blur: 0.16, easing: .easeInOut),
+                            key(1.0, yaw: 5, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 50, blur: 0.05, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.24, [
+                        key(0.0, yaw: -22, pitch: 10, zoom: 0.92, panX: 0.02, panY: 0.04, lens: 42, blur: 0.08, easing: .easeInOut),
+                        key(1.0, yaw: -13, pitch: 8, zoom: 1.04, panX: 0, panY: 0.02, lens: 46, blur: 0.10, easing: .linear),
+                    ]),
+                    cut(0.24, 0.50, [
+                        key(0.0, yaw: 14, pitch: 4, zoom: 1.44, panX: -0.04, panY: -0.04, lens: 68, blur: 0.18, easing: .easeInOut),
+                        key(1.0, yaw: 4, pitch: 4, zoom: 1.34, panX: 0.02, panY: -0.03, lens: 64, blur: 0.14, easing: .linear),
+                    ]),
+                    cut(0.50, 0.72, [
+                        key(0.0, yaw: -26, pitch: 14, zoom: 1.10, panX: 0.03, panY: 0.03, lens: 56, blur: 0.12, easing: .easeOut),
+                        key(1.0, yaw: -18, pitch: 12, zoom: 1.16, panX: 0.01, panY: 0.02, lens: 58, blur: 0.12, easing: .linear),
+                    ]),
+                    cut(0.72, 0.88, [
+                        key(0.0, yaw: 24, pitch: 6, zoom: 1.24, panX: -0.04, panY: -0.02, lens: 62, blur: 0.14, easing: .easeOut),
+                        key(1.0, yaw: 16, pitch: 6, zoom: 1.18, panX: -0.02, panY: -0.01, lens: 58, blur: 0.12, easing: .linear),
+                    ]),
+                    cut(0.88, 1.00, [
+                        key(0.0, yaw: -8, pitch: 6, zoom: 1.04, panX: 0, panY: 0.02, lens: 50, blur: 0.06, easing: .easeOut),
+                        key(1.0, yaw: -3, pitch: 6, zoom: 0.95, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .midnightStudio:
+                // Pro creator 5-shot midnight launch film:
+                // 1) Tight rim-lit corner push -> 2) Wide dual amber/indigo studio reveal
+                // 3) Smooth telephoto UI glide -> 4) High architectural sweep -> 5) Confident center hold.
+                if short {
+                    return [
+                        cut(0.00, 0.45, [
+                            key(0.0, yaw: -24, pitch: 8, zoom: 0.94, panX: 0.02, panY: 0.03, lens: 44, blur: 0.09, easing: .easeOut),
+                            key(1.0, yaw: -14, pitch: 7, zoom: 1.08, panX: 0, panY: 0.02, lens: 48, blur: 0.11, easing: .linear),
+                        ]),
+                        cut(0.45, 1.00, [
+                            key(0.0, yaw: 16, pitch: 4, zoom: 1.44, panX: -0.03, panY: -0.04, lens: 68, blur: 0.18, easing: .easeInOut),
+                            key(1.0, yaw: 6, pitch: 6, zoom: 0.96, panX: 0, panY: 0.02, lens: 52, blur: 0.06, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.18, [
+                        key(0.0, yaw: -32, pitch: 5, zoom: 1.54, panX: 0.07, panY: -0.04, lens: 74, blur: 0.20, easing: .easeOut),
+                        key(1.0, yaw: -23, pitch: 4, zoom: 1.40, panX: 0.03, panY: -0.02, lens: 68, blur: 0.16, easing: .linear),
+                    ]),
+                    cut(0.18, 0.44, [
+                        key(0.0, yaw: -20, pitch: 9, zoom: 0.92, panX: 0.02, panY: 0.04, lens: 42, blur: 0.08, easing: .easeInOut),
+                        key(1.0, yaw: -10, pitch: 8, zoom: 1.04, panX: 0, panY: 0.02, lens: 46, blur: 0.09, easing: .linear),
+                    ]),
+                    cut(0.44, 0.70, [
+                        key(0.0, yaw: 12, pitch: 3, zoom: 1.46, panX: -0.03, panY: -0.04, lens: 68, blur: 0.17, easing: .easeInOut),
+                        key(1.0, yaw: 2, pitch: 3, zoom: 1.34, panX: 0.02, panY: -0.03, lens: 64, blur: 0.14, easing: .linear),
+                    ]),
+                    cut(0.70, 0.86, [
+                        key(0.0, yaw: 28, pitch: 14, zoom: 1.10, panX: -0.04, panY: 0.03, lens: 56, blur: 0.12, easing: .easeOut),
+                        key(1.0, yaw: 18, pitch: 12, zoom: 1.16, panX: -0.02, panY: 0.02, lens: 58, blur: 0.11, easing: .linear),
+                    ]),
+                    cut(0.86, 1.00, [
+                        key(0.0, yaw: -9, pitch: 6, zoom: 1.04, panX: 0, panY: 0.02, lens: 52, blur: 0.06, easing: .easeOut),
+                        key(1.0, yaw: -3, pitch: 6, zoom: 0.95, panX: 0, panY: 0.02, lens: 50, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            case .ecosystemDesk:
+                // Signature paired Ecosystem Desk 5-shot editorial film:
+                // 1) Wide establish across desktop + companion iPhone on MagSafe stand
+                // 2) Telephoto close-up on the main desktop screen (left)
+                // 3) Crisp editorial cut to the companion iPhone docked on the right
+                // 4) High architectural 3/4 sweep across the full studio desk
+                // 5) Balanced centered finale holding both devices together.
+                if short {
+                    return [
+                        cut(0.00, 0.48, [
+                            key(0.0, yaw: -16, pitch: 10, zoom: 0.88, panX: 0.04, panY: 0.04, lens: 42, blur: 0.08, easing: .easeOut),
+                            key(1.0, yaw: -8, pitch: 8, zoom: 1.00, panX: 0.02, panY: 0.02, lens: 46, blur: 0.09, easing: .linear),
+                        ]),
+                        cut(0.48, 1.00, [
+                            key(0.0, yaw: -22, pitch: 6, zoom: 1.46, panX: 0.34, panY: 0.08, lens: 68, blur: 0.16, easing: .easeInOut),
+                            key(1.0, yaw: -6, pitch: 7, zoom: 0.92, panX: 0.04, panY: 0.02, lens: 48, blur: 0.05, easing: .easeOut),
+                        ]),
+                    ]
+                }
+                return [
+                    cut(0.00, 0.24, [
+                        key(0.0, yaw: -18, pitch: 10, zoom: 0.88, panX: 0.05, panY: 0.04, lens: 42, blur: 0.08, easing: .easeInOut),
+                        key(1.0, yaw: -10, pitch: 9, zoom: 0.98, panX: 0.02, panY: 0.02, lens: 45, blur: 0.09, easing: .linear),
+                    ]),
+                    cut(0.24, 0.50, [
+                        key(0.0, yaw: 10, pitch: 4, zoom: 1.42, panX: -0.10, panY: -0.04, lens: 64, blur: 0.16, easing: .easeInOut),
+                        key(1.0, yaw: 2, pitch: 4, zoom: 1.32, panX: -0.05, panY: -0.03, lens: 62, blur: 0.13, easing: .linear),
+                    ]),
+                    cut(0.50, 0.72, [
+                        key(0.0, yaw: -24, pitch: 6, zoom: 1.54, panX: 0.36, panY: 0.10, lens: 70, blur: 0.18, easing: .easeOut),
+                        key(1.0, yaw: -16, pitch: 6, zoom: 1.44, panX: 0.32, panY: 0.08, lens: 66, blur: 0.15, easing: .linear),
+                    ]),
+                    cut(0.72, 0.88, [
+                        key(0.0, yaw: 22, pitch: 14, zoom: 1.02, panX: 0.02, panY: 0.03, lens: 54, blur: 0.10, easing: .easeOut),
+                        key(1.0, yaw: 14, pitch: 12, zoom: 1.08, panX: 0.02, panY: 0.02, lens: 56, blur: 0.10, easing: .linear),
+                    ]),
+                    cut(0.88, 1.00, [
+                        key(0.0, yaw: -8, pitch: 7, zoom: 0.96, panX: 0.04, panY: 0.02, lens: 48, blur: 0.05, easing: .easeOut),
+                        key(1.0, yaw: -3, pitch: 7, zoom: 0.90, panX: 0.04, panY: 0.02, lens: 48, blur: 0.04, easing: .easeOut),
+                    ]),
+                ]
+            }
+        }
+    }
 
     /// The stand-in words a template's second line starts with.
     static let secondLine = "A second line about it"
@@ -52,6 +370,8 @@ struct Template: Identifiable {
     static let all: [Template] = [
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and an ending held on the result. Nothing but the app.",
                  look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: nil),
+        Template(name: "Straight", summary: "The device centred and dead straight, facing you square on: it rises in and holds. Nothing but the app.",
+                 look: "Studio", motion: .frontOn, wide: .center, headline: false, exit: nil),
         Template(name: "Headline", summary: "The device on the right, turned toward a headline on the left.",
                  look: "Studio", motion: .tiltPop, wide: .right, headline: true, exit: nil),
         Template(name: "Feature", summary: "The device on the left, with a headline and a second line on the right to say what it does.",
@@ -70,6 +390,34 @@ struct Template: Identifiable {
                  background: .aurora),
         Template(name: "Stage", summary: "The device centred in a plain dark studio, a soft light under it. Nothing but the app.",
                  look: "Stage", motion: .float, wide: .center, headline: false, exit: nil, wideScale: 0.8),
+        Template(name: "Epic Concrete", summary: "An architectural concrete studio desk with glowing lamp, botanical planter, framed art, optical lens blur, and a multi-cut camera sequence.",
+                 look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.16,
+                 stage: .concrete, studio: .soft, lightAngleDeg: -32, lensBlur: 0.24, bloom: 0.20, screenLight: 0.14, reflection: 0.10,
+                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .epicConcrete),
+        Template(name: "Warm Desk", summary: "Oiled dark walnut desk with acoustic slats, charcoal felt mat, glowing tungsten lamp, and a sweeping multi-cut camera glide.",
+                 look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.14,
+                 stage: .walnut, studio: .soft, lightAngleDeg: -42, lensBlur: 0.25, bloom: 0.26, screenLight: 0.22, reflection: 0.0,
+                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .warmWalnut),
+        Template(name: "Daylight Desk", summary: "Pale Scandinavian oak desk against a bright plaster wall with morning louver light, white architectural lamp, and crisp cuts.",
+                 look: "Daylight", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.10,
+                 stage: .oak, studio: .bright, lightAngleDeg: -22, lensBlur: 0.20, bloom: 0.16, screenLight: 0.08, reflection: 0.0,
+                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .daylightOak),
+        Template(name: "Obsidian Desk", summary: "Honed Nero Marquina dark slate desk with stitched leather mat, Space Black hardware, warm lamp pool, and keynote camera sweeps.",
+                 look: "Dramatic", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.15,
+                 stage: .obsidian, studio: .rim, lightAngleDeg: -55, lensBlur: 0.24, bloom: 0.26, screenLight: 0.24, reflection: 0.24,
+                 wideDeviceOverride: .monitor, wideColorOverride: .black, choreography: .obsidianKeynote),
+        Template(name: "Golden Loft", summary: "Sun-drenched golden-hour loft with smoked oak, Venetian blind sunset light, brass desk lamp, terracotta plant, and editorial cuts.",
+                 look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.14,
+                 stage: .loft, studio: .soft, lightAngleDeg: -38, lensBlur: 0.24, bloom: 0.28, screenLight: 0.14, reflection: 0.0,
+                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .goldenLoft),
+        Template(name: "Midnight Studio", summary: "Pro creator dark studio desk with dual amber/indigo wall wash, glowing tungsten lamp, monitor lightbar, and dramatic launch cuts.",
+                 look: "Dramatic", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.76, grain: 0.14,
+                 stage: .midnight, studio: .rim, lightAngleDeg: -48, lensBlur: 0.25, bloom: 0.32, screenLight: 0.26, reflection: 0.20,
+                 wideDeviceOverride: .monitor, wideColorOverride: .black, choreography: .midnightStudio),
+        Template(name: "Ecosystem Desk", summary: "Multi-device hero desk pairing a Studio Display (or MacBook) with a companion iPhone on its own MagSafe stand, cutting between both screens.",
+                 look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.74, grain: 0.14,
+                 stage: .walnut, studio: .soft, lightAngleDeg: -40, lensBlur: 0.24, bloom: 0.26, screenLight: 0.20, reflection: 0.0,
+                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .ecosystemDesk),
     ]
 
     var builtInLook: Look? { Look.all.first { $0.name == look } }
@@ -111,6 +459,33 @@ struct Template: Identifiable {
         s.bgMotion = background
         s.bgMotionSpeed = 0.8
         s.bgGrain = grain
+        s.stage = stage
+        s.stageProps = true
+        s.stagePropMask = StageProp.allMask
+        s.stageMood = .auto
+        if let studio { s.studio = studio }
+        if let lightAngleDeg { s.lightAngleDeg = lightAngleDeg }
+        s.lensBlur = lensBlur
+        s.bloom = bloom
+        s.screenLight = screenLight
+        if let reflection { s.reflection = reflection }
+        if stage != .none {
+            // Reset camera offsets so choreographed keyframes run from a clean neutral rest pose.
+            s.cameraYawDeg = 0
+            s.cameraPitchDeg = 0
+            s.cameraPanX = 0
+            s.cameraPanY = 0
+            s.cameraDistance = 1
+            s.cameraLens = 1
+            // Adaptive device selection: wide/Mac recordings default to the 3D Studio Display
+            // unless the user loaded a custom .glb model; phones/tablets/watches stay as they are.
+            if wideDevice, let dev = wideDeviceOverride, s.deviceModel.isEmpty {
+                s.deviceSize = dev
+                s.flat = false
+                s.screenOnly = false
+                if let col = wideColorOverride { s.deviceColor = col }
+            }
+        }
         return s
     }
 
@@ -240,9 +615,13 @@ struct Template: Identifiable {
         return words[..<best].joined(separator: " ") + "\n" + words[best...].joined(separator: " ")
     }
 
-    /// The camera and device moves the template leaves: with a headline, only the device's.
-    func shots(from existing: [CameraShot]) -> [CameraShot] {
-        headline ? existing.filter(\.isDevice) : existing
+    /// The camera and device moves the template leaves: with a headline, only the device's;
+    /// with a desk choreography, replaces camera moves with its multi-shot sequence (keeping device moves).
+    func shots(from existing: [CameraShot], length: Double = 8, trimStart: Double = 0) -> [CameraShot] {
+        if let choreography {
+            return existing.filter(\.isDevice) + choreography.shots(length: length, trimStart: trimStart)
+        }
+        return headline ? existing.filter(\.isDevice) : existing
     }
 }
 
@@ -265,14 +644,16 @@ extension AppModel {
         return behind.allSatisfy { Review.contrast(a, Review.luminance($0)) >= 2.5 } ? accent : nil
     }
 
-    /// The device is wider than tall: a laptop, or a landscape recording floating alone.
+    /// The device is wider than tall: a laptop, Studio Display, or a landscape recording floating alone.
     var deviceIsWide: Bool {
-        style.deviceSize == .laptop && !style.screenOnly
-            || style.screenOnly && preview.videoSize.width > preview.videoSize.height
+        ([.laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr, .imac].contains(style.deviceSize) && !style.screenOnly)
+            || (preview.videoSize.width > preview.videoSize.height && DeviceSize.isComputerScreen(pixels: preview.videoSize))
+            || (style.screenOnly && preview.videoSize.width > preview.videoSize.height)
     }
 
     /// Applies a template in one undo step. It keeps the recording and its cuts, and the words of
-    /// titles that are already there. A template with a headline removes the camera's moves.
+    /// titles that are already there. A template with a headline removes the camera's moves; a
+    /// straight one (Front On) takes the turns out of them.
     /// `cardName` is the app's name for a template with cards, when the cards don't have one yet;
     /// without a name there are no cards (they would be blank).
     func apply(_ template: Template, cardName: String? = nil) {
@@ -292,7 +673,10 @@ extension AppModel {
         if let look = template.builtInLook { apply(look) }
         motion = template.motion
         style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
-        shots = template.shots(from: shots)
+        if template.choreography == .ecosystemDesk, hasMultipleDevices {
+            applyLayoutWithoutCheckpoint(.ecosystemDesk)
+        }
+        shots = template.shots(from: shots, length: preview.trimEnd - preview.trimStart, trimStart: preview.trimStart)
 
         if template.headline {
             let new = titles.isEmpty
@@ -314,5 +698,21 @@ extension AppModel {
         // A template whose background moves puts its cards on it.
         if template.cards { cards.background = template.background == .none ? .colours : .scene }
         if directed, applyDirector() { selectedShot = nil }
+        // A straight template means straight all through: the camera's and the device's moves
+        // keep their zooms and pans but lose their turns, and moves that only turn go.
+        if template.motion == .frontOn {
+            shots = shots.compactMap { $0.kind == .orbit || $0.kind == .sweep ? nil : $0.straightened }
+        }
+    }
+}
+
+extension CameraShot {
+    /// The move with no turn, tilt or roll in any keyframe: it only zooms and pans.
+    var straightened: CameraShot {
+        var s = self
+        for i in s.keys.indices {
+            (s.keys[i].yaw, s.keys[i].pitch, s.keys[i].roll) = (0, 0, 0)
+        }
+        return s
     }
 }

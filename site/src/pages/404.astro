@@ -1,0 +1,15 @@
+---
+import SubpageLayout from '../layouts/SubpageLayout.astro';
+import { SITE } from '../data/site';
+---
+<SubpageLayout title="Bezelcut — Page not found" noindex>
+  <main class="wrap doc" id="main">
+    <h1>Nothing here</h1>
+    <p>That page doesn't exist. <a href="/">Go to the Bezelcut home page</a>, or try the <a href="/tools/app-store-preview-checker">App Store preview checker</a>.</p>
+  </main>
+  <footer class="foot">
+    <div class="wrap base">
+      <span>© {SITE.copyrightYear} {SITE.name} · <a href="/whats-new">What's new</a> · <a href="/support">Support</a> · <a href="/privacy">Privacy</a></span>
+    </div>
+  </footer>
+</SubpageLayout>

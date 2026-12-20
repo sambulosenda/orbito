@@ -140,7 +140,7 @@ struct PresetTray: View {
     @ViewBuilder private var libraryMenu: some View {
         Button("Import Presets…") { model.importPresets() }
         Button("Export All Presets…") {
-            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, name: "Orbito Presets")
+            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, name: "Bezelcut Presets")
         }
         .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty)
     }

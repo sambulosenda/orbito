@@ -335,7 +335,9 @@ struct EventTrack: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: events.map(\.id))
     }
 
-    private func selection(for e: TimelineEvent) -> Selection {
+    private func selection(for e: TimelineEvent) -> Selection { Self.selection(for: e) }
+
+    static func selection(for e: TimelineEvent) -> Selection {
         switch e.kind {
         case .title: return .title(e.modelID)
         case .callout: return .callout(e.modelID)
@@ -451,6 +453,11 @@ struct EventTrack: View {
     }
 
     private func apply(_ e: TimelineEvent, start s: Double, end en: Double) {
+        Self.setSpan(e, start: s, end: en, model: model, preview: preview)
+    }
+
+    /// Puts the thing a bar stands for at `s`...`en` (timeline seconds).
+    static func setSpan(_ e: TimelineEvent, start s: Double, end en: Double, model: AppModel, preview: PreviewController) {
         let t0 = preview.trimStart
         switch e.kind {
         case .title:
@@ -464,14 +471,14 @@ struct EventTrack: View {
         case .caption:
             guard let i = model.captions.cues.firstIndex(where: { $0.id == e.modelID }) else { return }
             let oldStart = model.captions.cues[i].start
+            let oldEnd = model.captions.cues[i].end
             let newStart = max(0, s)
             let newEnd = max(newStart + 0.15, en)
-            let shift = newStart - oldStart
             model.captions.cues[i].start = newStart
             model.captions.cues[i].end = newEnd
             if !model.captions.cues[i].words.isEmpty {
-                let oldDur = max(0.1, model.captions.cues[i].words.last!.end - oldStart)
-                let scaleFactor = (newEnd - newStart) / oldDur
+                // By the cue's own length: a plain move shifts the words, a resize stretches them.
+                let scaleFactor = (newEnd - newStart) / max(0.1, oldEnd - oldStart)
                 model.captions.cues[i].words = model.captions.cues[i].words.map { w in
                     CaptionWord(
                         text: w.text,
@@ -480,7 +487,6 @@ struct EventTrack: View {
                     )
                 }
             }
-            _ = shift
         case .camera, .device:
             guard let i = model.shots.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.shots[i].start = max(0, s - t0)
@@ -693,6 +699,7 @@ struct KeyActions {
 /// A draggable bar: drag the middle to move, the ends to resize. Snaps while dragging. A custom
 /// move's keyframes are diamonds you can click, drag, ⌥-click to add, or right-click to delete.
 struct EventPill: View {
+    @Environment(AppModel.self) private var model
     let event: TimelineEvent
     let selected: Bool
     let scale: TimelineScale
@@ -710,6 +717,8 @@ struct EventPill: View {
     @State private var snapped = false
     /// The time an edge has snapped to, for the guide line.
     @State private var snapAt: Double?
+    /// Where this drag's undo step began: the whole drag is one step, however long it pauses.
+    @State private var oneStep: Int?
     @State private var hovering = false
     /// The keyframe being dragged and where it started (0...1).
     @State private var keyDrag: (id: UUID, at: Double, moved: Bool)?
@@ -845,6 +854,7 @@ struct EventPill: View {
                 .onChanged { v in
                     let o = keyDrag ?? (m.id, m.at, false)
                     let moved = o.moved || abs(v.translation.width) > 2
+                    if moved, oneStep == nil { oneStep = model.beginOneStep() }
                     keyDrag = (m.id, o.at, moved)
                     guard moved, let keys else { return }
                     let length = event.end - event.start
@@ -857,6 +867,7 @@ struct EventPill: View {
                 .onEnded { _ in
                     if keyDrag?.moved != true { keys?.select(m.id) }
                     keyDrag = nil
+                    if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
                     snapped = false; snapAt = nil
                 })
             .contextMenu {
@@ -876,7 +887,7 @@ struct EventPill: View {
     private var moveGesture: some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .global)
             .onChanged { v in
-                if dragOrigin == nil { onMoveBegan() }
+                if dragOrigin == nil { oneStep = model.beginOneStep(); onMoveBegan() }
                 let o = dragOrigin ?? (event.start, event.end)
                 dragOrigin = o
                 let length = o.end - o.start
@@ -891,7 +902,10 @@ struct EventPill: View {
                 snapAt = endSnapped ? s + length : startSnapped ? s : nil
                 onChange(s, s + length, true)
             }
-            .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() }
+            .onEnded { _ in
+                dragOrigin = nil; snapped = false; snapAt = nil; onEnded()
+                if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
+            }
     }
 
     private func edgeHandle(left: Bool) -> some View {
@@ -902,6 +916,7 @@ struct EventPill: View {
             .hoverCursor(.resizeLeftRight)
             .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                 .onChanged { v in
+                    if dragOrigin == nil { oneStep = model.beginOneStep() }
                     let o = dragOrigin ?? (event.start, event.end)
                     dragOrigin = o
                     let dt = scale.seconds(v.translation.width)
@@ -917,6 +932,9 @@ struct EventPill: View {
                         onChange(o.start, min(scale.duration, max(e, o.start + minLength)), false)
                     }
                 }
-                .onEnded { _ in dragOrigin = nil; snapped = false; snapAt = nil; onEnded() })
+                .onEnded { _ in
+                dragOrigin = nil; snapped = false; snapAt = nil; onEnded()
+                if let start = oneStep { model.endOneStep(from: start); oneStep = nil }
+            })
     }
 }

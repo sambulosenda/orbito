@@ -7,7 +7,7 @@ private let controlsLog = Logger(subsystem: "com.sambulosenda.orbito", category:
 
 /// While a screen is recorded, a way to stop it from any app: a red timer in the menu bar, whose
 /// menu stops and opens the video or cancels it, and ⌘⇧2, which stops from anywhere. Recording a
-/// Mac window puts that app in front, so Orbito's own Stop button is behind it.
+/// Mac window puts that app in front, so Bezelcut's own Stop button is behind it.
 @MainActor
 final class RecordingControls: NSObject, NSMenuDelegate {
     static let shared = RecordingControls()
@@ -147,7 +147,7 @@ final class RecordingControls: NSObject, NSMenuDelegate {
         model.cancelRecording()
     }
 
-    /// Stops the recording and brings Orbito to the front with it open.
+    /// Stops the recording and brings Bezelcut to the front with it open.
     private func stopAndOpen(_ model: AppModel, from place: String) {
         controlsLog.info("stop from \(place, privacy: .public)")
         NSApp.activate(ignoringOtherApps: true)

@@ -6,10 +6,10 @@ import UniformTypeIdentifiers
 
 /// Device frames: pictures of a device with its screen cut out, which the flat look draws the
 /// recording in. Two kinds:
-/// - Orbito's own (`builtIn`), drawn by the renderer when asked for (`frame:<device>/<colour>`),
+/// - Bezelcut's own (`builtIn`), drawn by the renderer when asked for (`frame:<device>/<colour>`),
 ///   so there's always one for a recording.
 /// - Those the user brings (Apple's Product Bezels, from developer.apple.com/design/resources,
-///   downloaded and agreed to by the user; Orbito ships none of them). Installing copies the PNGs
+///   downloaded and agreed to by the user; Bezelcut ships none of them). Installing copies the PNGs
 ///   into `folder` and finds each one's screen hole once, kept in `index.json` beside them.
 public enum Bezels {
     /// Where Apple offers its bezels.
@@ -35,7 +35,7 @@ public enum Bezels {
     /// One picture: a device in one colour, held one way.
     public struct Bezel: Codable, Equatable, Identifiable, Sendable {
         /// The file's name without `.png`, as Apple named it; what a project keeps. One of
-        /// Orbito's own has its whole device model id here (`frame:…`).
+        /// Bezelcut's own has its whole device model id here (`frame:…`).
         public var id: String
         public var device: String
         public var color: String
@@ -51,7 +51,7 @@ public enum Bezels {
         public var screenCorner: Double
 
         public var screenAspect: Double { Double(screen[2]) / Double(max(screen[3], 1)) }
-        /// One of Orbito's own, drawn by the renderer; not a file.
+        /// One of Bezelcut's own, drawn by the renderer; not a file.
         public var isBuiltIn: Bool { id.hasPrefix(Bezels.builtInPrefix) }
     }
 
@@ -102,7 +102,8 @@ public enum Bezels {
     /// The picture to show a recording of `pixels` in: of its kind (an iPhone Duo's
     /// inner or outer screen in that Duo picture), held its way round. `current` is kept as far as
     /// it fits (its device, else its colour where the new device has it); a phone otherwise follows
-    /// the drawn phone's size (`size`: Pro Max or Pro, or an Android phone), anything else the
+    /// the drawn phone's size (`size`: Pro Max or Pro, or an Android phone), a display the drawn
+    /// display (Studio Display or Studio Display XDR), anything else the
     /// closest screen shape, the latest model on a tie; in `color` (the drawn device's finish) where it comes in it. Nil
     /// when no device is of its kind.
     public static func pick(forScreen pixels: CGSize, among devices: [Device], current: Bezel? = nil,
@@ -121,20 +122,28 @@ public enum Bezels {
             pool = pool.filter { !$0.name.contains("Duo") }
         }
         guard !pool.isEmpty else { return nil }
-        // An Android phone's frame is the phone picked, whichever was shown before.
-        let android = cat == .android ? size.androidFrameName.flatMap { name in pool.first { $0.name == name } } : nil
-        if let current, let same = pool.first(where: { $0.name == current.device }), android == nil || android?.name == same.name {
+        // An Android phone's frame is the phone picked, whichever was shown before, as is an iPhone
+        // 17's or an Air's (a Pro's follows its size). A display's is
+        // the display picked, unless a computer's frame (an iMac's) was chosen over it.
+        let displays = [DeviceSize.monitor, .monitorXdr].compactMap(\.displayFrameName)
+        let overDisplay = current.map { !displays.contains($0.device) } ?? false
+        // (The iMac's is its own whatever was shown: it is a computer, not a display.)
+        let named = cat == .android ? size.androidFrameName : cat == .iPhone ? size.phoneFrameName
+            : cat == .mac && (!overDisplay || size == .imac) ? size.displayFrameName : nil
+        let own = named.flatMap { name in pool.first { $0.name == name } }
+        if let current, let same = pool.first(where: { $0.name == current.device }), own == nil || own?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)
         }
-        var chosen = android
-        if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) {
+        var chosen = own
+        if cat == .iPhone && !DeviceSize.isDuo(pixels: pixels) && own == nil {
             let wantsMax = size == .proMax
             chosen = pool.reversed().first { $0.name.contains("Pro") && $0.name.contains("Pro Max") == wantsMax }
         }
         // Latest first, so the first of equals is the newest; but of a computer and a display
         // with the same screen shape (an iMac, a Studio Display), the computer.
         let latest = pool.reversed().sorted { $0.name.hasPrefix("iMac") && !$1.name.hasPrefix("iMac") }
-        let best = chosen ?? latest.min { $0.misfit(aspect: aspect) < $1.misfit(aspect: aspect) }
+        // (Clearly closer, not closer by a rounding error: two 16:9 screens differ by one.)
+        let best = chosen ?? latest.min { $0.misfit(aspect: aspect) < $1.misfit(aspect: aspect) - 1e-4 }
         return best?.bezel(color: current.flatMap { best?.colors.contains($0.color) == true ? $0.color : nil } ?? color, aspect: aspect)
     }
 
@@ -142,7 +151,7 @@ public enum Bezels {
 
     /// How a style names an installed picture as its device model: `bezel:` and the picture's id.
     public static let modelPrefix = "bezel:"
-    /// How it names one of Orbito's own: the id is the whole device model.
+    /// How it names one of Bezelcut's own: the id is the whole device model.
     public static let builtInPrefix = "frame:"
 
     public static func modelID(_ bezel: Bezel) -> String { bezel.isBuiltIn ? bezel.id : modelPrefix + bezel.id }
@@ -158,7 +167,7 @@ public enum Bezels {
         return deviceModel.hasPrefix(modelPrefix) ? String(deviceModel.dropFirst(modelPrefix.count)) : nil
     }
 
-    /// Orbito's own frames: every device it draws, in each colour and way round.
+    /// Bezelcut's own frames: every device it draws, in each colour and way round.
     public static let builtIn: [Bezel] = builtinFrames().map { f in
         let category: Category = switch f.category {
         case "iPhone": .iPhone
@@ -185,7 +194,7 @@ public enum Bezels {
     /// from the folder, at most `maxSide` pixels long, premultiplied. Nothing for any other model.
     /// A picture that's missing or unreadable is logged, and the plain device is drawn instead.
     public static func prepare(deviceModel: String, folder: URL = folder) {
-        // One of Orbito's own is drawn by the renderer itself.
+        // One of Bezelcut's own is drawn by the renderer itself.
         guard let id = bezelID(deviceModel: deviceModel), !id.hasPrefix(builtInPrefix) else { return }
         lock.lock()
         defer { lock.unlock() }
@@ -250,7 +259,7 @@ public enum Bezels {
     }
 
     /// Every picture there is grouped into devices, by category then name: the installed ones and
-    /// Orbito's own. A device that's both (an iPhone 18 Pro) is one device, the installed pictures
+    /// Bezelcut's own. A device that's both (an iPhone 18 Pro) is one device, the installed pictures
     /// first, so they're the ones used in the colours both come in.
     public static func devices(in folder: URL = folder) -> [Device] {
         group(installed(in: folder) + builtIn)

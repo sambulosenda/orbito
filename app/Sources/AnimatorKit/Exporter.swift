@@ -13,8 +13,10 @@ import Foundation
 public enum OutputPreset: String, CaseIterable, Sendable, Codable {
     case uhd4k = "4k"
     case hd1080 = "1080p"
+    /// 2560x1440 at 16:9: for agents' exports (the Share sheet offers 4K and 1080p).
+    case qhd1440 = "1440p"
 
-    var shortEdge: Int { self == .uhd4k ? 2160 : 1080 }
+    var shortEdge: Int { self == .uhd4k ? 2160 : self == .qhd1440 ? 1440 : 1080 }
 }
 
 /// Output shape. App Store preview sizes are fixed and ignore the quality tier.
@@ -125,6 +127,8 @@ public let motionPresets: [MotionPresetInfo] = [
           preset: .twistIn, heroTime: 0.45, symbol: "arrow.trianglehead.counterclockwise.rotate.90"),
     .init(name: "tilt-pop", title: "Tilt Pop", summary: "Pops forward with a lively tilt that settles.",
           preset: .tiltPop, heroTime: 0.3, symbol: "sparkles"),
+    .init(name: "front-on", title: "Front On", summary: "Rises in and settles dead straight, facing you square on.",
+          preset: .frontOn, heroTime: 0.8, symbol: "rectangle.portrait"),
     .init(name: "showcase", title: "Showcase", summary: "Presents the screen, turns to show its side and back, and returns.",
           preset: .showcase, heroTime: 3.0, settledTime: 1.2, symbol: "rotate.3d"),
     .init(name: "flat-glide", title: "Flat Glide", summary: "Lies nearly flat and glides across, rising as it goes.",
@@ -219,8 +223,15 @@ public struct ExportOptions: Sendable {
     public var gifMaxBytes: Int = 15_000_000
     /// Length of the animation when the input is a still screenshot.
     public var stillDuration: Double = MediaInput.defaultStillDuration
-    /// Draws the "Made with Orbito" mark over the output (see `Watermark`).
+    /// Draws the "Made with Bezelcut" mark over the output (see `Watermark`).
     public var watermark = false
+    /// Only this stretch of the output (seconds from its start, cards included), for a preview of
+    /// part of the video: the motion, cards and moves keep their own clock (unlike `start`/`end`,
+    /// the trim, which restart it). nil: the whole output.
+    public var window: ClosedRange<Double>? = nil
+    /// The most the video may average, in bits per second (H.264 and HEVC), for small web files.
+    /// nil: Bezelcut's own rate for the size.
+    public var maxBitrate: Int? = nil
     /// World-space offset and scale of the primary device in multi-device scenes.
     public var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device (edited timeline seconds).
@@ -235,6 +246,9 @@ public struct ExportOptions: Sendable {
     public var primaryVisibleEnd: Double? = nil
     /// Additional 3D devices composited in the same scene.
     public var extraTracks: [DeviceTrack] = []
+    /// A pre-rendered scene the recordings play in, in place of the 3D devices: the main
+    /// recording and each of `extraTracks` go on one of its screens (see `ScenePack.screenOrder`).
+    public var scene: SceneOptions? = nil
     public init() {}
 }
 
@@ -329,7 +343,8 @@ public final class Exporter: @unchecked Sendable {
             defer { try? FileManager.default.removeItem(at: scratch) }
             let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
                           timing: timing, output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
-                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen)
+                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen,
+                          playback: scene.playback)
             let stats: ExportStats
             switch kind {
             case .mp4: stats = try self.writeMovie(job)
@@ -363,10 +378,11 @@ public final class Exporter: @unchecked Sendable {
         let timing: CardTiming
         let backgroundVideo: LoopingFrameSource?
         let outerScreen: OuterScreenSource?
+        let playback: ScenePlayback?
     }
 
     fileprivate static func load(footage: Footage, options: ExportOptions) async throws -> Scene {
-        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits)
+        let media = try await MediaInput.load(footage, stillDuration: options.stillDuration, edits: options.edits).turned(options.crop.turns)
         let background = try BackgroundResolver.resolve(options.background, poster: media.poster)
         var extraMedia: [(track: DeviceTrack, media: MediaInput)] = []
         for track in options.extraTracks where !track.hidden {
@@ -390,8 +406,17 @@ public final class Exporter: @unchecked Sendable {
         if options.style.deviceSize == .duo, let url = options.outerVideo {
             outerScreen = try? await OuterScreenSource.open(url)
         }
+        var playback: ScenePlayback?
+        if let scene = options.scene {
+            // A blurred region is someone's private text: never show it for want of the blur.
+            guard options.censors.isEmpty, options.extraTracks.allSatisfy({ $0.censors.isEmpty }) else {
+                throw ExportError.reader("Blurred regions aren't drawn in a scene yet. Remove them, or take the recording out of the scene.")
+            }
+            playback = try await ScenePlayback.open(try ScenePack.load(scene.pack))
+        }
         return Scene(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
-                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo, outerScreen: outerScreen)
+                     timing: options.cards.timing(content: seconds), backgroundVideo: backgroundVideo, outerScreen: outerScreen,
+                     playback: playback)
     }
 
     fileprivate struct Job {
@@ -411,6 +436,8 @@ public final class Exporter: @unchecked Sendable {
         let backgroundVideo: LoopingFrameSource?
         /// Synchronized outer cover display media for a foldable iPhone Duo.
         let outerScreen: OuterScreenSource?
+        /// The pre-rendered scene the recordings play in (`ExportOptions.scene`).
+        let playback: ScenePlayback?
 
         final class ExtraSources {
             private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
@@ -441,6 +468,15 @@ public final class Exporter: @unchecked Sendable {
             try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead)
         }
 
+        /// The output's frames at `fps` that are written: all of them, or those in `options.window`.
+        func frames(fps: Int) -> Range<Int> {
+            let all = Int((timing.total * Double(fps)).rounded(.down))
+            guard let w = options.window else { return 0..<all }
+            let a = min(max(0, Int((w.lowerBound * Double(fps)).rounded(.down))), all)
+            let b = min(max(a, Int((w.upperBound * Double(fps)).rounded(.down))), all)
+            return a..<b
+        }
+
         /// The recording's time (from the trim start) shown at output time `t`: held at the
         /// video's first frame under the intro and its last under the outro.
         func videoTime(_ t: Double) -> Double {
@@ -452,6 +488,15 @@ public final class Exporter: @unchecked Sendable {
         /// with extra devices and background video when present.
         func draw(_ renderer: FrameRenderer, t: Double, frameDuration: Double, input: CVPixelBuffer,
                   extras: [CVPixelBuffer?] = [], output: CVPixelBuffer) throws {
+            if let playback {
+                var sources: [(track: DeviceTrack, source: ScenePlayback.Source)] = []
+                for (i, e) in extraMedia.enumerated() {
+                    sources.append((e.track, .init(media: e.media, crop: e.track.crop, buffer: i < extras.count ? extras[i] : nil)))
+                }
+                try playback.draw(renderer, t: t, main: .init(media: media, crop: options.crop, buffer: input), extras: sources,
+                                  options: options.scene, output: output)
+                return
+            }
             let bg = try backgroundVideo.map { try $0.frame(at: t) }
             let bgPtr = try bg.map(ioSurfacePointer) ?? 0
             // The cover screen's recording isn't cut with the video: it's read at the recording's
@@ -488,6 +533,13 @@ public final class Exporter: @unchecked Sendable {
             background.apply(to: &settings)
             Bezels.prepare(deviceModel: options.style.deviceModel)
             settings.style = options.style
+            if playback != nil {
+                // The scene is the picture: no lens to blur it (there is no depth), and no second
+                // helping of the looks it was rendered with.
+                settings.style.lensBlur = 0
+                settings.style.bloom = 0
+                settings.style.vignette = 0
+            }
             settings.style.motionDelay = Float(timing.lead)
             settings.style.bgLoop = Float(timing.total)
             settings.applyScroll(isStill: media.isStill, displayAspect: media.displayAspect, length: media.duration)
@@ -516,6 +568,8 @@ public final class Exporter: @unchecked Sendable {
                 return s.move
             }
             renderer.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
+            let hidden = options.edits?.hiddenRanges(trimStart: start, lead: lead) ?? (starts: [], ends: [])
+            renderer.setPrimaryHidden(starts: hidden.starts, ends: hidden.ends)
             var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds, lead: lead) ?? []
             if var handoff = MultiDeviceLayout.handoffTransition(primaryVisibleEnd: options.primaryVisibleEnd,
                                                                  trimStart: start, trimEnd: start + seconds) {
@@ -530,7 +584,7 @@ public final class Exporter: @unchecked Sendable {
             renderer.setPrimaryVisibleStart(start: shown.start)
             renderer.setPrimaryVisibleEnd(end: shown.end)
             renderer.setRotationMarkers(markers: options.rotationMarkers.map { $0.marker(trimStart: origin) })
-            renderer.setFoldMarkers(markers: options.foldMarkers.map { $0.marker(trimStart: origin) })
+            renderer.setFoldMarkers(markers: options.foldMarkers.playing(on: options.style.deviceSize).map { $0.marker(trimStart: origin) })
             if let outer = outerScreen {
                 renderer.setOuterScreenInfo(screenAspect: outer.displayAspect, inputQuarterTurns: outer.quarterTurns)
             }
@@ -593,8 +647,9 @@ public final class Exporter: @unchecked Sendable {
         try? FileManager.default.removeItem(at: job.output)
         let writer = try AVAssetWriter(outputURL: job.output, fileType: isProRes ? .mov : .mp4)
         // Bits per pixel per frame, tuned so 4K60 lands near 40 Mb/s HEVC and 70 Mb/s H.264.
-        let bitsPerPixel = isHEVC ? 0.08 : 0.14
-        let bitrate = Int(Double(w * h * options.fps) * bitsPerPixel)
+        // A photographed-looking scene has detail everywhere, where a studio backdrop is mostly flat.
+        let bitsPerPixel = (isHEVC ? 0.08 : 0.14) * (job.playback != nil ? 2.5 : 1)
+        let bitrate = min(Int(Double(w * h * options.fps) * bitsPerPixel), options.maxBitrate ?? .max)
         var settings: [String: Any] = [
             AVVideoCodecKey: isProRes ? AVVideoCodecType.proRes4444 : isHEVC ? AVVideoCodecType.hevc : AVVideoCodecType.h264,
             AVVideoWidthKey: w,
@@ -624,7 +679,7 @@ public final class Exporter: @unchecked Sendable {
         attrs[kCVPixelBufferHeightKey as String] = h
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: writerInput, sourcePixelBufferAttributes: attrs)
         writer.add(writerInput)
-        let audioWriter = try job.audio.map { try AudioWriter(mix: $0) }
+        let audioWriter = try job.audio.map { try AudioWriter(mix: $0, window: options.window) }
         if let audioWriter { writer.add(audioWriter.input) }
         guard writer.startWriting() else { throw ExportError.writer(writer.error?.localizedDescription ?? "start failed") }
         // Leaving early (stopped, or anything below failing) stops the writer and the audio feeding it.
@@ -641,8 +696,9 @@ public final class Exporter: @unchecked Sendable {
 
         var stats = ExportStats()
         let wallStart = ContinuousClock.now
-        let frameCount = Int((job.timing.total * Double(options.fps)).rounded(.down))
-        for i in 0..<frameCount {
+        let frames = job.frames(fps: options.fps)
+        let frameCount = frames.count
+        for i in frames {
             try checkCancelled()
             let t = Double(i) / Double(options.fps)
             var mark = ContinuousClock.now
@@ -670,12 +726,12 @@ public final class Exporter: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 0.0002)
             }
             stats.encodeWaitSeconds += Self.elapsed(mark)
-            let pts = CMTime(value: CMTimeValue(i), timescale: CMTimeScale(options.fps))
+            let pts = CMTime(value: CMTimeValue(i - frames.lowerBound), timescale: CMTimeScale(options.fps))
             guard adaptor.append(outBuffer, withPresentationTime: pts) else {
                 throw ExportError.writer(writer.error?.localizedDescription ?? "append failed")
             }
             stats.frames += 1
-            if i % 30 == 0 { job.progress?(Double(i) / Double(frameCount)) }
+            if i % 30 == 0 { job.progress?(Double(i - frames.lowerBound) / Double(max(1, frameCount))) }
         }
 
         let mark = ContinuousClock.now
@@ -740,7 +796,7 @@ public final class Exporter: @unchecked Sendable {
             defer { extraSources.finish() }
             guard let out = makeIOSurfaceBuffer(width: width, height: height),
                   let dest = CGImageDestinationCreateWithURL(job.output as CFURL, UTType.gif.identifier as CFString,
-                                                             Int(job.timing.total * Double(fps)), nil) else {
+                                                             job.frames(fps: fps).count, nil) else {
                 throw ExportError.writer("cannot create GIF")
             }
             CGImageDestinationSetProperties(dest, [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFLoopCount: 0]] as CFDictionary)
@@ -748,14 +804,15 @@ public final class Exporter: @unchecked Sendable {
                 kCGImagePropertyGIFDelayTime: 1.0 / Double(fps),
                 kCGImagePropertyGIFUnclampedDelayTime: 1.0 / Double(fps),
             ]] as CFDictionary
-            let frameCount = Int((job.timing.total * Double(fps)).rounded(.down))
-            for i in 0..<frameCount {
+            let frames = job.frames(fps: fps)
+            let frameCount = frames.count
+            for i in frames {
                 try checkCancelled()
                 let t = Double(i) / Double(fps)
                 try job.draw(renderer, t: t, frameDuration: 1 / Double(fps), input: try source.frame(at: job.videoTime(t)), extras: try extraSources.frames(at: t), output: out)
                 guard let image = cgImage(out).flatMap(orderedDither) else { throw ExportError.pixelBuffer("cannot read frame") }
                 CGImageDestinationAddImage(dest, image, frameProps)
-                job.progress?((Double(attempt) + Double(i) / Double(frameCount)) / Double(attempt + 1) * 0.98)
+                job.progress?((Double(attempt) + Double(i - frames.lowerBound) / Double(max(1, frameCount))) / Double(attempt + 1) * 0.98)
             }
             guard CGImageDestinationFinalize(dest) else { throw ExportError.writer("GIF encoding failed") }
             stats.frames = frameCount
@@ -763,7 +820,7 @@ public final class Exporter: @unchecked Sendable {
             if size <= options.gifMaxBytes || width <= 320 { break }
             width = max(320, Int(Double(width) * 0.75) / 2 * 2)
         }
-        stats.outputSeconds = job.timing.total
+        stats.outputSeconds = Double(job.frames(fps: fps).count) / Double(fps)
         stats.wallSeconds = Self.elapsed(wallStart)
         job.progress?(1)
         return stats
@@ -817,7 +874,7 @@ public final class Exporter: @unchecked Sendable {
 // MARK: - Stills
 
 /// A video's frames as pictures, and where its device is, without writing a file: what an agent
-/// looks at to judge a video (orbito-mcp's render_frame and render_contact_sheet). Drawn as an
+/// looks at to judge a video (bezelcut-mcp's render_frame and render_contact_sheet). Drawn as an
 /// export draws them: the same renderer, set up the same way.
 public final class FrameStills: @unchecked Sendable {
     private let job: Exporter.Job
@@ -838,7 +895,8 @@ public final class FrameStills: @unchecked Sendable {
         let scene = try await Exporter.load(footage: footage, options: options)
         job = Exporter.Job(media: scene.media, extraMedia: scene.extraMedia, background: scene.background, start: scene.start,
                            seconds: scene.seconds, timing: scene.timing, output: URL(fileURLWithPath: "/dev/null"),
-                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen)
+                           options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen,
+                           playback: scene.playback)
     }
 
     /// The frames at `times` (seconds of the output, the cards included), each `width` × `height`.
@@ -910,7 +968,8 @@ public final class FrameStills: @unchecked Sendable {
     public func recordingFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
         switch job.media.kind {
         case .still(let image):
-            return times.map { _ in image }
+            let turned = CropSettings.turn(image, by: job.media.extraTurns)
+            return times.map { _ in turned }
         case .video(let asset, _):
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -924,7 +983,8 @@ public final class FrameStills: @unchecked Sendable {
             for await result in gen.images(for: requests) {
                 if let img = try? result.image { byTime[key(result.requestedTime)] = img }
             }
-            return requests.map { byTime[key($0)] }
+            let turns = job.media.extraTurns
+            return requests.map { byTime[key($0)].map { CropSettings.turn($0, by: turns) } }
         }
     }
 

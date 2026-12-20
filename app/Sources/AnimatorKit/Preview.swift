@@ -2,8 +2,11 @@ import AVFoundation
 import AnimatorBindings
 import AppKit
 import CoreImage
+import os
 import QuartzCore
 import SwiftUI
+
+private let previewLog = Logger(subsystem: "com.sambulosenda.orbito", category: "preview")
 
 /// Live preview: AVPlayer supplies frames, the Rust core renders them with the same
 /// `renderFrame(t:)` the exporter uses, and the result (an IOSurface) is shown in a CALayer.
@@ -33,11 +36,18 @@ public final class PreviewController {
 
     public private(set) var width: Int
     public private(set) var height: Int
+    /// The long edge the preview is drawn at now, and the one that suits the stage (see `settleSize`).
+    @ObservationIgnored private var longEdge = 1280
+    @ObservationIgnored private var stageEdge = 1280
+    @ObservationIgnored private var sharpen: Task<Void, Never>?
+    @ObservationIgnored private var aspect = OutputAspect.landscape
     let layer = CALayer()
 
     private var player: AVPlayer?
     private var videoOutput: AVPlayerItemVideoOutput?
     private var media: MediaInput?
+    /// `media` before the crop's turn.
+    private var unturned: MediaInput?
     /// For stills there is no player: playback runs on this clock.
     @ObservationIgnored private var stillClockStart: CFTimeInterval?
     @ObservationIgnored private var stillClockOrigin: Double = 0
@@ -106,8 +116,7 @@ public final class PreviewController {
         let media: MediaInput
         var player: AVPlayer?
         var videoOutput: AVPlayerItemVideoOutput?
-        var frameGenerator: AVAssetImageGenerator?
-        var pausedFetch = 0
+        var frameFetcher: PausedFrameFetcher?
         var lastInput: CVPixelBuffer?
 
         init(url: URL, media: MediaInput) {
@@ -147,10 +156,51 @@ public final class PreviewController {
         outputPool = pool
     }
 
-    /// Resizes the preview to the export aspect, with a long edge of at most 1280 px.
+    /// Resizes the preview to the export aspect, with a long edge of at most `longEdge` px.
     public func setAspect(_ aspect: OutputAspect) {
+        self.aspect = aspect
+        resize()
+    }
+
+    /// The stage's long edge on screen, in device pixels. A paused preview is drawn at the smallest
+    /// of 1280, 1920 and 2560 px that covers it: a 1280 px picture stretched over a larger stage
+    /// broke a device's thin rim into dashes.
+    func setStagePixels(_ pixels: CGFloat) {
+        // A stage up to 15% over a step keeps it: stretched that little, nothing shows.
+        let edge = [1280, 1920, 2560].first { CGFloat($0) * 1.15 >= pixels } ?? 2560
+        guard edge != stageEdge else { return }
+        stageEdge = edge
+        settleSize()
+    }
+
+    /// Playing, the preview is drawn at 1280 px, which holds 60 fps; larger costs frames (1920 px
+    /// fell to the 40s in a fold, 2560 px to 30). Paused, it sharpens to the stage's size, once
+    /// the pause has lasted: a renderer is remade for each size, too much for a pause that a
+    /// seek or the next play follows at once.
+    private func settleSize() {
+        sharpen?.cancel()
+        sharpen = nil
+        if isPlaying {
+            setLongEdge(1280)
+        } else if stageEdge != longEdge {
+            sharpen = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled, let self, !self.isPlaying else { return }
+                self.setLongEdge(self.stageEdge)
+            }
+        }
+    }
+
+    private func setLongEdge(_ edge: Int) {
+        guard edge != longEdge else { return }
+        longEdge = edge
+        resize()
+    }
+
+    private func resize() {
         let full = aspect.size(.hd1080)
-        let scale = min(1.0, 1280.0 / Double(max(full.width, full.height)))
+        // (Up to 1280 px an aspect smaller than that is drawn at its own size, as before.)
+        let scale = min(1.0, 1280.0 / Double(max(full.width, full.height))) * Double(longEdge) / 1280
         let w = Int((Double(full.width) * scale / 2).rounded()) * 2
         let h = Int((Double(full.height) * scale / 2).rounded()) * 2
         guard w != width || h != height else { return }
@@ -232,6 +282,10 @@ public final class PreviewController {
     }
     /// "Phone" or "Tablet", from the input's aspect ratio.
     public var deviceName: String { media?.deviceName ?? "Phone" }
+    /// The iPad Pro a tablet-shaped recording plays on ("iPad Pro 11\"" or "iPad Pro 13\"").
+    public var tabletName: String { media?.tabletName ?? "iPad Pro" }
+    /// The same, for an extra device track.
+    public func extraTabletName(_ id: UUID) -> String { extraStates[id]?.media.tabletName ?? "iPad Pro" }
 
     /// Loads a recording (as edited, when `edits` is given). Keeps the playhead when reloading
     /// the same file after an edit.
@@ -260,9 +314,13 @@ public final class PreviewController {
         let oldTrim = (start: trimStart, end: trimEnd, duration: duration)
         pause()
         error = nil
+        let began = CACurrentMediaTime()
         let media: MediaInput
         do {
-            media = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            let loaded = try await MediaInput.load(footage, stillDuration: stillDuration, edits: edits)
+            unturned = loaded
+            media = loaded.turned(crop.turns)
+            previewLog.info("load: \(footage.clips.count) clips joined in \(Int((CACurrentMediaTime() - began) * 1000)) ms")
         } catch {
             self.error = describeError(error)
             return false
@@ -288,15 +346,17 @@ public final class PreviewController {
             self.videoOutput = nil
             switch media.kind {
             case .still(let image):
-                self.filmstrip = [image]
+                self.filmstrip = [CropSettings.turn(image, by: media.extraTurns)]
                 self.lastInput = makeIOSurfaceBuffer(from: image)
             case .video(let asset, let track):
-                let (size, transform) = try await track.load(.naturalSize, .preferredTransform)
+                let (size, transform, fps) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
+                self.frameRate = fps > 1 ? Double(fps) : 30
                 let shown = size.applying(transform)
-                self.videoSize = CGSize(width: abs(shown.width), height: abs(shown.height))
+                self.videoSize = media.extraTurns % 2 == 1 ? CGSize(width: abs(shown.height), height: abs(shown.width))
+                    : CGSize(width: abs(shown.width), height: abs(shown.height))
                 // After an edit, keep the old frames on screen until the new ones are ready.
                 if resume == nil { self.filmstrip = [] }
-                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration) }
+                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration).map { CropSettings.turn($0, by: media.extraTurns) } }
                 let item = AVPlayerItem(asset: asset)
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
                 item.add(output)
@@ -328,6 +388,7 @@ public final class PreviewController {
             }
             self.time = 0
             try makeRenderer()
+            previewLog.info("load: ready in \(Int((CACurrentMediaTime() - began) * 1000)) ms, \(Int(self.videoSize.width))×\(Int(self.videoSize.height))")
             scheduleMusicRebuild(delay: 0)
             if let resume {
                 seek(to: resume)
@@ -367,7 +428,17 @@ public final class PreviewController {
 
     public func setCrop(_ crop: CropSettings) {
         guard crop != self.crop else { return }
+        let turned = crop.turns != self.crop.turns
         self.crop = crop
+        if turned, let unturned, let old = media {
+            // Footage recorded sideways, turned: the picture and everything about its shape.
+            let new = unturned.turned(crop.turns)
+            media = new
+            poster = new.poster
+            if (new.extraTurns + old.extraTurns) % 2 == 1 { videoSize = CGSize(width: videoSize.height, height: videoSize.width) }
+            let by = (new.extraTurns + 4 - old.extraTurns) % 4
+            filmstrip = filmstrip.map { CropSettings.turn($0, by: by) }
+        }
         try? makeRenderer()
         renderCurrent()
     }
@@ -424,6 +495,8 @@ public final class PreviewController {
             list.append(handoff)
         }
         renderer?.setTransitions(transitions: list)
+        let hidden = edits?.hiddenRanges(trimStart: trimStart, lead: introLead) ?? (starts: [], ends: [])
+        renderer?.setPrimaryHidden(starts: hidden.starts, ends: hidden.ends)
     }
 
     public func setCameraShots(_ shots: [CameraShot]) {
@@ -619,7 +692,8 @@ public final class PreviewController {
     public func videoFrames(at times: [Double], maxSize: CGFloat = 240) async -> [CGImage?] {
         switch media?.kind {
         case .still(let image)?:
-            return times.map { _ in image }
+            let turned = CropSettings.turn(image, by: media?.extraTurns ?? 0)
+            return times.map { _ in turned }
         case .video(let asset, _)?:
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -633,10 +707,17 @@ public final class PreviewController {
             for await result in gen.images(for: requests) {
                 if let img = try? result.image { byTime[key(result.requestedTime)] = img }
             }
-            return requests.map { byTime[key($0)] }
+            let turns = media?.extraTurns ?? 0
+            return requests.map { byTime[key($0)].map { CropSettings.turn($0, by: turns) } }
         case nil:
             return times.map { _ in nil }
         }
+    }
+
+    /// The lens blur Focus that makes what is at frame position (x, y) (0...1) sharp at the
+    /// playhead: the nearest device there. Nil where no device is.
+    public func focusAt(x: Float, y: Float) -> Float? {
+        renderer?.focusAt(t: outputTime(at: time), x: x, y: y)
     }
 
     public func framePoint(x: Float, y: Float) -> CGPoint? {
@@ -738,7 +819,7 @@ public final class PreviewController {
     }
 
     private func pushFolds() {
-        renderer?.setFoldMarkers(markers: primaryFolds.map { $0.marker(trimStart: origin) })
+        renderer?.setFoldMarkers(markers: primaryFolds.playing(on: style.deviceSize).map { $0.marker(trimStart: origin) })
     }
 
     private func pushOuterScreenInfo() {
@@ -850,21 +931,11 @@ public final class PreviewController {
                   case .video(let asset, _) = state.media.kind else { continue }
             // Just short of the end, as for the main recording (fetchPausedFrame).
             let local = max(0, min(time - track.start + track.sourceIn, state.media.duration - 1.0 / 120))
-            if state.frameGenerator == nil {
-                let gen = AVAssetImageGenerator(asset: asset)
-                gen.appliesPreferredTrackTransform = false
-                gen.requestedTimeToleranceBefore = .zero
-                gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
-                state.frameGenerator = gen
-            }
-            guard let gen = state.frameGenerator else { continue }
-            state.pausedFetch += 1
-            let req = state.pausedFetch
+            if state.frameFetcher == nil { state.frameFetcher = PausedFrameFetcher(asset: asset) }
+            guard let fetcher = state.frameFetcher else { continue }
             let t = CMTime(seconds: local, preferredTimescale: 600)
-            Task {
-                guard let image = try? await gen.image(at: t).image,
-                      req == state.pausedFetch, !self.isPlaying,
-                      let pb = makeIOSurfaceBuffer(from: image) else { return }
+            fetcher.fetch(t) { [weak self, weak state] image in
+                guard let self, let state, !self.isPlaying, let pb = makeIOSurfaceBuffer(from: image) else { return }
                 state.lastInput = pb
                 self.renderCurrent()
             }
@@ -910,11 +981,15 @@ public final class PreviewController {
         let rippleChanged = newStyle.rippleSize != style.rippleSize
             || newStyle.rippleColor != style.rippleColor
             || newStyle.rippleAutoColor != style.rippleAutoColor
+            || newStyle.rippleShape != style.rippleShape || newStyle.rippleOpacity != style.rippleOpacity
             || newStyle.hideIndicators != style.hideIndicators
         // An outro over the app places its words by where the device rests.
         let sideChanged = cards.background == .product && cards.outro && newStyle.deviceX != style.deviceX
+        // A laptop plays its lid keys, a foldable its folds.
+        let foldsChanged = newStyle.deviceSize.isLaptop != style.deviceSize.isLaptop
         style = newStyle
         renderer?.setStyle(style: rendered(newStyle))
+        if foldsChanged { pushFolds() }
         if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
         if sideChanged {
             pushOverlays()
@@ -960,6 +1035,9 @@ public final class PreviewController {
     }
 
     /// How fast the preview plays (0.5 = half speed). Only the preview: exports play at 1.
+    /// The recording's frame rate, for stepping one frame at a time.
+    public private(set) var frameRate: Double = 30
+
     public var playbackRate: Float = 1 {
         didSet {
             guard playbackRate != oldValue else { return }
@@ -985,6 +1063,7 @@ public final class PreviewController {
         // From the start at the end, or outside what plays (footage the trim leaves out).
         if time >= playEnd - 0.05 || !isPlayable(time) { seek(to: playStart) }
         isPlaying = true
+        settleSize()
         startClocks()
         syncExtraPlayers(to: time)
         syncMusic()
@@ -1024,6 +1103,7 @@ public final class PreviewController {
         isPlaying = false
         for st in extraStates.values { st.player?.pause() }
         musicPlayer?.pause()
+        settleSize()
     }
 
     private func startStillClock() {
@@ -1063,30 +1143,19 @@ public final class PreviewController {
         syncMusic()
     }
 
-    private var frameGenerator: AVAssetImageGenerator?
-    private var pausedFetch = 0
+    private var frameFetcher: PausedFrameFetcher?
 
     /// The player's video output does not hand over frames for seeks made while paused, so when
-    /// scrubbing decode the frame at the playhead directly. Only the latest request is applied.
+    /// scrubbing decode the frame at the playhead directly. Only the newest request is decoded.
     private func fetchPausedFrame() {
         guard case .video(let asset, _)? = media?.kind else { return }
-        if frameGenerator?.asset !== asset {
-            let gen = AVAssetImageGenerator(asset: asset)
-            gen.appliesPreferredTrackTransform = false // the renderer applies the rotation itself
-            gen.requestedTimeToleranceBefore = .zero
-            gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
-            frameGenerator = gen
-        }
-        guard let gen = frameGenerator else { return }
-        pausedFetch += 1
-        let request = pausedFetch
+        if frameFetcher?.generator.asset !== asset { frameFetcher = PausedFrameFetcher(asset: asset) }
+        guard let fetcher = frameFetcher else { return }
         // Past the recording's end (device tracks run on), its last frame, as export holds it:
         // asked for a later time, an edited recording gives a black frame and a plain one none.
         let t = CMTime(seconds: min(videoTime(at: time), max(0, primaryDuration - 1.0 / 120)), preferredTimescale: 600)
-        Task {
-            guard let image = try? await gen.image(at: t).image,
-                  request == self.pausedFetch, !self.isPlaying,
-                  let pb = makeIOSurfaceBuffer(from: image) else { return }
+        fetcher.fetch(t) { [weak self] image in
+            guard let self, !self.isPlaying, let pb = makeIOSurfaceBuffer(from: image) else { return }
             self.lastInput = pb
             self.renderCurrent()
         }
@@ -1113,7 +1182,36 @@ public final class PreviewController {
         var s = s
         s.motionDelay = cards.motionDelay
         s.bgLoop = Float(cardTiming.total)
+        if scenePlayback != nil {
+            // As exported: the scene is the picture, with no lens, glow or vignette over it.
+            s.lensBlur = 0
+            s.bloom = 0
+            s.vignette = 0
+        }
         return s
+    }
+
+    /// The pre-rendered scene the recordings play in (nil: the 3D devices), as `ExportOptions.scene`.
+    public private(set) var scene: SceneOptions?
+    @ObservationIgnored private var scenePlayback: ScenePlayback?
+
+    public func setScene(_ options: SceneOptions?) async {
+        guard options != scene else { return }
+        var problem: String?
+        if options?.pack != scene?.pack {
+            scenePlayback = nil
+            if let options {
+                do {
+                    scenePlayback = try await ScenePlayback.open(try ScenePack.load(options.pack))
+                } catch {
+                    problem = describeError(error)
+                }
+            }
+        }
+        scene = options
+        renderer?.setStyle(style: rendered(style))
+        renderCurrent()
+        if let problem { self.error = problem }
     }
 
     /// Everything timed from the trim, after it changes.
@@ -1206,6 +1304,7 @@ public final class PreviewController {
             if isPlaying, videoOutput.hasNewPixelBuffer(forItemTime: itemTime),
                let pb = videoOutput.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: nil) {
                 lastInput = pb
+                frameFetcher?.invalidate()
             }
         }
         guard let input = lastInput else { return }
@@ -1220,6 +1319,7 @@ public final class PreviewController {
                     if isPlaying, out.hasNewPixelBuffer(forItemTime: it),
                        let pb = out.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: nil) {
                         st.lastInput = pb
+                        st.frameFetcher?.invalidate()
                     }
                 }
                 guard time >= track.start - 0.02, time <= track.start + track.duration + 0.02 else { return nil }
@@ -1238,7 +1338,15 @@ public final class PreviewController {
             // own time for this moment, so it stays in step past a cut, a freeze or a speed change.
             let outerPb = try outerScreen.map { try $0.frame(at: max(0, (edits?.sourceTime(at: time) ?? time) + outerVideoOffset)) }
             let outerPtr = try outerPb.map(ioSurfacePointer) ?? 0
-            if visibleExtras.isEmpty && outerPtr == 0 {
+            if let scenePlayback, let media {
+                var sources: [(track: DeviceTrack, source: ScenePlayback.Source)] = []
+                for (i, track) in visibleExtras.enumerated() {
+                    guard let st = extraStates[track.id] else { continue }
+                    sources.append((track, .init(media: st.media, crop: track.crop, buffer: extraBuffers[i])))
+                }
+                try scenePlayback.draw(renderer, t: t, main: .init(media: media, crop: crop, buffer: input), extras: sources,
+                                       options: scene, output: out)
+            } else if visibleExtras.isEmpty && outerPtr == 0 {
                 try renderer.renderFrameWithBackground(t: t, frameDuration: 1.0 / 60, maxSamples: 6,
                                                        inputSurface: ioSurfacePointer(input),
                                                        backgroundSurface: bgPtr,
@@ -1324,6 +1432,24 @@ final class PreviewNSView: NSView {
         CATransaction.setDisableActions(true)
         layer.frame = bounds
         CATransaction.commit()
+        reportStagePixels()
+    }
+
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        reportStagePixels()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        reportStagePixels()
+    }
+
+    /// Tells the controller how large the picture is on screen, so it's drawn sharp enough for it.
+    /// Not while a window edge is being dragged: a new size remakes the renderer.
+    private func reportStagePixels() {
+        guard let window, !inLiveResize, controller?.layer.superlayer === layer else { return }
+        controller?.setStagePixels(max(bounds.width, bounds.height) * window.backingScaleFactor)
     }
 
     override func viewDidMoveToWindow() {
@@ -1346,6 +1472,7 @@ final class PreviewNSView: NSView {
         layer.frame = bounds
         self.layer?.addSublayer(layer)
         CATransaction.commit()
+        reportStagePixels()
     }
 
     @objc private func step(_ link: CADisplayLink) {
@@ -1375,4 +1502,56 @@ public struct PreviewView: NSViewRepresentable {
     }
 
     public func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+
+/// Decodes paused frames one at a time, newest first. Every seek asked for a frame and the
+/// generator works through its requests in order, so a drag (dozens of seeks a second, most
+/// to the same moment) left the preview tens of seconds behind on large recordings.
+@MainActor
+final class PausedFrameFetcher {
+    let generator: AVAssetImageGenerator
+    private var busy = false
+    private var wanted: CMTime?
+    /// The time of the frame last handed over: asking for it again does nothing.
+    private var shown: CMTime?
+
+    init(asset: AVAsset) {
+        let gen = AVAssetImageGenerator(asset: asset)
+        gen.appliesPreferredTrackTransform = false // the renderer applies the rotation itself
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 60)
+        generator = gen
+    }
+
+    /// Forgets the frame shown (it was replaced, say by playback), so the next ask decodes.
+    func invalidate() { shown = nil }
+
+    /// Asks for the frame at `t`; `deliver` gets it unless a newer ask came in meanwhile.
+    func fetch(_ t: CMTime, deliver: @escaping @MainActor (CGImage) -> Void) {
+        if !busy, t == shown { return }
+        wanted = t
+        guard !busy else { return }
+        run(deliver)
+    }
+
+    private func run(_ deliver: @escaping @MainActor (CGImage) -> Void) {
+        guard let t = wanted else { return }
+        wanted = nil
+        busy = true
+        let asked = CACurrentMediaTime()
+        let gen = generator
+        Task { @MainActor in
+            let image = try? await gen.image(at: t).image
+            let ms = Int((CACurrentMediaTime() - asked) * 1000)
+            if ms > 150 { previewLog.info("paused frame at \(t.seconds) s took \(ms) ms") }
+            busy = false
+            if let next = wanted, next != t {
+                run(deliver) // overtaken: skip this one, decode the newest
+            } else {
+                wanted = nil
+                if let image { shown = t; deliver(image) }
+            }
+        }
+    }
 }

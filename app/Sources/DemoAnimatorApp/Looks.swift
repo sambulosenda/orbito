@@ -29,6 +29,7 @@ struct Look: Identifiable {
         s.shadowDistance = d.shadowDistance
         s.shadowTinted = d.shadowTinted
         s.shadowTint = d.shadowTint
+        s.stage = d.stage
         adjust(&s)
         return s
     }

@@ -136,18 +136,22 @@ final class CardTests: XCTestCase {
             try? FileManager.default.removeItem(at: clip)
             let done = expectation(description: "export")
             Task {
-                try await writeVideo(width: 600, height: 1300, seconds: 2, to: clip)
-                var options = ExportOptions()
-                options.preset = .hd1080
-                options.codec = .h264
-                options.fps = 30
-                options.aspect = .portrait
-                options.motion = .static
-                options.cards = c
-                let file = URL(fileURLWithPath: out).appendingPathComponent("card.mp4")
-                try? FileManager.default.removeItem(at: file)
-                _ = try await Exporter().export(input: clip, output: file, options: options)
-                done.fulfill()
+                defer { done.fulfill() }
+                do {
+                    try await writeVideo(width: 600, height: 1300, seconds: 2, to: clip)
+                    var options = ExportOptions()
+                    options.preset = .hd1080
+                    options.codec = .h264
+                    options.fps = 30
+                    options.aspect = .portrait
+                    options.motion = .static
+                    options.cards = c
+                    let file = URL(fileURLWithPath: out).appendingPathComponent("card.mp4")
+                    try? FileManager.default.removeItem(at: file)
+                    _ = try await Exporter().export(input: clip, output: file, options: options)
+                } catch {
+                    XCTFail("\(error)")
+                }
             }
             wait(for: [done], timeout: 120)
         }

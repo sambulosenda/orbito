@@ -1,7 +1,7 @@
 import AnimatorKit
 import AppKit
 
-/// Videos of an app with no one playing it: Orbito gets the app onto a simulator and readies
+/// Videos of an app with no one playing it: Bezelcut gets the app onto a simulator and readies
 /// it, finds what to show by reading its screens (TakePlanner: its main button, its tabs),
 /// records a clean take of that, and makes a finished video of the take for each destination.
 extension AgentBridge {
@@ -44,7 +44,7 @@ extension AgentBridge {
             throw Refusal("NOT_FOUND", "\(bundle) isn't installed on \(device.name).")
         }
         guard let hands = await hands(for: device) else {
-            throw Refusal("FAILED", "\(device.name) can't be touched from here: this copy of Orbito was built without the iOS Simulator SDK.")
+            throw Refusal("FAILED", "\(device.name) can't be touched from here: this copy of Bezelcut was built without the iOS Simulator SDK.")
         }
         let screen: SimulatorScreen
         do { screen = try await hands.screen() } catch { throw Refusal("FAILED", "\(error)") }
@@ -125,7 +125,7 @@ extension AgentBridge {
                 first = next
                 if steady { break }
             }
-            // A phone's app drawn sideways: the Simulator's been turned (Orbito can't turn an
+            // A phone's app drawn sideways: the Simulator's been turned (Bezelcut can't turn an
             // iPhone back), and every video would show the phone lying on its side.
             if !device.isDuo, device.name.localizedCaseInsensitiveContains("iphone"), TakePlanner.isSideways(first) {
                 say("stopped: \(device.name) is turned on its side")
@@ -146,7 +146,7 @@ extension AgentBridge {
                         try? await tap(cancel, noted: false)
                     }
                     say("stopped: the App Store's sign-in or purchase sheet opened")
-                    throw Refusal("PURCHASE_SHEET", "\(app.name) opened the App Store's sign-in or purchase sheet, so Orbito stopped (it never buys or signs in). Start it past its paywall, or record it yourself.")
+                    throw Refusal("PURCHASE_SHEET", "\(app.name) opened the App Store's sign-in or purchase sheet, so Bezelcut stopped (it never buys or signs in). Start it past its paywall, or record it yourself.")
                 }
                 guard tree.app != bundle, let allow = TakePlanner.allowButton(in: tree) else { return tree }
                 say("answered “\(allow.label ?? "")” to an alert")
@@ -349,7 +349,7 @@ extension AgentBridge {
         }
 
         // What to show, chosen by Claude (TakeBrain) when Claude Code is here: it reads each
-        // screen and asks for one move at a time; Orbito makes the move, refuses what it never
+        // screen and asks for one move at a time; Bezelcut makes the move, refuses what it never
         // does by itself, and keeps the moves that led somewhere a video can show.
         var current = home
         var saidHeadline: String?
@@ -523,7 +523,7 @@ extension AgentBridge {
             if steps.isEmpty, home.below > 0 { steps.append(.scroll) }
         }
         guard !steps.isEmpty else {
-            throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Orbito may go by itself (it never buys, signs in, deletes or saves). Play it with gesture and record instead.")
+            throw Refusal("NOTHING_TO_SHOW", "\(app.name)'s first screen has no button or tab that leads anywhere Bezelcut may go by itself (it never buys, signs in, deletes or saves). Play it with gesture and record instead.")
         }
         let headline = (args["headline"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? saidHeadline ?? ownHeadline
 
@@ -584,7 +584,7 @@ extension AgentBridge {
         // (The taps are found first, then the pass runs; with first pass turned off, nothing comes.)
         var waited = 0
         while model.detectingTaps, waited < 300 { try await Task.sleep(for: .milliseconds(100)); waited += 1 }
-        // The taps were Orbito's own: each is on the control it read off the app, named as the
+        // The taps were Bezelcut's own: each is on the control it read off the app, named as the
         // app names it, rather than what the picture seems to show there.
         model.knownControls = tapped
         await model.findTapTargets()

@@ -1,4 +1,56 @@
-# What's new in Orbito
+# What's new in Bezelcut
+
+## Orbito is now Bezelcut, December 2026
+
+- **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
+
+## 1.8.1, 19 December 2026
+
+- **Cleaner toolbar and inspector**: One `Export…` button in the top bar alongside `Style | Edit` and `Auto-Create…`, secondary clip tools (`Freeze Frame`, `Trim Pauses…`, `Delete Clip`) tucked into a menu on compact widths, stronger contrast on bright background tiles such as `Oak`, one active selection ring across Stage and Scene, and asynchronous photo thumbnails.
+- **Smoother 60 fps playback**: Playhead updates are isolated to the overlays that need them instead of re-evaluating unrelated inspector and canvas views on every frame.
+- **Built-in problem reporting**: `Help › Report a Problem…` opens a prefilled email with your Bezelcut version, macOS version and Mac model, and finished free exports keep the watermark upgrade option and licence terms beside the export summary.
+- **Fixes**: Changes made right after Undo or Redo are no longer dropped, Return in the window picker only fires while picking, screen heading detection measures inked glyph height so wide paragraphs no longer outrank titles on macOS 26, and the local agent bridge enforces message limits without blocking background threads.
+
+## 1.8, 18 December 2026
+
+- **Gaps and tracks on the timeline**: ⌫ deletes a clip and leaves a gap, where the background shows with the device out of the frame; ⇧⌫ closes it up. Drag a clip onto another device track or a new one, and slide clips in time with the Position tool (P) without moving their neighbours.
+- **Edit from the keyboard**: ↑ and ↓ jump between cuts, ⇧↑ and ⇧↓ between taps, , and . nudge, J, K and L shuttle, ⌥[ and ⌥] trim to the playhead, and ⇧⌘B splits every track at once.
+- **Text and caption presets**: 21 title looks and 14 caption looks, each with its own animation, in a grid of previews. Karaoke, Social, Highlighter, Neon and more for captions; save any look as your own and apply it to every title.
+- **More ways to style a title**: A box hugging each line, background opacity and corners, an inside border, gradients for the letters and the background, and all capitals.
+- **Tap shapes and sideways footage**: Taps can show as a ripple, a dot or a ring at any opacity, and Crop Edges turns a recording a quarter at a time, with its taps, blurs and crop turning with it.
+- **A timeline that leaves the preview its room**: With many tracks the timeline stops at about half the window and its tracks scroll, so the preview no longer shrinks to a sliver.
+- **More for agents**: Agents can see what you've selected and where the playhead is, take you to a clip, show their progress in the toolbar, check their own camera motion, edit the recording's taps, blurs and crop, key custom camera and device moves, edit caption lines, and export part of the video, a quick preview, 1440p, HEVC or a bitrate cap.
+- **Fixes**: A hidden device no longer leaves its glow behind on a card, confetti and other bursts are no longer read as taps, an end card keeps its line when a board is made again, and titles accept New York, SF Pro Rounded and SF Mono.
+
+## 1.7, 16 December 2026
+
+- **Click a window to record it**: Record Window or Screen (⇧⌘R) puts brackets over the window under your pointer: click it, and recording starts after a two-second countdown you can cancel. A red outline and a REC chip with Stop show what's being recorded. Space records the whole screen, with your desktop icons hidden if you like, and Record Again (⌥⌘R) goes straight back to the last window.
+- **New takes join the project you have open**: A recording stopped while a project is open goes onto its timeline at the playhead, with its clicks, pointer and keystrokes, instead of opening a new project.
+- **Apple's own iPhone 18 Pro and OLED MacBook Pro**: both drawn from Apple's 3D models, in every finish, with the camera glass and the keyboard as Apple shows them.
+- **More devices**: iPhone 17 and iPhone Air, iPad Pro 11" and 13" at their true sizes, iMac 24" in seven colours and MacBook Pro 16"; the iPhone Duo's back, hinge and frame rebuilt to Apple's launch film.
+- **Smoother timeline editing**: clips slide apart as you drag one, ⌫ deletes the picked clip, the timeline follows the playhead when zoomed in, hovering no longer stops playback (S turns skimming off), and trimming a clip snaps to the playhead, cuts, taps and titles.
+- **A sharper, quicker preview**: paused frames are drawn at the stage's size, and scrubbing a large recording keeps up instead of lagging behind.
+- **Settings, reworked**: a cleaner window for your licence, the agent connection and device frames.
+
+## 1.6.1, 14 December 2026
+
+- **Motion blur on the iPhone Duo's fold**: with Motion Blur on, the half that swings now blurs as it turns, as a laptop's lid already did. Before, a fold stayed sharp however fast it moved.
+
+## 1.6, 14 December 2026
+
+- **Open and close the MacBook lid**: key the lid angle on the timeline, from Motion › Lid, so a laptop opens onto your app or shuts at the end. The screen lights the keyboard as it closes, and a shut lid stays sharp with depth blur on.
+- **iPhone Duo folds with both screens lit**: as the phone opens or shuts, both screens stay on through the turn instead of going dark, the half that swings away dims as it turns, and the phone settles with a small wobble when it lands.
+- **Agents and the command line**: an agent can key the lid (edit_timeline op lid), and demo-animator-cli takes --lid.
+
+## 1.5, 13 December 2026
+
+- **3D studio desks**: seven architectural desk templates — Epic Concrete, Warm Desk, Daylight Desk, Obsidian Desk, Golden Loft, Midnight Studio and Ecosystem Desk — with lighting moods (Auto, Daylight, Golden Hour, Night) and toggleable desk props (peripherals, lamp, plant and wall art).
+- **Studio Display and Ecosystem Desk**: a procedural Studio Display joins MacBook, iPhone, iPad, Android and Apple Watch. Ecosystem Desk pairs a Studio Display or MacBook with a companion iPhone docked on a MagSafe stand and cuts between both screens.
+- **Four new moving backgrounds**: Silk (satin folds) and Flow (marbling ink) built from your background's own colours, plus Rays (soft light beams) and Horizon (a glowing grid floor), all looping cleanly over the whole video with an Intensity control.
+- **Whole-frame film grain and vignette**: Grain moves to Scene › Effects and can cover the device and titles as well as the backdrop. A new Vignette (amount and softness) frames the centre while leaving titles in front clear. Both stay off transparent exports.
+- **Straight template**: a dead-straight, front-on starting point with no turn or tilt.
+- **Studio Display XDR**: a second display on a stand, in Silver and Black, in the Realistic look and as a drawn frame in the Flat look.
+- **New icon**: a frosted-glass frame cut by a slanted gap. The small mark on free exports is the same frame.
 
 ## 1.4, 11 December 2026
 
@@ -13,10 +65,10 @@
 
 ## 1.3, 9 December 2026
 
-- **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Orbito still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
-- **Your app is left as it was found**: what Orbito changes while it plays your app (a puzzle half solved, a setting switched) is put back before the take and when it's done.
-- **Callouts say what was tapped**: on a take Orbito played itself, a callout is named as your app names the control, not read off the picture.
-- **Device frames for the Flat look**: twelve devices drawn by Orbito, picked to fit the recording. Apple's own device pictures can be added in Settings › Device Frames from a folder you choose.
+- **Make Videos of My App thinks before it taps (Beta)**: with Claude Code installed, Claude reads each screen of your app and chooses what to show: it taps, types, scrolls, and takes back a move that led nowhere, then gives the video its headline. Where an app draws things it gives no names to (a game, a canvas), it looks at a picture of the screen and taps what it sees. Bezelcut still makes every touch itself and still never buys, signs in, deletes or saves. Without Claude Code it chooses by its own rules, as before.
+- **Your app is left as it was found**: what Bezelcut changes while it plays your app (a puzzle half solved, a setting switched) is put back before the take and when it's done.
+- **Callouts say what was tapped**: on a take Bezelcut played itself, a callout is named as your app names the control, not read off the picture.
+- **Device frames for the Flat look**: twelve devices drawn by Bezelcut, picked to fit the recording. Apple's own device pictures can be added in Settings › Device Frames from a folder you choose.
 - **Realistic devices**: edges and creases shade themselves, a device throws a soft contact shadow, and the Soft studio lights from softboxes at the sides. The watch band is smooth at 4K.
 - **Notes**: a chat in the inspector edits the open project. Say what should change, see it before and after, and pick a take.
 - **Keyframes**: each value of a custom move keeps its own keyframes, with a graph and its own lanes on the timeline.
@@ -25,8 +77,8 @@
 
 ## 1.2, 7 December 2026
 
-- **Make Videos of My App (Beta)**: open your app on a Simulator and Orbito plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
-- **A welcome window**: Orbito opens on a window that starts a video, opens a file or a recent project. A new project opens straight into the editor, so you can choose its look before there's a recording.
+- **Make Videos of My App (Beta)**: open your app on a Simulator and Bezelcut plays it by itself: it gets past the first-run screens, tries what the app does, records a take and makes a reel, an App Store preview and a website video. It never buys, signs in, deletes or saves, and when it can't go on it stops and says why.
+- **A welcome window**: Bezelcut opens on a window that starts a video, opens a file or a recent project. A new project opens straight into the editor, so you can choose its look before there's a recording.
 - **The camera shows what a tap did**: after a tap that opens a new screen, the camera pulls back to show it whole. Close-ups stay sharp, never magnifying a recording past its own pixels, and fast moves blur as one.
 - **Reels**: a reel is 15 seconds with its end card, and opens on its words.
 - **App Store previews**: one that comes out just short of 15 seconds holds its ending until it's long enough to export.
@@ -52,7 +104,7 @@
 - **A review before you export**: Share mode says how many things to check first, in every shape you export, with Show… and Polish Whole Video.
 - **Slip and roll**: ⌥-drag a clip to show an earlier or later part of its recording in the same place, or ⌥-drag a cut to move it without changing the video's length (also right-click › Slip).
 - **Cut to the music**: music shows its beats and bars on the timeline, and cuts, titles and camera moves snap to them. Insert › Snap to the Beat lines the video up with the music in one step, and Polish does too when there's music.
-- **App Store previews** of the wrong length ask before they're exported, and the "Made with Orbito" mark sits in the corner of one.
+- **App Store previews** of the wrong length ask before they're exported, and the "Made with Bezelcut" mark sits in the corner of one.
 - **Agent tools** see the video: they render any frame or a contact sheet of the whole video as the export draws it, and review a saved project with the same checks as the app.
 - The Midnight template keeps the device clear of the frame's top in 16:9, and a floating device clear of its top and bottom.
 - The start screen shows only what you can do there.
@@ -60,7 +112,7 @@
 
 ## 1.0, 28 November 2026
 
-The first release. Orbito turns a screen recording of your app into a demo video on a 3D phone, on your Mac.
+The first release. Bezelcut turns a screen recording of your app into a demo video on a 3D phone, on your Mac.
 
 - **A first pass on every recording**: long pauses shrink to a second, zooms go where you tapped, and the phone leaves at the end. One Undo brings back the plain recording.
 - **39 motions, 6 looks and 7 templates**, each one a starting point you can change.
@@ -68,7 +120,7 @@ The first release. Orbito turns a screen recording of your app into a demo video
 - **Camera moves**: orbit, push in, pull back, sweep, or zoom to a box you draw, with keyframes when you want them.
 - **Privacy**: emails, phone numbers, keys and card numbers found in the recording and blurred, all on your Mac.
 - **Every shape at once**: 16:9, 9:16, 4:5, 1:1 and App Store previews, up to 4K at 60 fps, plus GIF and PNG stills.
-- **Agent tools**: an MCP server, so Claude, Cursor, ChatGPT and VS Code can make videos with Orbito.
-- **Free to use**, with a small "Made with Orbito" mark on exports. A $49 licence removes it on up to three Macs.
+- **Agent tools**: an MCP server, so Claude, Cursor, ChatGPT and VS Code can make videos with Bezelcut.
+- **Free to use**, with a small "Made with Bezelcut" mark on exports. A $49 licence removes it on up to three Macs.
 
-Orbito 1.0 needs macOS 14 or later on a Mac with Apple silicon. New versions arrive through the app's update check.
+Bezelcut 1.0 needs macOS 14 or later on a Mac with Apple silicon. New versions arrive through the app's update check.

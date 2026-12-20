@@ -9,6 +9,8 @@ struct CanvasView: View {
     /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
     private let showsTimeline: Bool
     @State private var dropTargeted = false
+    /// The canvas column's height, preview and timeline together: the timeline takes at most part of it.
+    @State private var columnHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
@@ -39,13 +41,29 @@ struct CanvasView: View {
                                 ZoomAreaDrawer()
                             } else if !model.addingTaps {
                                 ZStack {
-                                    if model.posingCamera {
-                                        CanvasCamera(preview: preview)
-                                    } else {
-                                        CanvasDevice(preview: preview)
+                                    // A rendered scene has no device to move and no camera to pose.
+                                    if model.scene == nil {
+                                        if model.posingCamera {
+                                            CanvasCamera(preview: preview)
+                                        } else {
+                                            CanvasDevice(preview: preview)
+                                        }
                                     }
                                     CanvasTitles(preview: preview)
-                                    CanvasAreas(preview: preview)
+                                    if model.scene == nil { CanvasAreas(preview: preview) }
+                                }
+                            }
+                        }
+                        .overlay {
+                            if model.pickingFocus {
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .contentShape(Rectangle())
+                                        .onTapGesture(coordinateSpace: .local) { p in
+                                            model.focus(at: preview, x: p.x / geo.size.width, y: p.y / geo.size.height)
+                                        }
+                                        .hoverCursor(.crosshair)
+                                        .help("Click what should be sharp")
                                 }
                             }
                         }
@@ -167,12 +185,13 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil && showsTimeline {
-                TimelinePanel(preview: preview)
+                TimelinePanel(preview: preview, available: columnHeight)
             } else if model.input != nil {
                 // Style and Share have no timeline: a way to play and to look through the video.
                 PlaybackBar(preview: preview)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
     }
 }
 
@@ -185,7 +204,7 @@ struct EmptyCanvas: View {
     @Environment(ZeroTouchRun.self) private var run
 
     /// As Matte's empty project: the editor round it, and in the middle one dashed card to drop a
-    /// recording on, with the two ways to get one; under it, an app Orbito can play by itself.
+    /// recording on, with the two ways to get one; under it, an app Bezelcut can play by itself.
     var body: some View {
         ZStack {
           EmptyStage()
@@ -254,7 +273,7 @@ struct EmptyCanvas: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in run.look() }
     }
 
-    /// "Unwalked is open on iPhone 18 Pro" with the button that has Orbito make its videos.
+    /// "Unwalked is open on iPhone 18 Pro" with the button that has Bezelcut make its videos.
     private func madeForYou(_ spotted: SpottedApp?) -> some View {
         HStack(spacing: 14) {
             Image(systemName: "iphone")
@@ -272,7 +291,7 @@ struct EmptyCanvas: View {
                         BetaTag()
                     }
                 }
-                Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Orbito can play it and make the videos for you")
+                Text(run.status.flatMap { run.busy || run.failed ? $0 : nil } ?? "Bezelcut can play it and make the videos for you")
                     .font(.caption)
                     .foregroundStyle(run.failed ? Color.orange : .secondary)
                     .lineLimit(2)
@@ -286,7 +305,7 @@ struct EmptyCanvas: View {
             .buttonStyle(.borderedProminent)
             .tint(.orange)
             .disabled(run.busy || spotted == nil)
-            .help("Orbito plays \(spotted?.app.name ?? "the app") by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video.")
+            .help("Bezelcut plays \(spotted?.app.name ?? "the app") by itself (it never buys, signs in, deletes or saves), records it and makes a reel, an App Store preview and a website video.")
         }
         .padding(.vertical, 10)
         .padding(.leading, 12)
@@ -314,7 +333,7 @@ struct EmptyCanvas: View {
                     .symbolRenderingMode(.hierarchical)
                 Text("Drop to Open")
                     .font(.title3.weight(.semibold))
-                Text("Screen recording, screenshot, or Orbito project")
+                Text("Screen recording, screenshot, or Bezelcut project")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -339,7 +358,7 @@ struct EmptyCanvas: View {
                     Text("iOS Simulator").font(.callout.weight(.semibold))
                     Text(FileAccess.sandboxed
                          ? "Run your app in Simulator and choose File › Record Screen, then drag the saved clip here."
-                         : "Boot a Simulator from Xcode, then click Record right here — Orbito opens the clip automatically.")
+                         : "Boot a Simulator from Xcode, then click Record right here — Bezelcut opens the clip automatically.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -392,6 +411,17 @@ struct RecordScreenButton: View {
                 .help("Stop recording \(recording.deviceName) and open the video (⌘., or ⌘⇧2 from any app)")
             } else if model.startingRecording {
                 Button("Starting…") {}.disabled(true)
+            } else if !sources.contains(where: \.isDevice) {
+                // Only this Mac to record: straight to pointing at a window.
+                Button {
+                    model.pickWindowToRecord()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "record.circle")
+                        Text("Record")
+                    }
+                }
+                .help("Record a window or the whole screen: click Record, then click what to record (⌘⇧R)")
             } else if sources.count > 1 || !MacWindowRecorder.allowed {
                 Menu {
                     RecordingSourceItems(sources: sources)
@@ -437,6 +467,8 @@ struct RecordScreenButton: View {
 struct RecordingSourceItems: View {
     @Environment(AppModel.self) private var model
     let sources: [RecordingSource]
+    /// Leaves out this Mac (the File menu has its own items for it).
+    var devicesOnly = false
     /// Mac windows: shortcuts pressed are shown as keycaps (MacWindowRecording.recordsShortcuts).
     @AppStorage("recordKeyboardShortcuts") private var shortcuts = false
 
@@ -454,12 +486,12 @@ struct RecordingSourceItems: View {
                 ForEach(devices) { source in Button(source.name) { model.record(source) } }
             }
         }
-        Section("This Mac") {
-            if !MacWindowRecorder.allowed {
-                Button("Mac Window…") { model.askToRecordWindows() }
-            } else if windows.isEmpty {
+        if !devicesOnly { Section("This Mac") {
+            Button("Window or Screen…") { model.pickWindowToRecord() }
+                .help("Click a window to record it, or press Space for the whole screen")
+            if MacWindowRecorder.allowed, windows.isEmpty {
                 Button("No Windows Open") {}.disabled(true)
-            } else {
+            } else if MacWindowRecorder.allowed {
                 Menu("Mac Window") {
                     ForEach(windows) { source in Button(source.name) { model.record(source) } }
                 }
@@ -474,7 +506,7 @@ struct RecordingSourceItems: View {
                 }))
                 .help("Shows the shortcuts pressed in a recorded Mac window (⌘K, ↩) as keycaps. Never what's typed.")
             }
-        }
+        } }
     }
 }
 

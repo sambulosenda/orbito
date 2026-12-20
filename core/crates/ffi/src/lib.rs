@@ -34,6 +34,10 @@ pub struct Style {
     pub ripple_color: Rgb,
     /// Tint ripples from the background palette instead of `ripple_color`.
     pub ripple_auto_color: bool,
+    /// How a touch is drawn: 0 a dot with a ring spreading from it, 1 a solid dot, 2 a ring.
+    pub ripple_shape: u32,
+    /// How strongly touches show, 0..1.
+    pub ripple_opacity: f32,
     /// Paint over touch indicators recorded in the video.
     pub hide_indicators: bool,
     /// Zoom towards taps, 0 (off) ..1.
@@ -60,6 +64,8 @@ pub struct Style {
     pub duo_pose: DuoPose,
     /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
     pub duo_fold_deg: f32,
+    /// A Realistic laptop opens its lid as it enters.
+    pub lid_intro: bool,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
     /// The island the recording shows of its own, which the phone's grows to cover: its width,
@@ -69,10 +75,16 @@ pub struct Style {
     pub island_y: f32,
     /// The studio lighting the device and showing in its reflections.
     pub studio: Studio,
-    /// Environment light multiplier (1 = as designed, 0..4).
+    /// Environment light multiplier (1 = as designed, 0..8).
     pub env_intensity: f32,
     /// Turns the studio around the vertical axis, degrees.
     pub env_yaw_deg: f32,
+    /// Tilts the studio up or down, degrees.
+    pub env_pitch_deg: f32,
+    /// The studio's contrast (1 = as designed, 0.5..2).
+    pub env_contrast: f32,
+    /// The studio (or HDR picture) seen behind the device, turning as the camera does.
+    pub env_background: bool,
     /// Shutter as a share of the frame time: 0 off, 0.5 = 180 degree film shutter, 1 = smear.
     /// Applies to `render_frame_blurred`.
     pub motion_blur: f32,
@@ -120,9 +132,21 @@ pub struct Style {
     pub bg_motion_speed: f32,
     #[uniffi(default = 0.0)]
     pub bg_loop: f32,
-    /// Fine moving grain over the background, 0..1.
+    /// How strongly the background's motion shows, 0..2 (1: as designed).
+    #[uniffi(default = 1.0)]
+    pub bg_motion_amount: f32,
+    /// Fine moving grain, 0..1: over the background, or with `grain_whole_frame` over the
+    /// whole picture (device and titles too).
     #[uniffi(default = 0.0)]
     pub bg_grain: f32,
+    #[uniffi(default = false)]
+    pub grain_whole_frame: bool,
+    /// Darkening towards the frame's corners (under Front titles), 0 (off) ..1, and how
+    /// gradually it sets in, 0 (a tight edge) ..1.
+    #[uniffi(default = 0.0)]
+    pub vignette: f32,
+    #[uniffi(default = 0.5)]
+    pub vignette_softness: f32,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -152,6 +176,37 @@ pub struct Style {
     pub camera_pan_y: f32,
     pub camera_distance: f32,
     pub camera_lens: f32,
+    /// Procedural 3D architectural desk stage surrounding the device (`Stage::None`: studio backdrop).
+    pub stage: Stage,
+    /// Show studio accessories on the 3D desk (master switch).
+    #[uniffi(default = true)]
+    pub stage_props: bool,
+    /// Bitmask of individual studio prop groups (`1=peripherals, 2=lamp, 4=plant, 8=wall_art`).
+    #[uniffi(default = 15)]
+    pub stage_prop_mask: u32,
+    /// Time-of-day / lighting mood override on any 3D desk (`Auto`, `Daylight`, `GoldenHour`, `Night`).
+    pub stage_mood: StageMood,
+}
+
+/// Time-of-day lighting mood override for 3D desk stages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum StageMood {
+    Auto,
+    Daylight,
+    GoldenHour,
+    Night,
+}
+
+/// Procedural 3D desk stage surrounding the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum Stage {
+    None,
+    Concrete,
+    Walnut,
+    Oak,
+    Obsidian,
+    Loft,
+    Midnight,
 }
 
 /// How a gradient background is shaped.
@@ -180,6 +235,10 @@ pub enum BackgroundMotion {
     Aurora,
     Sweep,
     Orbs,
+    Silk,
+    Flow,
+    Rays,
+    Horizon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -312,6 +371,7 @@ pub enum Studio {
     Ring,
     Rim,
     Bright,
+    Halo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -331,12 +391,30 @@ pub enum DeviceColor {
     CobaltViolet,
     SilverShadow,
     White,
+    /// iPhone 17's (with White and Black).
+    Lavender,
+    Sage,
+    MistBlue,
+    /// iPhone Air's.
+    SkyBlue,
+    LightGold,
+    CloudWhite,
+    SpaceBlack,
+    /// iMac 24's (with Silver, Blue and Orange).
+    Green,
+    Pink,
+    Yellow,
+    Purple,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum DeviceSize {
     Pro,
     ProMax,
+    /// iPhone 17.
+    Iphone17,
+    /// iPhone Air.
+    Air,
     /// Pixel 10 Pro (projects from before there were other Android phones open as it).
     Android,
     /// Pixel 10 Pro XL.
@@ -351,6 +429,17 @@ pub enum DeviceSize {
     Watch,
     /// The larger watch: titanium, flat-sided, its crown in a guard.
     WatchUltra,
+    /// A 3D Apple Studio Display on its machined aluminium stand.
+    Monitor,
+    /// A 3D Studio Display XDR on its arm and upright stand.
+    MonitorXdr,
+    /// A 3D iMac 24 on its bent-plate stand.
+    Imac,
+    /// A 16-inch laptop.
+    Laptop16,
+    /// The OLED MacBook Pro, 14-inch and 16-inch.
+    LaptopOled,
+    Laptop16Oled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -401,13 +490,63 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
     match s {
         DeviceSize::Pro => engine::mesh::DeviceSize::Pro,
         DeviceSize::ProMax => engine::mesh::DeviceSize::ProMax,
+        DeviceSize::Iphone17 => engine::mesh::DeviceSize::Iphone17,
+        DeviceSize::Air => engine::mesh::DeviceSize::Air,
         DeviceSize::Android => engine::mesh::DeviceSize::Android,
         DeviceSize::PixelXl => engine::mesh::DeviceSize::PixelXl,
         DeviceSize::Galaxy => engine::mesh::DeviceSize::Galaxy,
         DeviceSize::Laptop => engine::mesh::DeviceSize::Laptop,
+        DeviceSize::Laptop16 => engine::mesh::DeviceSize::Laptop16,
+        DeviceSize::LaptopOled => engine::mesh::DeviceSize::LaptopOled,
+        DeviceSize::Laptop16Oled => engine::mesh::DeviceSize::Laptop16Oled,
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
+        DeviceSize::Monitor => engine::mesh::DeviceSize::Monitor,
+        DeviceSize::MonitorXdr => engine::mesh::DeviceSize::MonitorXdr,
+        DeviceSize::Imac => engine::mesh::DeviceSize::Imac,
+    }
+}
+
+fn map_stage(s: Stage) -> engine::Stage {
+    match s {
+        Stage::None => engine::Stage::None,
+        Stage::Concrete => engine::Stage::Concrete,
+        Stage::Walnut => engine::Stage::Walnut,
+        Stage::Oak => engine::Stage::Oak,
+        Stage::Obsidian => engine::Stage::Obsidian,
+        Stage::Loft => engine::Stage::Loft,
+        Stage::Midnight => engine::Stage::Midnight,
+    }
+}
+
+fn unmap_stage(s: engine::Stage) -> Stage {
+    match s {
+        engine::Stage::None => Stage::None,
+        engine::Stage::Concrete => Stage::Concrete,
+        engine::Stage::Walnut => Stage::Walnut,
+        engine::Stage::Oak => Stage::Oak,
+        engine::Stage::Obsidian => Stage::Obsidian,
+        engine::Stage::Loft => Stage::Loft,
+        engine::Stage::Midnight => Stage::Midnight,
+    }
+}
+
+fn map_stage_mood(m: StageMood) -> engine::StageMood {
+    match m {
+        StageMood::Auto => engine::StageMood::Auto,
+        StageMood::Daylight => engine::StageMood::Daylight,
+        StageMood::GoldenHour => engine::StageMood::GoldenHour,
+        StageMood::Night => engine::StageMood::Night,
+    }
+}
+
+fn unmap_stage_mood(m: engine::StageMood) -> StageMood {
+    match m {
+        engine::StageMood::Auto => StageMood::Auto,
+        engine::StageMood::Daylight => StageMood::Daylight,
+        engine::StageMood::GoldenHour => StageMood::GoldenHour,
+        engine::StageMood::Night => StageMood::Night,
     }
 }
 
@@ -426,6 +565,17 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::CobaltViolet => engine::mesh::DeviceColor::CobaltViolet,
         DeviceColor::SilverShadow => engine::mesh::DeviceColor::SilverShadow,
         DeviceColor::White => engine::mesh::DeviceColor::White,
+        DeviceColor::Lavender => engine::mesh::DeviceColor::Lavender,
+        DeviceColor::Sage => engine::mesh::DeviceColor::Sage,
+        DeviceColor::MistBlue => engine::mesh::DeviceColor::MistBlue,
+        DeviceColor::SkyBlue => engine::mesh::DeviceColor::SkyBlue,
+        DeviceColor::LightGold => engine::mesh::DeviceColor::LightGold,
+        DeviceColor::CloudWhite => engine::mesh::DeviceColor::CloudWhite,
+        DeviceColor::SpaceBlack => engine::mesh::DeviceColor::SpaceBlack,
+        DeviceColor::Green => engine::mesh::DeviceColor::Green,
+        DeviceColor::Pink => engine::mesh::DeviceColor::Pink,
+        DeviceColor::Yellow => engine::mesh::DeviceColor::Yellow,
+        DeviceColor::Purple => engine::mesh::DeviceColor::Purple,
     }
 }
 
@@ -436,6 +586,7 @@ fn map_studio(s: Studio) -> engine::envmap::Studio {
         Studio::Ring => engine::envmap::Studio::Ring,
         Studio::Rim => engine::envmap::Studio::Rim,
         Studio::Bright => engine::envmap::Studio::Bright,
+        Studio::Halo => engine::envmap::Studio::Halo,
     }
 }
 
@@ -784,6 +935,8 @@ impl From<Style> for engine::Style {
             ripple_size: s.ripple_size,
             ripple_color: [s.ripple_color.r, s.ripple_color.g, s.ripple_color.b],
             ripple_auto_color: s.ripple_auto_color,
+            ripple_shape: s.ripple_shape.min(2),
+            ripple_opacity: if s.ripple_opacity.is_finite() { s.ripple_opacity.clamp(0.0, 1.0) } else { 1.0 },
             hide_indicators: s.hide_indicators,
             auto_zoom: s.auto_zoom,
             zoom_hold: s.zoom_hold,
@@ -797,6 +950,7 @@ impl From<Style> for engine::Style {
             device_size: map_device_size(s.device_size),
             duo_pose: map_duo_pose(s.duo_pose),
             duo_fold_deg: s.duo_fold_deg,
+            lid_intro: s.lid_intro,
             device_logo: s.device_logo,
             island: if [s.island_width, s.island_height, s.island_y].iter().all(|v| v.is_finite() && *v > 0.0 && *v < 0.6) {
                 [s.island_width, s.island_height, s.island_y]
@@ -806,6 +960,9 @@ impl From<Style> for engine::Style {
             studio: map_studio(s.studio),
             env_intensity: s.env_intensity,
             env_yaw_deg: s.env_yaw_deg,
+            env_pitch_deg: s.env_pitch_deg,
+            env_contrast: s.env_contrast,
+            env_background: s.env_background,
             motion_blur: s.motion_blur,
             lens_blur: s.lens_blur,
             focus_offset: s.focus_offset,
@@ -852,10 +1009,18 @@ impl From<Style> for engine::Style {
                 BackgroundMotion::Aurora => engine::BgMotion::Aurora,
                 BackgroundMotion::Sweep => engine::BgMotion::Sweep,
                 BackgroundMotion::Orbs => engine::BgMotion::Orbs,
+                BackgroundMotion::Silk => engine::BgMotion::Silk,
+                BackgroundMotion::Flow => engine::BgMotion::Flow,
+                BackgroundMotion::Rays => engine::BgMotion::Rays,
+                BackgroundMotion::Horizon => engine::BgMotion::Horizon,
             },
             bg_motion_speed: if s.bg_motion_speed.is_finite() { s.bg_motion_speed } else { 1.0 },
             bg_loop: if s.bg_loop.is_finite() { s.bg_loop } else { 0.0 },
+            bg_motion_amount: if s.bg_motion_amount.is_finite() { s.bg_motion_amount } else { 1.0 },
             bg_grain: if s.bg_grain.is_finite() { s.bg_grain } else { 0.0 },
+            grain_whole_frame: s.grain_whole_frame,
+            vignette: if s.vignette.is_finite() { s.vignette } else { 0.0 },
+            vignette_softness: if s.vignette_softness.is_finite() { s.vignette_softness } else { 0.5 },
             bg_parallax: if s.bg_parallax.is_finite() { s.bg_parallax } else { 0.0 },
             clay: s.clay,
             clay_color: [s.clay_color.r, s.clay_color.g, s.clay_color.b],
@@ -875,6 +1040,10 @@ impl From<Style> for engine::Style {
             camera_pan_y: s.camera_pan_y,
             camera_distance: s.camera_distance,
             camera_lens: s.camera_lens,
+            stage: map_stage(s.stage),
+            stage_props: s.stage_props,
+            stage_prop_mask: s.stage_prop_mask,
+            stage_mood: map_stage_mood(s.stage_mood),
         }
     }
 }
@@ -920,6 +1089,7 @@ fn map_preset(p: MotionPreset) -> Preset {
         MotionPreset::RiseAndGrow => Preset::RiseAndGrow,
         MotionPreset::DoubleFlip => Preset::DoubleFlip,
         MotionPreset::ZoomLookAround => Preset::ZoomLookAround,
+        MotionPreset::FrontOn => Preset::FrontOn,
     }
 }
 
@@ -1041,6 +1211,7 @@ pub enum MotionPreset {
     RiseAndGrow,
     DoubleFlip,
     ZoomLookAround,
+    FrontOn,
 }
 
 #[derive(Clone, Copy, Debug, uniffi::Record)]
@@ -1131,6 +1302,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 ripple_size: d.ripple_size,
                 ripple_color: Rgb { r: d.ripple_color[0], g: d.ripple_color[1], b: d.ripple_color[2] },
                 ripple_auto_color: d.ripple_auto_color,
+                ripple_shape: d.ripple_shape,
+                ripple_opacity: d.ripple_opacity,
                 hide_indicators: d.hide_indicators,
                 auto_zoom: d.auto_zoom,
                 zoom_hold: d.zoom_hold,
@@ -1145,6 +1318,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_size: DeviceSize::Pro,
                 duo_pose: DuoPose::Open,
                 duo_fold_deg: 180.0,
+                lid_intro: d.lid_intro,
                 device_logo: d.device_logo,
                 island_width: 0.0,
                 island_height: 0.0,
@@ -1152,6 +1326,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 studio: Studio::Soft,
                 env_intensity: d.env_intensity,
                 env_yaw_deg: d.env_yaw_deg,
+                env_pitch_deg: d.env_pitch_deg,
+                env_contrast: d.env_contrast,
+                env_background: d.env_background,
                 motion_blur: d.motion_blur,
                 lens_blur: d.lens_blur,
                 focus_offset: d.focus_offset,
@@ -1177,7 +1354,11 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 bg_motion: BackgroundMotion::None,
                 bg_motion_speed: d.bg_motion_speed,
                 bg_loop: d.bg_loop,
+                bg_motion_amount: d.bg_motion_amount,
                 bg_grain: d.bg_grain,
+                grain_whole_frame: d.grain_whole_frame,
+                vignette: d.vignette,
+                vignette_softness: d.vignette_softness,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1197,12 +1378,35 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 camera_pan_y: d.camera_pan_y,
                 camera_distance: d.camera_distance,
                 camera_lens: d.camera_lens,
+                stage: unmap_stage(d.stage),
+                stage_props: d.stage_props,
+                stage_prop_mask: d.stage_prop_mask,
+                stage_mood: unmap_stage_mood(d.stage_mood),
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
         bg_bottom: Rgb { r: c.bg_bottom[0], g: c.bg_bottom[1], b: c.bg_bottom[2] },
         input_quarter_turns: 0,
     }
+}
+
+/// One screen of a pre-rendered scene, for [`FrameRenderer::render_frame_scene`].
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SceneScreen {
+    /// The recording's IOSurface; 0 leaves the screen dark, as rendered.
+    pub surface: u64,
+    /// Where the picture's top-left, top-right, bottom-right and bottom-left corners sit in the
+    /// frame: eight numbers, x then y each, as fractions of the frame from its top left.
+    pub corners: Vec<f32>,
+    /// The screen's shape, width / height. The recording covers it, cropped about its middle.
+    pub aspect: f32,
+    /// The scene pack's gain for this screen's glow on the room.
+    pub spill_gain: f32,
+    /// Clockwise quarter turns that bring the stored recording upright.
+    pub quarter_turns: u32,
+    /// The part of the upright recording shown: x, y, width, height as fractions of it
+    /// (0, 0, 1, 1 for all of it).
+    pub crop: Vec<f32>,
 }
 
 #[derive(uniffi::Object)]
@@ -1277,6 +1481,12 @@ impl FrameRenderer {
     /// at time `t`, as 0..1 of the output; nil when it's behind the camera.
     pub fn frame_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).frame_point(t, x, y).map(|p| p.to_vec())
+    }
+
+    /// The lens blur Focus that makes what is at output point `(x, y)` (0..1, y down) sharp at
+    /// time `t`: the nearest device there. Nil when no device is there.
+    pub fn focus_at(&self, t: f64, x: f32, y: f32) -> Option<f32> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).focus_at(t, x, y)
     }
 
     /// Where the device sits at each of `times` in an output of `aspect` (width / height), which
@@ -1417,6 +1627,13 @@ impl FrameRenderer {
     /// Hides the primary device after `end` seconds (None: always visible).
     pub fn set_primary_visible_end(&self, end: Option<f64>) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_visible_end(end);
+    }
+
+    /// Takes the main device out of the frame over each `[starts[i], ends[i])` of output time
+    /// (gaps on its track); empty shows it throughout.
+    pub fn set_primary_hidden(&self, starts: Vec<f64>, ends: Vec<f64>) {
+        let ranges = starts.into_iter().zip(ends).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_primary_hidden(ranges);
     }
 
     /// Keeps the main device out of the frame until output time `start` (an intro card on the
@@ -1577,6 +1794,72 @@ impl FrameRenderer {
             bg_view.as_ref(),
             &output.create_view(&Default::default()),
         );
+        engine.wait(idx);
+        Ok(())
+    }
+
+    /// Renders one frame of a pre-rendered scene: `plate_surface` is the room with dark screens,
+    /// `matte_surface` each screen's coverage (grey, stacked top to bottom in `screens` order) and
+    /// `spill_surface` each screen's glow on the room (side by side, square-root encoded; 0 for
+    /// none). Each screen's recording is put on it through its corners. `brightness` 1 shows a
+    /// recording's white as the frame's white. `view` is the part of the plate the output shows:
+    /// x, y, width, height as fractions of it (0, 0, 1, 1 for all of it).
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_frame_scene(
+        &self,
+        t: f64,
+        plate_surface: u64,
+        matte_surface: u64,
+        spill_surface: u64,
+        screens: Vec<SceneScreen>,
+        brightness: f32,
+        view: Vec<f32>,
+        output_surface: u64,
+    ) -> Result<(), RenderError> {
+        let view: [f32; 4] = view.as_slice().try_into().map_err(|_| RenderError::InvalidInput {
+            message: format!("the view has {} numbers, expected 4 (x, y, width, height)", view.len()),
+        })?;
+        let engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+        let wrap = |ptr: u64| -> Result<wgpu::TextureView, RenderError> {
+            Ok(unsafe { apple::wrap_surface(&engine, ptr, false)? }.create_view(&Default::default()))
+        };
+        let plate = wrap(plate_surface)?;
+        let matte = wrap(matte_surface)?;
+        let spill = if spill_surface == 0 { None } else { Some(wrap(spill_surface)?) };
+        let mut recordings: Vec<Option<wgpu::TextureView>> = Vec::with_capacity(screens.len());
+        for s in &screens {
+            if s.corners.len() != 8 {
+                return Err(RenderError::InvalidInput { message: format!("a screen has {} corner numbers, expected 8", s.corners.len()) });
+            }
+            if s.crop.len() != 4 || s.crop[2] <= 0.0 || s.crop[3] <= 0.0 {
+                return Err(RenderError::InvalidInput { message: format!("a screen's crop is {:?}, expected x, y, width, height", s.crop) });
+            }
+            recordings.push(if s.surface == 0 { None } else { Some(wrap(s.surface)?) });
+        }
+        let output = unsafe { apple::wrap_surface(&engine, output_surface, true)? };
+        let cfg = engine.config();
+        if output.width() != cfg.width || output.height() != cfg.height {
+            return Err(RenderError::InvalidSurface {
+                message: format!("output is {}x{}, expected {}x{}", output.width(), output.height(), cfg.width, cfg.height),
+            });
+        }
+        let plate_screens: Vec<engine::PlateScreen> = screens
+            .iter()
+            .zip(&recordings)
+            .map(|(s, recording)| {
+                let c = &s.corners;
+                engine::PlateScreen {
+                    recording: recording.as_ref(),
+                    corners: [[c[0], c[1]], [c[2], c[3]], [c[4], c[5]], [c[6], c[7]]],
+                    aspect: s.aspect,
+                    spill_gain: s.spill_gain,
+                    quarter_turns: s.quarter_turns,
+                    crop: [s.crop[0], s.crop[1], s.crop[2], s.crop[3]],
+                }
+            })
+            .collect();
+        let frame = engine::PlateFrame { plate: &plate, matte: &matte, spill: spill.as_ref(), screens: &plate_screens, brightness, view };
+        let idx = engine.render_plate(t, &frame, &output.create_view(&Default::default()));
         engine.wait(idx);
         Ok(())
     }
@@ -1875,6 +2158,13 @@ pub fn register_bezel(id: String, width: u32, height: u32, rgba: Vec<u8>, hole: 
     let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
     cache.get_or_insert_with(Default::default).insert(format!("{BEZEL_PREFIX}{id}"), Some(Arc::new(model)));
     Ok(())
+}
+
+/// Draws `size` from a measured model (a `BCLM` file's bytes, see `engine::measured`) in place
+/// of the drawn one. Renderers made after pick it up.
+#[uniffi::export]
+pub fn register_device_model(size: DeviceSize, bytes: Vec<u8>) -> Result<(), RenderError> {
+    engine::measured::register(map_device_size(size), &bytes).map_err(|message| RenderError::InvalidInput { message })
 }
 
 /// Whether a device picture is registered as `bezel:<id>`.
