@@ -11,6 +11,7 @@ import {
   MCP_INSTALL_CMD,
   MCP_TOOL_COUNT,
   SITE,
+  SAME_AS,
   STUDIO_TABS,
   STUDIO_TEMPLATES,
 } from '../data/site';
@@ -26,6 +27,7 @@ const schemaGraph = [
     name: SITE.name,
     alternateName: SITE.alternateName,
     url: `${SITE.url}/`,
+    sameAs: SAME_AS,
     logo: {
       '@type': 'ImageObject',
       url: `${SITE.url}/media/icon.png`,
@@ -53,6 +55,7 @@ const schemaGraph = [
     name: SITE.name,
     alternateName: SITE.alternateName,
     url: `${SITE.url}/`,
+    sameAs: SAME_AS,
     softwareVersion: SITE.version,
     description:
       'Bezelcut is a native Mac app that turns a screen recording or iOS Simulator capture into a studio-lit 3D device video, with automatic camera moves on every tap, templates, App Store preview validation, an MCP server for AI agents, and batch multi-aspect exports.',

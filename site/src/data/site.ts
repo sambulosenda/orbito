@@ -1,6 +1,6 @@
 export const SITE = {
   name: 'Bezelcut',
-  alternateName: 'Orbito',
+  alternateName: ['Bezelcut app', 'Bezelcut for Mac', 'Orbito'],
   url: 'https://bezelcut.com',
   version: '1.8.1',
   price: 49,
@@ -11,10 +11,14 @@ export const SITE = {
   polarCheckoutUrl: 'https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa',
   polarPortalUrl: 'https://polar.sh/screencraft/portal',
   productHuntUrl: 'https://www.producthunt.com/products/bezelcut',
+  linkedInUrl: 'https://www.linkedin.com/company/bezelcut/',
   productHuntCode: 'PRODUCTHUNT',
   productHuntEndsAt: '2026-12-25T08:00:00Z',
   copyrightYear: 2026,
 } as const;
+
+/** Profiles that are the same entity as the site, for search engines (schema.org sameAs). */
+export const SAME_AS = [SITE.productHuntUrl, SITE.linkedInUrl];
 
 export const NAV_LINKS = [
   { href: '/#features', homeHref: '#features', label: 'Features' },
@@ -351,6 +355,7 @@ export function softwareAppSchema(overrides: Record<string, unknown> = {}) {
     '@id': `${SITE.url}/#app`,
     name: SITE.name,
     url: `${SITE.url}/`,
+    sameAs: SAME_AS,
     softwareVersion: SITE.version,
     applicationCategory: 'MultimediaApplication',
     operatingSystem: 'macOS 14 or later (Apple silicon)',
