@@ -22,6 +22,7 @@
 
 - [Home](https://bezelcut.com/): Product overview, live demos, export shapes, templates, MCP setup, pricing, and FAQ.
 - [App Store preview videos](https://bezelcut.com/app-store-preview-video): Making 886×1920 and 1080×1920 App Store preview videos checked for Apple's 15–30 s rules.
+- [iPhone Duo app previews](https://bezelcut.com/iphone-duo-app-preview): Why the required 886×1920 and 1920×886 sizes match neither iPhone Duo screen, with framing examples and a tested ffmpeg command.
 - [App Store preview video checker](https://bezelcut.com/tools/app-store-preview-checker): Free browser-based validator for App Store Connect preview resolutions, duration, container format, and 500 MB size limit.
 - [iOS Simulator demo videos](https://bezelcut.com/ios-simulator-demo-video): Recording an Xcode iOS Simulator, cabled iPhone/iPad, or Mac window with tap logging and turning it into a demo.
 - [MCP video agent](https://bezelcut.com/mcp-video-agent): Complete guide and reference for all 37 tools in `bezelcut-mcp` for Claude Code, Cursor, Claude Desktop, ChatGPT, and VS Code.

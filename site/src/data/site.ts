@@ -55,6 +55,7 @@ export const FOOTER_LINKS = [
 
 export const FOOTER_GUIDES = [
   { href: '/app-store-preview-video', label: 'App Store previews' },
+  { href: '/iphone-duo-app-preview', label: 'iPhone Duo previews' },
   { href: '/tools/app-store-preview-checker', label: 'Preview checker' },
   { href: '/ios-simulator-demo-video', label: 'iOS Simulator' },
   { href: '/mcp-video-agent', label: 'MCP agent' },
@@ -307,6 +308,13 @@ export const KIT_COLUMNS = [
       { title: 'App Store checks', desc: 'Size and length checked before you upload' },
     ],
   },
+] as const;
+
+export const HOME_GUIDES = [
+  { href: '/app-store-preview-video', title: 'Make an App Store preview video', desc: 'Sizes, length and framing that App Store Connect accepts' },
+  { href: '/tools/app-store-preview-checker', title: 'Check a preview video', desc: 'Free, in your browser, with nothing uploaded' },
+  { href: '/iphone-duo-app-preview', title: 'Fit an iPhone Duo app preview', desc: 'Why 886×1920 matches neither screen, and what to do' },
+  { href: '/ios-simulator-demo-video', title: 'Record the iOS Simulator', desc: 'Turn a Simulator take into a 3D demo, taps included' },
 ] as const;
 
 export const HOME_FAQS = [

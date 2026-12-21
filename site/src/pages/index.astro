@@ -7,6 +7,7 @@ import {
   EXPORT_SHAPES,
   faqSchema,
   HOME_FAQS,
+  HOME_GUIDES,
   KIT_COLUMNS,
   MCP_INSTALL_CMD,
   MCP_TOOL_COUNT,
@@ -132,7 +133,7 @@ const schemaGraph = [
   </Fragment>
 
   <section class="hero wrap" aria-labelledby="hero-h">
-    <h1 id="hero-h" class="hero-rise">Turn screen recordings <span class="tone">into 3D app videos<span class="hero-dot" aria-hidden="true"></span></span></h1>
+    <h1 id="hero-h" class="hero-rise">Turn screen recordings <span class="tone">into 3D app demo videos<span class="hero-dot" aria-hidden="true"></span></span></h1>
     <p class="hero-lede hero-rise" style="--d:1">Drop in a recording of your iPhone app, Simulator or Mac window. Bezelcut puts it on a 3D device, zooms in on every tap and cuts out the waits.</p>
     <div class="hero-cta hero-rise" style="--d:2">
       <a class="btn btn-primary btn-lg" href="/start?dl" data-get>
@@ -282,8 +283,8 @@ const schemaGraph = [
     <div class="panel tint-lilac reveal">
       <div class="panel-head">
         <div class="panel-copy">
-          <h2 class="h-panel" id="shapes-h">Every shape, <span class="accent line">one render.</span></h2>
-          <p>Each ratio framed on its own, never cropped.</p>
+          <h2 class="h-panel" id="shapes-h">One export for YouTube, Reels <span class="accent line">and the App Store.</span></h2>
+          <p>Pick every shape you need. Each one is framed on its own, never cropped.</p>
         </div>
       </div>
       <div class="morph" id="morph">
@@ -326,7 +327,7 @@ const schemaGraph = [
 
   <section class="wrap" id="devices" aria-labelledby="devices-h">
     <div class="sec-head reveal">
-      <h2 class="h-sec" id="devices-h">Real hardware. <span class="tone">Shot in 3D.</span></h2>
+      <h2 class="h-sec" id="devices-h">3D device mockups <span class="tone">that move.</span></h2>
     </div>
     <div class="dev reveal" id="dev">
       <div class="dev-stage" id="devStage" role="tabpanel" aria-labelledby="dev-tab-0">
@@ -414,7 +415,7 @@ const schemaGraph = [
   <section class="proof wrap reveal" aria-label="Measured performance and privacy">
     <dl class="proof-row">
       <div><dt>3.4 s</dt><dd><b>1080p60 render</b><span>12.5 s demo on M4 Pro</span></dd></div>
-      <div><dt>0 bytes</dt><dd><b>Ever uploaded</b><span>100% local in Rust + Metal</span></dd></div>
+      <div><dt>100% local</dt><dd><b>Your footage never leaves your Mac</b><span>Built in Rust + Metal</span></dd></div>
       <div><dt>{MCP_TOOL_COUNT} tools</dt><dd><b>Built-in MCP server</b><span>Works with Claude &amp; Cursor</span></dd></div>
       <div><dt>${SITE.price}</dt><dd><b>Paid once</b><span>3 Macs, no subscription</span></dd></div>
     </dl>
@@ -454,6 +455,15 @@ const schemaGraph = [
       </div>
     </div>
     <p class="assure-line">Notarised by Apple · 100% local on Mac · 15-day full refund</p>
+  </section>
+
+  <section class="kit wrap" id="guides" aria-labelledby="guides-h">
+    <h2 class="h-kit reveal" id="guides-h">Guides <span class="tone">and free tools.</span></h2>
+    <div class="kit-cols guides reveal" style="--d:1">
+      {HOME_GUIDES.map((g) => (
+        <a href={g.href}><b>{g.title}</b><span>{g.desc}</span></a>
+      ))}
+    </div>
   </section>
 
   <section class="faq wrap" id="questions" aria-labelledby="faq-h">

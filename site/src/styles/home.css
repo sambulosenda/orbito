@@ -314,6 +314,10 @@ main > #price { margin-top: clamp(64px, 7vw, 96px); }
 .kit-col li { padding: 11px 0; }
 .kit-col b { display: block; font-size: 15px; font-weight: 600; color: var(--ink); line-height: 1.4; }
 .kit-col span { display: block; margin-top: 2px; font-size: 14px; line-height: 1.45; color: #3A3A40; }
+.guides a { padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+.guides b { display: block; font-size: 16px; font-weight: 600; line-height: 1.4; }
+.guides span { display: block; margin-top: 4px; font-size: 14px; line-height: 1.45; color: #3A3A40; }
+@media (hover: hover) and (pointer: fine) { .guides a:hover b { color: var(--blue); } }
 .kit-more { display: inline-block; margin-top: 28px; font-weight: 600; font-size: 16px; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--blue); padding-bottom: 2px; }
 @media (hover: hover) and (pointer: fine) { .kit-more:hover { color: var(--blue); } }
 
