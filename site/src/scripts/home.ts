@@ -146,22 +146,18 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
   fit();
   load(0).then(() => draw(true));
   addEventListener('resize', () => { fit(); kick(); }, { passive: true });
-  addEventListener('scroll', kick, { passive: true });
-
-  const begin = () => (window.requestIdleCallback || setTimeout)(loadAll);
-  if (document.readyState === 'complete') begin();
-  else addEventListener('load', begin, { once: true });
+  addEventListener('scroll', () => { if (inView) loadAll(); kick(); }, { passive: true });
 
   if (hasIO) {
     new IntersectionObserver(
       (entries) => {
         inView = entries[0].isIntersecting;
         if (inView) {
-          loadAll();
+          if (scrollY > 0) loadAll(); // the frames wait for the first scroll, so the hero loads first
           kick();
         }
       },
-      { rootMargin: '200px 0px' },
+      { rootMargin: '300px 0px' },
     ).observe(track);
   } else {
     inView = true;
@@ -466,17 +462,92 @@ if (nav) {
   syncNav();
 }
 
-// ── Full film plays with sound on click, then shows native browser controls. ──
+// ── Hero: a silent colour loop; "Play the film" swaps in the full film with sound. ──
+const heroStage = document.getElementById('heroStage');
+const heroLoop = document.getElementById('heroLoop') as HTMLVideoElement | null;
+const heroPause = document.getElementById('heroPause') as HTMLButtonElement | null;
 const filmVideo = document.getElementById('filmVideo') as HTMLVideoElement | null;
 const filmPlay = document.getElementById('filmPlay');
-if (filmVideo && filmPlay) {
+if (heroStage && heroLoop && heroPause && filmVideo && filmPlay) {
+  let inView = false;
+  let stopped = false; // paused by the visitor
+  let filming = false;
+
+  const syncPause = () => {
+    heroPause.classList.toggle('is-stopped', stopped);
+    heroPause.setAttribute('aria-label', stopped ? 'Play the video' : 'Pause the video');
+  };
+  const syncLoop = () => {
+    if (!inView || stopped || filming || !canAutoplay()) {
+      heroLoop.pause();
+      return;
+    }
+    if (!heroLoop.getAttribute('src')) {
+      const phone = matchMedia('(max-width: 720px)').matches;
+      heroLoop.src = (phone ? heroLoop.dataset.phone : heroLoop.dataset.wide) || '';
+    }
+    heroLoop.play().catch(() => {});
+  };
+  heroLoop.addEventListener('playing', () => {
+    heroStage.classList.add('is-looping');
+    heroPause.hidden = filming;
+  });
+  heroPause.addEventListener('click', () => {
+    stopped = !stopped;
+    syncPause();
+    syncLoop();
+  });
+
+  if (hasIO) {
+    new IntersectionObserver(
+      (entries) => {
+        inView = entries[entries.length - 1].isIntersecting;
+        syncLoop();
+      },
+      { threshold: 0.1 },
+    ).observe(heroStage);
+  } else {
+    inView = true;
+    syncLoop();
+  }
+
+  const endFilm = () => {
+    filming = false;
+    filmVideo.pause();
+    filmVideo.hidden = true;
+    heroStage.classList.remove('is-film');
+    heroPause.hidden = !heroLoop.getAttribute('src');
+    syncLoop();
+  };
+  filmVideo.addEventListener('ended', () => {
+    if (!document.fullscreenElement) endFilm();
+  });
   filmPlay.addEventListener('click', () => {
-    if (!filmVideo.getAttribute('src') && filmVideo.dataset.src) filmVideo.src = filmVideo.dataset.src;
+    loadVideo(filmVideo);
+    filming = true;
+    syncLoop();
+    heroPause.hidden = true;
+    filmVideo.hidden = false;
     filmVideo.muted = false;
     filmVideo.controls = true;
-    filmVideo.closest('.film-frame')?.classList.add('is-playing');
+    heroStage.classList.add('is-film');
+    filmVideo.currentTime = 0;
     filmVideo.play().catch(() => {});
-    filmVideo.focus();
+    filmVideo.focus({ preventScroll: true });
+    heroStage.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  });
+}
+
+// ── Phones: the feature list opens on request (every item stays in the HTML). ──
+const kitCols = document.getElementById('kitCols');
+const kitToggle = document.getElementById('kitToggle');
+if (kitCols && kitToggle) {
+  kitCols.classList.add('is-short');
+  kitToggle.hidden = false;
+  kitToggle.addEventListener('click', () => {
+    const open = kitCols.classList.toggle('is-short') === false;
+    kitToggle.setAttribute('aria-expanded', String(open));
+    kitToggle.textContent = open ? 'Show fewer' : 'Show every feature';
   });
 }
 
