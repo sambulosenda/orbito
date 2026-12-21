@@ -208,10 +208,9 @@ export const DEVICE_TILES = [
     label: 'Pixel & Galaxy',
     title: 'Pixel & Galaxy,',
     tone: 'real finishes.',
-    vivid: true,
     src: '/media/v4/pixel.mp4',
     poster: '/media/v4/pixel.webp',
-    ariaLabel: 'A running app on a Pixel phone turning into place in front of green silk',
+    ariaLabel: 'A running app on a Pixel phone turning into place on a pale green studio floor',
   },
   {
     label: 'MacBook Pro',
