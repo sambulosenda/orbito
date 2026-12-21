@@ -118,7 +118,7 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
     new Promise<void>((resolve) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = `/media/v3/scrub/${size}/${String(i + 1).padStart(3, '0')}.webp`;
+      img.src = `/media/v4/scrub/${size}/${String(i + 1).padStart(3, '0')}.webp`;
       img.decode().then(
         () => {
           frames[i] = img;
@@ -178,8 +178,8 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
       });
       beats.forEach((b, i) => b.classList.toggle('is-on', i === index));
       const frame = tab.dataset.frame || '001';
-      poster.src = `/media/v3/scrub/1600/${frame}.webp`;
-      poster.srcset = `/media/v3/scrub/960/${frame}.webp 960w, /media/v3/scrub/1600/${frame}.webp 1600w`;
+      poster.src = `/media/v4/scrub/1600/${frame}.webp`;
+      poster.srcset = `/media/v4/scrub/960/${frame}.webp 960w, /media/v4/scrub/1600/${frame}.webp 1600w`;
       poster.style.objectPosition = frame === '031' || frame === '046' ? '50% 50%' : '';
       if (fill) fill.style.width = `${tab.dataset.pct || 0}%`;
     };
@@ -264,69 +264,53 @@ if (session && hasIO && !reducedMotion.matches) {
   seen.observe(session);
 }
 
-// ── Shapes: one frame that springs between the four export shapes. ──
-const morph = document.getElementById('morph');
-if (morph) {
-  const box = morph.querySelector<HTMLElement>('.morph-box')!;
-  const frame = document.getElementById('morphFrame')!;
-  const clips = [...frame.querySelectorAll<HTMLVideoElement>('video')];
-  const radios = [...morph.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-  let index = 0;
+// ── Phones get the tall Duo clip (set before the shared observer loads it). ──
+const duoVideo = document.getElementById('duoVideo') as HTMLVideoElement | null;
+if (duoVideo?.dataset.phone && matchMedia('(max-width: 720px)').matches) duoVideo.dataset.src = duoVideo.dataset.phone;
+
+// ── Shapes: the same demo in four shapes, playing in step. ──
+const shapesRow = document.getElementById('shapesRow');
+if (shapesRow && hasIO && canAutoplay()) {
+  const clips = [...shapesRow.querySelectorAll<HTMLVideoElement>('video')];
+  const lead = clips[0];
   let inView = false;
-  let timer = 0;
+  const ready = (v: HTMLVideoElement) =>
+    v.readyState >= 3
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => v.addEventListener('canplay', () => resolve(), { once: true }));
 
-  const fit = () => {
-    const ar = Number(radios[index].dataset.ar);
-    const w = Math.min(box.clientWidth, box.clientHeight * ar);
-    frame.style.width = `${w}px`;
-    frame.style.height = `${w / ar}px`;
-  };
-  const playCurrent = () => {
-    clips.forEach((v, i) => {
-      if (i === index && inView && canAutoplay()) {
-        loadVideo(v);
-        v.play().catch(() => {});
-      } else {
-        v.pause();
+  new IntersectionObserver(
+    (entries, io) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      clips.forEach((v) => { v.preload = 'auto'; loadVideo(v); });
+    },
+    { rootMargin: '600px 0px' },
+  ).observe(shapesRow);
+
+  new IntersectionObserver(
+    (entries) => {
+      inView = entries[entries.length - 1].isIntersecting;
+      if (!inView) {
+        clips.forEach((v) => v.pause());
+        return;
       }
-    });
-  };
-  const select = (i: number) => {
-    index = i;
-    radios.forEach((b, k) => {
-      b.setAttribute('aria-checked', String(k === i));
-      b.tabIndex = k === i ? 0 : -1;
-    });
-    clips.forEach((v, k) => v.classList.toggle('is-on', k === i));
-    fit();
-    playCurrent();
-  };
-  const stopTour = () => {
-    window.clearInterval(timer);
-    timer = -1;
-  };
+      clips.forEach(loadVideo);
+      Promise.all(clips.map(ready)).then(() => {
+        if (inView) clips.forEach((v) => v.play().catch(() => {}));
+      });
+    },
+    { threshold: 0.25 },
+  ).observe(shapesRow);
 
-  radios.forEach((b, i) => b.addEventListener('click', () => { stopTour(); select(i); }));
-  rove(radios, (i) => { stopTour(); select(i); });
-
-  morph.classList.add('is-live');
-  fit();
-  addEventListener('resize', fit, { passive: true });
-  if (hasIO) {
-    new IntersectionObserver(
-      (entries) => {
-        inView = entries[0].isIntersecting;
-        playCurrent();
-        if (inView && timer === 0 && canAutoplay()) {
-          timer = window.setInterval(() => select((index + 1) % radios.length), 3600);
-        } else if (!inView && timer > 0) {
-          window.clearInterval(timer);
-          timer = 0;
-        }
-      },
-      { threshold: 0.4 },
-    ).observe(box);
-  }
+  // Pull any clip that drifts back onto the first one, away from the loop point.
+  lead.addEventListener('timeupdate', () => {
+    const t = lead.currentTime;
+    if (t < 0.5 || t > lead.duration - 0.5) return;
+    clips.slice(1).forEach((v) => {
+      if (Math.abs(v.currentTime - t) > 0.12) v.currentTime = t;
+    });
+  });
 }
 
 // ── Templates: twelve names, one stage. ──
@@ -343,7 +327,7 @@ if (reelStage && reelTabs.length) {
   const play = (force: boolean) => {
     if (!inView || !(force || canAutoplay())) return;
     const mine = token;
-    const src = `/media/tpl-${reelTabs[index].dataset.slug}.mp4`;
+    const src = `${reelTabs[index].dataset.dir || '/media'}/tpl-${reelTabs[index].dataset.slug}.mp4`;
     if (video.getAttribute('src') !== src) video.src = src;
     video
       .play()
@@ -368,7 +352,7 @@ if (reelStage && reelTabs.length) {
     reelStage.classList.remove('is-playing');
     reelStage.classList.toggle('is-contain', tab.hasAttribute('data-contain'));
     video.pause();
-    poster.src = `/media/tpl-${tab.dataset.slug}.webp`;
+    poster.src = `${tab.dataset.dir || '/media'}/tpl-${tab.dataset.slug}.webp`;
     poster.alt = `${(tab.textContent || '').trim()} template preview: ${tab.dataset.desc || ''}`;
     desc.textContent = tab.dataset.desc || '';
     play(byUser);

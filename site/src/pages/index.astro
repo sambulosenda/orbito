@@ -134,7 +134,7 @@ const schemaGraph = [
 
   <section class="hero wrap" aria-labelledby="hero-h">
     <h1 id="hero-h" class="hero-rise">Turn screen recordings <span class="tone">into 3D app demo videos<span class="hero-dot" aria-hidden="true"></span></span></h1>
-    <p class="hero-lede hero-rise" style="--d:1">Drop in a recording of your iPhone app, Simulator or Mac window. Bezelcut puts it on a 3D device, zooms in on every tap and cuts out the waits.</p>
+    <p class="hero-lede hero-rise" style="--d:1">Drop in an iPhone, Simulator or Mac recording. Bezelcut adds the 3D device and the camera moves.</p>
     <div class="hero-cta hero-rise" style="--d:2">
       <div class="hero-btns">
         <a class="btn btn-primary btn-lg" href="/start?dl" data-get>
@@ -151,10 +151,10 @@ const schemaGraph = [
     </div>
     <div class="hero-stage" id="heroStage">
       <picture>
-        <source media="(max-width: 720px)" srcset="/media/v4/hero-p.webp" width="720" height="900" />
-        <img src="/media/v4/hero-w.webp" width="1600" height="900" alt="A music app on a 3D iPhone in front of coral silk" fetchpriority="high" />
+        <source media="(max-width: 720px)" srcset="/media/v4/hero-p.webp" width="800" height="800" />
+        <img src="/media/v4/hero-w.webp" width="1920" height="800" alt="A music app on a 3D iPhone in front of coral silk" fetchpriority="high" />
       </picture>
-      <video id="heroLoop" data-wide="/media/v4/hero-w.mp4" data-phone="/media/v4/hero-p.mp4" muted loop playsinline preload="none" aria-label="Four apps staged in Bezelcut: music on an iPhone, a star map on an iPhone Duo as it opens, walking routes on an iPhone and running on a Pixel"></video>
+      <video id="heroLoop" data-wide="/media/v4/hero-w.mp4" data-phone="/media/v4/hero-p.mp4" muted loop playsinline preload="none" aria-label="Three apps staged in Bezelcut: music on an iPhone, a star map on an iPhone Duo as it opens, and running on a Pixel"></video>
       <video id="filmVideo" data-src="/media/film.mp4" playsinline preload="none" hidden aria-label="Bezelcut's 28-second film: raw screen recordings staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape"></video>
       <button class="hero-pause" id="heroPause" type="button" aria-label="Pause the video" hidden>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path class="i-pause" d="M3 2h3v10H3zM8 2h3v10H8z" fill="currentColor"/><path class="i-play" d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>
@@ -167,23 +167,23 @@ const schemaGraph = [
       <div class="cam-sticky">
         <div class="wrap cam-wrap">
           <div class="cam-panel" id="camPanel">
-            <img class="cam-poster" id="camPoster" src="/media/v3/scrub/1600/001.webp" srcset="/media/v3/scrub/960/001.webp 960w, /media/v3/scrub/1600/001.webp 1600w" sizes="(max-width: 720px) 320px, 1312px" width="1600" height="900" alt="An iPhone on a pale grey studio floor showing Unwalked, a walking app" loading="lazy" decoding="async" />
+            <img class="cam-poster" id="camPoster" src="/media/v4/scrub/1600/001.webp" srcset="/media/v4/scrub/960/001.webp 960w, /media/v4/scrub/1600/001.webp 1600w" sizes="(max-width: 720px) 320px, 1312px" width="1600" height="900" alt="An iPhone in front of blue silk showing Unwalked, a walking app" loading="lazy" decoding="async" />
             <canvas class="cam-canvas" id="camCanvas" aria-hidden="true"></canvas>
             <div class="cam-beats" id="camBeats">
               <div class="beat is-on" data-to="2.15">
-                <h2>Drop a recording. <span class="tone">That's the setup.</span></h2>
+                <h2>Drop a recording. <span class="line">That's the setup.</span></h2>
               </div>
               <div class="beat" data-to="3.78">
-                <h2>Tap found. <span class="tone">Camera in.</span></h2>
+                <h2>Tap found. <span class="line">Camera in.</span></h2>
               </div>
               <div class="beat" data-to="5.35">
-                <h2>The wait, <span class="tone">cut.</span></h2>
+                <h2>The wait, cut.</h2>
               </div>
               <div class="beat" data-to="6.7">
-                <h2>Every tap, <span class="tone">followed.</span></h2>
+                <h2>Every tap, followed.</h2>
               </div>
               <div class="beat" data-to="99">
-                <h2>First cut, <span class="tone">done.</span></h2>
+                <h2>First cut, done.</h2>
               </div>
             </div>
             <div class="cam-timeline" aria-hidden="true">
@@ -210,7 +210,7 @@ const schemaGraph = [
 
   <section class="studio wrap" id="features" aria-labelledby="studio-h">
     <div class="studio-head reveal">
-      <h2 class="h-sec h-center" id="studio-h">Built for Mac. <span class="tone">Fast as Metal.</span></h2>
+      <h2 class="h-sec h-center" id="studio-h">Built for Mac. Fast as Metal.</h2>
       <div class="studio-chips" role="tablist" aria-label="Bezelcut editor modes" id="studioTabs">
         {STUDIO_TABS.map((tab, i) => (
           <button
@@ -233,10 +233,87 @@ const schemaGraph = [
     </div>
   </section>
 
-  <section class="split wrap split-tpl" id="templates" aria-labelledby="templates-h">
-    <div class="split-copy reveal">
-      <h2 class="h-sec" id="templates-h">Templates. <span class="tone">All editable.</span></h2>
+  <section class="wrap" id="shapes" aria-labelledby="shapes-h">
+    <div class="shapes-head reveal">
+      <h2 class="h-sec h-center" id="shapes-h">One export for YouTube, Reels and the App Store.</h2>
+      <p class="sec-lede">Every shape is framed on its own, never cropped.</p>
+    </div>
+    <div class="shapes reveal" id="shapesRow">
+      {EXPORT_SHAPES.map((shape) => (
+        <figure style={`--ar: ${shape.cssAspect}`}>
+          <video data-src={shape.src} poster={shape.poster} width={shape.width} height={shape.height} muted loop playsinline preload="none" aria-label={shape.ariaLabel}></video>
+          <figcaption><b>{shape.ratio}</b> <span>{shape.label}</span></figcaption>
+        </figure>
+      ))}
+    </div>
+  </section>
+
+  <section class="bleed" id="duo" aria-labelledby="duo-h">
+    <picture>
+      <source media="(max-width: 720px)" srcset="/media/v4/duo-tall.webp" width="720" height="900" />
+      <img src="/media/v4/duo-wide.webp" width="1920" height="1080" alt="" loading="lazy" decoding="async" />
+    </picture>
+    <video id="duoVideo" data-src="/media/v4/duo-wide.mp4" data-phone="/media/v4/duo-tall.mp4" muted loop playsinline preload="none" data-auto aria-label="iPhone Duo in front of violet silk: closed, its cover screen shows a star map; it opens to a wider view of the same sky"></video>
+    <div class="wrap bleed-copy">
+      <h2 class="h-sec" id="duo-h">iPhone Duo. <span class="line">Folds mid-take.</span></h2>
+    </div>
+  </section>
+
+  <section class="wrap" id="devices" aria-labelledby="devices-h">
+    <div class="sec-head reveal">
+      <h2 class="h-sec" id="devices-h">3D device mockups that move.</h2>
+    </div>
+    <div class="dev reveal" id="dev">
+      <div class="dev-stage" id="devStage" role="tabpanel" aria-labelledby="dev-tab-0">
+        {DEVICE_TILES.map((tile, i) => (
+          <figure class:list={['dev-clip', { 'is-on': i === 0, 'is-dark': 'dark' in tile, 'is-vivid': 'vivid' in tile }]}>
+            <video data-src={tile.src} poster={tile.poster} width="1280" height="720" muted playsinline preload="none" aria-label={tile.ariaLabel}></video>
+            <figcaption>{tile.title} <span class="line">{tile.tone}</span></figcaption>
+          </figure>
+        ))}
+      </div>
+      <div class="dev-chips" role="tablist" aria-label="Devices and looks" id="devTabs">
+        {DEVICE_TILES.map((tile, i) => (
+          <button
+            type="button"
+            role="tab"
+            id={`dev-tab-${i}`}
+            aria-selected={i === 0 ? 'true' : 'false'}
+            aria-controls="devStage"
+            tabindex={i === 0 ? undefined : -1}
+          >
+            {tile.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="desks" id="templates" aria-labelledby="templates-h">
+    <div class="wrap desks-in">
+    <div class="desks-copy reveal">
+      <h2 class="h-sec" id="templates-h">Templates. All editable.</h2>
       <p class="sec-lede">Pick a look, motion and ending. Tweak anything.</p>
+    </div>
+    <div class="reel-right reveal" style="--d:1">
+      <div class="reel-stage" id="reelStage" role="tabpanel" aria-labelledby="reel-tab-0">
+        <div class="reel-media">
+          <img
+            id="reelPoster"
+            src={`/media/v4/tpl-${allDeskFirst.slug}.webp`}
+            width="1600"
+            height="900"
+            alt={`${allDeskFirst.name} template preview: ${allDeskFirst.desc.charAt(0).toLowerCase()}${allDeskFirst.desc.slice(1)}`}
+            loading="lazy"
+            decoding="async"
+          />
+          <video id="reelVideo" width="1600" height="900" muted loop playsinline preload="none" aria-label="Template preview"></video>
+        </div>
+      </div>
+      <div class="reel-foot">
+        <p class="reel-desc" id="reelDesc">{allDeskFirst.desc}</p>
+      </div>
+    </div>
       <div class="reel-list" role="tablist" aria-label="Templates" id="reelList">
         <span class="reel-group" aria-hidden="true">3D desks</span>
         <div class="reel-names" role="presentation">
@@ -249,6 +326,7 @@ const schemaGraph = [
               aria-controls="reelStage"
               tabindex={i === 0 ? undefined : -1}
               data-slug={tpl.slug}
+              data-dir="/media/v4"
               data-desc={tpl.desc}
             >
               {tpl.name}
@@ -275,107 +353,12 @@ const schemaGraph = [
         </div>
       </div>
     </div>
-    <div class="reel-right reveal" style="--d:1">
-      <div class="reel-stage" id="reelStage" role="tabpanel" aria-labelledby="reel-tab-0">
-        <div class="reel-media">
-          <img
-            id="reelPoster"
-            src={`/media/tpl-${allDeskFirst.slug}.webp`}
-            width="1280"
-            height="720"
-            alt={`${allDeskFirst.name} template preview: ${allDeskFirst.desc.charAt(0).toLowerCase()}${allDeskFirst.desc.slice(1)}`}
-            loading="lazy"
-            decoding="async"
-          />
-          <video id="reelVideo" width="1280" height="720" muted loop playsinline preload="none" aria-label="Template preview"></video>
-        </div>
-      </div>
-      <div class="reel-foot">
-        <p class="reel-desc" id="reelDesc">{allDeskFirst.desc}</p>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap" id="shapes" aria-labelledby="shapes-h">
-    <div class="panel tint-lilac reveal">
-      <div class="panel-head">
-        <div class="panel-copy">
-          <h2 class="h-panel" id="shapes-h">One export for YouTube, Reels <span class="accent line">and the App Store.</span></h2>
-          <p>Pick every shape you need. Each one is framed on its own, never cropped.</p>
-        </div>
-      </div>
-      <div class="morph" id="morph">
-        <div class="morph-box">
-          <div class="morph-frame" id="morphFrame">
-            {EXPORT_SHAPES.map((shape, i) => (
-              <video
-                class={i === 0 ? 'is-on' : undefined}
-                data-src={shape.src}
-                poster={shape.poster}
-                width={shape.width}
-                height={shape.height}
-                muted
-                loop
-                playsinline
-                preload="none"
-                aria-label={shape.ariaLabel}
-              ></video>
-            ))}
-          </div>
-        </div>
-        <div class="morph-picker" role="radiogroup" aria-label="Export shape">
-          {EXPORT_SHAPES.map((shape, i) => (
-            <button
-              type="button"
-              role="radio"
-              aria-checked={i === 0 ? 'true' : 'false'}
-              data-ar={shape.ar}
-              tabindex={i === 0 ? undefined : -1}
-            >
-              <i style={`aspect-ratio: ${shape.cssAspect}`}></i>
-              <b>{shape.ratio}</b>
-              <span>{shape.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap" id="devices" aria-labelledby="devices-h">
-    <div class="sec-head reveal">
-      <h2 class="h-sec" id="devices-h">3D device mockups <span class="tone">that move.</span></h2>
-    </div>
-    <div class="dev reveal" id="dev">
-      <div class="dev-stage" id="devStage" role="tabpanel" aria-labelledby="dev-tab-0">
-        {DEVICE_TILES.map((tile, i) => (
-          <figure class:list={['dev-clip', { 'is-on': i === 0, 'is-dark': 'dark' in tile, 'is-vivid': 'vivid' in tile }]}>
-            <video data-src={tile.src} poster={tile.poster} width="1280" height="720" muted playsinline preload="none" aria-label={tile.ariaLabel}></video>
-            <figcaption>{tile.title} <span class="tone">{tile.tone}</span></figcaption>
-          </figure>
-        ))}
-      </div>
-      <div class="dev-chips" role="tablist" aria-label="Devices and looks" id="devTabs">
-        {DEVICE_TILES.map((tile, i) => (
-          <button
-            type="button"
-            role="tab"
-            id={`dev-tab-${i}`}
-            aria-selected={i === 0 ? 'true' : 'false'}
-            aria-controls="devStage"
-            tabindex={i === 0 ? undefined : -1}
-          >
-            {tile.label}
-          </button>
-        ))}
-      </div>
-    </div>
   </section>
 
   <section class="wrap" id="agents" aria-labelledby="agents-h">
     <div class="panel tint-lilac panel-row panel-agents reveal">
       <div class="panel-copy">
-        <h2 class="h-panel" id="agents-h">Or let your <span class="accent">agent</span> make it.</h2>
+        <h2 class="h-panel" id="agents-h">Or let your agent make it.</h2>
         <p>Local MCP server built in for Claude, Cursor, ChatGPT and VS Code.</p>
         <div class="terminal">
           <p class="term-cmd"><span class="term-prompt">$</span> <code id="mcpCmd">{MCP_INSTALL_CMD}</code></p>
@@ -402,7 +385,7 @@ const schemaGraph = [
   </section>
 
   <section class="kit wrap" id="kit" aria-labelledby="kit-h">
-    <h2 class="h-kit reveal" id="kit-h">…and the rest <span class="tone">of the studio.</span></h2>
+    <h2 class="h-kit reveal" id="kit-h">…and the rest of the studio.</h2>
     <div class="kit-cols reveal" id="kitCols" style="--d:1">
       {KIT_COLUMNS.map((col) => (
         <div class="kit-col">
@@ -429,7 +412,7 @@ const schemaGraph = [
   </section>
 
   <section class="wrap" id="price" aria-labelledby="price-h">
-    <h2 class="h-sec reveal" id="price-h">Free to try. <span class="tone">${SITE.price} once to own it.</span></h2>
+    <h2 class="h-sec reveal" id="price-h">Free to try. ${SITE.price} once to own it.</h2>
     <div class="plans">
       <div class="plan reveal">
         <div class="plan-top"><h3>Free</h3><p class="plan-amt">$0</p><p class="plan-sub">No time limit</p></div>
@@ -475,7 +458,7 @@ const schemaGraph = [
 
   <section class="faq wrap" id="questions" aria-labelledby="faq-h">
     <div class="faq-left reveal">
-      <h2 class="h-sec" id="faq-h">Common <span class="tone">questions.</span></h2>
+      <h2 class="h-sec" id="faq-h">Common questions.</h2>
       <p>Anything else? <a class="link" href="/support">Write to us.</a></p>
     </div>
     <div class="faq-list reveal" style="--d:1">

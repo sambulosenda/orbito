@@ -139,10 +139,10 @@ export interface TemplateItem {
 }
 
 export const DESK_TEMPLATES: readonly TemplateItem[] = [
-  { name: 'Daylight Desk', slug: 'daylight-desk', desc: 'Pale oak against a plaster wall in morning light.' },
   { name: 'Obsidian Desk', slug: 'obsidian-desk', desc: 'Dark slate and black hardware under a warm pool of light.' },
+  { name: 'Daylight Desk', slug: 'daylight-desk', desc: 'Pale oak against a plaster wall in morning light.' },
   { name: 'Epic Concrete', slug: 'epic-concrete', desc: 'Concrete studio desk, cut between wide shots and close-ups.' },
-  { name: 'Warm Desk', slug: 'warm-desk', desc: 'Walnut desk, felt mat and lamp, paired with a Studio Display.' },
+  { name: 'Warm Desk', slug: 'warm-desk', desc: 'Walnut desk, felt mat and lamp against a slatted wall.' },
   { name: 'Golden Loft', slug: 'golden-loft', desc: 'Smoked oak at golden hour, with blind shadows across the wall.' },
 ];
 
@@ -205,13 +205,13 @@ export const EXPORT_SHAPES = [
 
 export const DEVICE_TILES = [
   {
-    label: 'iPhone Duo',
-    title: 'iPhone Duo.',
-    tone: 'Folds mid-take.',
+    label: 'Pixel & Galaxy',
+    title: 'Pixel & Galaxy,',
+    tone: 'real finishes.',
     vivid: true,
-    src: '/media/v4/duo.mp4',
-    poster: '/media/v4/duo.webp',
-    ariaLabel: 'iPhone Duo in front of violet silk: closed, its cover screen shows a star map; it opens to a wider view of the same sky',
+    src: '/media/v4/pixel.mp4',
+    poster: '/media/v4/pixel.webp',
+    ariaLabel: 'A running app on a Pixel phone turning into place in front of green silk',
   },
   {
     label: 'MacBook Pro',
@@ -236,15 +236,6 @@ export const DEVICE_TILES = [
     src: '/media/v3/feat-xdr.mp4',
     poster: '/media/v3/feat-xdr.webp',
     ariaLabel: 'A music app for the Mac, browsing a wall of record sleeves, on a Studio Display XDR turning slowly on a lilac studio floor',
-  },
-  {
-    label: 'Pixel & Galaxy',
-    title: 'Pixel & Galaxy,',
-    tone: 'real finishes.',
-    vivid: true,
-    src: '/media/v4/pixel.mp4',
-    poster: '/media/v4/pixel.webp',
-    ariaLabel: 'A running app on a Pixel phone turning into place in front of green silk',
   },
   {
     label: 'Mac windows',
