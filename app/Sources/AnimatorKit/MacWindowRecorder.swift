@@ -400,7 +400,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// pointer's path.
     public var recordedTouches: TouchSet? {
         var set = Self.touches(lock.withLock { self.points })
-        let (path, height, scroll) = lock.withLock { (pointer, windowHeight, scroll) }
+        let (path, height, scroll) = lock.withLock { (self.pointer, self.windowHeight, self.scroll) }
         if !path.isEmpty, height > 0 {
             set.pointer = PointerPath(path: TouchTrack(points: path.map { TouchPoint(t: Float($0.t), x: $0.x, y: $0.y) }),
                                       height: Float(Self.pointerHeight / height),
