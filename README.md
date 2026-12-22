@@ -63,5 +63,5 @@ cd site && npm run build
 ## Releases & Deployment
 
 - `./scripts/release.sh` — builds, signs (Developer ID), notarises, and packs `build/releases/Bezelcut-<version>.dmg`
-- `./scripts/deploy-site.sh` — builds `site/`, updates Sparkle `appcast.xml` if needed, deploys to Cloudflare Workers, and verifies Range `206` video playback and `orbitostudio.app` `301` redirects
+- `./scripts/deploy-site.sh` — builds `site/`, updates Sparkle `appcast.xml` if needed, puts the disk images in the R2 bucket `bezelcut-downloads` (served at `/Bezelcut.dmg` and `/releases/`; a static file may be 25 MiB at most), deploys to Cloudflare Workers, and verifies Range `206` video playback and `orbitostudio.app` `301` redirects
 - `./scripts/update-homebrew.sh` — bumps `Casks/bezelcut.rb` in `sambulosenda/homebrew-tap` to the latest DMG version and SHA-256

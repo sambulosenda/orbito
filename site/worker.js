@@ -3,6 +3,11 @@
 // file and a 200. Safari's video player needs the bytes it asked for (a 206) to play and seek, and
 // a stopped download needs them to resume, so for these files the Worker answers Range itself.
 // _headers isn't applied to what a Worker returns, so security and disk image headers are set here too.
+//
+// The disk images themselves are kept in an R2 bucket (the DOWNLOADS binding), at the addresses
+// they always had: a static file may be 25 MiB at most, and the app with its 3D models is past
+// that. scripts/deploy-site.sh puts them there. One the bucket doesn't hold is still looked for
+// among the static files.
 
 const DISK_IMAGE = /^\/(?:Bezelcut\.dmg|releases\/[^/]+\.dmg)$/;
 
@@ -11,6 +16,10 @@ export default {
     const head = request.method === 'HEAD';
     if (request.method !== 'GET' && !head) return env.ASSETS.fetch(request);
     const url = new URL(request.url);
+    if (env.DOWNLOADS && DISK_IMAGE.test(url.pathname)) {
+      const stored = await diskImage(request, env.DOWNLOADS, url.pathname.slice(1), head);
+      if (stored) return stored;
+    }
     const range = request.headers.get('Range');
 
     // The whole file, unencoded, so the bytes counted are the bytes on disk.
@@ -30,7 +39,8 @@ export default {
     if (whole.ok && url.pathname.startsWith('/media/')) {
       headers.set('Cache-Control', 'public, max-age=3600, stale-while-revalidate=86400');
     }
-    if (DISK_IMAGE.test(url.pathname)) {
+    // Only for a disk image that is there: a "not found" kept for a year would outlast the upload.
+    if (whole.ok && DISK_IMAGE.test(url.pathname)) {
       headers.set('Content-Disposition', `attachment; filename="${url.pathname.split('/').pop()}"`);
       headers.set('Cache-Control', url.pathname === '/Bezelcut.dmg' ? 'public, max-age=300' : 'public, max-age=31536000, immutable');
     }
@@ -87,6 +97,63 @@ export default {
     return new Response(head ? null : new Uint8Array(file, start, end - start + 1), { status: 206, headers });
   },
 };
+
+// A disk image from the bucket: whole, or the part a Range asks for (a stopped download resumes),
+// with the headers the static files gave it. null if the bucket doesn't hold it.
+async function diskImage(request, bucket, key, head) {
+  // The latest release is put under the same name each time: should it change between being
+  // looked up and being read, look it up again.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const about = await bucket.head(key);
+    if (!about) return null;
+    const size = about.size;
+    const modified = about.uploaded.toUTCString();
+    const headers = new Headers({
+      'Content-Type': 'application/octet-stream',
+      'Content-Length': String(size),
+      'Content-Disposition': `attachment; filename="${key.split('/').pop()}"`,
+      'Cache-Control': key === 'Bezelcut.dmg' ? 'public, max-age=300' : 'public, max-age=31536000, immutable',
+      'ETag': about.httpEtag,
+      'Last-Modified': modified,
+      'Accept-Ranges': 'bytes',
+      'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+      'X-Store': 'r2',
+    });
+
+    const held = request.headers.get('If-None-Match');
+    if (held && (held.trim() === '*' || held.split(',').some((tag) => tag.trim().replace(/^W\//, '') === about.httpEtag))) {
+      headers.delete('Content-Length');
+      return new Response(null, { status: 304, headers });
+    }
+
+    // A part only if (with If-Range) the file is still the one the client holds the rest of.
+    const range = request.headers.get('Range');
+    const since = request.headers.get('If-Range');
+    const part = range && (!since || since === about.httpEtag || since === modified) ? bytes(range, size) : null;
+    if (part === 'unsatisfiable') {
+      return new Response(null, {
+        status: 416,
+        headers: { 'Content-Range': `bytes */${size}`, 'Accept-Ranges': 'bytes', 'X-Content-Type-Options': 'nosniff' },
+      });
+    }
+    if (part) {
+      headers.set('Content-Range', `bytes ${part[0]}-${part[1]}/${size}`);
+      headers.set('Content-Length', String(part[1] - part[0] + 1));
+    }
+    const status = part ? 206 : 200;
+    if (head) return new Response(null, { status, headers });
+
+    const object = await bucket.get(key, {
+      onlyIf: { etagMatches: about.etag },
+      ...(part ? { range: { offset: part[0], length: part[1] - part[0] + 1 } } : {}),
+    });
+    if (!object) return null;
+    if (object.body) return new Response(object.body, { status, headers });
+  }
+  return new Response('The download changed while it was being read. Try again.', { status: 503, headers: { 'Retry-After': '1' } });
+}
 
 function sliceStream(body, start, end) {
   const reader = body.getReader();

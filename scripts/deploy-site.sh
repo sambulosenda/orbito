@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Publishes bezelcut.com: the page in site/, the latest disk image as /Bezelcut.dmg, every
 # release under /releases/, and the update feed /appcast.xml that the downloaded app reads.
+# The disk images go to the R2 bucket bezelcut-downloads, which site/worker.js serves at those
+# addresses: a static file on Cloudflare may be 25 MiB at most, and the app is past that.
 # Then deploys site/redirect, which sends orbitostudio.app (the name before Bezelcut) and
 # www.bezelcut.com to the same path on bezelcut.com.
 #
@@ -18,6 +20,21 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE="$REPO_ROOT/build/site-deploy"
 RELEASES="$REPO_ROOT/build/releases"
 SPARKLE_BIN="$REPO_ROOT/app/.build/artifacts/sparkle/Sparkle/bin"
+
+BUCKET="bezelcut-downloads"
+SITE="https://bezelcut.com"
+
+# The size of a disk image the live site serves from the bucket (worker.js marks those with
+# X-Store: r2); nothing for one it doesn't.
+stored() {
+    curl -sI "$SITE/$1" | tr -d '\r' | awk 'tolower($1) == "x-store:" && $2 == "r2" { r2 = 1 } tolower($1) == "content-length:" { n = $2 } END { if (r2) print n }'
+}
+
+# The MD5 of a disk image the live site serves from the bucket: what R2 gives as the ETag of a
+# file put in one piece, as wrangler puts these. Nothing for one it doesn't serve from there.
+stored_md5() {
+    curl -sI "$SITE/$1" | tr -d '\r' | awk 'tolower($1) == "x-store:" && $2 == "r2" { r2 = 1 } tolower($1) == "etag:" { e = $2 } END { gsub(/^W\/|"/, "", e); if (r2) print e }'
+}
 
 # Disk images from before the rename are called Orbito-<version>.dmg; they stay in the feed.
 DMGS=("$RELEASES"/Orbito-*.dmg "$RELEASES"/Bezelcut-*.dmg)
@@ -63,10 +80,23 @@ if [ -n "$LATEST" ]; then
     else
         echo "==> update feed: every release is in it already, kept as signed"
     fi
-    mkdir "$STAGE/releases"
-    cp "${DMGS[@]}" "$STAGE/releases/"
+    # The disk images, into the bucket: each release under its own name, where it never changes,
+    # so one the site already serves from the bucket, byte for byte, is left alone; then the latest
+    # as Bezelcut.dmg. Before the page and the feed, so neither ever points at what isn't there.
+    for dmg in "${DMGS[@]}"; do
+        name="$(basename "$dmg")"
+        if [ "$(stored_md5 "releases/$name")" = "$(md5 -q "$dmg")" ]; then
+            echo "==> $name: in the bucket already"
+        else
+            wrangler r2 object put "$BUCKET/releases/$name" --file "$dmg" --content-type application/octet-stream --remote
+        fi
+    done
+    if [ "$(stored Bezelcut.dmg)" = "$(stat -f %z "$LATEST")" ] && [ "$(curl -s https://bezelcut.com/Bezelcut.dmg | shasum -a 256 | cut -d' ' -f1)" = "$(shasum -a 256 "$LATEST" | cut -d' ' -f1)" ]; then
+        echo "==> Bezelcut.dmg: in the bucket already"
+    else
+        wrangler r2 object put "$BUCKET/Bezelcut.dmg" --file "$LATEST" --content-type application/octet-stream --remote
+    fi
     cp "$RELEASES/appcast.xml" "$STAGE/appcast.xml"
-    cp "$LATEST" "$STAGE/Bezelcut.dmg"
     echo "==> download: $(basename "$LATEST")"
 else
     echo "==> no release in $RELEASES yet: the page goes up without a download"
@@ -88,6 +118,21 @@ if [ "$code" != 206 ]; then
     exit 1
 fi
 echo "==> range requests: 206"
+
+# The download is the latest release, whole, from the bucket. The version before this one can go on
+# answering for a few seconds, and the check above doesn't tell them apart: ask again.
+if [ -n "$LATEST" ]; then
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+        live="$(stored Bezelcut.dmg)"
+        [ "$live" = "$(stat -f %z "$LATEST")" ] && break
+        sleep 3
+    done
+    if [ "$live" != "$(stat -f %z "$LATEST")" ]; then
+        echo "/Bezelcut.dmg is \"$live\" bytes from the bucket, not the $(stat -f %z "$LATEST") of $(basename "$LATEST"). See site/worker.js and the bucket $BUCKET." >&2
+        exit 1
+    fi
+    echo "==> download: $live bytes, from the bucket"
+fi
 
 # The old name must answer with a 301 to the same path, or copies of the app from before the
 # rename stop finding updates.

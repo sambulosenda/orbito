@@ -101,8 +101,9 @@ DMG="$REPO_ROOT/build/Bezelcut-$VERSION.dmg"
 mkdir "$WORK/Bezelcut"
 cp -R "$APP" "$WORK/Bezelcut/"
 ln -s /Applications "$WORK/Bezelcut/Applications"
-# LZMA (ULMO, macOS 10.15+): Cloudflare Workers serves assets up to 25 MiB, and with Apple's
-# device models bundled the zlib image (UDZO) reached 27.7 MiB; LZMA makes it 19.
+# LZMA (ULMO, macOS 10.15+): a third smaller to download than the zlib image (UDZO), 19 MiB
+# against 27.7 with Apple's device models bundled. The site serves disk images from an R2
+# bucket (scripts/deploy-site.sh), so their size has no limit there.
 hdiutil create -volname "Bezelcut" -srcfolder "$WORK/Bezelcut" -ov -format ULMO "$DMG" >/dev/null
 codesign --force --timestamp --sign "$IDENTITY" "$DMG"
 notarise "$DMG"
