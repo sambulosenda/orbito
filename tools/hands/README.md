@@ -92,6 +92,9 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   and the detail map's nail channel as a grey PNG beside it. The engine (`hand::picture`) reads
   a `.jpg` first and a `.png` where there is none.
 
+- `shades.py` makes the skins between and beyond the three painted ones (fair, brown, deep) from the
+  app's own JPEGs: the nearest painting with its average brought to another tone. `install.sh` runs it.
+
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
 
@@ -148,8 +151,8 @@ In the engine: `HAND=$PWD/tools/hands/out GRIP=held.txt cargo run -p engine --re
 
 In the app: `./install.sh` copies the hand to `app/Resources/Hands` (bundled by
 `scripts/bundle-app.sh`; `ORBITO_HANDS=<folder>` names another). A style's `hand` (0 none, 1 light,
-2 medium, 3 dark), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
-`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. Every phone
+2 medium, 3 dark, 4 fair, 5 brown, 6 deep), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
+`demo-animator-cli --hand fair|light|medium|brown|dark|deep [--hand-left] [--no-second-hand]`. Every phone
 has a hold of its own there (`grip.txt` the Pro's, `grip_<phone>.txt` the others'), made by
 `relax.sh` from two fitted ones in `settled/`: `held.txt` for the Pro-sized phones (71.9 x 150 mm)
 and `held_max.txt` for the larger. `relax.py` slides the index, middle and ring fingertips along
@@ -166,3 +169,22 @@ the glass). To take up a new fit, copy it there, run `install.sh`, then the engi
 The files are 15 MB (9.8 MB under the DMG's LZMA: the pictures 6.6, the mesh 3.7 of its 9),
 which takes a 21 MB DMG past the site's 25 MiB limit for one file.
 `look.sh <out.jpg>` renders three fixed views side by side, to judge the skin by eye.
+
+- `side.sh` writes the holds by a device's side edge (20 s, six at a time): `side*.txt`, each phone
+  turned on its side, and `tablet_*.txt`, the iPads both ways round. `side.py` seats a fitted hold
+  on another device's size, presses the five fingertips on its faces and fits the hand that lets go.
+  The two it starts from are in `settled/`, from `grip.py`, whose `LIE` is the way the thumb lies:
+
+      SEAT="24,-0.70,6,2" TAP_TIPS="82,60,-10, 74,40,-6, 78,20,-6, 92,-5,0" ARM_TO="0.70,-0.70,-0.15" LIE="-0.75,0.65,0" REST="46,-24,10.5" \
+        ROLL="-30,60" TILT="-60,60" STARTS=2 TRIES=3500 $PY grip.py out/hand_r.glb out/side.json 150 71.9 8.75 --taps --grid 0 0
+      SEAT="20,-0.10,2,3" TAP_TIPS="142.9,164.6,-8.55, 134.9,142.64,-6, 138.9,119.64,-6, 154.9,98.64,-8.55" ARM_TO="0.75,-0.64,-0.15" LIE="-0.7,0.7,0" \
+        REST="44,-24,8.55" ROLL="-30,60" TILT="-60,60" STARTS=2 TRIES=3000 $PY grip.py out/hand_r.glb out/tablet.json 214.9 281.6 5.1 --taps --grid 0 0
+
+- `duo.sh` writes the Duo's (20 s): `duo.txt`, a hand on its right half, and `duo_tall.txt`, open and
+  turned a quarter. In `duo.txt` the hold has the thumb on the inner screen, `taps` has it on the
+  cover of the shut phone, and `between` has it out beside the edge, where `duo.py` fits it clear of
+  the other half as that comes over (`duo::thumb_over` times it).
+
+None of these holds has thumb cells: the thumb rests, and the other hand's finger presses the taps.
+The engine's tests check them all: fingertips on the device, and no more than 3 mm of flesh in it,
+held, folding and letting go.

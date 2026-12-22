@@ -180,6 +180,9 @@ ITER = int(os.environ.get("ITER", "900"))
 # level with the glass: it comes over the glass only to press. REST=<tip above the thumb's base>,
 # <tip right of the edge>,<tip out of the screen's plane> mm.
 REST = [float(v) for v in os.environ.get('REST', '98,6.5,1').split(',')]
+# Which way it lies there (right, up, out of the screen): up the edge; a hand that holds a wide
+# device by its side (--side) lays it across the front.
+LIE = unit(np.array([float(v) for v in os.environ.get('LIE', '0,1,0').split(',')]))
 def thumb_rest():
     target = np.array([pw / 2 + REST[1], min(tb[1] + REST[0], ph / 2 - 22), REST[2]]); k = H.idx["finger1-3.R"]
     def tc(t):
@@ -187,7 +190,7 @@ def thumb_rest():
         c = float((np.maximum(0, -S - 1.5) ** 2).sum()) * 180 + through(H.skin(g, THENAR), B, C, BASE_SLACK) * 180
         c += max(0.0, float(S.min())) ** 2 * 4                                      # on the phone, not beside it
         q = B @ (tip(g, 1) - C) - target; c += (q[0] ** 2 + q[2] ** 2) * 1.5 + q[1] ** 2 * 0.15     # on the edge; how far up it matters less
-        c += (1.0 - (B @ (g[k][:3, 1] / np.linalg.norm(g[k][:3, 1])))[1]) ** 2 * 300   # lying up the edge
+        c += (1.0 - (B @ (g[k][:3, 1] / np.linalg.norm(g[k][:3, 1]))) @ LIE) ** 2 * 300   # lying up the edge
         c += (t[3] ** 2 + t[5] ** 2) * 0.08                                        # and straight
         return c + sum(max(0, abs(v) - lim) ** 2 for v, lim in zip(t, LIMS)) * 3
     t, c = min((search(tc, np.array(t0, float), np.array([10, 8, 10, 10, 4, 10.0]), 3000) for t0 in ((0, 0, 0, 0, 0, 0), (20, 0, 20, 10, 0, 10), (-20, 0, -20, 10, 0, 10))), key=lambda r: r[1])

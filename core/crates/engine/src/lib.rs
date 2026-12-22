@@ -163,6 +163,10 @@ struct Globals {
     /// A hand's sizes: device units to a metre, metres to a unit of its UVs, how far the holding
     /// hand reaches past the device (for its shadow's quad), unused.
     hand_units: [f32; 4],
+    /// A Duo in a hand: the device's space to each half's own, and half a half's size.
+    half_a: [[f32; 4]; 4],
+    half_b: [[f32; 4]; 4],
+    half_box: [f32; 4],
 }
 
 /// A hand to hold the main device (see `hand.rs`).
@@ -171,6 +175,9 @@ pub struct HandSetup<'a> {
     /// A hand holding the device, and whether it is the left: the right one mirrored, holding
     /// from the device's other side. Its thumb plays the touches it can reach.
     pub hold: Option<(hand::Grip, bool)>,
+    /// How it holds a Duo that is open and turned a quarter; `hold` is by its right half, its
+    /// thumb over the shut phone's cover in the grip's `taps`.
+    pub hold_tall: Option<hand::Grip>,
     /// Whether that hand's thumb plays the touches it reaches; if not they are the pointing
     /// hand's too.
     pub thumb: bool,
@@ -190,6 +197,8 @@ pub struct HandSetup<'a> {
 
 struct GpuHand {
     model: std::sync::Arc<hand::HandModel>,
+    /// Its triangles, of the right hand and of the left: the same in every pose.
+    triangles: [(wgpu::Buffer, u32); 2],
     skin: wgpu::BindGroup,
     /// Device-space units to a metre of hand, and metres of skin to a unit of its UVs.
     units: [f32; 2],
@@ -199,20 +208,34 @@ struct GpuHand {
 
 struct GpuHold {
     grip: hand::Grip,
+    tall: Option<hand::Grip>,
     left: bool,
     thumb: bool,
     /// The hand as last posed, and what it was posed as (rounded): it is skinned again only
     /// when it has moved. No mesh while it is out of the picture.
-    mesh: std::sync::Mutex<(Option<[[i32; 4]; 5]>, Option<GpuMesh>)>,
+    mesh: std::sync::Mutex<(Option<([[i32; 4]; 5], [i32; 6])>, Option<GpuMesh>)>,
+}
+
+/// What a holding hand holds at one moment: with which grip, and the part it is on (the whole
+/// device, or half of a Duo).
+struct HoldOn<'a> {
+    grip: &'a hand::Grip,
+    left: bool,
+    /// The part's frame in the device's space, half its height there, and its body.
+    on: Mat4,
+    half_h: f32,
+    body: hand::Body,
+    /// Where the part is (rounded), to tell whether it has moved.
+    key: [i32; 6],
 }
 
 struct GpuPointer {
     left: bool,
     /// The hand in its own space (see `hand::HandModel::pointing`), and its fingers' limbs.
-    own: mesh::Mesh,
+    own: Vec<mesh::Vertex>,
     limbs: Vec<hand::Limb>,
     /// Where it was last drawn (rounded), and the mesh there; none while it is out of the picture.
-    mesh: std::sync::Mutex<(Option<[i32; 4]>, Option<GpuMesh>)>,
+    mesh: std::sync::Mutex<(Option<[i32; 5]>, Option<GpuMesh>)>,
 }
 
 /// How far past the device a hand's shadow limbs go, in the device's units.
@@ -272,6 +295,8 @@ pub struct Engine {
     outer_globals: wgpu::Buffer,
     outer_globals_bg: wgpu::BindGroup,
     outer_screen_aspect: f32,
+    /// Whether the cover has a recording of its own (the touches are then not on it).
+    outer_screen_set: bool,
     outer_input_quarter_turns: u32,
     fold_markers: Vec<FoldMarker>,
     duo_gpu: std::sync::Mutex<Option<DuoGpuMeshes>>,
@@ -909,7 +934,7 @@ impl Engine {
         let hand_pipe = pipeline(
             "hand",
             &layout_hand,
-            "vs_phone",
+            "vs_hand",
             "fs_hand",
             &[Some(vertex_layout.clone())],
             None,
@@ -1242,6 +1267,7 @@ impl Engine {
             outer_globals,
             outer_globals_bg,
             outer_screen_aspect: duo::OUTER_ASPECT,
+            outer_screen_set: false,
             outer_input_quarter_turns: 0,
             fold_markers: Vec::new(),
             duo_gpu: std::sync::Mutex::new(None),
@@ -1507,6 +1533,7 @@ impl Engine {
 
     pub fn set_outer_screen_info(&mut self, screen_aspect: f32, input_quarter_turns: u32) {
         self.outer_screen_aspect = screen_aspect.max(0.1);
+        self.outer_screen_set = true;
         self.outer_input_quarter_turns = input_quarter_turns % 4;
     }
 
@@ -1616,19 +1643,40 @@ impl Engine {
         let Some(h) = &self.hand else { return (hand::Held::REST, None) };
         let (at, aspect) = (t + self.touch_offset, self.cfg.screen_aspect);
         let hold = h.hold.as_ref();
-        if self.hand_spans.is_empty() && hold.is_none_or(|hold| hold.thumb) {
+        let spans = self.hand_times();
+        if self.is_duo() {
+            let st = &self.cfg.style;
+            let shift = if duo::held_at(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t) == duo::HeldBy::Half {
+                duo::thumb_over(st.duo_pose, st.duo_fold_deg, &self.fold_markers, self.duo_screens(t).0.fold_deg, t)
+            } else { 0.0 };
+            let (_, points) = hand::dealt(&spans, &self.duo_touches(), None, false, aspect);
+            let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
+            let away = hand::away(&spans, at);
+            return (hand::Held { shift: duo::thumb_lifted(shift, away), away, loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }, pointer);
+        }
+        if spans.is_empty() && hold.is_none_or(|hold| hold.thumb) {
             let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &self.touches, at, self.touch_offset, aspect, hold.left));
             let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(hold.map(|hold| (&hold.grip, hold.left)), &self.touches, at, aspect));
             return (hand::Held { loose: hand::easing(&[], &self.touches, at), ..thumb }, pointer);
         }
-        let (thumbs, points) = hand::dealt(&self.hand_spans, &self.touches, hold.map(|hold| (&hold.grip, hold.left)), hold.is_some_and(|hold| hold.thumb), aspect);
+        let (thumbs, points) = hand::dealt(&spans, &self.touches, hold.map(|hold| (&hold.grip, hold.left)), hold.is_some_and(|hold| hold.thumb), aspect);
         let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &thumbs, at, self.touch_offset, aspect, hold.left));
         let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
-        (hand::Held { away: hand::away(&self.hand_spans, at), loose: hand::easing(&self.hand_spans, &self.touches, at), ..thumb }, pointer)
+        (hand::Held { away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..thumb }, pointer)
     }
 
-    fn pointer_placement(&self, h: &GpuHand, p: &GpuPointer, pose: hand::PointerPose) -> Mat4 {
-        hand::pointer_placement(pose, self.dims.screen_half(), self.dims.screen_z, h.units[0], p.left)
+    /// The screen a pointing hand presses at `t`: half its width and height, and how far out it is.
+    fn pointed_screen(&self, t: f64) -> (glam::Vec2, f32) {
+        let st = &self.cfg.style;
+        let still = |t: f64| duo::facing_screen(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t).map(|s| (s.0, s.1));
+        // (it comes in and leaves again around a touch, over a phone that may just have moved)
+        let duo = self.is_duo().then(|| still(t).or_else(|| still(t + 0.7)).or_else(|| still(t - 0.6))).flatten();
+        duo.unwrap_or((self.dims.screen_half(), self.dims.screen_z))
+    }
+
+    fn pointer_placement(&self, h: &GpuHand, p: &GpuPointer, pose: hand::PointerPose, t: f64) -> Mat4 {
+        let (half, z) = self.pointed_screen(t);
+        hand::pointer_placement(pose, half, z, h.units[0], p.left)
     }
 
     /// The fingers of both hands at `t` as limbs in the device's space, for the shadows they cast.
@@ -1637,12 +1685,13 @@ impl Engine {
         let (thumb, pointing) = self.hand_poses(t);
         let mut limbs = Vec::new();
         if let (Some(p), Some(pose)) = (&h.pointer, pointing) {
-            let m = self.pointer_placement(h, p, pose);
+            let m = self.pointer_placement(h, p, pose, t);
             // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
             limbs.extend(p.limbs.iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&m, h.units[0]) }));
         }
         if let Some(hold) = h.hold.as_ref().filter(|_| thumb.away < 1.0) {
-            limbs.extend(h.model.held_limbs(&hold.grip, thumb, self.dims.half_h, hold.left));
+            let on = self.holding(hold, t);
+            limbs.extend(h.model.held_limbs(on.grip, thumb, on.half_h, on.left).iter().map(|l| l.transformed(&on.on, 1.0)));
         }
         limbs.truncate(MAX_LIMBS);
         limbs
@@ -1651,7 +1700,71 @@ impl Engine {
     /// The device's body as the holding hand's skin meets it.
     fn hand_body(&self) -> hand::Body {
         let d = &self.dims;
-        hand::Body { half: glam::Vec3::new(d.half_w, d.half_h, d.half_depth), corner: d.corner_r, centre_y: d.centre_y }
+        hand::Body { half: glam::Vec3::new(d.half_w, d.half_h, d.half_depth), corner: d.corner_r, centre_y: d.centre_y, centre_z: 0.0 }
+    }
+
+    /// Half the height of what the hands' grips are fitted to: the device, or a Duo's half.
+    fn hand_half_h(&self) -> f32 {
+        if self.is_duo() { duo::right_half_body(false).half.y } else { self.dims.half_h }
+    }
+
+    fn holding<'a>(&self, hold: &'a GpuHold, t: f64) -> HoldOn<'a> {
+        if !self.is_duo() {
+            return HoldOn { grip: &hold.grip, left: hold.left, on: Mat4::IDENTITY, half_h: self.dims.half_h, body: self.hand_body(), key: [0; 6] };
+        }
+        let st = &self.cfg.style;
+        if let (duo::HeldBy::Tall, Some(tall)) = (duo::held_at(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t), &hold.tall) {
+            let body = duo::tall_body();
+            return HoldOn { grip: tall, left: hold.left, on: Mat4::IDENTITY, half_h: body.half.y, body, key: [1; 6] };
+        }
+        let state = self.duo_screens(t).0;
+        let body = duo::right_half_body(state.fold_deg < 1.0);
+        let n = |v: f32| (v * 20000.0).round() as i32;
+        let [x, y, z, w] = state.pose_rot.to_array().map(n);
+        HoldOn { grip: &hold.grip, left: false, on: duo::right_half(&state), half_h: body.half.y, body, key: [2, n(state.fold_deg * 0.05), x, y, z, w] }
+    }
+
+    /// The times the hands are in the picture for (see `set_hand_spans`), less those a Duo is
+    /// not in a hand's hold. In the touches' seconds.
+    fn hand_times(&self) -> std::borrow::Cow<'_, [[f64; 2]]> {
+        if !self.is_duo() || self.hand.is_none() {
+            return (&self.hand_spans[..]).into();
+        }
+        let st = &self.cfg.style;
+        let held: Vec<[f64; 2]> = duo::held_spans(st.duo_pose, st.duo_fold_deg, &self.fold_markers).iter().map(|s| s.map(|v| v + self.touch_offset)).collect();
+        if held == [[f64::NEG_INFINITY, f64::INFINITY]] {
+            return (&self.hand_spans[..]).into();
+        }
+        let mut out: Vec<[f64; 2]> = if self.hand_spans.is_empty() { held } else {
+            self.hand_spans.iter().flat_map(|a| held.iter().map(|b| [a[0].max(b[0]), a[1].min(b[1])])).collect()
+        };
+        out.retain(|s| s[1] - s[0] > hand::REACH_IN + hand::REACH_OUT);
+        if out.is_empty() {
+            out.push([f64::NEG_INFINITY; 2]);        // never: none at all would be throughout
+        }
+        out.into()
+    }
+
+    /// The touches a hand can play on a Duo, where they are on the screen that faces the camera:
+    /// those made while the phone lies still. Its screens show the middle of a recording of
+    /// another shape than theirs.
+    fn duo_touches(&self) -> Vec<touch::TouchTrack> {
+        let (st, off) = (&self.cfg.style, self.touch_offset);
+        let screen = |t: f64| duo::facing_screen(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t - off);
+        self.touches.iter().filter_map(|tr| {
+            let (half, _, cover) = screen(tr.begin() - 0.7)?;
+            if screen(tr.end() + 0.6).is_none_or(|s| s.0 != half) || (cover && self.outer_screen_set) {
+                return None;
+            }
+            let uv = duo::cover_screen_uv(self.cfg.screen_aspect, half.x / half.y, self.cfg.crop, 0.0);
+            let mut tr = tr.clone();
+            for p in &mut tr.points {
+                p.x = (p.x - 0.5 - uv[2]) / uv[0] + 0.5;
+                p.y = (p.y - 0.5 - uv[3]) / uv[1] + 0.5;
+            }
+            let p = tr.position(tr.begin());
+            p.iter().all(|v| (0.0..=1.0).contains(v)).then_some(tr)
+        }).collect()
     }
 
     /// Poses the hands for `t` (see `hand_poses`).
@@ -1659,21 +1772,29 @@ impl Engine {
         let Some(h) = &self.hand else { return };
         let (thumb, pointing) = self.hand_poses(t);
         if let Some(hold) = &h.hold {
-            let key = Some(thumb.key());
+            let on = self.holding(hold, t);
+            let key = Some((thumb.key(), on.key));
             let mut guard = hold.mesh.lock().unwrap_or_else(|e| e.into_inner());
             if guard.0 != key {
-                let mesh = (thumb.away < 1.0).then(|| upload_mesh(&self.device, &h.model.posed_on(&hold.grip, thumb, self.dims.half_h, hold.left, Some(self.hand_body())), "hand"));
+                let mesh = (thumb.away < 1.0).then(|| {
+                    let mut mesh = h.model.posed_vertices(on.grip, thumb, on.half_h, on.left, Some(on.body));
+                    if on.on != Mat4::IDENTITY {
+                        mesh = hand::moved_vertices(&mesh, &on.on, f32::NEG_INFINITY);
+                    }
+                    upload_vertices(&self.device, &mesh, &h.triangles[on.left as usize], "hand")
+                });
                 *guard = (key, mesh);
             }
         }
         if let Some(p) = &h.pointer {
-            let key = pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away].map(|v| (v * 20000.0).round() as i32));
+            let (_, screen_z) = self.pointed_screen(t);
+            let key = pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(|v| (v * 20000.0).round() as i32));
             let mut guard = p.mesh.lock().unwrap_or_else(|e| e.into_inner());
             if guard.0 != key || (key.is_some() && guard.1.is_none()) {
                 let mesh = pointing.map(|pose| {
-                    let glass = self.dims.screen_z + 0.0002 * h.units[0];
-                    let mesh = hand::moved_above(&p.own, &self.pointer_placement(h, p, pose), p.left, glass);
-                    upload_mesh(&self.device, &mesh, "pointing hand")
+                    let glass = screen_z + 0.0002 * h.units[0];
+                    let mesh = hand::pointing_vertices(&p.own, h.model.tip(2), &self.pointer_placement(h, p, pose, t), glass, 0.001 * h.units[0]);
+                    upload_vertices(&self.device, &mesh, &h.triangles[p.left as usize], "pointing hand")
                 });
                 *guard = (key, mesh);
             }
@@ -1696,17 +1817,24 @@ impl Engine {
                     wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(&self.blur.0) },
                 ],
             });
-            let half_h = self.dims.half_h;
+            let half_h = self.hand_half_h();
             let hold = s.hold.map(|(grip, left)| {
-                let mesh = upload_mesh(&self.device, &s.model.posed_on(&grip, hand::Held::REST, half_h, left, Some(self.hand_body())), "hand");
-                GpuHold { grip, left, thumb: s.thumb, mesh: std::sync::Mutex::new((None, Some(mesh))) }
+                GpuHold { grip, tall: s.hold_tall, left, thumb: s.thumb, mesh: std::sync::Mutex::new((None, None)) }
             });
             let pointer = s.pointer.map(|(pointer, left)| {
                 let (own, limbs) = s.model.pointing(&pointer);
-                GpuPointer { left, own, limbs, mesh: std::sync::Mutex::new((None, None)) }
+                GpuPointer { left, own: own.vertices, limbs, mesh: std::sync::Mutex::new((None, None)) }
             });
             let height = hold.as_ref().map_or(s.device_height, |h| h.grip.device_height).max(1e-3);
-            GpuHand { units: [2.0 * half_h / height, s.model.uv_scale()], model: s.model, skin, hold, pointer }
+            let triangles = [false, true].map(|left| {
+                let indices = s.model.triangles(left);
+                (self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("hand triangles"),
+                    contents: bytemuck::cast_slice(&indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                }), indices.len() as u32)
+            });
+            GpuHand { triangles, units: [2.0 * half_h / height, s.model.uv_scale()], model: s.model, skin, hold, pointer }
         });
     }
 
@@ -2469,9 +2597,10 @@ impl Engine {
         };
         let video_t = t + self.touch_offset;
         // Held in a hand, the device drifts with it, and gives a little under each touch.
-        let model = if self.hand.as_ref().is_some_and(|h| h.hold.is_some()) && hand::away(&self.hand_spans, video_t) <= 0.0 {
+        let spans = self.hand_times();
+        let model = if self.hand.as_ref().is_some_and(|h| h.hold.is_some()) && hand::away(&spans, video_t) <= 0.0 {
             let half = self.dims.screen_half();
-            model * hand::sway(&self.hand_spans, video_t, half) * hand::nudge(&self.touches, video_t, half)
+            model * hand::sway(&spans, video_t, half) * hand::nudge(&self.touches, video_t, half)
         } else {
             model
         };
@@ -2625,8 +2754,18 @@ impl Engine {
         } else {
             1.0
         };
+        let (halves, half_box) = if self.is_duo() && self.hand.is_some() {
+            let state = self.duo_screens(t).0;
+            let half = duo::right_half_body(false).half;
+            (duo::halves(&state).map(|m| m.inverse().to_cols_array_2d()), [half.x, half.y, half.z, 1.0])
+        } else {
+            ([Mat4::IDENTITY.to_cols_array_2d(); 2], [0.0; 4])
+        };
         // The holding hand's shadow, where the hand is now (it shifts to type).
-        let hand_shadow = self.hand.as_ref().and_then(|h| h.hold.as_ref().map(|hold| (hold, self.hand_poses(t).0)).filter(|(_, held)| held.away < 1.0).map(|(hold, held)| h.model.shadow_limbs(&hold.grip, held, self.dims.half_h, hold.left))).unwrap_or(([[0.0; 4]; 4], [0.0; 4]));
+        let hand_shadow = self.hand.as_ref().and_then(|h| h.hold.as_ref().map(|hold| (hold, self.hand_poses(t).0)).filter(|(_, held)| held.away < 1.0).map(|(hold, held)| {
+            let on = self.holding(hold, t);
+            h.model.shadow_limbs(on.grip, held, on.half_h, on.left, on.on)
+        })).unwrap_or(([[0.0; 4]; 4], [0.0; 4]));
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2824,6 +2963,9 @@ impl Engine {
             limb_b: [[0.0; 4]; MAX_LIMBS],
             limb_n: [0.0; 4],
             hand_units: [self.hand.as_ref().map_or(0.0, |h| h.units[0]), self.hand.as_ref().map_or(0.0, |h| h.units[1]), shadow_reach(&hand_shadow.0, &hand_shadow.1), 0.0],
+            half_a: halves[0],
+            half_b: halves[1],
+            half_box,
         };
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {
@@ -3924,6 +4066,19 @@ fn env_texture(device: &wgpu::Device, queue: &wgpu::Queue, env: &envmap::EnvMap)
         );
     }
     tex.create_view(&Default::default())
+}
+
+/// `upload_mesh` for a mesh whose triangles are already uploaded.
+fn upload_vertices(device: &wgpu::Device, vertices: &[mesh::Vertex], triangles: &(wgpu::Buffer, u32), label: &str) -> GpuMesh {
+    GpuMesh {
+        vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some(label),
+            contents: bytemuck::cast_slice(vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        indices: triangles.0.clone(),
+        count: triangles.1,
+    }
 }
 
 fn upload_mesh(device: &wgpu::Device, m: &mesh::Mesh, label: &str) -> GpuMesh {

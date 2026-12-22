@@ -25,4 +25,8 @@ magick "$here/out/hand_detail.png" -alpha extract -depth 8 -define png:color-typ
 # out/: copy regrip.py's held*.txt there to take up a new fit).
 "${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/web.py" "$to/hand_r.glb"
 "$here/relax.sh"
+# And its hold by the side edge (sideways, an iPad), a Duo's, and the skins between the painted three.
+"$here/side.sh"
+"$here/duo.sh"
+"${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/shades.py" "$to"
 du -sh "$to"

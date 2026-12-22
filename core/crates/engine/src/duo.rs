@@ -408,6 +408,117 @@ fn pose_matrix(state: &DuoState) -> Mat4 {
     Mat4::from_translation(state.center_offset) * Mat4::from_quat(state.pose_rot)
 }
 
+/// How a hand holds the phone in a pose: by its right half, which stays in the hand while the
+/// other opens and shuts; open and turned a quarter, by the whole phone's side; or not at all,
+/// where it stands on a desk (or is held in two hands).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HeldBy {
+    Half,
+    Tall,
+    Nothing,
+}
+
+fn held_by(pose: DuoPose, fold_deg: f32) -> HeldBy {
+    match pose {
+        DuoPose::Open | DuoPose::Book | DuoPose::Closed => HeldBy::Half,
+        DuoPose::OpenPortrait if fold_deg > 170.0 => HeldBy::Tall,
+        _ => HeldBy::Nothing,
+    }
+}
+
+/// The phone's stays: from when each pose is asked for (with the time it takes to get there
+/// passed as the second) to the next, `t` in the markers' seconds.
+fn stays(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]) -> Vec<(f64, f64, f64, DuoPose, f32)> {
+    let mut keys = markers.to_vec();
+    keys.sort_by(|a, b| a.at.total_cmp(&b.at));
+    let next = |i: usize| keys.get(i).map_or(f64::INFINITY, |m| m.at);
+    let mut out = vec![(f64::NEG_INFINITY, f64::NEG_INFINITY, next(0), base_pose, base_fold_deg)];
+    out.extend(keys.iter().enumerate().map(|(i, m)| (m.at, m.at + m.duration.max(0.05), next(i + 1), m.pose, m.fold_deg)));
+    out
+}
+
+/// How a hand holds the phone at `t`.
+pub fn held_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> HeldBy {
+    let s = stays(base_pose, base_fold_deg, markers);
+    s.iter().rev().find(|s| t >= s.0).map_or(HeldBy::Nothing, |s| held_by(s.3, s.4))
+}
+
+/// The times a hand can be on the phone, each from, to: it lets go before the phone is put down
+/// or turned, and takes it again once it has come to rest.
+pub fn held_spans(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    let mut last = HeldBy::Nothing;
+    for (_, there, until, pose, fold) in stays(base_pose, base_fold_deg, markers) {
+        let by = held_by(pose, fold);
+        match out.last_mut() {
+            Some(span) if by == last && by != HeldBy::Nothing => span[1] = until,
+            _ if by != HeldBy::Nothing => out.push([there, until]),
+            _ => {}
+        }
+        last = by;
+    }
+    out.retain(|s| s[1] > s[0]);
+    out
+}
+
+/// How long the thumb takes to lie down on the shut phone's cover, and to leave it before it opens.
+const THUMB_OVER: f64 = 0.4;
+
+/// `thumb_over` for a hand `away` from the Duo (`hand::away`): a thumb on the cover comes off it to
+/// beside the edge before it opens, as it does for the fold. Straight from there to open it would
+/// go through the corner.
+pub fn thumb_lifted(over: f32, away: f32) -> f32 {
+    let t = (away / 0.1).clamp(0.0, 1.0);
+    over.min(1.0 - 0.5 * t * t * (3.0 - 2.0 * t))
+}
+
+/// Where the thumb of a hand that holds the right half is at `t`: 0 on the inner screen, 0.5
+/// out beside the edge, clear of the other half as it comes over, 1 on the cover.
+pub fn thumb_over(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], fold_deg: f32, t: f64) -> f32 {
+    let shut = stays(base_pose, base_fold_deg, markers).iter().filter(|s| s.4 < 1.0 && t >= s.1 && t <= s.2)
+        .map(|s| ((t - s.1).min(s.2 - t) / THUMB_OVER).clamp(0.0, 1.0) as f32).fold(0.0, f32::max);
+    if fold_deg < 1.0 { 0.5 + 0.5 * smoothstep(0.0, 1.0, shut) } else { 0.5 * (1.0 - smoothstep(50.0, 110.0, fold_deg)) }
+}
+
+/// The right half's frame (its middle, x away from the hinge, y along it, z out of the inner
+/// screen) in the device's space.
+pub fn right_half(state: &DuoState) -> Mat4 {
+    halves(state)[0]
+}
+
+/// Both halves' frames, the right one first; the left's x runs towards the hinge.
+pub fn halves(state: &DuoState) -> [Mat4; 2] {
+    let (left, right) = leaf_transforms(state.fold_deg);
+    let middle = |x: f32| Mat4::from_translation(Vec3::new(x * 0.5, 0.0, -LEAF_T * 0.5));
+    [pose_matrix(state) * right * middle(LEAF_W), pose_matrix(state) * left * middle(-LEAF_W)]
+}
+
+/// What a hand that holds the right half meets, in that half's frame: the half alone, or with
+/// the other shut over it.
+pub fn right_half_body(shut: bool) -> crate::hand::Body {
+    let over = if shut { LEAF_T + 2.0 * FOLD_GAP } else { 0.0 };
+    crate::hand::Body { half: Vec3::new(LEAF_W, 2.0 * HALF_H, LEAF_T + over) * 0.5, corner: OUTER_CORNER_R, centre_y: 0.0, centre_z: over * 0.5 }
+}
+
+/// The whole phone laid open and turned a quarter, as a hand meets it.
+pub fn tall_body() -> crate::hand::Body {
+    crate::hand::Body { half: Vec3::new(HALF_H, LEAF_W, LEAF_T * 0.5), corner: OUTER_CORNER_R, centre_y: 0.0, centre_z: 0.0 }
+}
+
+/// The screen that faces the camera at `t` while the phone lies still: half its width and
+/// height in the device's space, and how far out its glass is. None while it moves or stands.
+pub fn facing_screen(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> Option<(Vec2, f32, bool)> {
+    let s = stays(base_pose, base_fold_deg, markers);
+    let &(_, _, _, pose, fold) = s.iter().find(|s| t >= s.1 && t < s.2)?;
+    let (w, h) = (LEAF_W - BEZEL, HALF_H - BEZEL);
+    match held_by(pose, fold) {
+        HeldBy::Half if fold > 175.0 => Some((Vec2::new(w, h), LEAF_T * 0.5, false)),
+        HeldBy::Half if fold < 1.0 => Some((Vec2::new(LEAF_W * 0.5 - BEZEL, h), LEAF_T + FOLD_GAP, true)),
+        HeldBy::Tall => Some((Vec2::new(h, w), LEAF_T * 0.5, false)),
+        _ => None,
+    }
+}
+
 /// `PhoneDims` for an iPhone Duo (used by the camera framing, shadow plane and reflection).
 pub fn dims(state: &DuoState, flat: bool) -> PhoneDims {
     // Account for 3D depth foreshortening in Tabletop / Tent poses so the nearer bottom edge

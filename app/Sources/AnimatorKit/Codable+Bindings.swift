@@ -345,7 +345,7 @@ extension Style: Codable {
         s.vignette = try bounded(.vignette, 0...1, 0)
         s.vignetteSoftness = try bounded(.vignetteSoftness, 0...1, 0.5)
         // No hand in projects from before there were hands.
-        s.hand = min(3, try c.decodeIfPresent(UInt32.self, forKey: .hand) ?? 0)
+        s.hand = min(UInt32(Hands.Skin.allCases.count), try c.decodeIfPresent(UInt32.self, forKey: .hand) ?? 0)
         s.handLeft = try b(.handLeft) ?? false
         s.handPointer = try b(.handPointer) ?? true
         s.handThumb = try b(.handThumb) ?? true

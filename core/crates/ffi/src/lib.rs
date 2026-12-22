@@ -1574,7 +1574,7 @@ impl FrameRenderer {
         cfg.msaa = settings.msaa;
         cfg.device_model = if settings.style.screen_only { None } else { device_model(&settings.style.device_model, settings.style.watch_band) };
         cfg.preset = map_preset(settings.preset);
-        let hand = hand_for(&settings.style);
+        let hand = hand_for(&settings.style, settings.screen_aspect);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
             BackgroundKind::Solid => Background::Solid,
@@ -1607,7 +1607,7 @@ impl FrameRenderer {
         let model = if style.screen_only { None } else { device_model(&style.device_model, style.watch_band) };
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         engine.set_device_model(model);
-        let hand = hand_for(&style);
+        let hand = hand_for(&style, engine.config().screen_aspect);
         engine.set_style(style.into());
         self.sync_hand(&mut engine, hand);
     }
@@ -2457,8 +2457,9 @@ fn device_model(id: &str, band: WatchBand) -> Option<Arc<engine::model::DeviceMo
 static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
-/// `hand_light.png`, `hand_medium.png`, `hand_dark.png`, `grip.txt`, one more
-/// `grip_<phone>.txt` for each other phone, and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `hand_<skin>.png` for each skin (any of the pictures may be a JPEG), `grip.txt` and one more
+/// `grip_<phone>.txt` for each other phone, `side*.txt` for those on their sides, `tablet_*.txt`,
+/// `duo*.txt`, and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2480,28 +2481,47 @@ struct HandConfig {
     thumb: bool,
 }
 
-/// The hand a style asks for: only round a 3D phone.
-fn hand_for(style: &Style) -> Option<HandConfig> {
+/// The hand a style asks for: only round a 3D phone or tablet. `aspect` is the screen's: a phone
+/// turned on its side and a tablet are held by their side edge.
+fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let skin = match style.hand {
         1 => "hand_light.png",
         2 => "hand_medium.png",
         3 => "hand_dark.png",
+        4 => "hand_fair.png",
+        5 => "hand_brown.png",
+        6 => "hand_deep.png",
         _ => return None,
     };
     if style.flat || style.screen_only || style.device_model.starts_with(BEZEL_PREFIX) || style.device_model.starts_with(engine::frames::MODEL_PREFIX) {
         return None;
     }
-    let grip = match style.device_size {
-        DeviceSize::Pro => "grip.txt",
-        DeviceSize::Iphone17 => "grip_17.txt",
-        DeviceSize::Air => "grip_air.txt",
-        DeviceSize::Android => "grip_pixel.txt",
-        DeviceSize::ProMax => "grip_max.txt",
-        DeviceSize::PixelXl => "grip_pixel_xl.txt",
-        DeviceSize::Galaxy => "grip_galaxy.txt",
+    let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    if style.device_size == DeviceSize::Duo {
+        // By its right half, with the right hand: the left one would have to let go as it opens.
+        return Some(HandConfig { folder, skin, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
+    }
+    let (upright, sideways) = match style.device_size {
+        DeviceSize::Pro => ("grip.txt", "side.txt"),
+        DeviceSize::Iphone17 => ("grip_17.txt", "side_17.txt"),
+        DeviceSize::Air => ("grip_air.txt", "side_air.txt"),
+        DeviceSize::Android => ("grip_pixel.txt", "side_pixel.txt"),
+        DeviceSize::ProMax => ("grip_max.txt", "side_max.txt"),
+        DeviceSize::PixelXl => ("grip_pixel_xl.txt", "side_pixel_xl.txt"),
+        DeviceSize::Galaxy => ("grip_galaxy.txt", "side_galaxy.txt"),
         _ => return None,
     };
-    let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    // Any phone with a tablet's screen is drawn as an iPad.
+    let grip = match (engine::mesh::is_tablet(aspect), aspect > 1.0) {
+        (false, false) => upright,
+        (false, true) => sideways,
+        (true, wide) => match (engine::mesh::tablet_long_mm(aspect) > 260.0, wide) {
+            (true, false) => "tablet_13.txt",
+            (true, true) => "tablet_13_wide.txt",
+            (false, false) => "tablet_11.txt",
+            (false, true) => "tablet_11_wide.txt",
+        },
+    };
     Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
 }
 
@@ -2516,12 +2536,13 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         return Err(format!("{}: not the size of the hand's detail map", c.skin));
     }
     // The phone's own grip, or the usual one where the folder has none.
-    let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip == "grip.txt" { Err(e) } else { hand_grip(&c.folder, "grip.txt") })?;
+    let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip.starts_with("grip_") { hand_grip(&c.folder, "grip.txt") } else { Err(e) })?;
     let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, !c.left)) } else { None };
     let device_height = grip.device_height;
     engine.set_hand(Some(engine::HandSetup {
         model: assets.model.clone(),
         hold: Some((grip, c.left)),
+        hold_tall: if c.grip == "duo.txt" { Some(hand_grip(&c.folder, "duo_tall.txt")?) } else { None },
         thumb: c.thumb,
         pointer,
         device_height,

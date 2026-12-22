@@ -731,10 +731,10 @@ extension AgentBridge {
                 } else if let s = Hands.Skin.allCases.first(where: { $0.title.lowercased() == name.lowercased() }) {
                     skin = s.rawValue
                 } else {
-                    throw Refusal("BAD_REQUEST", "hand is none, light, medium or dark")
+                    throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
                 if skin != 0, !Hands.holds(model.style) {
-                    throw Refusal("BAD_REQUEST", "Only a 3D phone can be held: not a laptop, a flat frame or the screen alone.")
+                    throw Refusal("BAD_REQUEST", "Only a 3D phone or iPad can be held: not a laptop, a watch, a flat frame or the screen alone.")
                 }
             }
             let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool

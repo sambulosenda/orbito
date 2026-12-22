@@ -1,8 +1,8 @@
 import AnimatorKit
 import SwiftUI
 
-/// A hand holding the phone: its thumb plays the recording's taps, and a second hand reaches in
-/// for the ones the thumb can't reach. Only round a 3D phone. It holds the phone throughout, or
+/// A hand holding the phone (or an iPad, or the Duo): its thumb plays the recording's taps, and a
+/// second hand reaches in for the ones the thumb can't reach. Only round a 3D device. It holds the phone throughout, or
 /// reaches in to take it and lets go again at the times given (`AppModel.hands`).
 struct DeviceHandSection: View {
     @Environment(AppModel.self) private var model
@@ -39,13 +39,23 @@ private struct HandLookRows: View {
 
     var body: some View {
         @Bindable var model = model
-        InspectorSegmented("Skin", selection: $model.style.hand,
-                           items: Hands.Skin.allCases.map { SegmentItem($0.rawValue, $0.title) })
-        InspectorSegmented("Holds With", selection: $model.style.handLeft,
-                           items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-        InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
-                           items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
-            .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
+        InspectorSwatches(title: "Skin", selection: $model.style.hand, items: Hands.Skin.allCases.map {
+            SwatchItem(value: $0.rawValue, name: $0.title, color: Color(.sRGB, red: $0.tone.red / 255, green: $0.tone.green / 255, blue: $0.tone.blue / 255))
+        })
+        // The Duo is held by the half that stays still as it opens: the right one.
+        if model.style.deviceSize != .duo {
+            InspectorSegmented("Holds With", selection: $model.style.handLeft,
+                               items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
+        }
+        if !Hands.thumbReaches(model.style, displayAspect: model.preview.displayAspect) {
+            InspectorSegmented("Taps With", selection: Binding(get: { model.style.handPointer }, set: { ($0 ? Hands.Taps.both : .thumb).apply(to: &model.style) }),
+                               items: [SegmentItem(true, "Finger"), SegmentItem(false, "None")])
+                .help("Held by its side, the thumb stays at the edge: the other hand's finger presses the taps, or they show as ripples only.")
+        } else {
+            InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
+                               items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
+                .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
+        }
     }
 }
 

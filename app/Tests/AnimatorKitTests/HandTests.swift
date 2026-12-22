@@ -26,7 +26,33 @@ final class HandTests: XCTestCase {
         XCTAssertNil(json["handLeft"])
         XCTAssertNil(json["handPointer"])
         // A skin that doesn't exist is the last that does.
-        XCTAssertEqual(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 9}"#.utf8)).hand, 3)
+        XCTAssertEqual(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 9}"#.utf8)).hand, 6)
+    }
+
+    /// Every skin has a picture, keeps its number, and the first three keep the ones old projects have.
+    func testEverySkinIsThere() throws {
+        let folder = try XCTUnwrap(Hands.folder)
+        XCTAssertEqual([Hands.Skin.light, .medium, .dark].map(\.rawValue), [1, 2, 3])
+        XCTAssertEqual(Set(Hands.Skin.allCases.map(\.rawValue)), Set(1...6))
+        for skin in Hands.Skin.allCases {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("hand_\(skin.title.lowercased()).jpg").path), skin.title)
+            var style = defaultStyle
+            style.hand = skin.rawValue
+            XCTAssertEqual(try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style)).hand, skin.rawValue)
+        }
+    }
+
+    /// The Duo can be held; only an upright phone's holding thumb presses taps.
+    func testWhatCanBeHeld() {
+        var style = defaultStyle
+        XCTAssertTrue(Hands.thumbReaches(style, displayAspect: 0.46))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 2.17))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 0.75))
+        style.deviceSize = .duo
+        XCTAssertTrue(Hands.holds(style))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 0.46))
+        style.flat = true
+        XCTAssertFalse(Hands.holds(style))
     }
 
     /// Whose fingers press the taps is kept with the project, and written only when it isn't the usual.

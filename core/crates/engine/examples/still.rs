@@ -295,6 +295,7 @@ fn main() {
         engine.set_hand(Some(engine::HandSetup {
             model: std::sync::Arc::new(model),
             hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
+            hold_tall: std::fs::read_to_string(dir.join("duo_tall.txt")).ok().map(|text| engine::hand::Grip::parse(&text).expect("duo_tall")),
             thumb: std::env::var("THUMB").as_deref() != Ok("0"),
             pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
             device_height: height,
@@ -399,6 +400,24 @@ fn main() {
     }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());
+    // BENCH=frames: how long that many frames take, a 60th of a second apart from the first of
+    // TIMES, in place of writing any (MOTION_BLUR=1 as an export's; reading each back is counted).
+    if let Some(n) = std::env::var("BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
+        let blurred = std::env::var("MOTION_BLUR").is_ok();
+        let frame = |i: u32| {
+            let t = times[0] + i as f64 / 60.0;
+            if blurred { engine.render_to_rgba_blurred(t, 1.0 / 60.0, 8, &view) } else { engine.render_to_rgba(t, &view) }
+        };
+        (0..5).for_each(|i| drop(frame(i)));
+        let mut took: Vec<f64> = (0..n).map(|i| {
+            let started = std::time::Instant::now();
+            drop(frame(i));
+            started.elapsed().as_secs_f64() * 1000.0
+        }).collect();
+        took.sort_by(f64::total_cmp);
+        println!("{:.2} ms a frame (the middle one; the fastest {:.2})", took[took.len() / 2], took[0]);
+        return;
+    }
     for t in times {
         // MOTION_BLUR=1: 30 fps frames with the default 180 degree shutter.
         let px = if ecosystem {
