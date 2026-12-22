@@ -94,7 +94,8 @@ extension CameraMoveKind: NamedEnumCodable {
 
 extension TransitionKind: NamedEnumCodable {
     public static var names: [(String, TransitionKind)] {
-        [("slide", .slide), ("flip", .flip), ("tumble", .tumble), ("drop", .drop), ("push", .push)]
+        [("slide", .slide), ("flip", .flip), ("tumble", .tumble), ("drop", .drop), ("push", .push),
+         ("fade", .fade), ("dip-to-black", .dipToBlack)]
     }
 }
 
@@ -135,15 +136,27 @@ extension DeviceColor: NamedEnumCodable {
     public static var names: [(String, DeviceColor)] {
         [("silver", .silver), ("black", .black), ("glacier", .glacier), ("burgundy", .burgundy), ("blue", .blue), ("orange", .orange),
          ("obsidian", .obsidian), ("porcelain", .porcelain), ("moonstone", .moonstone), ("jade", .jade),
-         ("cobalt-violet", .cobaltViolet), ("silver-shadow", .silverShadow), ("white", .white),
+         ("cobalt-violet", .cobaltViolet), ("silver-shadow", .silverShadow), ("white", .white), ("pink-gold", .pinkGold),
          ("lavender", .lavender), ("sage", .sage), ("mist-blue", .mistBlue),
          ("sky-blue", .skyBlue), ("light-gold", .lightGold), ("cloud-white", .cloudWhite), ("space-black", .spaceBlack),
-         ("green", .green), ("pink", .pink), ("yellow", .yellow), ("purple", .purple)]
+         ("green", .green), ("pink", .pink), ("yellow", .yellow), ("purple", .purple),
+         ("night-sky", .nightSky), ("star-white", .starWhite),
+         ("jet-black", .jetBlack), ("space-gray", .spaceGray), ("rose-gold", .roseGold),
+         ("natural-titanium", .naturalTitanium), ("black-titanium", .blackTitanium)]
+    }
+}
+
+extension WatchBand: NamedEnumCodable {
+    public static var names: [(String, WatchBand)] {
+        [("automatic", .automatic), ("ocean-grey", .oceanGrey), ("ocean-black", .oceanBlack), ("ocean-kelp", .oceanKelp),
+         ("alpine-desert", .alpineDesert), ("alpine-olive", .alpineOlive), ("alpine-burgundy", .alpineBurgundy),
+         ("trail-burgundy", .trailBurgundy), ("trail-umber", .trailUmber), ("trail-sand", .trailSand),
+         ("milanese-natural", .milaneseNatural), ("milanese-black", .milaneseBlack)]
     }
 }
 
 extension DeviceSize: NamedEnumCodable {
-    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("iphone-17", .iphone17), ("air", .air), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("laptop-16", .laptop16), ("laptop-oled", .laptopOled), ("laptop-16-oled", .laptop16Oled), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("monitor", .monitor), ("monitor-xdr", .monitorXdr), ("imac", .imac)] }
+    public static var names: [(String, DeviceSize)] { [("pro", .pro), ("pro-max", .proMax), ("iphone-17", .iphone17), ("air", .air), ("android", .android), ("pixel-xl", .pixelXl), ("galaxy", .galaxy), ("laptop", .laptop), ("laptop-16", .laptop16), ("laptop-oled", .laptopOled), ("laptop-16-oled", .laptop16Oled), ("duo", .duo), ("watch", .watch), ("watch-ultra", .watchUltra), ("watch-ultra-4", .watchUltra4), ("monitor", .monitor), ("monitor-xdr", .monitorXdr), ("imac", .imac)] }
 }
 
 extension Stage: NamedEnumCodable {
@@ -234,13 +247,14 @@ extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, rippleShape, rippleOpacity, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, duoPose, duoFoldDeg, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, watchBand, duoPose, duoFoldDeg, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
-             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood
+             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood,
+             screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -274,6 +288,7 @@ extension Style: Codable {
         s.deviceModel = try c.decodeIfPresent(String.self, forKey: .deviceModel) ?? s.deviceModel
         s.deviceColor = try c.decodeIfPresent(DeviceColor.self, forKey: .deviceColor) ?? s.deviceColor
         s.deviceSize = try c.decodeIfPresent(DeviceSize.self, forKey: .deviceSize) ?? s.deviceSize
+        s.watchBand = try c.decodeIfPresent(WatchBand.self, forKey: .watchBand) ?? .automatic
         s.duoPose = try c.decodeIfPresent(DuoPose.self, forKey: .duoPose) ?? s.duoPose
         if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
         s.lidIntro = try b(.lidIntro) ?? s.lidIntro
@@ -328,6 +343,11 @@ extension Style: Codable {
         s.grainWholeFrame = try b(.grainWholeFrame) ?? false
         s.vignette = try bounded(.vignette, 0...1, 0)
         s.vignetteSoftness = try bounded(.vignetteSoftness, 0...1, 0.5)
+        // No hand in projects from before there were hands.
+        s.hand = min(3, try c.decodeIfPresent(UInt32.self, forKey: .hand) ?? 0)
+        s.handLeft = try b(.handLeft) ?? false
+        s.handPointer = try b(.handPointer) ?? true
+        s.handThumb = try b(.handThumb) ?? true
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
@@ -347,6 +367,13 @@ extension Style: Codable {
         s.stageProps = try b(.stageProps) ?? true
         s.stagePropMask = try c.decodeIfPresent(UInt32.self, forKey: .stagePropMask) ?? StageProp.allMask
         s.stageMood = try c.decodeIfPresent(StageMood.self, forKey: .stageMood) ?? .auto
+        s.screenSharpen = try bounded(.screenSharpen, 0...1, s.screenSharpen)
+        s.customFinish = try b(.customFinish) ?? false
+        s.customFinishColor = try c.decodeIfPresent(Rgb.self, forKey: .customFinishColor) ?? s.customFinishColor
+        s.hideNotch = try b(.hideNotch) ?? false
+        s.gradeExposure = try bounded(.gradeExposure, -2...2, 0)
+        s.gradeContrast = try bounded(.gradeContrast, 0.5...1.5, 1)
+        s.gradeSaturation = try bounded(.gradeSaturation, 0...2, 1)
         s.screenCorner = try bounded(.screenCorner, 0...0.5, s.screenCorner)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
@@ -380,6 +407,7 @@ extension Style: Codable {
         try c.encode(deviceRollDeg, forKey: .deviceRollDeg)
         if !deviceModel.isEmpty { try c.encode(deviceModel, forKey: .deviceModel) }
         if deviceColor != .silver { try c.encode(deviceColor, forKey: .deviceColor) }
+        if watchBand != .automatic { try c.encode(watchBand, forKey: .watchBand) }
         if deviceSize != .pro { try c.encode(deviceSize, forKey: .deviceSize) }
         if duoPose != .open { try c.encode(duoPose, forKey: .duoPose) }
         if abs(duoFoldDeg - defaultStyle.duoFoldDeg) > 0.01 { try c.encode(duoFoldDeg, forKey: .duoFoldDeg) }
@@ -437,6 +465,12 @@ extension Style: Codable {
             try c.encode(vignette, forKey: .vignette)
             try c.encode(vignetteSoftness, forKey: .vignetteSoftness)
         }
+        if hand != 0 {
+            try c.encode(hand, forKey: .hand)
+            if handLeft { try c.encode(handLeft, forKey: .handLeft) }
+            if !handPointer { try c.encode(handPointer, forKey: .handPointer) }
+            if !handThumb { try c.encode(handThumb, forKey: .handThumb) }
+        }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)
         if !scrollScreen { try c.encode(scrollScreen, forKey: .scrollScreen) }
@@ -465,6 +499,15 @@ extension Style: Codable {
         if !stageProps { try c.encode(stageProps, forKey: .stageProps) }
         if stagePropMask != StageProp.allMask { try c.encode(stagePropMask, forKey: .stagePropMask) }
         if stageMood != .auto { try c.encode(stageMood, forKey: .stageMood) }
+        if abs(screenSharpen - defaultStyle.screenSharpen) > 0.005 { try c.encode(screenSharpen, forKey: .screenSharpen) }
+        if customFinish {
+            try c.encode(customFinish, forKey: .customFinish)
+            try c.encode(customFinishColor, forKey: .customFinishColor)
+        }
+        if hideNotch { try c.encode(hideNotch, forKey: .hideNotch) }
+        if abs(gradeExposure) > 0.001 { try c.encode(gradeExposure, forKey: .gradeExposure) }
+        if abs(gradeContrast - 1) > 0.001 { try c.encode(gradeContrast, forKey: .gradeContrast) }
+        if abs(gradeSaturation - 1) > 0.001 { try c.encode(gradeSaturation, forKey: .gradeSaturation) }
     }
 }
 

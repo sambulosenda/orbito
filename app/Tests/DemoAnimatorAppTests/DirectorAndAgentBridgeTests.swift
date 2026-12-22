@@ -288,4 +288,89 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
             prevAt = k.at
         }
     }
+
+    func testUltra4OverBridge() async throws {
+        let model = try await makeLoadedModel(width: 422, height: 514)
+        AgentBridge.shared.testModels = [model]
+        let reply = try await callBridge("set_style", args: [
+            "project": "live:\(model.agentID)",
+            "device": "watch-ultra-4",
+            "device_color": "black-titanium",
+        ])
+        XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply)")
+        XCTAssertEqual(model.style.deviceSize, .watchUltra4)
+        XCTAssertEqual(model.style.deviceColor, .blackTitanium)
+        let style = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual(style["device"] as? String, "watch-ultra-4")
+        XCTAssertEqual(style["device_color"] as? String, "black-titanium")
+    }
+
+    func testSetStyleCustomFinishNotchGradingChromeOuterVideoAndCustomSizeOverBridge() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        let cover = try makeTempStill(width: 140, height: 204)
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+
+        let reply = try await callBridge("set_style", args: [
+            "project": proj,
+            "width": 1200,
+            "height": 900,
+            "device_color": "#22AA55",
+            "hide_notch": true,
+            "screen_sharpen": 0.9,
+            "exposure": 0.5,
+            "contrast": 1.2,
+            "saturation": 1.3,
+            "status_bar": "light",
+            "status_bar_time": "10:15",
+            "browser_frame": "dark",
+            "browser_url": "bezelcut.app",
+            "menu_bar": true,
+            "dock": true,
+            "screen_padding": 0.08,
+            "outer_video": cover.path,
+            "outer_video_offset": 1.25,
+        ])
+        XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply)")
+        let res = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual(model.aspect, .custom)
+        XCTAssertEqual(model.customSize, CustomExportSize(width: 1200, height: 900))
+        XCTAssertTrue(model.style.customFinish)
+        XCTAssertEqual(model.style.customFinishColor.g, 0xAA / 255.0, accuracy: 0.01)
+        XCTAssertTrue(model.style.hideNotch)
+        XCTAssertEqual(model.style.screenSharpen, 0.9, accuracy: 0.01)
+        XCTAssertEqual(model.style.gradeExposure, 0.5, accuracy: 0.01)
+        XCTAssertEqual(model.style.gradeContrast, 1.2, accuracy: 0.01)
+        XCTAssertEqual(model.style.gradeSaturation, 1.3, accuracy: 0.01)
+        XCTAssertEqual(model.screenChrome.statusBar, .light)
+        XCTAssertEqual(model.screenChrome.statusBarTime, "10:15")
+        XCTAssertEqual(model.screenChrome.browserFrame, .dark)
+        XCTAssertEqual(model.screenChrome.browserURL, "bezelcut.app")
+        XCTAssertTrue(model.screenChrome.menuBar)
+        XCTAssertTrue(model.screenChrome.dock)
+        XCTAssertEqual(model.screenChrome.screenPadding, 0.08, accuracy: 0.001)
+        XCTAssertEqual(model.style.deviceSize, .duo)
+        XCTAssertEqual(model.outerVideo?.path, cover.path)
+        XCTAssertEqual(model.outerVideoOffset, 1.25, accuracy: 0.01)
+        XCTAssertEqual(res["outer_video"] as? String, cover.path)
+
+        // Clear outer_video via empty string.
+        let cleared = try await callBridge("set_style", args: [
+            "project": proj,
+            "outer_video": "",
+        ])
+        XCTAssertEqual(cleared["ok"] as? Bool, true, "\(cleared)")
+        XCTAssertNil(model.outerVideo)
+
+        // Fade & Dip-to-Black transitions via edit_timeline op: ending.
+        let ending = try await callBridge("edit_timeline", args: [
+            "project": proj,
+            "op": "ending",
+            "entrance": "dip-to-black",
+            "exit": "fade",
+        ])
+        XCTAssertEqual(ending["ok"] as? Bool, true, "\(ending)")
+        XCTAssertEqual(model.entrance, .dipToBlack)
+        XCTAssertEqual(model.exitMove, .fade)
+    }
 }

@@ -20,6 +20,10 @@ extension SliderFormat {
         case .seconds: return String(format: "%.1f s", value)
         case .millimetres: return "\(Int(value.rounded())) mm"
         case .points: return titlePoints(value)
+        case .stops:
+            let rounded = (value * 20).rounded() / 20
+            if abs(rounded) < 0.005 { return "0.0 EV" }
+            return String(format: "%+.2f EV", rounded)
         case .bounce:
             return value < 0.2 ? "None" : value < 0.4 ? "Low" : value <= 0.6 ? "Normal" : value < 0.8 ? "High" : "Max"
         }
@@ -30,7 +34,7 @@ extension SliderFormat {
         switch self {
         case .percent: return "\(Int((value * 100).rounded()))"
         case .degrees, .millimetres: return "\(Int(value.rounded()))"
-        case .multiplier, .seconds: return String(format: "%.2f", value)
+        case .multiplier, .seconds, .stops: return String(format: "%.2f", value)
         case .points: return "\(Int((value * 1080).rounded()))"
         case .bounce: return ""
         }

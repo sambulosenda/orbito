@@ -35,7 +35,7 @@ pub enum DeviceColor {
     Porcelain,
     Moonstone,
     Jade,
-    /// Galaxy S26 Ultra's (it comes in `Black` too).
+    /// Galaxy S26 Ultra's (it comes in `Black`, `White` and `SkyBlue` too).
     CobaltViolet,
     SilverShadow,
     White,
@@ -53,71 +53,143 @@ pub enum DeviceColor {
     Pink,
     Yellow,
     Purple,
+    /// Galaxy S26 Ultra online exclusive.
+    PinkGold,
+    /// iPhone Duo's.
+    NightSky,
+    StarWhite,
+    /// Apple Watch's (with `Silver`).
+    JetBlack,
+    SpaceGray,
+    RoseGold,
+    /// Apple Watch Ultra's.
+    NaturalTitanium,
+    BlackTitanium,
 }
 
 impl DeviceColor {
     /// The nearest of the finishes Apple's devices come in, for a device that doesn't come in
-    /// this one (an Android phone's colours on a watch).
+    /// this one (an Android phone's colours on a Pro iPhone).
     pub fn nearest_apple(self) -> DeviceColor {
         match self {
-            DeviceColor::Obsidian => DeviceColor::Black,
-            DeviceColor::Porcelain | DeviceColor::SilverShadow | DeviceColor::White => DeviceColor::Silver,
-            DeviceColor::Moonstone | DeviceColor::Jade => DeviceColor::Glacier,
+            DeviceColor::Obsidian
+            | DeviceColor::SpaceBlack
+            | DeviceColor::NightSky
+            | DeviceColor::JetBlack
+            | DeviceColor::SpaceGray
+            | DeviceColor::BlackTitanium => DeviceColor::Black,
+            DeviceColor::Porcelain
+            | DeviceColor::SilverShadow
+            | DeviceColor::White
+            | DeviceColor::Lavender
+            | DeviceColor::Sage
+            | DeviceColor::CloudWhite
+            | DeviceColor::LightGold
+            | DeviceColor::Pink
+            | DeviceColor::Yellow
+            | DeviceColor::StarWhite
+            | DeviceColor::NaturalTitanium => DeviceColor::Silver,
+            DeviceColor::Moonstone
+            | DeviceColor::Jade
+            | DeviceColor::MistBlue
+            | DeviceColor::SkyBlue
+            | DeviceColor::Green => DeviceColor::Glacier,
             DeviceColor::CobaltViolet | DeviceColor::Purple => DeviceColor::Blue,
-            DeviceColor::Green => DeviceColor::Glacier,
-            DeviceColor::Pink | DeviceColor::Yellow => DeviceColor::Silver,
-            DeviceColor::Lavender | DeviceColor::Sage | DeviceColor::CloudWhite | DeviceColor::LightGold => DeviceColor::Silver,
-            DeviceColor::MistBlue | DeviceColor::SkyBlue => DeviceColor::Glacier,
-            DeviceColor::SpaceBlack => DeviceColor::Black,
+            DeviceColor::PinkGold | DeviceColor::RoseGold => DeviceColor::Burgundy,
             c => c,
         }
     }
 }
 
 impl DeviceSize {
-    /// `color` if this phone comes in it, else the nearest finish it does: a light one for a light
+    /// `color` if this device comes in it, else the nearest finish it does: a light one for a light
     /// one, a dark one for a dark one. (An older project's plain Android phone, silver or black,
     /// is a Pixel 10 Pro in Porcelain or Obsidian.) Mirrors `DeviceSize.fitting` in the app.
     pub fn fit(self, color: DeviceColor) -> DeviceColor {
         use DeviceColor::*;
-        let light = matches!(color, Silver | Porcelain | SilverShadow | White | Lavender | Sage | MistBlue | SkyBlue | LightGold | CloudWhite);
+        let light = matches!(
+            color,
+            Silver
+                | Porcelain
+                | SilverShadow
+                | White
+                | Lavender
+                | Sage
+                | MistBlue
+                | SkyBlue
+                | LightGold
+                | CloudWhite
+                | PinkGold
+                | StarWhite
+                | RoseGold
+                | NaturalTitanium
+                | Pink
+                | Yellow
+                | Green
+        );
         match self {
             DeviceSize::Android | DeviceSize::PixelXl => match color {
                 Obsidian | Porcelain | Moonstone | Jade => color,
-                Glacier | Blue => Moonstone,
+                Glacier | Blue | SkyBlue | MistBlue => Moonstone,
+                Sage | Green => Jade,
                 _ if light => Porcelain,
                 _ => Obsidian,
             },
             DeviceSize::Galaxy => match color {
-                Black | CobaltViolet | SilverShadow | White => color,
-                Blue | Burgundy | Moonstone => CobaltViolet,
+                Black | White | SkyBlue | CobaltViolet | SilverShadow | PinkGold => color,
+                Blue | Glacier | MistBlue | Moonstone => SkyBlue,
+                Burgundy | Orange | Pink | RoseGold | LightGold => PinkGold,
+                Purple | Lavender => CobaltViolet,
+                CloudWhite | Porcelain | StarWhite => White,
                 _ if light => SilverShadow,
                 _ => Black,
             },
             DeviceSize::Iphone17 => match color {
                 Lavender | Sage | MistBlue | White | Black => color,
-                Burgundy | Orange | CobaltViolet => Lavender,
+                Burgundy | Orange | CobaltViolet | Purple | Pink | PinkGold | RoseGold => Lavender,
                 Glacier | Blue | Moonstone | SkyBlue => MistBlue,
                 Jade | Green => Sage,
-                Purple | Pink => Lavender,
                 _ if light => White,
                 _ => Black,
             },
             DeviceSize::Air => match color {
                 SkyBlue | LightGold | CloudWhite | SpaceBlack => color,
-                Glacier | Blue | MistBlue | Moonstone | CobaltViolet => SkyBlue,
-                Orange | Porcelain | Burgundy | Lavender | Yellow | Pink => LightGold,
-                Purple => SkyBlue,
+                Glacier | Blue | MistBlue | Moonstone | CobaltViolet | Purple => SkyBlue,
+                Orange | Porcelain | Burgundy | Lavender | Yellow | Pink | PinkGold | RoseGold | NaturalTitanium => LightGold,
                 _ if light => CloudWhite,
                 _ => SpaceBlack,
             },
+            DeviceSize::Duo => match color {
+                NightSky | StarWhite => color,
+                _ if light => StarWhite,
+                _ => NightSky,
+            },
+            DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled => match color {
+                Silver | SpaceBlack => color,
+                _ if light => Silver,
+                _ => SpaceBlack,
+            },
+            DeviceSize::Monitor | DeviceSize::MonitorXdr => Silver,
+            DeviceSize::Watch => match color {
+                JetBlack | Silver | SpaceGray | RoseGold => color,
+                Burgundy | Orange | Pink | PinkGold | LightGold | Yellow => RoseGold,
+                Moonstone | SilverShadow | Glacier | NightSky | Blue => SpaceGray,
+                _ if light => Silver,
+                _ => JetBlack,
+            },
+            DeviceSize::WatchUltra | DeviceSize::WatchUltra4 => match color {
+                NaturalTitanium | BlackTitanium => color,
+                Orange | LightGold => NaturalTitanium,
+                _ if light => NaturalTitanium,
+                _ => BlackTitanium,
+            },
             DeviceSize::Imac => match color {
                 Silver | Blue | Green | Pink | Yellow | Orange | Purple => color,
-                Glacier | Moonstone | MistBlue | SkyBlue => Blue,
+                Glacier | Moonstone | MistBlue | SkyBlue | NightSky => Blue,
                 Jade | Sage => Green,
                 CobaltViolet | Lavender => Purple,
-                LightGold => Yellow,
-                Burgundy => Pink,
+                LightGold | NaturalTitanium => Yellow,
+                Burgundy | PinkGold | RoseGold => Pink,
                 _ => Silver,
             },
             _ => color.nearest_apple(),
@@ -174,12 +246,18 @@ pub enum DeviceSize {
     /// in the screen in place of the notch, and the screen's corners all round.
     LaptopOled,
     Laptop16Oled,
+    /// Apple Watch Ultra 4, 49 mm, with an Ocean Band.
+    WatchUltra4,
 }
 
 impl DeviceSize {
     /// Any of the Android phones.
     pub fn android(self) -> bool {
         matches!(self, DeviceSize::Android | DeviceSize::PixelXl | DeviceSize::Galaxy)
+    }
+
+    pub fn watch(self) -> bool {
+        matches!(self, DeviceSize::Watch | DeviceSize::WatchUltra | DeviceSize::WatchUltra4)
     }
 
     /// Either laptop: the 14-inch (`Laptop`) or the 16-inch.
@@ -214,7 +292,7 @@ impl DeviceSize {
             DeviceSize::Galaxy => 150.0 / 163.6,
             DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled => 1.0,
             DeviceSize::Duo => 1.0,
-            DeviceSize::Watch | DeviceSize::WatchUltra => 1.0,
+            DeviceSize::Watch | DeviceSize::WatchUltra | DeviceSize::WatchUltra4 => 1.0,
             DeviceSize::Monitor | DeviceSize::MonitorXdr | DeviceSize::Imac => 1.0,
         }
     }
@@ -229,7 +307,8 @@ pub struct Vertex {
     pub material: f32,
     /// Linear base colour (MAT_PBR only).
     pub color: [f32; 3],
-    /// Metallic, roughness, 0..1 (MAT_PBR only).
+    /// Metallic and roughness for MAT_PBR. On the Duo inner display,
+    /// signed distance from the hinge in bend and panel half-widths.
     pub pbr: [f32; 2],
 }
 
@@ -297,7 +376,7 @@ impl PhoneDims {
             let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
             return crate::duo::dims(&st, flat);
         }
-        if matches!(size, DeviceSize::Watch | DeviceSize::WatchUltra) {
+        if size.watch() {
             return if flat { crate::watch::flat_dims(screen_aspect, size) } else { crate::watch::dims(screen_aspect, size) };
         }
         if size.monitor() {
@@ -562,35 +641,60 @@ fn push_fan(mesh: &mut Mesh, ring: &[Vec2], z: f32, normal: Vec3, material: f32,
     }
 }
 
+/// Extra options when constructing a procedural or measured 3D device mesh.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BodyOptions {
+    pub watch_band: crate::watch::WatchBand,
+    /// Custom sRGB metallic finish colour (`None` uses the preset `DeviceColor`).
+    pub custom_color: Option<[f32; 3]>,
+    /// Omit Dynamic Island, Android punch-hole camera, or MacBook notch/camera pill.
+    pub hide_notch: bool,
+    /// Recorded island overlay `[width, height, y]`, ignored when `hide_notch` is true.
+    pub island: [f32; 3],
+}
+
+/// Converts an sRGB colour (`0..1`) to linear RGB.
+pub(crate) fn srgb_to_linear(c: [f32; 3]) -> [f32; 3] {
+    c.map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    })
+}
+
 /// Body: frame, front glass and back, and on a phone the hardware (camera plateau and lenses,
 /// buttons, antenna lines, port and speaker holes, the front camera pill). Drawn with the lit
 /// phone pipeline. The flat look stays a plain slab.
 pub fn phone_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
-    phone_body_island(d, color, logo, [0.0; 3])
+    phone_body_with(d, color, logo, BodyOptions::default())
 }
 
 /// `phone_body` with the island its recording shows (see `hardware::detailed_body_island`).
 pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
+    phone_body_with(d, color, logo, BodyOptions { island, ..Default::default() })
+}
+
+/// `phone_body` with custom metallic finish and notch/island options.
+pub fn phone_body_with(d: &PhoneDims, color: DeviceColor, logo: bool, opts: BodyOptions) -> Mesh {
     if d.model == DeviceSize::Duo {
         let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
-        return crate::duo::body(&st, color, logo, d.flat);
+        return crate::duo::body_with(&st, color, logo, d.flat, opts.custom_color);
     }
     if d.flat {
         return flat_body(d);
     }
     if d.model.laptop() {
         if let Some(model) = crate::measured::laptop(d.model) {
-            return model.body(d, color, logo);
+            return model.body_with(d, color, logo, opts.custom_color, opts.hide_notch);
         }
-        return crate::laptop::body(d, color, logo);
+        return crate::laptop::body_with(d, color, logo, opts.custom_color, opts.hide_notch);
     }
     if !is_tablet(d.screen.x / d.screen.y) {
         if let Some(model) = crate::measured::phone(d.model) {
-            return model.body(d, color, logo);
+            return model.body_with(d, color, logo, opts.custom_color, opts.hide_notch);
         }
     }
-    if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) {
-        return crate::watch::body(d, color);
+    if d.model.watch() {
+        return crate::watch::body_with_band(d, color, opts.watch_band);
     }
     if d.model == DeviceSize::Monitor {
         return crate::monitor::body(d, color, logo);
@@ -601,7 +705,7 @@ pub fn phone_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: 
     if d.model == DeviceSize::Imac {
         return crate::imac::body(d, color, logo);
     }
-    crate::hardware::detailed_body_island(d, color, logo, island)
+    crate::hardware::detailed_body_with(d, color, logo, opts)
 }
 
 /// The flat look: a thin matte slab with no hardware on it, like a 2D mockup.
@@ -649,19 +753,25 @@ fn flat_body(d: &PhoneDims) -> Mesh {
 
 /// Screen surface, just above the glass. UV (0,0) is the top-left of the video frame.
 pub fn phone_screen(d: &PhoneDims) -> Mesh {
+    phone_screen_with(d, false)
+}
+
+/// Screen surface; when `hide_notch` is true on a measured Apple model whose screen mesh has a
+/// cutout hole for the Dynamic Island or camera pill, generates a clean uninterrupted screen.
+pub fn phone_screen_with(d: &PhoneDims, hide_notch: bool) -> Mesh {
     if d.model == DeviceSize::Duo {
         let st = crate::duo::state_at(crate::duo::DuoPose::Open, 180.0, &[], 0.0);
         return crate::duo::inner_screen(&st);
     }
-    if matches!(d.model, DeviceSize::Watch | DeviceSize::WatchUltra) && !d.flat {
+    if d.model.watch() && !d.flat {
         return crate::watch::screen(d);
     }
-    if d.model.laptop() && !d.flat {
+    if !hide_notch && d.model.laptop() && !d.flat {
         if let Some(model) = crate::measured::laptop(d.model) {
             return model.screen(d);
         }
     }
-    if !d.flat && !is_tablet(d.screen.x / d.screen.y) {
+    if !hide_notch && !d.flat && !is_tablet(d.screen.x / d.screen.y) {
         if let Some(model) = crate::measured::phone(d.model) {
             return model.screen(d);
         }

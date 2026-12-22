@@ -65,25 +65,29 @@ private struct CardTile: View {
         let r = TimelineMetrics.radius
         let selected = model.selection == .card(kind)
         let words = model.cards.words(kind)
-        let name = words.name.trimmingCharacters(in: .whitespaces).isEmpty ? kind.title : words.name
+        let trimmed = words.name.trimmingCharacters(in: .whitespaces)
+        let name = trimmed.isEmpty ? kind.title : trimmed
+        let showTitle = !trimmed.isEmpty && trimmed != kind.title
         RoundedRectangle(cornerRadius: r, style: .continuous)
             .fill(LinearGradient(colors: [colours.0, colours.1], startPoint: .top, endPoint: .bottom))
-            .overlay {
-                // The card's words, as it shows them, while there's room.
-                VStack(spacing: 2) {
-                    Text(name).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    if !words.line.isEmpty {
-                        Text(words.line).font(.system(size: 10)).opacity(0.8).lineLimit(1)
+            .overlay(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ViewThatFits(in: .horizontal) {
+                        cardBadge(title: kind.shortTitle, length: true)
+                        cardBadge(title: kind.shortTitle, length: false)
+                        cardBadge(title: nil, length: false)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    if showTitle {
+                        Text(name)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.9))
+                            .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
+                            .lineLimit(1)
                     }
                 }
-                .foregroundStyle(.white)
-                .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
                 .padding(.horizontal, 6)
-                .padding(.top, 14)
                 .allowsHitTesting(false)
-            }
-            .overlay(alignment: .topLeading) {
-                ClipChip(name: kind.shortTitle, seconds: model.cards.length(kind), speed: nil, symbol: kind.symbol, leading: 4)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: r, style: .continuous)
@@ -102,6 +106,21 @@ private struct CardTile: View {
             .accessibilityValue(String(format: "%.1f seconds", model.cards.length(kind)))
             .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { model.selectCard(kind) }
+    }
+
+    private func cardBadge(title: String?, length: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: kind.symbol).font(.system(size: 9.5, weight: .semibold))
+            if let title { Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1) }
+            if length {
+                Text(ClipChip.length(model.cards.length(kind)))
+                    .font(.system(size: 10).monospacedDigit())
+                    .opacity(0.8)
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35), radius: 1, y: 1)
+        .fixedSize()
     }
 
     /// The outer edge: the intro grows to the left, the outro to the right.

@@ -3,13 +3,15 @@
 //! 360° enclosed architectural studio room, practical architectural desk lamp with warm glowing
 //! diffuser, ribbed stoneware planter with sculptural multi-stem botanical foliage, gallery-framed
 //! minimalist wall art, floating back-wall shelf with hardcover design books, and adaptive center
-//! peripherals (65% wireless aluminium keyboard + glass trackpad + braided cable for desktop
+//! peripherals (wireless aluminium keyboard + glass trackpad + braided cable for desktop
 //! setups, side trackpad for laptops, and a machined MagSafe stand with power cord for phones).
 //!
 //! Stage-local coordinates have `y = 0` as the exact resting surface the device (or stand base)
 //! sits on, `x` right, `z` toward the camera. The shader (`fs_stage`) shades each part
 //! procedurally in stage-local space so concrete pores, solid timber grain, acoustic wall slats,
 //! botanical leaves, and metallic finishes stay razor-sharp at any zoom without UV stretching.
+
+mod keyboard;
 
 use crate::laptop::{slab, vertex, Part};
 use crate::mesh::{Mesh, Vertex};
@@ -116,6 +118,8 @@ impl CompanionStand {
 pub enum PropLayout {
     /// Clean architectural desk with no accessories.
     None,
+    /// Room accents without a dedicated peripheral setup (watches, foldables, flat screens).
+    Decor,
     /// Wireless aluminium keyboard + glass trackpad in front, studio lamp, botanical plant, cup, notebook, wall art/shelf.
     Desktop,
     /// The same desk for the Studio Display XDR, whose power cord runs back through the opening
@@ -125,6 +129,8 @@ pub enum PropLayout {
     DesktopImac,
     /// Side glass trackpad + studio lamp, botanical plant, cup, wall art/shelf (leaves room for laptop base).
     Laptop,
+    /// Same arrangement at the scale of the taller 16-inch lid.
+    Laptop16,
     /// Machined aluminium MagSafe desk stand with braided USB-C cord + studio lamp, plant, cup, notebook, wall art/shelf.
     PhoneStand,
 }
@@ -153,6 +159,8 @@ pub const STAGE_PLANTER: f32 = 16.0;
 pub const STAGE_FOLIAGE: f32 = 17.0;
 pub const STAGE_ART: f32 = 18.0;
 pub const STAGE_SHELF: f32 = 19.0;
+pub const STAGE_STEM: f32 = 20.0;
+pub const STAGE_INK: f32 = 21.0;
 
 /// Thickness of the bevelled desk mat when present.
 pub const MAT_HEIGHT: f32 = 0.014;
@@ -165,8 +173,8 @@ pub const DESK_BACK_Z: f32 = WALL_Z + 0.05;
 
 /// Resting `y` surface at stage-local `(x, z)` so props on the mat sit at `0.0` while props outside
 /// the mat sit cleanly on `desk_top_y` (`-MAT_HEIGHT`) with zero floating or z-fighting.
-fn surface_y(x: f32, z: f32, with_mat: bool) -> f32 {
-    if with_mat && x.abs() < 2.55 && z > -0.94 && z < 1.26 {
+fn surface_y(x: f32, z: f32, with_mat: bool, mat_half_w: f32) -> f32 {
+    if with_mat && x.abs() < mat_half_w - 0.05 && z > -0.94 && z < 1.26 {
         0.0
     } else if with_mat {
         -MAT_HEIGHT
@@ -175,12 +183,75 @@ fn surface_y(x: f32, z: f32, with_mat: bool) -> f32 {
     }
 }
 
+/// Keep the lamp and the narrow contact shadows tied to the cached mesh. The directional
+/// shadow map supplies the longer shadows but can't resolve the gap under a thin object.
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Lighting {
+    pub lamp: [f32; 4],
+    pub lamp_direction: [f32; 4],
+    pub contacts: [Contact; 8],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct Contact {
+    bounds: [f32; 4], // centre x,z and half extents
+    shape: [f32; 4],  // local x axis, corner radius and opacity
+}
+
+impl Contact {
+    pub fn new(p: Vec3, half: Vec2, angle: f32, radius: f32, opacity: f32) -> Self {
+        Self {
+            bounds: [p.x, p.z, half.x, half.y],
+            shape: [angle.cos(), -angle.sin(), radius, opacity],
+        }
+    }
+
+    fn disc(p: Vec3, radius: f32) -> Self {
+        Self::new(p, Vec2::splat(radius), 0.0, radius, 1.0)
+    }
+}
+
+/// Follow the actual foot through placement, yaw and cuts. Fade out as soon as the
+/// device lifts away from the desk. The dimensions match the plates in the device meshes.
+pub(crate) fn device_contact(d: &crate::mesh::PhoneDims, model: Mat4, opacity: f32) -> Contact {
+    use crate::mesh::DeviceSize;
+    let (center, half) = if let Some(b) = d.base {
+        (b.point(0.0, b.depth * 0.5, 1.0), Vec2::new(d.half_w, b.depth * 0.5))
+    } else {
+        let (z, w, depth) = match d.model {
+            DeviceSize::Monitor => (-0.167, (d.half_w * 0.42).min(0.444), 0.351),
+            DeviceSize::MonitorXdr => (d.half_depth - 0.271, (d.half_w * 0.6).min(0.282), 0.403),
+            DeviceSize::Imac => (-0.180, 0.278, 0.319),
+            size if size.watch() => (crate::watch::loop_lug(d).1, d.half_w * 0.60, 0.16),
+            _ => return Contact::default(),
+        };
+        (Vec3::new(0.0, d.centre_y - d.half_h, z), Vec2::new(w, depth))
+    };
+    let p = model.transform_point3(center);
+    let x = model.x_axis.truncate();
+    let weight = opacity * (1.0 - p.y.abs() / 0.075).clamp(0.0, 1.0);
+    Contact::new(p, half * x.length(), (-x.z).atan2(x.x), 0.035, weight)
+}
+
+const BOOK_ANGLE: f32 = -0.14;
+const LAMP_HEAD: Vec3 = Vec3::new(0.36, 1.56, 0.34);
+const LAMP_AIM: Vec3 = Vec3::new(0.95, 0.0, 0.90);
+
 /// Builds the 3D stage geometry (`with_mat`: drops the tabletop by `MAT_HEIGHT` and lays the
 /// bevelled desk mat on top so `y = 0` is always the exact surface the device rests on).
 /// `prop_mask` selects individual studio prop groups (`PROP_ALL` for everything); `primary_x`
 /// shifts center desktop peripherals/cable horizontally in multi-device setups; `companion`
 /// docks an extra portrait phone on its own machined MagSafe stand on the same desk.
 pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companion: Option<CompanionStand>) -> Mesh {
+    build_lit(with_mat, props, prop_mask, primary_x, companion).0
+}
+
+pub(crate) fn build_lit(
+    with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companion: Option<CompanionStand>,
+) -> (Mesh, Lighting) {
+    let mut lighting = Lighting::default();
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
     let desk_top_y = if with_mat { -MAT_HEIGHT } else { 0.0 };
     let desk_thick = 0.26;
@@ -271,8 +342,9 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
     );
 
     // 4. Optional sleek bevelled desk mat directly beneath the device (`y = -MAT_HEIGHT .. 0`).
+    let laptop = matches!(props, PropLayout::Laptop | PropLayout::Laptop16);
+    let mat_half_w = if laptop { 3.58 } else { 2.65 };
     if with_mat {
-        let mat_half_w = 2.65;
         let mat_half_d = 1.15;
         let mat_center_z = 0.16;
         let mat_xf = Mat4::from_translation(Vec3::new(0.0, -MAT_HEIGHT * 0.5, mat_center_z))
@@ -296,63 +368,61 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
     let show_plant = (prop_mask & PROP_PLANT) != 0;
     let show_art = (prop_mask & PROP_WALL_ART) != 0;
 
-    match props {
-        PropLayout::None => {}
-        PropLayout::Desktop | PropLayout::DesktopXdr | PropLayout::DesktopImac => {
-            if show_periph {
-                let kx = primary_x - 0.18;
-                let tx = primary_x + 0.84;
-                add_keyboard(&mut mesh, Vec3::new(kx, surface_y(kx, 0.72, with_mat), 0.72));
-                add_trackpad(&mut mesh, Vec3::new(tx, surface_y(tx, 0.72, with_mat), 0.72), 1.0);
-                add_ceramic_cup(&mut mesh, Vec3::new(-1.76, surface_y(-1.76, 0.04, with_mat), 0.04), 1.0);
-                if companion.is_none() {
-                    add_notebook_and_pen(&mut mesh, Vec3::new(1.76, surface_y(1.76, 0.02, with_mat), 0.02), 1.0);
-                }
+    let at = |x, z| Vec3::new(x, surface_y(x, z, with_mat, mat_half_w), z);
+    if props != PropLayout::None {
+        // Both rear bases clear the back seam of the mat, including the wider laptop set.
+        let (mut lamp, mut pot, scale, cup, cup_scale) = match props {
+            PropLayout::Laptop | PropLayout::Laptop16 => (at(-2.46, -1.35), at(2.50, -1.39), 1.06, at(-2.26, -0.18), 1.18),
+            PropLayout::PhoneStand => (at(-2.02, -1.32), at(2.08, -1.32), 0.96, at(-1.46, -0.04), 1.12),
+            _ => (at(-2.22, -1.32), at(2.52, -1.36), 1.0, at(-1.76, 0.04), 1.0),
+        };
+        // Keep foliage clear of the companion's silhouette on the phone close-up,
+        // and make room for the left-shifted main display under the lamp.
+        if let Some(c) = companion {
+            pot.x = pot.x.max(c.x_milli as f32 / 1000.0 + 1.85);
+            lamp.x += primary_x.min(0.0);
+        }
+        if show_lamp {
+            add_architectural_lamp(&mut mesh, lamp, scale);
+            let axis = (LAMP_AIM - LAMP_HEAD).normalize();
+            lighting.lamp_direction = axis.extend(0.0).to_array();
+            lighting.lamp = (lamp + (LAMP_HEAD + axis * 0.27) * scale).extend(scale).to_array();
+            lighting.contacts[0] = Contact::disc(lamp, 0.226 * scale);
+        }
+        if show_plant {
+            add_botanical_planter(&mut mesh, pot, scale);
+            lighting.contacts[1] = Contact::disc(pot, 0.19 * scale);
+        }
+        if show_art {
+            add_studio_wall_accents(&mut mesh);
+        }
+        if show_periph && props != PropLayout::Decor {
+            add_ceramic_cup(&mut mesh, cup, cup_scale);
+            lighting.contacts[2] = Contact::disc(cup, 0.215 * cup_scale);
+            let phone = props == PropLayout::PhoneStand;
+            if phone {
+                let base = at(primary_x, 0.0);
+                add_magsafe_stand_at(&mut mesh, base, MAGSAFE_LIFT + 1.0, 0.0, 1.0);
+                lighting.contacts[3] = Contact::disc(base - Vec3::Z * 0.18, 0.42);
+            } else if !laptop {
+                let keyboard = at(primary_x - 0.18, 0.72);
+                lighting.contacts[3] = keyboard::add(&mut mesh, keyboard, props);
                 add_display_cable(&mut mesh, primary_x, props);
             }
-            if show_lamp {
-                add_architectural_lamp(&mut mesh, Vec3::new(-2.22, surface_y(-2.22, -1.12, with_mat), -1.12), 1.0);
+            if !phone && (!laptop || companion.is_none()) {
+                let half = keyboard::trackpad_half_width(props);
+                let pad = if laptop {
+                    at(1.89 + half, 0.22)
+                } else {
+                    let [x, z, half_w, _] = lighting.contacts[3].bounds;
+                    at(x + half_w + 0.11 + half, z)
+                };
+                lighting.contacts[4] = keyboard::add_trackpad(&mut mesh, pad, props);
             }
-            if show_plant {
-                add_botanical_planter(&mut mesh, Vec3::new(2.36, surface_y(2.36, -1.20, with_mat), -1.20), 1.0);
-            }
-            if show_art {
-                add_studio_wall_accents(&mut mesh);
-            }
-        }
-        PropLayout::Laptop => {
-            if show_periph {
-                if companion.is_none() {
-                    add_trackpad(&mut mesh, Vec3::new(2.18, surface_y(2.18, 0.22, with_mat), 0.22), 1.24);
-                }
-                add_ceramic_cup(&mut mesh, Vec3::new(-2.26, surface_y(-2.26, -0.18, with_mat), -0.18), 1.18);
-            }
-            if show_lamp {
-                add_architectural_lamp(&mut mesh, Vec3::new(-2.46, surface_y(-2.46, -1.18, with_mat), -1.18), 1.06);
-            }
-            if show_plant {
-                add_botanical_planter(&mut mesh, Vec3::new(2.50, surface_y(2.50, -1.22, with_mat), -1.22), 1.06);
-            }
-            if show_art {
-                add_studio_wall_accents(&mut mesh);
-            }
-        }
-        PropLayout::PhoneStand => {
-            if show_periph {
-                add_magsafe_stand_at(&mut mesh, Vec3::new(primary_x, surface_y(primary_x, 0.0, with_mat), 0.0), MAGSAFE_LIFT + 1.00, 0.0, 1.0);
-                add_ceramic_cup(&mut mesh, Vec3::new(-1.46, surface_y(-1.46, -0.04, with_mat), -0.04), 1.12);
-                if companion.is_none() {
-                    add_notebook_and_pen(&mut mesh, Vec3::new(1.48, surface_y(1.48, -0.04, with_mat), -0.04), 1.02);
-                }
-            }
-            if show_lamp {
-                add_architectural_lamp(&mut mesh, Vec3::new(-2.02, surface_y(-2.02, -1.14, with_mat), -1.14), 0.96);
-            }
-            if show_plant {
-                add_botanical_planter(&mut mesh, Vec3::new(2.08, surface_y(2.08, -1.18, with_mat), -1.18), 0.96);
-            }
-            if show_art {
-                add_studio_wall_accents(&mut mesh);
+            if !laptop && companion.is_none() {
+                let (book, size) = if phone { (at(1.48, -0.04), 1.02) } else { (at(1.76, 0.02), 1.0) };
+                add_notebook_and_pen(&mut mesh, book, size);
+                lighting.contacts[5] = Contact::new(book, Vec2::new(0.28, 0.38) * size, BOOK_ANGLE, 0.012, 1.0);
             }
         }
     }
@@ -362,18 +432,21 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
         if let Some(c) = companion {
             let cx = c.x_milli as f32 / 1000.0;
             let cz = c.z_milli as f32 / 1000.0;
-            let sy = surface_y(cx, cz, with_mat);
+            let sy = surface_y(cx, cz, with_mat, mat_half_w);
             let puck_y = (c.puck_y_milli as f32 / 1000.0 - sy).max(0.35);
             let yaw = (c.yaw_tenth_deg as f32 / 10.0).to_radians();
             let scale = (c.scale_milli as f32 / 1000.0).clamp(0.35, 1.4);
-            add_magsafe_stand_at(&mut mesh, Vec3::new(cx, sy, cz), puck_y, yaw, scale);
+            let base = Vec3::new(cx, sy, cz);
+            add_magsafe_stand_at(&mut mesh, base, puck_y, yaw, scale);
+            let offset = Mat4::from_rotation_y(yaw).transform_vector3(-Vec3::Z * 0.18 * scale);
+            lighting.contacts[6] = Contact::disc(base + offset, 0.42 * scale);
         }
     }
 
     // Populate clean UVs while preserving custom UVs on keycaps, foliage blades, and gallery art.
     for v in &mut mesh.vertices {
         if (v.material - STAGE_MAT).abs() < 0.1 {
-            v.uv = [v.pos[0] / 2.65, (v.pos[2] - 0.16) / 1.15];
+            v.uv = [mat_half_w, 1.15];
         } else if (v.material - STAGE_KEYCAP).abs() > 0.1
             && (v.material - STAGE_FOLIAGE).abs() > 0.1
             && (v.material - STAGE_ART).abs() > 0.1
@@ -382,7 +455,7 @@ pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, 
         }
     }
 
-    mesh
+    (mesh, lighting)
 }
 
 /// Sculptural cantilevered architectural desk lamp (weighted base, brass knuckle joint, matte
@@ -399,25 +472,32 @@ fn add_architectural_lamp(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let base_r = 0.23 * scale;
     let base_h = 0.042 * scale;
     push_cylinder(mesh, origin + Vec3::new(0.0, 0.004 * scale, 0.0), base_r - 0.01 * scale, 0.008 * scale, 32, pad);
-    push_cylinder(mesh, origin + Vec3::new(0.0, 0.008 * scale + base_h * 0.5, 0.0), base_r, base_h, 36, shade);
+    let foot = Mat4::from_translation(origin + Vec3::Y * (0.008 * scale + base_h * 0.5))
+        * Mat4::from_rotation_x(-FRAC_PI_2);
+    slab(mesh, Vec2::splat(base_r), base_r, base_h * 0.5, 0.009 * scale, foot, shade, shade, shade);
+    // Recessed brass dimmer with an inset cap.
+    let dial = origin + Vec3::new(0.105, 0.054, 0.10) * scale;
+    push_cylinder(mesh, dial, 0.031 * scale, 0.012 * scale, 28, brass);
+    push_cylinder(mesh, dial + Vec3::Y * 0.006 * scale, 0.026 * scale, 0.005 * scale, 28, shade);
     let collar_y = origin.y + 0.008 * scale + base_h;
     push_cylinder(mesh, Vec3::new(origin.x, collar_y + 0.014 * scale, origin.z), 0.044 * scale, 0.028 * scale, 24, brass);
 
     // 2. Lower inclined stem rising slightly back-left to a machined brass elbow knuckle.
     let p_base = Vec3::new(origin.x, collar_y + 0.02 * scale, origin.z);
     let p_elbow = origin + Vec3::new(-0.14 * scale, 1.16 * scale, -0.12 * scale);
-    let p_head = origin + Vec3::new(0.36 * scale, 1.56 * scale, 0.34 * scale);
+    let p_head = origin + LAMP_HEAD * scale;
     push_strut(mesh, p_base, p_elbow, 0.016 * scale, 16, shade);
     // Brass knuckle cylinder at elbow joint
     let knuckle_xf = Mat4::from_translation(p_elbow) * Mat4::from_rotation_x(FRAC_PI_2);
-    push_cylinder_xf(mesh, knuckle_xf, 0.032 * scale, 0.056 * scale, 20, brass);
+    push_cylinder_xf(mesh, knuckle_xf, 0.032 * scale, 0.062 * scale, 28, brass);
+    push_cylinder_xf(mesh, knuckle_xf, 0.018 * scale, 0.067 * scale, 24, shade);
     // Upper cantilevered arm extending forward-right toward the desk workspace
     push_strut(mesh, p_elbow, p_head, 0.014 * scale, 16, shade);
     // Brass swivel joint right atop the shade
     push_cylinder(mesh, p_head, 0.028 * scale, 0.044 * scale, 20, brass);
 
     // 3. Conical spun-metal architectural shade aimed gently down and inward toward the desk.
-    let aim_target = origin + Vec3::new(0.95 * scale, 0.0, 0.90 * scale);
+    let aim_target = origin + LAMP_AIM * scale;
     let shade_axis = (p_head - aim_target).normalize(); // points UP along shade axis (toward swivel)
     let up_ref = if shade_axis.y.abs() > 0.98 { Vec3::Z } else { Vec3::Y };
     let right = up_ref.cross(shade_axis).normalize();
@@ -429,13 +509,14 @@ fn add_architectural_lamp(mesh: &mut Mesh, origin: Vec3, scale: f32) {
         Vec3::ZERO.extend(1.0),
     );
     let shade_top = p_head - shade_axis * (0.03 * scale);
+    push_strut(mesh, p_head, shade_top, 0.019 * scale, 16, brass);
     let shade_xf = Mat4::from_translation(shade_top) * shade_rot;
 
     let shade_h = 0.25 * scale;
     let r_top = 0.055 * scale;
     let r_bot = 0.205 * scale;
     let wall_t = 0.009 * scale;
-    let segs = 36u32;
+    let segs = 64u32;
     // Profile in shade-local space (y = 0 at top cap, y = -shade_h at open rim)
     let profile: [(f32, f32, f32, f32); 7] = [
         (0.002 * scale, 0.004 * scale, 0.0, 1.0),
@@ -479,7 +560,7 @@ fn add_architectural_lamp(mesh: &mut Mesh, origin: Vec3, scale: f32) {
         (diff_r, diff_y + 0.004 * scale, 0.65, -0.76),
         (diff_r * 0.76, diff_y - 0.024 * scale, 0.50, -0.86),
         (diff_r * 0.40, diff_y - 0.048 * scale, 0.28, -0.96),
-        (0.002 * scale, diff_y - 0.058 * scale, 0.0, -1.0),
+        (0.0, diff_y - 0.058 * scale, 0.0, -1.0),
     ];
     let db = mesh.vertices.len() as u32;
     for &(rad, y, nr, ny) in &dome_rings {
@@ -497,17 +578,17 @@ fn add_architectural_lamp(mesh: &mut Mesh, origin: Vec3, scale: f32) {
             let b = db + j * segs + i1;
             let c = a + segs;
             let d = b + segs;
-            mesh.indices.extend_from_slice(&[a, d, b, a, c, d]);
+            mesh.indices.extend_from_slice(&[a, b, d, a, d, c]);
         }
     }
 }
 
 /// Ribbed architectural stoneware planter holding dark soil, gracefully arcing woody stems, and
-/// 18 sculpted organic botanical leaves that cast natural shadows and soft telephoto bokeh.
+/// 20 sculpted botanical leaves that cast natural shadows and soft telephoto bokeh.
 fn add_botanical_planter(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let pot: Part = (STAGE_PLANTER, [0.0; 3], [0.0; 2]);
     let soil: Part = (STAGE_TRIM, [0.0; 3], [0.0; 2]);
-    let stem: Part = (STAGE_NOTEBOOK, [0.0; 3], [0.0; 2]);
+    let stem: Part = (STAGE_STEM, [0.0; 3], [0.0; 2]);
     let leaf: Part = (STAGE_FOLIAGE, [0.0; 3], [0.0; 2]);
 
     // 1. Ribbed stoneware ceramic planter pot with subtle organic vertical fluting.
@@ -516,11 +597,13 @@ fn add_botanical_planter(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let r_mid = 0.245 * scale;
     let r_top = 0.225 * scale;
     let wall_t = 0.022 * scale;
-    let segs = 48u32;
-    let profile: [(f32, f32, f32, f32); 7] = [
+    let segs = 128u32;
+    let profile = [
         (r_bot - 0.02 * scale, 0.0, 0.15, -0.98),
         (r_bot, 0.025 * scale, 0.96, -0.26),
-        (r_mid, pot_h * 0.58, 0.99, 0.05),
+        (r_mid - 0.009 * scale, pot_h * 0.39, 0.98, -0.19),
+        (r_mid, pot_h * 0.58, 1.0, 0.0),
+        (r_mid - 0.006 * scale, pot_h * 0.79, 0.99, 0.13),
         (r_top, pot_h - 0.015 * scale, 0.96, 0.26),
         (r_top - wall_t * 0.45, pot_h, 0.15, 0.98),
         (r_top - wall_t, pot_h - 0.018 * scale, -0.98, 0.15),
@@ -528,14 +611,14 @@ fn add_botanical_planter(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     ];
     let base_v = mesh.vertices.len() as u32;
     for (j, &(rad, y, nr, ny)) in profile.iter().enumerate() {
-        let flute_amp = if (1..=3).contains(&j) { 0.007 * scale } else { 0.0 };
+        let flute_amp = if (1..=5).contains(&j) { 0.007 * scale } else { 0.0 };
         for i in 0..segs {
             let a = i as f32 / segs as f32 * TAU;
             let rib = (a * 16.0).cos() * flute_amp;
             let (ca, sa) = (a.cos(), a.sin());
             let r_eff = rad + rib;
             let pos = origin + Vec3::new(ca * r_eff, y, sa * r_eff);
-            let tang_tilt = -(a * 16.0).sin() * flute_amp * 2.5;
+            let tang_tilt = (a * 16.0).sin() * 16.0 * flute_amp / r_eff;
             let n = Vec3::new(ca * nr - sa * tang_tilt, ny, sa * nr + ca * tang_tilt).normalize();
             mesh.vertices.push(vertex(pos, n, pot));
         }
@@ -615,8 +698,19 @@ fn add_botanical_planter(mesh: &mut Mesh, origin: Vec3, scale: f32) {
             ],
         };
         for &(t, yaw, pitch, len, width) in &leaf_specs {
-            let attach = quad_bezier(a, b, c, t);
-            push_sculpted_leaf(mesh, attach, yaw, pitch, len * scale, width * scale, leaf);
+            // Connect to the actual stem segments. Young leaves reach up
+            // toward the light while the large lower leaves hang down.
+            let attach = if t <= 0.36 {
+                a.lerp(m1, t / 0.36)
+            } else if t <= 0.70 {
+                m1.lerp(m2, (t - 0.36) / 0.34)
+            } else {
+                m2.lerp(c, (t - 0.70) / 0.30)
+            };
+            let node = attach + Vec3::new(yaw.sin(), 0.72, yaw.cos()) * (0.061 * scale);
+            push_strut(mesh, attach, node, 0.0046 * scale, 8, stem);
+            let angle = pitch - 0.65 * t * t + 0.14 * (yaw * 3.0).sin();
+            push_sculpted_leaf(mesh, node, yaw, angle, len * scale, width * scale, leaf);
         }
     }
 }
@@ -631,17 +725,18 @@ fn quad_bezier(a: Vec3, b: Vec3, c: Vec3, t: f32) -> Vec3 {
 /// so `fs_stage` renders subtle vein relief & sunlit translucency.
 fn push_sculpted_leaf(mesh: &mut Mesh, attach: Vec3, yaw: f32, pitch: f32, len: f32, max_w: f32, part: Part) {
     let xf = Mat4::from_translation(attach) * Mat4::from_rotation_y(yaw) * Mat4::from_rotation_x(pitch);
-    let cols = 4usize; // 0..=4 across width (-1..+1)
-    let rows = 5usize; // 0..=5 along length (0..1)
+    let cols = 10usize;
+    let rows = 16usize;
 
     let eval = |u: f32, v: f32| -> Vec3 {
         // Organic teardrop-lanceolate blade profile: narrow at base, lush at 40%, pointed tip
-        let w = (v * PI).sin().powf(0.78) * (1.0 - 0.18 * v) * max_w;
-        let x = u * w;
+        // sin(pi) rounds slightly negative in f32. A fractional power would drop the tip.
+        let w = (v * PI).sin().max(0.0).powf(0.78) * (1.0 - 0.18 * v) * max_w;
+        let x = u * w + len * 0.11 * yaw.sin() * v * v;
         // Graceful downward droop arch along the leaf spine + gentle V-trough across midrib
-        let droop = -v * v * len * 0.24 + v * len * 0.10;
-        let cup = u.abs() * w * 0.14;
-        let y = droop + cup;
+        let droop = len * v * (0.49 - (0.65 + 0.12 * yaw.cos()) * v);
+        let cup = (u.abs() * 0.20 + u * (yaw * 2.0 + v * 3.0).sin() * 0.28) * w;
+        let y = droop + cup + u * u * w * 0.055 * (v * 17.0 + yaw).sin();
         let z = v * len;
         Vec3::new(x, y, z)
     };
@@ -664,7 +759,7 @@ fn push_sculpted_leaf(mesh: &mut Mesh, attach: Vec3, yaw: f32, pitch: f32, len: 
                 if n.y < 0.0 {
                     n = -n;
                 }
-                let wp = xf.transform_point3(p + n * (side * 0.0022));
+                let wp = xf.transform_point3(p + n * (side * 0.00055));
                 let wn = xf.transform_vector3(n * side).normalize_or_zero();
                 let mut vert = vertex(wp, wn, part);
                 vert.uv = [u * 0.5 + 0.5, v];
@@ -702,9 +797,9 @@ fn add_studio_wall_accents(mesh: &mut Mesh) {
     let brass: Part = (STAGE_BRASS, [0.0; 3], [0.0; 2]);
 
     // 1. Minimalist Gallery Art Print mounted on the back wall (upper-left studio third).
-    let art_c = Vec3::new(-2.42, 1.98, WALL_Z + 0.01);
-    let fw = 0.62; // half width (1.24 wide)
-    let fh = 0.82; // half height (1.64 tall)
+    let art_c = Vec3::new(-2.65, 2.46, WALL_Z + 0.01);
+    let fw = 0.57; // half width (1.24 wide)
+    let fh = 0.75; // half height (1.64 tall)
     let f_thick = 0.042;
     let f_depth = 0.055;
     // Outer frame rails (top, bottom, left, right)
@@ -742,9 +837,9 @@ fn add_studio_wall_accents(mesh: &mut Mesh) {
     mesh.indices.extend_from_slice(&[ab, ab + 1, ab + 2, ab, ab + 2, ab + 3]);
 
     // 2. Slim floating architectural wall shelf on the upper-right third.
-    let shelf_x = 2.42;
-    let shelf_y = 1.62;
-    let shelf_hw = 0.82;
+    let shelf_x = 3.10;
+    let shelf_y = 1.83;
+    let shelf_hw = 0.74;
     let shelf_hd = 0.18;
     let shelf_ht = 0.026;
     let shelf_z = WALL_Z + shelf_hd + 0.005;
@@ -823,102 +918,6 @@ fn push_strut(mesh: &mut Mesh, a: Vec3, b: Vec3, radius: f32, segs: u32, part: P
     push_cylinder_xf(mesh, xf, radius, len, segs, part);
 }
 
-/// Low-profile Apple-style wireless aluminium keyboard with recessed dark keywell and sculpted
-/// scissor-switch keycap rows carrying clean local top-face UVs for subtle keycap legends.
-fn add_keyboard(mesh: &mut Mesh, origin: Vec3) {
-    let metal: Part = (STAGE_METAL, [0.0; 3], [0.0; 2]);
-    let keycap: Part = (STAGE_KEYCAP, [0.0; 3], [0.0; 2]);
-    let rubber: Part = (STAGE_TRIM, [0.0; 3], [0.0; 2]);
-
-    let half_w = 0.64;
-    let half_d = 0.24;
-    let thick = 0.022;
-    let tilt: f32 = 4.2_f32.to_radians();
-    // Lift slightly so the front edge sits flush at `origin.y` while the rear rises smoothly.
-    let center_y = origin.y + thick * 0.5 + half_d * tilt.sin() + 0.002;
-    let kb_xf = Mat4::from_translation(Vec3::new(origin.x, center_y, origin.z))
-        * Mat4::from_rotation_x(tilt)
-        * Mat4::from_rotation_x(-FRAC_PI_2);
-
-    // Machined aluminium wedge body.
-    slab(mesh, Vec2::new(half_w, half_d), 0.036, thick * 0.5, 0.004, kb_xf, metal, metal, metal);
-
-    // Subtle dark recessed foot rail underneath the rear edge.
-    let foot_xf = Mat4::from_translation(Vec3::new(origin.x, origin.y + 0.008, origin.z - half_d + 0.035));
-    push_box(mesh, Vec3::new(half_w - 0.06, 0.008, 0.018), foot_xf, rubber);
-
-    // Dark recessed keywell deck right beneath the keycaps so inter-key gaps read as crisp shadows.
-    let deck_xf = Mat4::from_translation(Vec3::new(origin.x, center_y, origin.z)) * Mat4::from_rotation_x(tilt);
-    let pad_x = 0.036;
-    let pad_z = 0.032;
-    let well_xf = deck_xf * Mat4::from_translation(Vec3::new(0.0, thick * 0.5 + 0.0007, 0.0));
-    push_box(mesh, Vec3::new(half_w - pad_x + 0.006, 0.0008, half_d - pad_z + 0.006), well_xf, rubber);
-
-    // Sculpted 5-row compact 65% keycap grid sitting proud of the recessed well.
-    let rows: [&[f32]; 5] = [
-        &[1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5], // Esc + numbers + Delete
-        &[1.45, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.05], // Tab + QWERTY
-        &[1.75, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.75], // Caps + ASDF + Return
-        &[2.25, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.25], // Shift + ZXCV + Shift
-        &[1.0, 1.0, 1.0, 1.3, 5.2, 1.3, 1.0, 0.9, 0.9, 0.9], // Fn..Cmd + Space + Cmd + arrows
-    ];
-    let inner_w = (half_w - pad_x) * 2.0;
-    let inner_d = (half_d - pad_z) * 2.0;
-    let row_pitch = inner_d / rows.len() as f32;
-    let key_gap = 0.011;
-    let key_h = 0.0095;
-
-    for (r_idx, weights) in rows.iter().enumerate() {
-        let total_w: f32 = weights.iter().sum();
-        let unit = inner_w / total_w;
-        let z = -half_d + pad_z + (r_idx as f32 + 0.5) * row_pitch;
-        let mut cursor_x = -half_w + pad_x;
-        for &w in *weights {
-            let kw = w * unit - key_gap;
-            let kd = row_pitch - key_gap;
-            let cx = cursor_x + w * unit * 0.5;
-            cursor_x += w * unit;
-            let is_space = w > 4.0;
-            let k_xf = deck_xf * Mat4::from_translation(Vec3::new(cx, thick * 0.5 + key_h * 0.5, z));
-            push_keycap(mesh, Vec3::new(kw * 0.5, key_h * 0.5, kd * 0.5), k_xf, keycap, is_space);
-        }
-    }
-}
-
-/// Sleek machined aluminium + matte glass Magic Trackpad resting beside the keyboard or laptop.
-fn add_trackpad(mesh: &mut Mesh, origin: Vec3, scale: f32) {
-    let metal: Part = (STAGE_METAL, [0.0; 3], [0.0; 2]);
-    let glass: Part = (STAGE_TRACKPAD, [0.0; 3], [0.0; 2]);
-
-    let half_w = 0.25 * scale;
-    let half_d = 0.24 * scale;
-    let thick = 0.020 * scale;
-    let tilt: f32 = 4.2_f32.to_radians();
-    let center_y = origin.y + thick * 0.5 + half_d * tilt.sin() + 0.002;
-    let base_xf = Mat4::from_translation(Vec3::new(origin.x, center_y, origin.z))
-        * Mat4::from_rotation_x(tilt)
-        * Mat4::from_rotation_x(-FRAC_PI_2);
-
-    slab(mesh, Vec2::new(half_w, half_d), 0.036 * scale, thick * 0.5, 0.004 * scale, base_xf, metal, metal, metal);
-
-    // Flush frosted glass touch surface inset inside the gleaming aluminium rim.
-    let glass_xf = Mat4::from_translation(Vec3::new(origin.x, center_y, origin.z))
-        * Mat4::from_rotation_x(tilt)
-        * Mat4::from_translation(Vec3::new(0.0, thick * 0.5 + 0.0012 * scale, 0.0))
-        * Mat4::from_rotation_x(-FRAC_PI_2);
-    slab(
-        mesh,
-        Vec2::new(half_w - 0.014 * scale, half_d - 0.014 * scale),
-        0.026 * scale,
-        0.0018 * scale,
-        0.0008 * scale,
-        glass_xf,
-        glass,
-        glass,
-        glass,
-    );
-}
-
 /// Minimal architectural matte ceramic espresso/coffee vessel on a bevelled coaster.
 fn add_ceramic_cup(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let coaster: Part = (STAGE_COASTER, [0.0; 3], [0.0; 2]);
@@ -927,7 +926,10 @@ fn add_ceramic_cup(mesh: &mut Mesh, origin: Vec3, scale: f32) {
 
     // Circular cork/stone coaster sitting flat at `origin.y`.
     let coaster_h = 0.014 * scale;
-    push_cylinder(mesh, origin + Vec3::new(0.0, coaster_h * 0.5, 0.0), 0.215 * scale, coaster_h, 32, coaster);
+    let coaster_xf = Mat4::from_translation(origin + Vec3::Y * (coaster_h * 0.5))
+        * Mat4::from_rotation_x(-FRAC_PI_2);
+    let radius = 0.215 * scale;
+    slab(mesh, Vec2::splat(radius), radius, coaster_h * 0.5, 0.003 * scale, coaster_xf, coaster, coaster, coaster);
 
     // Minimalist tapered matte ceramic vessel (outer wall, rounded lip, inner cavity).
     let base_y = origin.y + coaster_h;
@@ -935,15 +937,19 @@ fn add_ceramic_cup(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let r_bot = 0.145 * scale;
     let r_top = 0.162 * scale;
     let wall_t = 0.018 * scale;
-    let segs = 36u32;
+    let segs = 80u32;
 
-    let coffee_y = base_y + cup_h - 0.055 * scale;
-    let profile: [(f32, f32, f32, f32); 7] = [
+    let coffee_y = base_y + cup_h - 0.041 * scale;
+    let profile = [
         (r_bot - 0.014 * scale, base_y, 0.2, -0.98),
+        (r_bot - 0.005 * scale, base_y + 0.004 * scale, 0.76, -0.65),
         (r_bot, base_y + 0.016 * scale, 0.97, -0.24),
-        (r_top, base_y + cup_h - 0.010 * scale, 0.99, 0.06),
+        (r_bot + 0.009 * scale, base_y + cup_h * 0.31, 0.998, -0.07),
+        (r_top, base_y + cup_h - 0.010 * scale, 0.99, -0.03),
+        (r_top - wall_t * 0.08, base_y + cup_h - 0.004 * scale, 0.82, 0.57),
         (r_top - wall_t * 0.25, base_y + cup_h, 0.35, 0.94),
         (r_top - wall_t * 0.75, base_y + cup_h, -0.35, 0.94),
+        (r_top - wall_t * 0.92, base_y + cup_h - 0.004 * scale, -0.82, 0.57),
         (r_top - wall_t, base_y + cup_h - 0.012 * scale, -0.99, 0.10),
         (r_top - wall_t - 0.006 * scale, coffee_y - 0.02 * scale, -1.0, 0.0),
     ];
@@ -969,26 +975,26 @@ fn add_ceramic_cup(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     }
 
     // Dark glossy espresso meniscus inside the cup.
-    push_disc_xz(mesh, Vec3::new(origin.x, coffee_y, origin.z), r_top - wall_t - 0.002 * scale, 28, coffee);
+    push_disc_xz(mesh, Vec3::new(origin.x, coffee_y, origin.z), r_top - wall_t, segs, coffee);
 
     // Clean architectural C-handle angled subtly toward the left-back (-145 deg).
-    let handle_ang = -2.45_f32;
+    let handle_ang = -2.92_f32;
     let h_xf = Mat4::from_translation(Vec3::new(origin.x, base_y + cup_h * 0.52, origin.z))
         * Mat4::from_rotation_y(handle_ang);
-    let h_r = 0.072 * scale;
+    let h_r = 0.09 * scale;
     let tube_r = 0.016 * scale;
-    let arc_segs = 14u32;
-    let ring_segs = 10u32;
+    let arc_segs = 32u32;
+    let ring_segs = 16u32;
     let hb = mesh.vertices.len() as u32;
     for i in 0..=arc_segs {
         let u = i as f32 / arc_segs as f32;
-        let phi = -FRAC_PI_2 * 0.85 + u * PI * 0.85;
-        let center = Vec3::new(r_top - 0.015 * scale + phi.cos() * h_r, phi.sin() * h_r * 1.15, 0.0);
+        let phi = (u - 0.5) * PI;
+        let center = Vec3::new(r_top - 0.019 * scale + phi.cos() * h_r, phi.sin() * h_r * 1.08, 0.0);
         let radial = Vec3::new(phi.cos(), phi.sin(), 0.0).normalize();
         for j in 0..ring_segs {
             let th = j as f32 / ring_segs as f32 * TAU;
             let n_loc = (radial * th.cos() + Vec3::Z * th.sin()).normalize();
-            let p_loc = center + n_loc * tube_r;
+            let p_loc = center + n_loc * tube_r * (1.0 + 0.46 * phi.sin().powi(8));
             mesh.vertices.push(vertex(h_xf.transform_point3(p_loc), h_xf.transform_vector3(n_loc), ceramic));
         }
     }
@@ -999,7 +1005,7 @@ fn add_ceramic_cup(mesh: &mut Mesh, origin: Vec3, scale: f32) {
             let b = hb + i * ring_segs + j1;
             let c = a + ring_segs;
             let d = b + ring_segs;
-            mesh.indices.extend_from_slice(&[a, b, d, a, d, c]);
+            mesh.indices.extend_from_slice(&[a, d, b, a, c, d]);
         }
     }
 }
@@ -1070,8 +1076,7 @@ fn add_notebook_and_pen(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let hd = 0.38 * scale;
     let thick = 0.036 * scale;
     let cover_t = 0.0055 * scale;
-    let angle = -0.14_f32; // subtle ~8 deg natural placement
-    let root = Mat4::from_translation(origin) * Mat4::from_rotation_y(angle);
+    let root = Mat4::from_translation(origin) * Mat4::from_rotation_y(BOOK_ANGLE);
 
     // Bottom cover
     let bot_xf = root * Mat4::from_translation(Vec3::new(0.0, cover_t * 0.5, 0.0)) * Mat4::from_rotation_x(-FRAC_PI_2);
@@ -1080,7 +1085,8 @@ fn add_notebook_and_pen(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     // Cream paper page block slightly inset from front, right, and top/bottom edges
     let page_h = thick - cover_t * 2.0;
     let page_xf = root * Mat4::from_translation(Vec3::new(-0.004 * scale, cover_t + page_h * 0.5, 0.0));
-    push_box(mesh, Vec3::new(hw - 0.009 * scale, page_h * 0.5, hd - 0.009 * scale), page_xf, pages);
+    slab(mesh, Vec2::new(hw - 0.009 * scale, hd - 0.009 * scale), 0.011 * scale,
+        page_h * 0.5, 0.001 * scale, page_xf * Mat4::from_rotation_x(-FRAC_PI_2), pages, pages, pages);
 
     // Top cover
     let top_xf = root * Mat4::from_translation(Vec3::new(0.0, thick - cover_t * 0.5, 0.0)) * Mat4::from_rotation_x(-FRAC_PI_2);
@@ -1094,17 +1100,50 @@ fn add_notebook_and_pen(mesh: &mut Mesh, origin: Vec3, scale: f32) {
     let band_xf = root * Mat4::from_translation(Vec3::new(hw - 0.055 * scale, thick + 0.0015 * scale, 0.0));
     push_box(mesh, Vec3::new(0.014 * scale, 0.002 * scale, hd + 0.001 * scale), band_xf, trim);
 
+    for side in [-1.0, 1.0] {
+        let band_end = root * Mat4::from_translation(Vec3::new(hw - 0.055 * scale, thick * 0.50, hd * side));
+        push_box(mesh, Vec3::new(0.014 * scale, thick * 0.50, 0.001 * scale), band_end, trim);
+    }
+    // A narrow grosgrain bookmark protruding from between the pages.
+    let ribbon = root * Mat4::from_translation(Vec3::new(-0.135, 0.017, 0.397) * scale)
+        * Mat4::from_rotation_y(-0.12) * Mat4::from_rotation_x(0.29);
+    push_box(mesh, Vec3::new(0.013, 0.001, 0.030) * scale, ribbon, cover);
+
     // Sleek machined metallic pen resting diagonally across the notebook cover.
-    let pen_r = 0.013 * scale;
+    let pen_r = 0.018 * scale;
     let pen_len = 0.44 * scale;
     let pen_xf = root
-        * Mat4::from_translation(Vec3::new(-0.02 * scale, thick + pen_r + 0.001, 0.02 * scale))
+        * Mat4::from_translation(Vec3::new(-0.02 * scale, thick + pen_r, 0.02 * scale))
         * Mat4::from_rotation_y(0.32)
         * Mat4::from_rotation_x(FRAC_PI_2);
     push_cylinder_xf(mesh, pen_xf, pen_r, pen_len, 18, metal);
-    // Dark tapered pen nib tip
-    let tip_xf = pen_xf * Mat4::from_translation(Vec3::new(0.0, pen_len * 0.5 + 0.022 * scale, 0.0));
-    push_cylinder_xf(mesh, tip_xf, pen_r * 0.55, 0.044 * scale, 14, trim);
+    // Pocket clip, brass barrel ring and dark nib.
+    let clip = pen_xf * Mat4::from_translation(Vec3::new(0.0, -0.155, -0.022) * scale);
+    push_box(mesh, Vec3::new(0.005, 0.054, 0.004) * scale, clip, metal);
+    let ring = pen_xf * Mat4::from_translation(Vec3::Y * 0.16 * scale);
+    push_cylinder_xf(mesh, ring, pen_r * 1.06, 0.008 * scale, 18, (STAGE_BRASS, [0.0; 3], [0.0; 2]));
+    let brass: Part = (STAGE_BRASS, [0.0; 3], [0.0; 2]);
+    let along = |y| pen_xf * Mat4::from_translation(Vec3::Y * (y * scale));
+    push_cylinder_xf(mesh, along(-0.226), 0.011 * scale, 0.016 * scale, 24, brass);
+    for i in 0..5 {
+        push_cylinder_xf(mesh, along(0.177 + i as f32 * 0.008), pen_r * 1.025, 0.002 * scale, 24, trim);
+    }
+    // Taper the ferrule to meet the small ballpoint.
+    let start = mesh.vertices.len();
+    push_cylinder_xf(mesh, along(0.248), pen_r, 0.056 * scale, 24, metal);
+    let tip = along(0.276).transform_point3(Vec3::ZERO);
+    let axis = pen_xf.transform_vector3(Vec3::Y);
+    for v in &mut mesh.vertices[start..] {
+        let p = Vec3::from(v.pos);
+        if (p - tip).dot(axis).abs() < 0.001 * scale {
+            v.pos = tip.lerp(p, 0.23).into();
+        }
+        let n = Vec3::from(v.normal);
+        if n.dot(axis).abs() < 0.5 {
+            v.normal = (n + axis * 0.25).normalize().into();
+        }
+    }
+    push_cylinder_xf(mesh, along(0.280), 0.003 * scale, 0.009 * scale, 12, trim);
 }
 
 /// Woven braided power cord emerging behind the Studio Display, threading cleanly through the
@@ -1190,47 +1229,6 @@ fn push_cable_curve(mesh: &mut Mesh, pts: &[Vec3], radius: f32, cable: Part) {
             mesh.indices.extend_from_slice(&[a, b, d, a, d, c]);
         }
     }
-}
-
-/// Slightly tapered low-profile keycap (`uv` encodes top-face `[0..1, 0..1]` for crisp bevel &
-/// subtle center legend mark, or `[-1, 0]` on skirts and `[2, 0]` on the blank spacebar).
-fn push_keycap(mesh: &mut Mesh, half: Vec3, xf: Mat4, part: Part, is_space: bool) {
-    let top_s = 0.88;
-    let b = [
-        Vec3::new(-half.x, -half.y, half.z),
-        Vec3::new(half.x, -half.y, half.z),
-        Vec3::new(half.x, -half.y, -half.z),
-        Vec3::new(-half.x, -half.y, -half.z),
-    ];
-    let t = [
-        Vec3::new(-half.x * top_s, half.y, half.z * top_s),
-        Vec3::new(half.x * top_s, half.y, half.z * top_s),
-        Vec3::new(half.x * top_s, half.y, -half.z * top_s),
-        Vec3::new(-half.x * top_s, half.y, -half.z * top_s),
-    ];
-    let add_uv = |mesh: &mut Mesh, pts: [Vec3; 4], uvs: [[f32; 2]; 4], n: Vec3| {
-        let base = mesh.vertices.len() as u32;
-        let wn = xf.transform_vector3(n).normalize_or_zero();
-        for (p, uv) in pts.into_iter().zip(uvs) {
-            let mut v = vertex(xf.transform_point3(p), wn, part);
-            v.uv = uv;
-            mesh.vertices.push(v);
-        }
-        mesh.indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    };
-    let top_uvs = if is_space {
-        [[2.0, 0.0]; 4]
-    } else {
-        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]
-    };
-    // Top cap
-    add_uv(mesh, [t[0], t[1], t[2], t[3]], top_uvs, Vec3::Y);
-    // 4 tapered sides (negative uv.x signals darkened keycap skirt)
-    let skirt_uv = [[-1.0, 0.0]; 4];
-    add_uv(mesh, [b[0], b[1], t[1], t[0]], skirt_uv, Vec3::new(0.0, 0.2, 1.0));
-    add_uv(mesh, [b[1], b[2], t[2], t[1]], skirt_uv, Vec3::new(1.0, 0.2, 0.0));
-    add_uv(mesh, [b[2], b[3], t[3], t[2]], skirt_uv, Vec3::new(0.0, 0.2, -1.0));
-    add_uv(mesh, [b[3], b[0], t[0], t[3]], skirt_uv, Vec3::new(-1.0, 0.2, 0.0));
 }
 
 fn push_cylinder(mesh: &mut Mesh, center: Vec3, radius: f32, height: f32, segs: u32, part: Part) {
@@ -1330,9 +1328,11 @@ mod tests {
     #[test]
     fn stage_resting_surface_sits_at_zero() {
         for with_mat in [false, true] {
-            for props in [PropLayout::None, PropLayout::Desktop, PropLayout::DesktopXdr, PropLayout::DesktopImac, PropLayout::Laptop, PropLayout::PhoneStand] {
+            for props in [PropLayout::None, PropLayout::Decor, PropLayout::Desktop, PropLayout::DesktopXdr, PropLayout::DesktopImac, PropLayout::Laptop, PropLayout::Laptop16, PropLayout::PhoneStand] {
                 let m = build(with_mat, props, PROP_ALL, 0.0, None);
                 assert!(!m.vertices.is_empty());
+                assert!(m.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).chain(&v.uv).all(|x| x.is_finite())),
+                        "invalid vertex in {props:?}");
                 let desk_top = m
                     .vertices
                     .iter()
@@ -1352,6 +1352,53 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn laptop_pad_stays_on_the_mat_and_clears_the_base() {
+        for props in [PropLayout::Laptop, PropLayout::Laptop16] {
+            let (mesh, lit) = build_lit(true, props, PROP_PERIPHERALS, 0.0, None);
+            let [x, _, half, _] = lit.contacts[4].bounds;
+            let edge = mesh.vertices.iter().filter(|v| v.material == STAGE_MAT)
+                .map(|v| v.pos[0]).fold(0.0, f32::max);
+            assert!(x - half > 1.80 && x + half < edge - 0.10);
+            assert!((half * 2.0 / keyboard::mm(props) - 160.0).abs() < 0.01);
+            assert!(mesh.vertices.iter().all(|v| v.material != STAGE_INK));
+        }
+    }
+
+    #[test]
+    fn contact_moves_with_the_display_and_fades_when_lifted() {
+        let d = crate::monitor::dims(16.0 / 9.0);
+        let seated = Mat4::from_translation(Vec3::new(-0.3, d.half_h - d.centre_y, 0.0));
+        let foot = device_contact(&d, seated, 1.0);
+        assert!((foot.bounds[0] + 0.3).abs() < 1e-5);
+        assert!(foot.shape[3] > 0.99);
+        let lifted = Mat4::from_translation(Vec3::Y * 0.3) * seated;
+        assert_eq!(device_contact(&d, lifted, 1.0).shape[3], 0.0);
+    }
+
+    #[test]
+    fn desk_lighting_follows_the_prop_mask_and_layout() {
+        for props in [PropLayout::Desktop, PropLayout::PhoneStand, PropLayout::Laptop] {
+            let (_, empty) = build_lit(true, props, 0, 0.0, None);
+            assert_eq!(empty.lamp, [0.0; 4]);
+            assert!(empty.contacts.iter().all(|c| c.shape[3] == 0.0));
+            let (mesh, lit) = build_lit(true, props, PROP_LAMP | PROP_PLANT, 0.0, None);
+            let bulb = Vec3::from_slice(&lit.lamp);
+            assert!(mesh.vertices.iter().any(|v| v.material == STAGE_LAMP_GLOW && Vec3::from(v.pos).distance(bulb) < 0.04));
+            for c in &lit.contacts[..2] {
+                assert!(c.shape[3] > 0.0);
+                assert!(c.bounds[1] + c.bounds[3] < 0.16 - 1.15, "base intersects the mat");
+            }
+            assert!(lit.contacts[2..].iter().all(|c| c.shape[3] == 0.0));
+        }
+        let dock = CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56);
+        let (_, pair) = build_lit(true, PropLayout::Desktop, PROP_ALL, -0.30, Some(dock));
+        assert_eq!(pair.contacts[5].shape[3], 0.0); // no notebook under the phone
+        assert!(pair.contacts[6].shape[3] > 0.0);
+        assert!(pair.contacts[1].bounds[0] > 3.0);
+        assert!((pair.contacts[3].bounds[0] + 0.48).abs() < 1e-5);
     }
 
     #[test]

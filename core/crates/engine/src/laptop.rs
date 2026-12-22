@@ -10,8 +10,15 @@
 //! camera, all but level, and the keyboard shows foreshortened below the screen. What rests on the base (the floor, its
 //! shadow, a reflection) lies in the base's plane.
 
-use crate::mesh::{outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_CUTOUT, MAT_GLASS, MAT_PBR};
+use crate::mesh::{outline, srgb_to_linear, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_CUTOUT, MAT_GLASS, MAT_PBR};
 use glam::{Mat4, Vec2, Vec3};
+
+mod ports;
+
+// The bottom plane includes the feet so the case clears the desk.
+const FOOT: f32 = 1.45;
+const TOP_ROLL: f32 = 0.78;
+const BOTTOM_ROLL: f32 = 3.0;
 
 /// Millimetres to world units: the lid is 2 units tall, a 14-inch laptop's about 212 mm.
 const MM: f32 = 2.0 / 212.0;
@@ -208,11 +215,11 @@ pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
         flat: false,
         hardware_scale: k,
         model: size,
-        // About 221 mm deep and 9.5 mm thick (the 16-inch 248 mm and 10.8 mm), opened to 92
+        // About 221 mm deep and 9.5 mm thick before feet (16-inch 248 mm and 10.8 mm), opened to 92
         // degrees.
         base: Some(LaptopBase {
             depth: if sixteen { 248.1 } else { 221.0 } * mm,
-            thickness: if sixteen { 10.8 } else { 9.5 } * mm,
+            thickness: (if sixteen { 10.8 } else { 9.5 } + FOOT) * mm,
             lean: 2f32.to_radians(),
             // (The base's back edge is just in front of the lid's face: the lid's foot hangs
             // behind it, as a MacBook Pro's does, see `lid_foot`.)
@@ -225,10 +232,10 @@ pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
 
 /// The aluminium of the lid and the base, by finish.
 fn metal(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
-    match color {
+    match DeviceSize::Laptop.fit(color) {
         // Bead-blasted aluminium: as much its own grey as a mirror of the room, so it stays silver
         // on a coloured backdrop.
-        DeviceColor::Black => ([0.10, 0.10, 0.11], [0.55, 0.42]),
+        DeviceColor::SpaceBlack => ([0.10, 0.10, 0.11], [0.55, 0.42]),
         _ => ([0.50, 0.51, 0.53], [0.55, 0.36]),
     }
 }
@@ -243,7 +250,7 @@ pub(crate) fn vertex(pos: Vec3, normal: Vec3, part: Part) -> Vertex {
 /// (+z) `front`, the back `back`, the sides `side`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn slab(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, edge_r: f32, xf: Mat4, front: Part, back: Part, side: Part) {
-    let plain = Finish { edges: (edge_r, edge_r), side_shade: &|_| 0.0, front_shade: &|_| 0.0, back_shade: 0.0, hole: Option::None, dish: 0.0 };
+    let plain = Finish { edges: (edge_r, edge_r), side_shade: &|_| 0.0, front_shade: &|_| 0.0, back_shade: 0.0, hole: Option::None, chassis_mm: Option::None, dish: 0.0 };
     shell(mesh, half, corner_r, half_depth, xf, (front, back, side), &plain);
 }
 
@@ -259,6 +266,8 @@ struct Finish<'a> {
     back_shade: f32,
     hole: Option<&'a [Vec2]>,
     dish: f32,
+    /// Only the base needs a front recess and separate side walls for connectors.
+    chassis_mm: Option<f32>,
 }
 
 /// A slab (see [`slab`]) finished as `finish` says; `parts` are its front, back and sides.
@@ -266,7 +275,30 @@ fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, 
     let (front, back, side) = parts;
     let (eb, ef) = (finish.edges.0.min(half_depth * 0.95), finish.edges.1.min(half_depth * 0.95));
     let r = corner_r.min(half.x).min(half.y).max(eb.max(ef) + 1e-4);
-    let ring = outline(half.x, half.y, r, if r > 0.02 { 10 } else { 4 });
+    let mut ring = outline(half.x, half.y, r, if r > 0.02 { 10 } else { 4 });
+    let left_side = ring.len() / 2 - 1;
+    // The thumb recess is milled into the front wall. Sample both shoulders,
+    // leaving the flat centre as a single span.
+    let recess = finish.chassis_mm.filter(|mm| half.x - r > 32.0 * mm);
+    if let Some(mm) = recess {
+        let start = ring.len() * 3 / 4;
+        let samples = (-8..=8).filter(|&i| i != 0).map(|i: i32| {
+            let x = i.signum() as f32 * (26.0 + i.abs() as f32 * 0.75) * mm;
+            (Vec2::new(x, -half.y), Vec2::NEG_Y)
+        });
+        ring.splice(start..start, samples);
+    }
+    let scoop = |p: Vec2, z: f32| {
+        let Some(mm) = recess else { return Vec3::ZERO };
+        if p.y > -half.y + 0.01 * mm { return Vec3::ZERO; }
+        let u = ((32.0 - p.x.abs() / mm) / 5.25).clamp(0.0, 1.0);
+        let v = ((z - half_depth + 3.8 * mm) / (3.0 * mm)).clamp(0.0, 1.0);
+        let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+        // Offset in the deck plane, then its derivatives along x and z.
+        Vec3::new(2.65 * mm * smooth(u) * smooth(v),
+            -p.x.signum() * 2.65 / 5.25 * 6.0 * u * (1.0 - u) * smooth(v),
+            2.65 / 3.0 * 6.0 * v * (1.0 - v) * smooth(u))
+    };
     let steps = |e: f32| if e > 0.004 { 4 } else { 1 };
     // Rows round the edge, back face to front: (inset, z, the normal's outward and z parts, part).
     let mut profile: Vec<(f32, f32, f32, f32, Part)> = Vec::new();
@@ -274,6 +306,11 @@ fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, 
     for k in 0..=sb {
         let phi = -std::f32::consts::FRAC_PI_2 + k as f32 / sb as f32 * std::f32::consts::FRAC_PI_2;
         profile.push((eb - eb * phi.cos(), -half_depth + eb + eb * phi.sin(), phi.cos(), phi.sin(), side));
+    }
+    if let Some(mm) = recess {
+        for j in 0..7 {
+            profile.push((0.0, half_depth - (3.8 - 0.5 * j as f32) * mm, 1.0, 0.0, side));
+        }
     }
     let sf = steps(ef);
     for k in 0..=sf {
@@ -285,15 +322,21 @@ fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, 
     for (inset, z, nxy, nz, part) in &profile {
         let shade = (finish.side_shade)((z + half_depth) / (2.0 * half_depth));
         for (p, nrm) in &ring {
-            let pos = *p - *nrm * *inset;
-            let mut v = vertex(xf.transform_point3(Vec3::new(pos.x, pos.y, *z)),
-                               xf.transform_vector3(Vec3::new(nrm.x * nxy, nrm.y * nxy, *nz)), *part);
-            v.uv[0] = shade;
+            let cut = scoop(*p, *z);
+            let pos = *p - *nrm * *inset + Vec2::Y * cut.x;
+            let normal = Vec3::new((nrm.x + cut.y) * nxy, nrm.y * nxy, nz + cut.z * nxy);
+            let mut v = vertex(xf.transform_point3(pos.extend(*z)), xf.transform_vector3(normal), *part);
+            v.uv[0] = shade * (1.0 - 0.34 * cut.z);
             mesh.vertices.push(v);
         }
     }
     for j in 0..profile.len() as u32 - 1 {
         for i in 0..n {
+            // Leave the straight run between the two edge rolls to ports::sides.
+            if finish.chassis_mm.is_some() && j >= sb as u32 && j < (profile.len() - sf - 1) as u32
+                && (i as usize == left_side || i + 1 == n) {
+                continue;
+            }
             let a = base + j * n + i;
             let b = base + j * n + (i + 1) % n;
             mesh.indices.extend_from_slice(&[a, b, b + n, a, b + n, a + n]);
@@ -303,7 +346,7 @@ fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, 
     let faces: [(f32, f32, Vec3, Part, bool, &dyn Fn(Vec2) -> f32); 2] =
         [(half_depth, ef, Vec3::Z, front, false, finish.front_shade), (-half_depth, eb, -Vec3::Z, back, true, &back_shade)];
     for (z, inset, normal, part, flip, shade) in faces {
-        let cap: Vec<Vec2> = ring.iter().map(|(p, nrm)| *p - *nrm * inset).collect();
+        let cap: Vec<Vec2> = ring.iter().map(|(p, nrm)| *p - *nrm * inset + Vec2::Y * scoop(*p, z).x).collect();
         let c = mesh.vertices.len() as u32;
         if let (Some(hole), false) = (finish.hole, flip) {
             // One outline: round the face, across a cut to the hole, round it the other way and
@@ -338,9 +381,10 @@ fn shell(mesh: &mut Mesh, half: Vec2, corner_r: f32, half_depth: f32, xf: Mat4, 
             }
         }
         if finish.dish != 0.0 && !flip {
-            // Hollowed: round the rim the face leans in toward its middle.
-            for (i, (_, nrm)) in ring.iter().enumerate() {
-                let lean = Vec3::new(-nrm.x * finish.dish, -nrm.y * finish.dish, 1.0);
+            // A continuous parabolic dish. Its slope is affine in position,
+            // so no diagonal seams appear between triangles on wide keys.
+            for (i, pos) in cap.iter().enumerate() {
+                let lean = (-*pos / half * finish.dish).extend(1.0);
                 mesh.vertices[c as usize + 1 + i].normal = xf.transform_vector3(lean).normalize_or_zero().into();
             }
         }
@@ -431,7 +475,7 @@ fn stroked(text: &str) -> bool {
 /// Draws `text` set in SF Pro (filled), or else in thin strokes, capitals `cap` tall, its
 /// baseline's left end at `at` in the plane of `xf` (x across, y up the letters, facing +z);
 /// returns its width.
-fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -> f32 {
+pub(crate) fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -> f32 {
     let up = xf.transform_vector3(Vec3::Z);
     if !stroked(text) {
         if let Some((corners, indices, width)) = crate::keyfont::filled(text) {
@@ -470,7 +514,7 @@ fn text(mesh: &mut Mesh, text: &str, cap: f32, at: Vec2, xf: Mat4, part: Part) -
 }
 
 /// How wide `text` is set with capitals `cap` tall.
-fn text_width(text: &str, cap: f32) -> f32 {
+pub(crate) fn text_width(text: &str, cap: f32) -> f32 {
     match (!stroked(text)).then(|| crate::keyfont::filled(text)).flatten() {
         Some((_, _, width)) => width * cap,
         Option::None => crate::keyfont::line(text).1 * cap / 6.0,
@@ -506,16 +550,86 @@ fn ring(mesh: &mut Mesh, centre: Vec2, radius: f32, width: f32, xf: Mat4, part: 
     }
 }
 
+/// The bottom cover sits above the floor on four rubber feet. The panel joint,
+/// countersunk fasteners and engraving all face down in the base's own frame.
+fn underside(mesh: &mut Mesh, base: LaptopBase, half_w: f32, mm: f32, alu: Part, logo: bool) {
+    let rubber: Part = (MAT_PBR, [0.009, 0.009, 0.011], [0.06, 0.63]);
+    let seam: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.76, 0.54]);
+    let steel: Part = (MAT_PBR, alu.1.map(|c| 0.42 * c + 0.03), [0.85, 0.3]);
+    let down = -base.up();
+    let at = |x: f32, z: f32, height: f32| Mat4::from_cols(
+        Vec3::X.extend(0.0), base.dir().extend(0.0), down.extend(0.0),
+        (base.point(x, z, 1.0) + down * height * mm).extend(1.0),
+    );
+    let middle = at(0.0, base.depth / 2.0, 0.025);
+    let half = Vec2::new(half_w, base.depth * 0.5) - 4.0 * mm;
+    let joint = outline(half.x, half.y, 5.0 * mm, 12);
+    let first = mesh.vertices.len() as u32;
+    for (i, (p, n)) in joint.iter().enumerate() {
+        for offset in [-0.11, 0.11] {
+            let q = *p + *n * (mm * offset);
+            mesh.vertices.push(vertex(middle.transform_point3(q.extend(0.0)), down, seam));
+        }
+        let a = first + i as u32 * 2;
+        let b = first + ((i + 1) % joint.len()) as u32 * 2;
+        mesh.indices.extend_from_slice(&[a, a + 1, b + 1, a, b + 1, b]);
+    }
+    for side in [-1.0, 1.0] {
+        let x = side * (half_w - 26.0 * mm);
+        for z in [24.0 * mm, base.depth - 24.0 * mm] {
+            let r = 9.4 * mm;
+            ring(mesh, Vec2::ZERO, r, 0.95 * mm, at(x, z, 0.035), steel);
+            ring(mesh, Vec2::ZERO, r, 0.42 * mm, at(x, z, 0.05), seam);
+            slab(mesh, Vec2::splat(r), r, FOOT * mm / 2.0, 0.68 * mm, at(x, z, FOOT / 2.0), rubber, rubber, rubber);
+        }
+        for (x, z) in [(half_w - 10.6 * mm, 10.6 * mm), (half_w - 10.6 * mm, base.depth - 10.6 * mm),
+                       (half_w * 0.39, 8.8 * mm), (half_w * 0.39, base.depth - 8.8 * mm)] {
+            let x = side * x;
+            ring(mesh, Vec2::ZERO, 1.55 * mm, 0.46 * mm, at(x, z, 0.04), seam);
+            slab(mesh, Vec2::splat(1.49 * mm), 1.49 * mm, 0.07 * mm, 0.06 * mm, at(x, z, 0.045), steel, steel, steel);
+            let star = at(x, z, 0.15);
+            let point = |i: usize| {
+                let angle = i as f32 * std::f32::consts::TAU / 40.0;
+                Vec2::from_angle(angle) * (0.60 + 0.14 * (5.0 * angle).cos()) * mm
+            };
+            for i in 0..40 {
+                triangle(mesh, [Vec2::ZERO, point(i), point(i + 1)], star, seam);
+            }
+        }
+    }
+    if logo {
+        let cap = 4.5 * mm;
+        let width = text_width("MacBook Pro", cap);
+        let etched = (MAT_PBR, alu.1.map(|c| c * 0.10), [0.54, 0.52]);
+        text(mesh, "MacBook Pro", cap, Vec2::new(-width, -cap) * 0.5, at(0.0, base.depth / 2.0, 0.055), etched);
+    }
+}
+
 /// The lid with its bezel, chin, camera notch and hinge, and the base with its keyboard,
 /// speaker grilles, trackpad and thumb scoop.
 pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+    body_with(d, color, logo, Option::None, false)
+}
+
+pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Option<[f32; 3]>, hide_notch: bool) -> Mesh {
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
     // Millimetres on this laptop: the 16-inch's lid is taller, so its hardware (the same size
     // as the 14-inch's) is smaller against it.
     let mm = MM * d.hardware_scale;
     let (chin, notch_size) = (self::chin(d.model) * d.hardware_scale, NOTCH * d.hardware_scale);
     let sixteen = matches!(d.model, DeviceSize::Laptop16 | DeviceSize::Laptop16Oled);
-    let (alu, alu_pbr) = metal(color);
+    let (alu, alu_pbr, dark) = match custom_color {
+        Some(srgb) => {
+            let lin = srgb_to_linear(srgb).map(|v| v.clamp(0.025, 0.78));
+            let luma = lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+            let is_dark = luma < 0.16;
+            (lin, [0.55, if is_dark { 0.42 } else { 0.36 }], is_dark)
+        }
+        Option::None => {
+            let (a, p) = metal(color);
+            (a, p, DeviceSize::Laptop.fit(color) == DeviceColor::SpaceBlack)
+        }
+    };
     let aluminium: Part = (MAT_PBR, alu, alu_pbr);
     // (Its colour's red asks the shader for the deep black a phone's border has: the plain one
     // was lighter than a dark backdrop, a grey frame round the picture.)
@@ -533,32 +647,34 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     // (And lighter: it faces away from the key light, and in the deck's own tone it was a mid
     // grey, Space Grey more than Silver, 45 levels under Matte's on the same backdrop.)
     let k = 1.7;
-    let lid_back: Part = if color == DeviceColor::Black { (MAT_PBR, alu, alu_pbr) } else { (MAT_PBR, [alu[0] * k, alu[1] * k, alu[2] * k], [alu_pbr[0], 0.55]) };
+    let lid_back: Part = if dark { (MAT_PBR, alu, alu_pbr) } else { (MAT_PBR, [(alu[0] * k).min(0.95), (alu[1] * k).min(0.95), (alu[2] * k).min(0.95)], [alu_pbr[0], 0.55]) };
     slab(&mut mesh, lid_half, d.corner_r, d.half_depth, d.edge_r, Mat4::from_translation(Vec3::new(0.0, lid_mid, 0.0)), glass, lid_back, aluminium);
-    let notch_z = d.screen_z + 0.0006;
-    let lens_at = if d.model.laptop_oled() {
-        // The OLED model's camera: a black pill in the screen under its top edge, over the
-        // picture, the lens toward its right end.
-        let pill = PILL * d.hardware_scale;
-        let y = d.screen.y - PILL_GAP * d.hardware_scale - pill.y / 2.0;
-        slab(&mut mesh, pill / 2.0, pill.y / 2.0, 0.0004, 0.0001, Mat4::from_translation(Vec3::new(0.0, y, notch_z)), glass, black, black);
-        Vec2::new(PILL_LENS_X * d.hardware_scale, y)
-    } else {
-        // The notch: a black tab hanging into the top of the screen, over the picture.
-        // (It runs up into the bezel by more than its corners' radius, so only its lower corners
-        // are round: stopping at the screen's edge, the upper two showed the picture round them
-        // and it read as a pill laid on the screen.)
-        let notch_y = d.screen.y - notch_size.y / 2.0;
-        let over = 3.0 * mm;
-        slab(&mut mesh, Vec2::new(notch_size.x / 2.0, (notch_size.y + over) / 2.0), 2.0 * mm, 0.0004, 0.0001,
-             Mat4::from_translation(Vec3::new(0.0, notch_y + over / 2.0, notch_z)), glass, black, black);
-        Vec2::new(0.0, notch_y + 0.6 * mm)
-    };
-    // The camera: a small lens, a faint blue, with a black pupil.
-    for (r, c) in [(1.3 * mm, [0.0035, 0.005, 0.014]), (0.55 * mm, [0.0008, 0.001, 0.002])] {
-        let lens: Part = (MAT_CUTOUT, c, [0.0, 0.09]);
-        let z = notch_z + 0.0005 + if r < mm { 0.0001 } else { 0.0 };
-        slab(&mut mesh, Vec2::splat(r), r, 0.00005, 0.00001, Mat4::from_translation(lens_at.extend(z)), lens, lens, lens);
+    if !hide_notch {
+        let notch_z = d.screen_z + 0.0006;
+        let lens_at = if d.model.laptop_oled() {
+            // The OLED model's camera: a black pill in the screen under its top edge, over the
+            // picture, the lens toward its right end.
+            let pill = PILL * d.hardware_scale;
+            let y = d.screen.y - PILL_GAP * d.hardware_scale - pill.y / 2.0;
+            slab(&mut mesh, pill / 2.0, pill.y / 2.0, 0.0004, 0.0001, Mat4::from_translation(Vec3::new(0.0, y, notch_z)), glass, black, black);
+            Vec2::new(PILL_LENS_X * d.hardware_scale, y)
+        } else {
+            // The notch: a black tab hanging into the top of the screen, over the picture.
+            // (It runs up into the bezel by more than its corners' radius, so only its lower corners
+            // are round: stopping at the screen's edge, the upper two showed the picture round them
+            // and it read as a pill laid on the screen.)
+            let notch_y = d.screen.y - notch_size.y / 2.0;
+            let over = 3.0 * mm;
+            slab(&mut mesh, Vec2::new(notch_size.x / 2.0, (notch_size.y + over) / 2.0), 2.0 * mm, 0.0004, 0.0001,
+                 Mat4::from_translation(Vec3::new(0.0, notch_y + over / 2.0, notch_z)), glass, black, black);
+            Vec2::new(0.0, notch_y + 0.6 * mm)
+        };
+        // The camera: a small lens, a faint blue, with a black pupil.
+        for (r, c) in [(1.3 * mm, [0.0035, 0.005, 0.014]), (0.55 * mm, [0.0008, 0.001, 0.002])] {
+            let lens: Part = (MAT_CUTOUT, c, [0.0, 0.09]);
+            let z = notch_z + 0.0005 + if r < mm { 0.0001 } else { 0.0 };
+            slab(&mut mesh, Vec2::splat(r), r, 0.00005, 0.00001, Mat4::from_translation(lens_at.extend(z)), lens, lens, lens);
+        }
     }
 
     // The maker's mark, mirror-polished into the middle of the lid's back (a fifth of its height).
@@ -591,6 +707,8 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     }
     // The base: a slab lying in its own plane, its top along `dir` from the hinge. Its local x is
     // across, y from front (-) to back (+), z its up.
+    // Reserve the bottom of the envelope for the rubber pads.
+    let base = LaptopBase { thickness: base.thickness - FOOT * mm, ..base };
     let up = base.up();
     let along = base.dir();
     let frame = |at: Vec3| Mat4::from_cols(Vec3::X.extend(0.0), (-along).extend(0.0), up.extend(0.0), at.extend(1.0));
@@ -621,19 +739,25 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let well_ring: Vec<Vec2> = outline(width / 2.0 + 1.5 * mm, rows_depth / 2.0 + 1.5 * mm, 4.5 * mm, 4).iter()
         .map(|(p, _)| *p + Vec2::new(0.0, depth / 2.0 - kb_back - rows_depth / 2.0)).collect();
     let finish = Finish {
-        edges: (3.6 * mm, 1.2 * mm),
+        edges: (BOTTOM_ROLL * mm, TOP_ROLL * mm),
         // In shade all the way down, near black where it rolls under toward the floor, and lit
         // only along the rolled edge at the top: one fine bright line round the deck over a dark
         // side. (Bright from the top down, the side was a tall pale gradient that made the whole
         // base look soft.)
-        side_shade: &|t| (0.45 + 0.5 * (1.0 - t).powf(1.1)) * (1.0 - ((t - 0.86) / 0.14).clamp(0.0, 1.0)),
+        side_shade: &|t| (0.36 + 0.46 * (1.0 - t)) * (1.0 - ((t - 0.92) / 0.08).clamp(0.0, 1.0)),
         front_shade: &|p| 0.32 * (p.y / depth + 0.5).clamp(0.0, 1.0),
-        back_shade: 0.9,
+        back_shade: 0.52,
         hole: Some(&well_ring),
         dish: 0.0,
+        chassis_mm: Some(mm),
     };
+    let chassis = mesh.vertices.len();
     shell(&mut mesh, Vec2::new(d.half_w, depth / 2.0), 9.0 * mm, half_t, deck,
           (aluminium, aluminium, aluminium), &finish);
+    for v in &mut mesh.vertices[chassis..] { v.uv[1] = 1.18; }
+    ports::sides(&mut mesh, base, d.half_w, mm, aluminium, finish.side_shade);
+    underside(&mut mesh, base, d.half_w, mm, aluminium, logo);
+
     // The hinge's cover: a black strip let into the base's back face, behind the lid's foot.
     // Open, the lid hides all but a dark line under its bottom edge; shut, it's the black bar
     // along the back of a MacBook Pro.
@@ -642,51 +766,37 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     let behind = Mat4::from_cols((-Vec3::X).extend(0.0), up.extend(0.0), (-along).extend(0.0), (base.point(0.0, 0.0, 0.31) - along * 0.0003).extend(1.0));
     slab(&mut mesh, Vec2::new(d.half_w * 0.84, base.thickness * 0.27), 1.0 * mm, 0.0003, 0.00005, behind, hinge, hinge, hinge);
     for v in &mut mesh.vertices[hinge_from..] { v.uv[0] = 0.82; }
-    // The thumb scoop: a shallow dip in the middle of the front edge, cut down into the front
-    // face from the top and into the deck behind it, its inside in shadow.
-    // (Its lip faces the key light, so it's the brightest aluminium on the base: a shade down, as
-    // it was, it read as a grey tab stuck on the deck.)
-    let lit = |k: f32| -> Part { (MAT_PBR, [(alu[0] * k).min(0.95), (alu[1] * k).min(0.95), (alu[2] * k).min(0.95)], alu_pbr) };
-    let scoop = lit(1.35);
-    slab(&mut mesh, Vec2::new(30.0 * mm, 0.9 * mm), 0.9 * mm, 0.0006, 0.00002,
-         frame(on_top(0.0, base.depth - 0.8 * mm, 0.0006)), scoop, scoop, scoop);
-    let face = |at: Vec3| Mat4::from_cols(Vec3::X.extend(0.0), up.extend(0.0), along.extend(0.0), at.extend(1.0));
-    // From the front: the cut's curved inside, in aluminium a shade down.
-    // (About 60 mm across on a MacBook Pro; at 34 it was a slot.)
-    let notch = 3.0 * mm;
-    // (Its floor faces up and forward, so it's lit as the deck is: lighter than the front face
-    // round it, which is turning under.)
-    let inside = lit(1.9);
-    let inside_from = mesh.vertices.len();
-    slab(&mut mesh, Vec2::new(29.0 * mm, notch / 2.0), 1.5 * mm, 0.0002, 0.00005,
-         face(base.point(0.0, base.depth + 0.0008, (notch / 2.0 + 0.5 * mm) / base.thickness)), inside, inside, inside);
-    // It's a hollow, so it faces up as much as forward. (Facing forward as the edge round it
-    // does, it took the edge's shade however pale its aluminium.)
-    let tilt: [f32; 3] = (up * 0.8 + along * 0.6).normalize().into();
-    for v in &mut mesh.vertices[inside_from..] { v.normal = tilt; }
+    // Segmented exhaust below the hinge, with metal ribs between the slots.
+    for side in [-1.0, 1.0] {
+        let width = (d.half_w - 25.0 * mm) * 0.5;
+        let vent = frame(on_top(side * (width + 4.0 * mm), 5.5 * mm, 0.0));
+        slab(&mut mesh, Vec2::new(width, 1.15 * mm), 1.1 * mm, 0.04 * mm, 0.02 * mm, vent, hinge, hinge, hinge);
+        for i in -7..=7 {
+            let rib = vent * Mat4::from_translation(Vec3::X * (i as f32 * width / 8.0));
+            slab(&mut mesh, Vec2::new(0.32 * mm, 1.16 * mm), 0.16 * mm, 0.075 * mm, 0.03 * mm, rib, aluminium, aluminium, aluminium);
+        }
+    }
 
     // The well's walls and floor.
     let keyboard_from = mesh.vertices.len();
     pocket(&mut mesh, &well_ring, half_t, well_depth, deck, well, floor);
-    // The speaker grilles either side of the keyboard: rows of fine holes.
-    let hole: Part = (MAT_PBR, [0.02, 0.02, 0.022], [0.0, 0.8]);
-    // (A strip 14 mm wide close beside the well, as a MacBook's, narrower where there's less room.)
+    // The same filtered perforations as on the measured laptop. A single
+    // sheet per side avoids thousands of little raised discs and their aliasing.
     let free = d.half_w - width / 2.0 - 1.5 * mm;
-    // (On the 16-inch, with more room beside its keyboard, about 20 mm wide.)
-    let strip = (if sixteen { 10.0 } else { 7.0 } * mm).min((free - 6.0 * mm) / 2.0).max(0.004);
-    let side = width / 2.0 + 1.5 * mm + 2.5 * mm + strip;
-    let step = 1.35 * mm;
-    let (cols, rows) = (((strip * 2.0) / step) as i32, (rows_depth / step) as i32);
-    for sx in [-1.0f32, 1.0] {
-        for i in 0..cols.max(1) {
-            for j in 0..rows.max(1) {
-                // Every other row set half a step across, as such holes are drilled.
-                let x = sx * side - strip + step * (i as f32 + 0.5 + if j % 2 == 0 { 0.0 } else { 0.5 });
-                if (x - sx * side).abs() > strip { continue; }
-                let z = kb_back + step * (j as f32 + 0.5);
-                slab(&mut mesh, Vec2::splat(0.32 * mm), 0.3 * mm, 0.0002, 0.00005, frame(on_top(x, z, 0.0003)), hole, hole, hole);
-            }
+    let spacing = 0.78 * mm;
+    let cols = ((free - 5.5 * mm) / spacing).floor().clamp(1.0, if sixteen { 43.0 } else { 18.0 });
+    let rows = ((rows_depth - 5.5 * mm) / spacing).floor().max(1.0);
+    for sign in [-1.0f32, 1.0] {
+        let side = sign * (width / 2.0 + 4.0 * mm + cols * spacing * 0.5);
+        let first = mesh.vertices.len() as u32;
+        for (x, y) in [(0.0, 0.0), (cols, 0.0), (cols, rows), (0.0, rows)] {
+            let z = kb_back + rows_depth * 0.5 + (y - rows * 0.5) * spacing;
+            let mut v = vertex(on_top(side + (x - cols * 0.5) * spacing, z, 0.035 * mm), up, aluminium);
+            v.uv = [-2.0 - x, y];
+            v.material = MAT_PBR + 0.1; // deck occlusion on the procedural grille
+            mesh.vertices.push(v);
         }
+        mesh.indices.extend_from_slice(&[first, first + 2, first + 1, first, first + 3, first + 2]);
     }
     // The keys: black satin blocks standing on the well's floor, each with its legend.
     // (Satin, so they're deeper seen from above than from the front, as Matte's and a real
@@ -704,12 +814,13 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
         back_shade: 0.98,
         hole: Option::None,
         dish: 0.05,
+        chassis_mm: Option::None,
     };
     // (Printed legends are near white.)
     let ink: Part = (MAT_PBR, [0.97, 0.97, 0.98], [0.0, 0.65]);
     // The bars on F and J, and Touch ID's sensor: a glossier black disc set in its key.
     let bar: Part = (MAT_PBR, [0.1, 0.1, 0.105], [0.0, 0.5]);
-    let sensor: Part = (MAT_PBR, [0.0075, 0.0075, 0.0085], [0.0, 0.36]);
+    let sensor: Part = (MAT_PBR, [0.009, 0.009, 0.011], [0.42, 0.21]);
     let rim: Part = (MAT_PBR, [0.03, 0.03, 0.032], [0.0, 0.4]);
     // (A tenth of the pitch between caps, as a MacBook's: at 15% the keyboard was more gap than
     // it should be and the caps looked small.)
@@ -822,11 +933,11 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     // aluminium: the well and the gaps between keys darkest, the keys a little less (their own
     // finish, above), the legends least (the shader's baked contact shadow).
     for v in &mut mesh.vertices[keyboard_from..] {
-        if v.color == well.1 { v.uv[0] = 0.96 } else if v.color == floor.1 { v.uv[0] = 0.72 } else if v.color == sensor.1 { v.uv[0] = 0.8 }
+        if v.color == well.1 { v.uv[0] = 0.96 } else if v.color == floor.1 { v.uv[0] = 0.72 } else if v.color == sensor.1 { v.uv[0] = 0.54 } else if v.color == key.1 { v.uv[1] = 1.20 }
     }
     // The trackpad: wide and deep, a shade darker and smoother than the deck, near the front.
-    // (Glass over the sensor: a satin finish, not a mirror, so it reads as one even tone.)
-    let pad: Part = (MAT_PBR, [alu[0] * 0.62, alu[1] * 0.62, alu[2] * 0.64], [0.3, 0.5]);
+    // A satin finish over the glass sensor.
+    let pad: Part = (MAT_PBR, [alu[0] * 0.76, alu[1] * 0.78, alu[2] * 0.81], [0.32, 0.32]);
     // (131 by 82 mm on a 14-inch MacBook Pro, 160 by 99 on the 16-inch; 3.5 mm under the well.)
     let (pad_w, pad_d) = if sixteen { (160.0, 99.0) } else { (131.0, 82.0) };
     let (pad_w, pad_d) = ((pad_w * mm).min(d.half_w * 2.0 * 0.45), (pad_d * mm).min(base.depth * 0.38));
@@ -839,54 +950,13 @@ pub fn body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
     slab(&mut mesh, Vec2::new(pad_w / 2.0 + 0.3 * mm, pad_d / 2.0 + 0.3 * mm), 4.3 * mm, 0.0004, 0.00005,
          frame(on_top(0.0, pad_at, 0.0004)), seam, seam, seam);
     for v in &mut mesh.vertices[seam_from..] { v.uv[0] = 0.8; }
-    // The ports along the base's sides, as on a 14-inch MacBook Pro, all toward the back: MagSafe,
-    // two Thunderbolt and the headphone jack on the left; HDMI, Thunderbolt and the SD slot on the
-    // right (their places and sizes measured off Matte's render of Apple's own model). Each is
-    // (mm from the back to its middle, length, height, corner radius, what's inside it).
-    #[derive(Clone, Copy, PartialEq)]
-    enum Inside { Nothing, Tongue, Pins }
-    // An opening, black inside, in a fine machined edge a shade under the wall's own tone.
     let port: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.7]);
-    let lip: Part = (MAT_PBR, [alu[0] * 0.5, alu[1] * 0.5, alu[2] * 0.5], alu_pbr);
-    let tongue: Part = (MAT_PBR, [0.05, 0.05, 0.055], [0.0, 0.5]);
-    let plate: Part = (MAT_PBR, [alu[0] * 0.55, alu[1] * 0.55, alu[2] * 0.55], [1.0, 0.4]);
-    let pin: Part = (MAT_PBR, [0.83, 0.62, 0.28], [1.0, 0.35]);
-    let left = [(27.6, 16.4, 2.9, 1.45, Inside::Pins), (46.8, 8.4, 2.6, 1.3, Inside::Tongue), (62.3, 8.4, 2.6, 1.3, Inside::Tongue), (75.8, 3.7, 3.7, 1.85, Inside::Nothing)];
-    let right = [(27.2, 14.6, 4.5, 1.0, Inside::Tongue), (46.5, 8.4, 2.6, 1.3, Inside::Tongue), (72.0, 27.4, 2.2, 1.0, Inside::Nothing)];
-    // (In the wall's flat, between the tight edge over it and the round one under.)
-    let port_below = (3.25 * mm / base.thickness).min(0.5);
+    let lip: Part = (MAT_PBR, alu.map(|v| v * 0.5), alu_pbr);
     let ports_from = mesh.vertices.len();
-    for (sx, ports) in [(-1.0f32, &left[..]), (1.0, &right[..])] {
-        // Across the side: along the base (outward-facing for either side), up, then out.
-        let out = Vec3::X * sx;
-        let xf = |at: Vec3| Mat4::from_cols((-along * sx).extend(0.0), up.extend(0.0), out.extend(0.0), at.extend(1.0));
-        for &(from_back, len, h, r, inside) in ports {
-            // (Each layer stands a hair over the last: closer, they fought for the same pixels
-            // and the openings came out a pale grey.)
-            let at = |lift: f32| xf(base.point(sx * (d.half_w + lift), from_back * mm, port_below));
-            let layer = 0.0003;
-            slab(&mut mesh, Vec2::new(len / 2.0 + 0.3, h / 2.0 + 0.3) * mm, (r + 0.3) * mm, layer, 0.00005, at(0.0), lip, lip, lip);
-            slab(&mut mesh, Vec2::new(len / 2.0, h / 2.0) * mm, r * mm, layer, 0.00005, at(layer), port, port, port);
-            match inside {
-                Inside::Nothing => {}
-                // A connector's tongue, grey in the dark of the opening.
-                Inside::Tongue => slab(&mut mesh, Vec2::new(len * 0.36, h * 0.13) * mm, h * 0.12 * mm, layer, 0.00005, at(layer * 2.0), tongue, tongue, tongue),
-                // MagSafe: a metal plate set back in it, with its five gold pins.
-                Inside::Pins => {
-                    slab(&mut mesh, Vec2::new(len * 0.4, h * 0.27) * mm, h * 0.27 * mm, layer, 0.00005, at(layer * 2.0), plate, plate, plate);
-                    for i in -2..=2 {
-                        let x = from_back + i as f32 * 1.6;
-                        slab(&mut mesh, Vec2::splat(0.32 * mm), 0.32 * mm, layer, 0.00005,
-                             xf(base.point(sx * (d.half_w + layer * 3.0), x * mm, port_below)), pin, pin, pin);
-                    }
-                }
-            }
-        }
-    }
     // The air intakes: two long slots each side, cut into the round of the base's lower edge,
     // from its middle toward the front.
     let turn = 45f32.to_radians();
-    let round = 3.6 * mm;
+    let round = BOTTOM_ROLL * mm;
     for sx in [-1.0f32, 1.0] {
         let out = Vec3::X * sx;
         let (normal, rise) = (out * turn.cos() - up * turn.sin(), out * turn.sin() + up * turn.cos());
@@ -953,6 +1023,35 @@ mod tests {
         // The mirror leaves the base's underside where it is.
         let p = base.point(0.3, 1.0, 1.0);
         assert!((base.floor_mirror().transform_point3(p) - p).length() < 1e-4);
+    }
+
+    #[test]
+    fn ports_are_recessed_and_the_feet_touch_the_floor() {
+        for model in [DeviceSize::Laptop, DeviceSize::Laptop16] {
+            let d = dims(1.54, model);
+            let mm = MM * d.hardware_scale;
+            let base = d.base.unwrap();
+            let mesh = body(&d, DeviceColor::Silver, true);
+            let floor = base.point(0.0, 0.0, 1.0);
+            let mut feet = [false; 4];
+            let mut contacts = [false; 2];
+            for v in mesh.vertices.iter().filter(|v| v.material < LID) {
+                let p = Vec3::from(v.pos) - floor;
+                let h = p.dot(base.up()) / mm;
+                assert!(h >= -0.001, "below floor by {} mm", -h);
+                let side = usize::from(p.x > 0.0);
+                if h.abs() < 0.001 {
+                    feet[side + 2 * usize::from(p.dot(base.dir()) > base.depth * 0.5)] = true;
+                }
+                if v.color == [0.88, 0.61, 0.24] {
+                    let depth = (d.half_w - p.x.abs()) / mm;
+                    assert!((0.25..7.01).contains(&depth));
+                    contacts[side] = true;
+                }
+            }
+            assert_eq!(feet, [true; 4]);
+            assert_eq!(contacts, [true; 2]);
+        }
     }
 
     #[test]

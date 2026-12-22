@@ -128,8 +128,16 @@ public enum Bezels {
         let displays = [DeviceSize.monitor, .monitorXdr].compactMap(\.displayFrameName)
         let overDisplay = current.map { !displays.contains($0.device) } ?? false
         // (The iMac's is its own whatever was shown: it is a computer, not a display.)
-        let named = cat == .android ? size.androidFrameName : cat == .iPhone ? size.phoneFrameName
-            : cat == .mac && (!overDisplay || size == .imac) ? size.displayFrameName : nil
+        let named: String? = switch cat {
+        case .android: size.androidFrameName
+        case .iPhone: size.phoneFrameName
+        case .mac where !overDisplay || size == .imac: size.displayFrameName
+        case .watch:
+            // Both Ultra frames have the same aperture. Use the selected generation
+            // or the recording's native dimensions if no frame has been chosen.
+            size.watchFrameName ?? (current == nil ? DeviceSize.matching(pixels: pixels).watchFrameName : nil)
+        default: nil
+        }
         let own = named.flatMap { name in pool.first { $0.name == name } }
         if let current, let same = pool.first(where: { $0.name == current.device }), own == nil || own?.name == same.name {
             return same.bezel(color: current.color, aspect: aspect)
@@ -154,15 +162,27 @@ public enum Bezels {
     /// How it names one of Bezelcut's own: the id is the whole device model.
     public static let builtInPrefix = "frame:"
 
+    /// Extra device tracks and command-line exports have no bezel picker.
+    public static func ultra4Model(color: DeviceColor) -> String {
+        let finish = DeviceSize.watchUltra4.fitting(color) == .blackTitanium ? "black-titanium" : "natural-titanium"
+        return "frame:apple-watch-ultra-4/" + finish
+    }
+
     public static func modelID(_ bezel: Bezel) -> String { bezel.isBuiltIn ? bezel.id : modelPrefix + bezel.id }
 
     /// The picture's id when a style's device model is one.
     public static func bezelID(deviceModel: String) -> String? {
         if deviceModel.hasPrefix(builtInPrefix) {
-            // The plain Android phone of older projects is a Pixel 10 Pro now (the renderer reads it so too).
-            return deviceModel
-                .replacingOccurrences(of: "frame:android-phone/black", with: "frame:pixel-10-pro/obsidian")
-                .replacingOccurrences(of: "frame:android-phone/silver", with: "frame:pixel-10-pro/porcelain")
+            // Legacy flat bezel IDs from older projects map to their official successors (the renderer reads them so too).
+            switch deviceModel {
+            case "frame:studio-display-xdr/black": return "frame:studio-display-xdr/silver"
+            case "frame:apple-watch-ultra/natural": return "frame:apple-watch-ultra/natural-titanium"
+            case "frame:apple-watch-ultra/black": return "frame:apple-watch-ultra/black-titanium"
+            default:
+                return deviceModel
+                    .replacingOccurrences(of: "frame:android-phone/black", with: "frame:pixel-10-pro/obsidian")
+                    .replacingOccurrences(of: "frame:android-phone/silver", with: "frame:pixel-10-pro/porcelain")
+            }
         }
         return deviceModel.hasPrefix(modelPrefix) ? String(deviceModel.dropFirst(modelPrefix.count)) : nil
     }

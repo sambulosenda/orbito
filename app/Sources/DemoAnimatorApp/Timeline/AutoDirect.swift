@@ -78,14 +78,20 @@ private struct SuggestionPill: View {
     @Environment(AppModel.self) private var model
     let time: Double
     let scale: TimelineScale
+    @State private var hovering = false
 
     var body: some View {
-        let start = max(0, time - 0.6), end = time + 1.6
+        let end = min(scale.duration, time + 1.6)
+        let start = max(0, min(time - 0.6, end - 0.8))
+        let x = scale.x(start)
+        let w = min(max(64, scale.x(end) - x), max(24, scale.width - x))
         let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
         let tint = EventKind.camera.color
         HStack(spacing: 4) {
             Image(systemName: "sparkles").font(.system(size: 10, weight: .medium))
-            Text(model.touches.isEmpty ? "Zoom in" : "Zoom to tap").font(.system(size: 12, weight: .medium)).lineLimit(1)
+            if w >= 104 {
+                Text(model.touches.isEmpty ? "Zoom in" : "Zoom to tap").font(.system(size: 11.5, weight: .medium)).lineLimit(1)
+            }
             Spacer(minLength: 0)
             Button { model.dismissSuggestion(time) } label: {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).frame(width: 16, height: 16)
@@ -95,20 +101,22 @@ private struct SuggestionPill: View {
             .accessibilityLabel("Dismiss suggested zoom at \(formatTime(model.preview.displayTime(time)))")
             Button { model.acceptSuggestion(time) } label: {
                 Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 16, height: 16).background(Circle().fill(Color.accentColor))
+                    .frame(width: 16, height: 16).background(Circle().fill(tint))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactilePressStyle())
             .help("Add this zoom")
             .accessibilityLabel("Add suggested zoom at \(formatTime(model.preview.displayTime(time)))")
         }
-        .foregroundStyle(.secondary)
+        .foregroundStyle(hovering ? .primary : .secondary)
         .padding(.leading, 7)
         .padding(.trailing, 4)
-        .frame(width: max(64, scale.x(end) - scale.x(start)), height: TimelineMetrics.eventRow)
+        .frame(width: w, height: TimelineMetrics.eventRow)
         // A camera bar that isn't there yet: the same hue, fainter, with a broken edge.
-        .background(shape.fill(tint.opacity(0.1)))
-        .overlay(shape.strokeBorder(tint.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-        .offset(x: scale.x(start))
+        .background(shape.fill(tint.opacity(hovering ? 0.18 : 0.1)))
+        .overlay(shape.strokeBorder(tint.opacity(hovering ? 0.8 : 0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+        .contentShape(shape)
+        .onHover { hovering = $0 }
+        .offset(x: x)
         .help(model.touches.isEmpty ? "Suggested: zoom in where the screen changes at \(formatTime(model.preview.displayTime(time)))"
                                     : "Suggested: zoom in on the tap at \(formatTime(model.preview.displayTime(time)))")
         .accessibilityElement(children: .contain)

@@ -219,7 +219,7 @@ extension AgentBridge {
         // Which device it is, and its finish (as set_style's are for Device 1).
         if let name = args["device"] as? String {
             guard let size = Self.deviceChoices[name]?.size else {
-                throw Refusal("BAD_REQUEST", "device is laptop (the OLED MacBook Pro 14), macbook-pro-14, macbook-pro-16, macbook-pro-14-notch, macbook-pro-16-notch, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra (style screen shows the recording alone).")
+                throw Refusal("BAD_REQUEST", "device is laptop (the OLED MacBook Pro 14), macbook-pro-14, macbook-pro-16, macbook-pro-14-notch, macbook-pro-16-notch, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch, watch-ultra or watch-ultra-4 (style screen shows the recording alone).")
             }
             guard !t.isFaceCam else { throw Refusal("BAD_REQUEST", "A face cam has no device round it.") }
             t.deviceSize = size
@@ -227,7 +227,18 @@ extension AgentBridge {
             t.deviceModel = ""
         }
         if let name = args["device_color"] as? String {
-            t.deviceColor = try Self.finish(name, on: t.deviceSize)
+            if name.hasPrefix("#") {
+                t.clay = false
+                t.customFinish = true
+                t.customFinishColor = try Self.rgb(name)
+            } else {
+                t.clay = false
+                t.customFinish = nil
+                t.deviceColor = try Self.finish(name, on: t.deviceSize)
+            }
+        }
+        if let hide = args["hide_notch"] as? Bool {
+            t.hideNotch = hide ? true : nil
         }
         if let style = args["style"] as? String {
             switch style {
@@ -255,7 +266,10 @@ extension AgentBridge {
             if !lead.isFaceCam, lead.screenOnly != true {
                 // (Several names can mean one device: the longest is the full one.)
                 d["model"] = Self.deviceChoices.filter { $0.value.size == lead.deviceSize }.map(\.key).max { $0.count < $1.count }
-                d["device_color"] = DeviceColor.names.first { $0.1 == lead.deviceSize.fitting(lead.deviceColor) }?.0
+                d["device_color"] = lead.customFinish == true
+                    ? (lead.customFinishColor ?? defaultStyle.customFinishColor).hexString
+                    : DeviceColor.names.first { $0.1 == lead.deviceSize.fitting(lead.deviceColor) }?.0
+                if lead.hideNotch == true { d["hide_notch"] = true }
             }
             d["clips"] = clips.map { c -> [String: Any] in
                 var clip: [String: Any] = ["id": c.id.uuidString, "file": c.url.path,

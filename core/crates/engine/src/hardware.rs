@@ -11,7 +11,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use glam::{Mat3, Mat4, Vec2, Vec3};
 
 use crate::mesh::{
-    is_tablet, outline, squircle_outline, squircle_span, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC, MAT_COATED, MAT_CUTOUT,
+    is_tablet, outline, squircle_outline, squircle_span, srgb_to_linear, BodyOptions, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC, MAT_COATED, MAT_CUTOUT,
 };
 
 /// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
@@ -104,6 +104,7 @@ impl Palette {
         match (model, color) {
             (DeviceSize::Iphone17, DeviceColor::Black) => pal.recolor([0.105, 0.11, 0.113], [0.063, 0.063, 0.063]),
             (DeviceSize::Iphone17, DeviceColor::White) => pal.recolor([0.708, 0.715, 0.72], [0.899, 0.899, 0.908]),
+            (DeviceSize::Galaxy, DeviceColor::SkyBlue) => pal.recolor([0.46, 0.59, 0.72], [0.56, 0.70, 0.83]),
             _ => {}
         }
         pal
@@ -133,6 +134,7 @@ impl Palette {
             DeviceColor::CobaltViolet => ([0.14, 0.12, 0.26], [0.097, 0.08, 0.216]),
             DeviceColor::SilverShadow => ([0.45, 0.46, 0.48], [0.40, 0.41, 0.43]),
             DeviceColor::White => ([0.62, 0.62, 0.62], [0.80, 0.80, 0.79]),
+            DeviceColor::PinkGold => ([0.66, 0.48, 0.45], [0.76, 0.58, 0.54]),
             // iPhone 17's: an anodised frame a shade off its colour glass.
             DeviceColor::Lavender => ([0.61, 0.55, 0.665], [0.899, 0.832, 0.923]),
             DeviceColor::Sage => ([0.407, 0.479, 0.381], [0.561, 0.67, 0.561]),
@@ -142,9 +144,28 @@ impl Palette {
             DeviceColor::LightGold => ([0.617, 0.584, 0.515], [0.806, 0.791, 0.751]),
             DeviceColor::CloudWhite => ([0.617, 0.617, 0.61], [0.791, 0.798, 0.788]),
             DeviceColor::SpaceBlack => ([0.184, 0.184, 0.178], [0.005, 0.005, 0.005]),
-            // iMac's, on a phone: the nearest of the iPhone's.
-            DeviceColor::Green | DeviceColor::Pink | DeviceColor::Yellow | DeviceColor::Purple => return Self::of(color.nearest_apple()),
+            // Finishes owned by other devices (iMac, Duo, Watch), on a phone: nearest iPhone Pro finish.
+            DeviceColor::Green
+            | DeviceColor::Pink
+            | DeviceColor::Yellow
+            | DeviceColor::Purple
+            | DeviceColor::NightSky
+            | DeviceColor::StarWhite
+            | DeviceColor::JetBlack
+            | DeviceColor::SpaceGray
+            | DeviceColor::RoseGold
+            | DeviceColor::NaturalTitanium
+            | DeviceColor::BlackTitanium => return Self::of(color.nearest_apple()),
         };
+        Palette::with(metal_c, glass_c)
+    }
+
+    fn custom(srgb: [f32; 3]) -> Self {
+        let lin = srgb_to_linear(srgb);
+        // Keep a narrow floor/ceiling so deep black still catches metallic studio highlights and
+        // pure white doesn't clip specular edges.
+        let metal_c = lin.map(|v| v.clamp(0.018, 0.80));
+        let glass_c = metal_c.map(|v| (v * 1.06 + 0.008).min(0.86));
         Palette::with(metal_c, glass_c)
     }
 
@@ -512,14 +533,17 @@ fn shell_profile(d: &PhoneDims) -> Vec<(f32, f32, f32, f32)> {
 
 #[cfg(test)]
 pub(crate) fn detailed_body(d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
-    detailed_body_island(d, color, logo, [0.0; 3])
+    detailed_body_with(d, color, logo, BodyOptions::default())
 }
 
-/// `island`: the island a recording shows of its own (an earlier iPhone's is wider than this
-/// one's), as its width, height and middle from the top, each a share of the screen's (zeros:
-/// none). The pill grows to cover it, so there's one island, not one inside another.
-pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool, island: [f32; 3]) -> Mesh {
-    let mut pal = Palette::of_device(d.model, d.model.fit(color));
+/// `opts`: custom metallic finish, notch/island toggle, and recorded island size.
+pub(crate) fn detailed_body_with(d: &PhoneDims, color: DeviceColor, logo: bool, opts: BodyOptions) -> Mesh {
+    let island = opts.island;
+    let fitted = d.model.fit(color);
+    let mut pal = match opts.custom_color {
+        Some(srgb) => Palette::custom(srgb),
+        None => Palette::of_device(d.model, fitted),
+    };
     let tablet = is_tablet(d.screen.x / d.screen.y);
     let android = !tablet && d.model.android();
     if !tablet && !android {
@@ -547,7 +571,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
     }
     if android && d.model == DeviceSize::Galaxy {
         // Satin metal round frosted glass, a Galaxy Black darker than an iPhone's.
-        let dark = if color == DeviceColor::Black { 0.7 } else { 1.0 };
+        let dark = if fitted == DeviceColor::Black { 0.7 } else { 1.0 };
         pal.body = Finish { kind: MAT_PBR, color: pal.body.color.map(|c| c * dark), pbr: [0.85, 0.34], grain: 0.0 };
         pal.button = Finish { pbr: [0.85, 0.3], ..pal.body };
         pal.back_glass = Finish { kind: MAT_COATED, color: pal.back_glass.color.map(|c| c * dark), pbr: [0.0, 0.42], grain: 0.0 };
@@ -597,7 +621,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         return b.mesh;
     }
     if android {
-        android_hardware(&mut b, d, logo);
+        android_hardware(&mut b, d, logo, opts.hide_notch);
         return b.mesh;
     }
 
@@ -716,7 +740,7 @@ pub(crate) fn detailed_body_island(d: &PhoneDims, color: DeviceColor, logo: bool
         });
 
         // ----- front: the compact iPhone 18 Pro Dynamic Island pill over the screen -----
-        if (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
+        if !opts.hide_notch && (0.43..=0.49).contains(&(d.screen.x.min(d.screen.y) / d.screen.x.max(d.screen.y))) {
             let (sw, sh) = (d.screen.x.min(d.screen.y) / long, d.screen.x.max(d.screen.y) / long);
             // ~35% narrower than iPhone 17 Pro's pill; fixed millimetre size across Pro / Pro Max.
             // The 17 and the Air keep the 17 Pro's wider one.
@@ -1410,7 +1434,7 @@ fn tablet_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
 /// back (`pixel_back`, `galaxy_back`), power and volume on the right edge, a port, a speaker and
 /// a microphone on the bottom, and a punch-hole camera at the top of the screen. Placed as on
 /// Matte's models of them, measured straight on at 4K.
-fn android_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
+fn android_hardware(b: &mut Builder, d: &PhoneDims, logo: bool, hide_notch: bool) {
     let pal = b.pal;
     let galaxy = d.model == DeviceSize::Galaxy;
     let landscape = d.half_w > d.half_h;
@@ -1471,15 +1495,17 @@ fn android_hardware(b: &mut Builder, d: &PhoneDims, logo: bool) {
         });
         // The front camera, 4.4 mm across on a Pixel and 3.2 on a Galaxy, its middle 8.1 and
         // 6.1 mm from the top (Matte's, flat-on): a black hole with the lens a shade lighter in it.
-        let (hole, below) = if galaxy { (1.6 * mm, 6.1 * mm) } else { (2.2 * mm, 8.1 * mm) };
-        b.at(translate(0.0, 1.0 - below, d.screen_z + 0.0012), |b| {
-            // A cutout as the iPhone's island is (plain paint here caught the screen glass's
-            // light and read as a grey button): the lens told from the black by its coating's blue.
-            let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
-            b.cap(&circle(hole, 40), 0.0, 0.0, cutout);
-            b.cap(&circle(hole * 0.6, 32), 0.0, 0.0002, Finish { color: [0.0035, 0.005, 0.014], ..cutout });
-            b.cap(&circle(hole * 0.26, 24), 0.0, 0.0004, Finish { color: [0.0008, 0.001, 0.002], ..cutout });
-        });
+        if !hide_notch {
+            let (hole, below) = if galaxy { (1.6 * mm, 6.1 * mm) } else { (2.2 * mm, 8.1 * mm) };
+            b.at(translate(0.0, 1.0 - below, d.screen_z + 0.0012), |b| {
+                // A cutout as the iPhone's island is (plain paint here caught the screen glass's
+                // light and read as a grey button): the lens told from the black by its coating's blue.
+                let cutout = Finish { kind: MAT_CUTOUT, color: [0.001, 0.0012, 0.0015], pbr: [0.0, 0.09], grain: 0.0 };
+                b.cap(&circle(hole, 40), 0.0, 0.0, cutout);
+                b.cap(&circle(hole * 0.6, 32), 0.0, 0.0002, Finish { color: [0.0035, 0.005, 0.014], ..cutout });
+                b.cap(&circle(hole * 0.26, 24), 0.0, 0.0004, Finish { color: [0.0008, 0.001, 0.002], ..cutout });
+            });
+        }
     });
 
     // Antenna lines across the frame, in the device's own units so they follow its edge.

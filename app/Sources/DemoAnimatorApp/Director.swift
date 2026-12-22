@@ -192,7 +192,10 @@ extension AppModel {
         let edgeToEdge = 0.92 / max(width, 0.05)
         // A wide screen (a laptop's, a window, a website) is half a wide frame already: edge to
         // edge is hardly a close-up. Past it, so a section of the page fills the frame and reads.
-        let close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : screenWide > 1 ? min(3, edgeToEdge * 1.8) : min(2.1, edgeToEdge)
+        var close = frameTall > 1 ? min(2.8, edgeToEdge * 1.45) : screenWide > 1 ? min(3, edgeToEdge * 1.8) : min(2.1, edgeToEdge)
+        // A watch's screen is the whole picture, near square: closer than its height filling the
+        // frame crops the face itself, top and bottom.
+        if style.deviceSize.isWatch { close = min(close, 0.92 / max(height, 0.05)) }
         let most = min(Float(max(1.25, close)), sharpest(screenWidth: width))
         return (most, (Float(width), Float(height)))
     }
@@ -489,7 +492,9 @@ extension AppModel {
         // and all, put it off centre by the shift times (zoom - 1), more the closer the shot (a
         // window beside a headline: close-ups on its clicks landed on its edge and the background).
         let aims: [(x: Float, y: Float)] = beats.indices.map { i in
-            let c = beats[i].focus
+            // A watch's close-up is its whole face: aimed at a spot on it, the face's far edge
+            // leaves the frame.
+            let c = style.deviceSize.isWatch ? (x: Float(0.5), y: Float(0.5)) : beats[i].focus
             if let f = preview.framePoint(at: beats[i].t - t0, x: c.x, y: c.y), f.x.isFinite, f.y.isFinite {
                 let held = 1 - 1 / max(1, zooms[i])
                 let x = Float(f.x) - 0.5 - style.deviceX * held, y = Float(f.y) - 0.5 - style.deviceY * held
@@ -623,6 +628,8 @@ extension AppModel {
                         keys[keys.count - 1].curve = [0.2, 0.9, 0.3, 1]
                         var punched = now
                         punched.zoom = min(punched.zoom * 1.25, max(punched.zoom, sharp))
+                        // Past a watch's close-up its face crops (see directorZoom).
+                        if style.deviceSize.isWatch { punched.zoom = min(punched.zoom, max(now.zoom, close)) }
                         keys.append(key(p + 0.2, punched, ease: .linear))
                         now = punched
                         at = p + 0.2

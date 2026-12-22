@@ -60,6 +60,7 @@ pub struct Style {
     pub device_color: DeviceColor,
     /// Which phone the procedural phone is.
     pub device_size: DeviceSize,
+    pub watch_band: WatchBand,
     /// Foldable iPhone Duo posture (Open, Book, Closed, Tabletop, Tent).
     pub duo_pose: DuoPose,
     /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
@@ -147,6 +148,20 @@ pub struct Style {
     pub vignette: f32,
     #[uniffi(default = 0.5)]
     pub vignette_softness: f32,
+    /// A hand holding the device, its thumb playing the touches it can reach (a 3D phone only;
+    /// needs `set_hand_folder`): 0 none, 1 light, 2 medium, 3 dark skin.
+    #[uniffi(default = 0)]
+    pub hand: u32,
+    /// It is the left hand.
+    #[uniffi(default = false)]
+    pub hand_left: bool,
+    /// A second hand reaches in to press the touches the thumb can't reach.
+    #[uniffi(default = true)]
+    pub hand_pointer: bool,
+    /// The holding hand's thumb presses the touches it can reach; if not they are the second
+    /// hand's too.
+    #[uniffi(default = true)]
+    pub hand_thumb: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -186,6 +201,24 @@ pub struct Style {
     pub stage_prop_mask: u32,
     /// Time-of-day / lighting mood override on any 3D desk (`Auto`, `Daylight`, `GoldenHour`, `Night`).
     pub stage_mood: StageMood,
+    /// Magnification-only Contrast-Adaptive Sharpening on screen close-ups (`0.0` off .. `1.0`).
+    #[uniffi(default = 0.7)]
+    pub screen_sharpen: f32,
+    /// Custom brushed/anodised metallic device finish (`custom_finish_color` sRGB) instead of a
+    /// fixed `device_color` preset.
+    #[uniffi(default = false)]
+    pub custom_finish: bool,
+    pub custom_finish_color: Rgb,
+    /// Omit Dynamic Island, Android punch-hole camera, or MacBook notch/camera pill.
+    #[uniffi(default = false)]
+    pub hide_notch: bool,
+    /// Colour grading: exposure in stops (-2..2 EV), contrast (0.5..1.5, 1 neutral), saturation (0..2, 1 neutral).
+    #[uniffi(default = 0.0)]
+    pub grade_exposure: f32,
+    #[uniffi(default = 1.0)]
+    pub grade_contrast: f32,
+    #[uniffi(default = 1.0)]
+    pub grade_saturation: f32,
 }
 
 /// Time-of-day lighting mood override for 3D desk stages.
@@ -260,6 +293,8 @@ pub enum TransitionKind {
     Tumble,
     Drop,
     Push,
+    Fade,
+    DipToBlack,
 }
 
 /// A transition centred on the cut at `at` (output seconds).
@@ -277,6 +312,8 @@ fn map_transition(kind: TransitionKind) -> engine::TransitionKind {
         TransitionKind::Tumble => engine::TransitionKind::Tumble,
         TransitionKind::Drop => engine::TransitionKind::Drop,
         TransitionKind::Push => engine::TransitionKind::Push,
+        TransitionKind::Fade => engine::TransitionKind::Fade,
+        TransitionKind::DipToBlack => engine::TransitionKind::DipToBlack,
     }
 }
 
@@ -319,12 +356,18 @@ pub struct DeviceLayerConfig {
     pub device_model: String,
     pub device_color: DeviceColor,
     pub device_size: DeviceSize,
+    pub watch_band: WatchBand,
     pub device_logo: bool,
     pub flat: bool,
     pub screen_only: bool,
     pub screen_corner: f32,
     pub clay: bool,
     pub clay_color: Rgb,
+    #[uniffi(default = false)]
+    pub custom_finish: bool,
+    pub custom_finish_color: Rgb,
+    #[uniffi(default = false)]
+    pub hide_notch: bool,
     pub corner_radius: f32,
     pub linked: bool,
     pub preset: MotionPreset,
@@ -405,6 +448,53 @@ pub enum DeviceColor {
     Pink,
     Yellow,
     Purple,
+    /// Galaxy S26 Ultra online exclusive.
+    PinkGold,
+    /// iPhone Duo's.
+    NightSky,
+    StarWhite,
+    /// Apple Watch's (with Silver).
+    JetBlack,
+    SpaceGray,
+    RoseGold,
+    /// Apple Watch Ultra's.
+    NaturalTitanium,
+    BlackTitanium,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum WatchBand {
+    Automatic,
+    OceanGrey,
+    OceanBlack,
+    OceanKelp,
+    AlpineDesert,
+    AlpineOlive,
+    AlpineBurgundy,
+    TrailBurgundy,
+    TrailUmber,
+    TrailSand,
+    MilaneseNatural,
+    MilaneseBlack,
+}
+
+impl From<WatchBand> for engine::watch::WatchBand {
+    fn from(band: WatchBand) -> Self {
+        match band {
+            WatchBand::Automatic => Self::Automatic,
+            WatchBand::OceanGrey => Self::OceanGrey,
+            WatchBand::OceanBlack => Self::OceanBlack,
+            WatchBand::OceanKelp => Self::OceanKelp,
+            WatchBand::AlpineDesert => Self::AlpineDesert,
+            WatchBand::AlpineOlive => Self::AlpineOlive,
+            WatchBand::AlpineBurgundy => Self::AlpineBurgundy,
+            WatchBand::TrailBurgundy => Self::TrailBurgundy,
+            WatchBand::TrailUmber => Self::TrailUmber,
+            WatchBand::TrailSand => Self::TrailSand,
+            WatchBand::MilaneseNatural => Self::MilaneseNatural,
+            WatchBand::MilaneseBlack => Self::MilaneseBlack,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -440,6 +530,8 @@ pub enum DeviceSize {
     /// The OLED MacBook Pro, 14-inch and 16-inch.
     LaptopOled,
     Laptop16Oled,
+    /// Apple Watch Ultra 4, 49 mm, with an Ocean Band.
+    WatchUltra4,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -502,6 +594,7 @@ fn map_device_size(s: DeviceSize) -> engine::mesh::DeviceSize {
         DeviceSize::Duo => engine::mesh::DeviceSize::Duo,
         DeviceSize::Watch => engine::mesh::DeviceSize::Watch,
         DeviceSize::WatchUltra => engine::mesh::DeviceSize::WatchUltra,
+        DeviceSize::WatchUltra4 => engine::mesh::DeviceSize::WatchUltra4,
         DeviceSize::Monitor => engine::mesh::DeviceSize::Monitor,
         DeviceSize::MonitorXdr => engine::mesh::DeviceSize::MonitorXdr,
         DeviceSize::Imac => engine::mesh::DeviceSize::Imac,
@@ -576,6 +669,14 @@ fn map_device_color(c: DeviceColor) -> engine::mesh::DeviceColor {
         DeviceColor::Pink => engine::mesh::DeviceColor::Pink,
         DeviceColor::Yellow => engine::mesh::DeviceColor::Yellow,
         DeviceColor::Purple => engine::mesh::DeviceColor::Purple,
+        DeviceColor::PinkGold => engine::mesh::DeviceColor::PinkGold,
+        DeviceColor::NightSky => engine::mesh::DeviceColor::NightSky,
+        DeviceColor::StarWhite => engine::mesh::DeviceColor::StarWhite,
+        DeviceColor::JetBlack => engine::mesh::DeviceColor::JetBlack,
+        DeviceColor::SpaceGray => engine::mesh::DeviceColor::SpaceGray,
+        DeviceColor::RoseGold => engine::mesh::DeviceColor::RoseGold,
+        DeviceColor::NaturalTitanium => engine::mesh::DeviceColor::NaturalTitanium,
+        DeviceColor::BlackTitanium => engine::mesh::DeviceColor::BlackTitanium,
     }
 }
 
@@ -610,6 +711,14 @@ pub struct ScreenHighlight {
     pub pad: f32,
     pub radius: f32,
     pub dim: f32,
+}
+
+/// A time the hands are in the picture for (the same clock as touches): a hand reaches in at its
+/// start and leaves at its end.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct HandSpan {
+    pub start: f64,
+    pub end: f64,
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -948,6 +1057,7 @@ impl From<Style> for engine::Style {
             device_roll_deg: s.device_roll_deg,
             device_color: map_device_color(s.device_color),
             device_size: map_device_size(s.device_size),
+            watch_band: s.watch_band.into(),
             duo_pose: map_duo_pose(s.duo_pose),
             duo_fold_deg: s.duo_fold_deg,
             lid_intro: s.lid_intro,
@@ -1044,6 +1154,13 @@ impl From<Style> for engine::Style {
             stage_props: s.stage_props,
             stage_prop_mask: s.stage_prop_mask,
             stage_mood: map_stage_mood(s.stage_mood),
+            screen_sharpen: if s.screen_sharpen.is_finite() { s.screen_sharpen.clamp(0.0, 1.0) } else { 0.7 },
+            custom_finish: s.custom_finish,
+            custom_finish_color: [s.custom_finish_color.r, s.custom_finish_color.g, s.custom_finish_color.b],
+            hide_notch: s.hide_notch,
+            grade_exposure: if s.grade_exposure.is_finite() { s.grade_exposure.clamp(-2.0, 2.0) } else { 0.0 },
+            grade_contrast: if s.grade_contrast.is_finite() { s.grade_contrast.clamp(0.5, 1.5) } else { 1.0 },
+            grade_saturation: if s.grade_saturation.is_finite() { s.grade_saturation.clamp(0.0, 2.0) } else { 1.0 },
         }
     }
 }
@@ -1316,6 +1433,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 device_model: String::new(),
                 device_color: DeviceColor::Silver,
                 device_size: DeviceSize::Pro,
+                watch_band: WatchBand::Automatic,
                 duo_pose: DuoPose::Open,
                 duo_fold_deg: 180.0,
                 lid_intro: d.lid_intro,
@@ -1359,6 +1477,10 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 grain_whole_frame: d.grain_whole_frame,
                 vignette: d.vignette,
                 vignette_softness: d.vignette_softness,
+                hand: 0,
+                hand_left: false,
+                hand_pointer: true,
+                hand_thumb: true,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1382,6 +1504,13 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 stage_props: d.stage_props,
                 stage_prop_mask: d.stage_prop_mask,
                 stage_mood: unmap_stage_mood(d.stage_mood),
+                screen_sharpen: d.screen_sharpen,
+                custom_finish: d.custom_finish,
+                custom_finish_color: Rgb { r: d.custom_finish_color[0], g: d.custom_finish_color[1], b: d.custom_finish_color[2] },
+                hide_notch: d.hide_notch,
+                grade_exposure: d.grade_exposure,
+                grade_contrast: d.grade_contrast,
+                grade_saturation: d.grade_saturation,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -1413,6 +1542,24 @@ pub struct SceneScreen {
 pub struct FrameRenderer {
     // Serialises frames: the engine has one uniform buffer and one MSAA target.
     engine: Mutex<Engine>,
+    /// The hand the engine has now (what the style last asked for).
+    hand: Mutex<Option<HandConfig>>,
+}
+
+impl FrameRenderer {
+    /// Gives the engine the hand `style` asks for, if it isn't the one it has. A hand that
+    /// can't be read is left out (and said so once per change).
+    fn sync_hand(&self, engine: &mut Engine, want: Option<HandConfig>) {
+        let mut have = self.hand.lock().unwrap_or_else(|e| e.into_inner());
+        if *have == want {
+            return;
+        }
+        if let Err(message) = apply_hand(engine, want.as_ref()) {
+            eprintln!("hand: {message}");
+            engine.set_hand(None);
+        }
+        *have = want;
+    }
 }
 
 #[uniffi::export]
@@ -1421,8 +1568,9 @@ impl FrameRenderer {
     pub fn new(settings: RenderSettings) -> Result<Arc<Self>, RenderError> {
         let mut cfg = EngineConfig::new(settings.width, settings.height, settings.screen_aspect);
         cfg.msaa = settings.msaa;
-        cfg.device_model = if settings.style.screen_only { None } else { device_model(&settings.style.device_model) };
+        cfg.device_model = if settings.style.screen_only { None } else { device_model(&settings.style.device_model, settings.style.watch_band) };
         cfg.preset = map_preset(settings.preset);
+        let hand = hand_for(&settings.style);
         cfg.style = settings.style.into();
         cfg.background = match settings.background {
             BackgroundKind::Solid => Background::Solid,
@@ -1445,15 +1593,19 @@ impl FrameRenderer {
         let (cw, ch) = (settings.crop_w.clamp(0.05, 1.0), settings.crop_h.clamp(0.05, 1.0));
         cfg.crop = [settings.crop_x.clamp(0.0, 1.0 - cw), settings.crop_y.clamp(0.0, 1.0 - ch), cw, ch];
         let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
-        Ok(Arc::new(FrameRenderer { engine: Mutex::new(engine) }))
+        let renderer = FrameRenderer { engine: Mutex::new(engine), hand: Mutex::new(None) };
+        renderer.sync_hand(&mut renderer.engine.lock().unwrap_or_else(|e| e.into_inner()), hand);
+        Ok(Arc::new(renderer))
     }
 
     /// Changes the look for subsequent frames without recreating the renderer.
     pub fn set_style(&self, style: Style) {
-        let model = if style.screen_only { None } else { device_model(&style.device_model) };
+        let model = if style.screen_only { None } else { device_model(&style.device_model, style.watch_band) };
         let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
         engine.set_device_model(model);
+        let hand = hand_for(&style);
         engine.set_style(style.into());
+        self.sync_hand(&mut engine, hand);
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
@@ -1501,6 +1653,11 @@ impl FrameRenderer {
                 None => vec![f32::NAN; 16],
             })
             .collect()
+    }
+
+    /// Replaces the times the hands are in the picture for; with none they are there throughout.
+    pub fn set_hand_spans(&self, spans: Vec<HandSpan>) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_hand_spans(spans.into_iter().map(|s| [s.start, s.end]).collect());
     }
 
     /// Replaces the blurred-out regions.
@@ -1575,16 +1732,22 @@ impl FrameRenderer {
             .map(|t| engine::DeviceTransition {
                 at: t.at,
                 duration: t.duration.max(0.1),
-                kind: match t.kind {
-                    TransitionKind::Slide => engine::TransitionKind::Slide,
-                    TransitionKind::Flip => engine::TransitionKind::Flip,
-                    TransitionKind::Tumble => engine::TransitionKind::Tumble,
-                    TransitionKind::Drop => engine::TransitionKind::Drop,
-                    TransitionKind::Push => engine::TransitionKind::Push,
-                },
+                kind: map_transition(t.kind),
             })
             .collect();
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_transitions(list);
+    }
+
+    /// Sets a premultiplied sRGB RGBA8 screen-space UI chrome overlay composited onto the primary
+    /// device screen. `content_rect` (`[x, y, w, h]` in `0..1` screen space) insets the recording.
+    /// Empty `rgba` clears the overlay.
+    pub fn set_screen_chrome(&self, width: u32, height: u32, rgba: Vec<u8>, content_rect: Vec<f32>) {
+        let rect = if content_rect.len() >= 4 && content_rect[..4].iter().all(|v| v.is_finite()) {
+            [content_rect[0], content_rect[1], content_rect[2], content_rect[3]]
+        } else {
+            [0.0, 0.0, 1.0, 1.0]
+        };
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_screen_chrome(width, height, &rgba, rect);
     }
 
     /// Replaces the camera moves on the timeline.
@@ -1661,15 +1824,19 @@ impl FrameRenderer {
                     yaw_deg: d.yaw_deg,
                     pitch_deg: d.pitch_deg,
                     roll_deg: d.roll_deg,
-                    device_model: if d.screen_only { None } else { device_model(&d.device_model) },
+                    device_model: if d.screen_only { None } else { device_model(&d.device_model, d.watch_band) },
                     device_color: map_device_color(d.device_color),
                     device_size: map_device_size(d.device_size),
+                    watch_band: d.watch_band.into(),
                     device_logo: d.device_logo,
                     flat: d.flat,
                     screen_only: d.screen_only,
                     screen_corner: d.screen_corner,
                     clay: d.clay,
                     clay_color: [d.clay_color.r, d.clay_color.g, d.clay_color.b],
+                    custom_finish: d.custom_finish,
+                    custom_finish_color: [d.custom_finish_color.r, d.custom_finish_color.g, d.custom_finish_color.b],
+                    hide_notch: d.hide_notch,
                     corner_radius: d.corner_radius,
                     linked: d.linked,
                     preset: map_preset(d.preset),
@@ -2229,13 +2396,17 @@ pub fn builtin_frames() -> Vec<BuiltinFrame> {
 
 /// The model with this id, loaded once and shared by every renderer. None for an empty id, or
 /// when it can't be loaded (logged once); the procedural phone is drawn then.
-fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
+fn device_model(id: &str, band: WatchBand) -> Option<Arc<engine::model::DeviceModel>> {
     if id.is_empty() {
         return None;
     }
     let mut cache = DEVICE_MODELS.lock().unwrap_or_else(|e| e.into_inner());
     let cache = cache.get_or_insert_with(Default::default);
-    if let Some(m) = cache.get(id) {
+    // The catalogue ID still denotes the case. Cache only the most recent
+    // strap texture per case so browsing bands cannot retain 22 full 3x frames.
+    let band_key = id.starts_with("frame:apple-watch-ultra-4/").then(|| format!("{id}#{band:?}"));
+    let key = band_key.as_deref().unwrap_or(id);
+    if let Some(m) = cache.get(key) {
         return m.clone();
     }
     // A picture is registered by the host (`register_bezel`), never read from the folder.
@@ -2246,13 +2417,16 @@ fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
     // One of Orbito's own frames is drawn the first time it's asked for.
     if id.starts_with(engine::frames::MODEL_PREFIX) {
         let drawn = engine::frames::parse_model_id(id).and_then(|(kind, color, landscape)| {
-            let f = engine::frames::draw(kind, color, landscape);
+            let f = engine::frames::draw_with_band(kind, color, landscape, band.into());
             engine::model::DeviceModel::from_bezel(f.width, f.height, f.rgba, f.hole, f.corner).ok().map(Arc::new)
         });
         if drawn.is_none() {
             eprintln!("[device-model] no frame {id}");
         }
-        cache.insert(id.to_string(), drawn.clone());
+        if band_key.is_some() {
+            cache.retain(|k, _| !k.starts_with(id));
+        }
+        cache.insert(key.to_string(), drawn.clone());
         return drawn;
     }
     let folder = DEVICE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -2274,6 +2448,121 @@ fn device_model(id: &str) -> Option<Arc<engine::model::DeviceModel>> {
     };
     cache.insert(id.to_string(), loaded.clone());
     loaded
+}
+
+static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
+
+/// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
+/// `hand_light.png`, `hand_medium.png`, `hand_dark.png`, `grip.txt`, `grip_max.txt` (the larger
+/// phones) and `pointer.txt`. Set once at launch; without it no style shows a hand.
+#[uniffi::export]
+pub fn set_hand_folder(path: String) {
+    *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
+}
+
+/// A hand round the main device.
+#[derive(Clone, Debug, PartialEq)]
+struct HandConfig {
+    folder: String,
+    /// The skin's file in the folder.
+    skin: &'static str,
+    /// The grip's file: the hand that holds the device.
+    grip: &'static str,
+    /// The holding hand is the left (the pointing one is then the right).
+    left: bool,
+    /// A second hand reaches in to press the touches the thumb can't reach.
+    pointer: bool,
+    /// The holding hand's thumb presses the touches it can reach.
+    thumb: bool,
+}
+
+/// The hand a style asks for: only round a 3D phone.
+fn hand_for(style: &Style) -> Option<HandConfig> {
+    let skin = match style.hand {
+        1 => "hand_light.png",
+        2 => "hand_medium.png",
+        3 => "hand_dark.png",
+        _ => return None,
+    };
+    if style.flat || style.screen_only || style.device_model.starts_with(BEZEL_PREFIX) || style.device_model.starts_with(engine::frames::MODEL_PREFIX) {
+        return None;
+    }
+    let grip = match style.device_size {
+        DeviceSize::Pro | DeviceSize::Iphone17 | DeviceSize::Air | DeviceSize::Android => "grip.txt",
+        DeviceSize::ProMax | DeviceSize::PixelXl | DeviceSize::Galaxy => "grip_max.txt",
+        _ => return None,
+    };
+    let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
+}
+
+fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {
+    let Some(c) = hand else {
+        engine.set_hand(None);
+        return Ok(());
+    };
+    let assets = hand_assets(&c.folder)?;
+    let skin = hand_picture(&c.folder, c.skin)?;
+    if (skin.1, skin.2) != (assets.detail.1, assets.detail.2) {
+        return Err(format!("{}: not the size of the hand's detail map", c.skin));
+    }
+    // The larger phones' grip, or the usual one where the folder has none.
+    let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip == "grip.txt" { Err(e) } else { hand_grip(&c.folder, "grip.txt") })?;
+    let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, !c.left)) } else { None };
+    let device_height = grip.device_height;
+    engine.set_hand(Some(engine::HandSetup {
+        model: assets.model.clone(),
+        hold: Some((grip, c.left)),
+        thumb: c.thumb,
+        pointer,
+        device_height,
+        skin_rgba: &skin.0,
+        detail_rgba: &assets.detail.0,
+        skin_width: skin.1,
+        skin_height: skin.2,
+    }));
+    Ok(())
+}
+
+struct HandAssets {
+    model: Arc<engine::hand::HandModel>,
+    detail: Arc<(Vec<u8>, u32, u32)>,
+    pointer: Option<engine::hand::Pointer>,
+}
+
+static HAND_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<HandAssets>>>> = Mutex::new(None);
+static HAND_PICTURES: Mutex<Option<std::collections::HashMap<String, Arc<(Vec<u8>, u32, u32)>>>> = Mutex::new(None);
+
+fn hand_assets(folder: &str) -> Result<Arc<HandAssets>, String> {
+    if let Some(a) = HAND_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(folder) {
+        return Ok(a.clone());
+    }
+    let dir = std::path::Path::new(folder);
+    let model = Arc::new(engine::hand::HandModel::load(&dir.join("hand_r.glb"))?);
+    let detail = hand_picture(folder, "hand_detail.png")?;
+    let pointer = match std::fs::read_to_string(dir.join("pointer.txt")) {
+        Ok(text) => Some(engine::hand::Pointer::parse(&text)?),
+        Err(_) => None,
+    };
+    let a = Arc::new(HandAssets { model, detail, pointer });
+    HAND_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(folder.to_string(), a.clone());
+    Ok(a)
+}
+
+fn hand_grip(folder: &str, name: &str) -> Result<engine::hand::Grip, String> {
+    let path = std::path::Path::new(folder).join(name);
+    engine::hand::Grip::parse(&std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?)
+}
+
+/// A picture in the hand's folder as sRGB RGBA8, rows from the top (`engine::hand::picture`), kept.
+fn hand_picture(folder: &str, name: &str) -> Result<Arc<(Vec<u8>, u32, u32)>, String> {
+    let key = std::path::Path::new(folder).join(name).to_string_lossy().into_owned();
+    if let Some(p) = HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).get(&key) {
+        return Ok(p.clone());
+    }
+    let p = Arc::new(engine::hand::picture(std::path::Path::new(folder), name)?);
+    HAND_PICTURES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).insert(key, p.clone());
+    Ok(p)
 }
 
 static HDR_CACHE: Mutex<Option<std::collections::HashMap<String, Arc<engine::envmap::EnvMap>>>> = Mutex::new(None);

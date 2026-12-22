@@ -98,12 +98,18 @@ private struct ProjectFileCommands: Commands {
 
         CommandGroup(replacing: .appInfo) {
             Button("About \(AppInfo.name)") {
-                NSApp.orderFrontStandardAboutPanel(options: [
-                    .applicationName: AppInfo.name,
-                    .credits: NSAttributedString(
-                        string: "Turn screen recordings into polished device demos.",
-                        attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]),
-                ])
+                let plain: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor]
+                let credits = NSMutableAttributedString(string: "Turn screen recordings into polished device demos.", attributes: plain)
+                // The hand's licence asks for its credit wherever the hands ship.
+                if Hands.isAvailable {
+                    credits.append(NSAttributedString(string: "\n\n", attributes: plain))
+                    for part in Hands.credit {
+                        var attributes = plain
+                        if let link = part.link, let url = URL(string: link) { attributes[.link] = url }
+                        credits.append(NSAttributedString(string: part.text, attributes: attributes))
+                    }
+                }
+                NSApp.orderFrontStandardAboutPanel(options: [.applicationName: AppInfo.name, .credits: credits])
             }
             #if canImport(Sparkle)
             if let updater = Updater.controller?.updater { CheckForUpdatesButton(updater: updater) }

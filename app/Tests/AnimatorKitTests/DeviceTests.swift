@@ -113,6 +113,42 @@ final class StyleCodingTests: XCTestCase {
         XCTAssertFalse(back.deviceLogo)
     }
 
+    func testWatchBandSurvivesProjectsAndTrackCopiesIndependentlyOfCase() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        var style = defaultStyle
+        style.deviceSize = .watchUltra4
+        style.deviceColor = .blackTitanium
+        let original = try encoder.encode(style)
+        XCTAssertFalse(String(decoding: original, as: UTF8.self).contains("watchBand"))
+        XCTAssertEqual(try decoder.decode(Style.self, from: original).watchBand, .automatic)
+        var track = DeviceTrack(url: URL(fileURLWithPath: "/test.png"))
+        track.deviceSize = .watchUltra4
+        XCTAssertNil(try decoder.decode(DeviceTrack.self, from: encoder.encode(track)).watchBand)
+        for (name, band) in WatchBand.names {
+            XCTAssertEqual(WatchBand.named(name), band)
+            style.watchBand = band
+            let saved = try decoder.decode(Style.self, from: encoder.encode(style))
+            XCTAssertEqual(saved.watchBand, band)
+            XCTAssertEqual(saved.deviceColor, .blackTitanium)
+            track.watchBand = band
+            var copy = DeviceTrack(url: track.url)
+            copy.takeDevice(of: try decoder.decode(DeviceTrack.self, from: encoder.encode(track)))
+            XCTAssertEqual(copy.watchBand, band)
+        }
+    }
+
+    func testUltraGenerationsSurviveSavingAndOpening() throws {
+        for watch in [DeviceSize.watchUltra, .watchUltra4] {
+            var style = defaultStyle
+            style.deviceSize = watch
+            style.deviceColor = .blackTitanium
+            let back = try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style))
+            XCTAssertEqual(back.deviceSize, watch)
+            XCTAssertEqual(back.deviceColor, .blackTitanium)
+        }
+    }
+
     func testAProjectSavedBeforeTheseChoicesOpensWithTheDefaults() throws {
         // What an older project holds: none of the three keys.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultStyle)) as? [String: Any])
@@ -138,12 +174,10 @@ final class StyleCodingTests: XCTestCase {
         for (w, h) in [(272, 340), (312, 390), (324, 394), (352, 430), (368, 448), (374, 446), (396, 484), (416, 496)] {
             XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .watch, "\(w)×\(h)")
         }
-        // The larger watch's own sizes.
-        for (w, h) in [(410, 502), (422, 514)] {
-            XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: w, height: h)), .watchUltra, "\(w)×\(h)")
-        }
+        XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: 410, height: 502)), .watchUltra)
+        XCTAssertEqual(DeviceSize.matching(pixels: CGSize(width: 422, height: 514)), .watchUltra4)
         for (w, h) in [(496, 416), (1668, 2420), (2064, 2752), (886, 1920), (400, 400), (832, 992)] {
-            XCTAssertFalse([.watch, .watchUltra].contains(DeviceSize.matching(pixels: CGSize(width: w, height: h))), "\(w)×\(h)")
+            XCTAssertFalse([.watch, .watchUltra, .watchUltra4].contains(DeviceSize.matching(pixels: CGSize(width: w, height: h))), "\(w)×\(h)")
         }
     }
 
@@ -158,18 +192,55 @@ final class StyleCodingTests: XCTestCase {
         XCTAssertEqual(DeviceSize.named("laptop"), .laptop, "a saved project's laptop keeps its notch")
         XCTAssertTrue(DeviceSize.laptop16.isLaptop)
         XCTAssertEqual(DeviceSize.laptop16.fitting(.white), .silver)
-        XCTAssertEqual(DeviceSize.laptop16.fitting(.black), .black)
+        XCTAssertEqual(DeviceSize.laptop16.fitting(.black), .spaceBlack)
+        XCTAssertEqual(DeviceSize.laptopOled.colors, [.silver, .spaceBlack])
+    }
+
+    func testOfficialFinishesAndLegacyFallbacks() {
+        XCTAssertEqual(DeviceSize.duo.colors, [.nightSky, .starWhite])
+        XCTAssertEqual(DeviceSize.duo.fitting(.black), .nightSky)
+        XCTAssertEqual(DeviceSize.duo.fitting(.silver), .starWhite)
+
+        XCTAssertEqual(DeviceSize.galaxy.colors, [.black, .white, .skyBlue, .cobaltViolet, .silverShadow, .pinkGold])
+        XCTAssertEqual(DeviceSize.galaxy.fitting(.glacier), .skyBlue)
+        XCTAssertEqual(DeviceSize.galaxy.fitting(.burgundy), .pinkGold)
+
+        XCTAssertEqual(DeviceSize.monitor.colors, [.silver])
+        XCTAssertEqual(DeviceSize.monitorXdr.colors, [.silver])
+        XCTAssertEqual(DeviceSize.monitorXdr.fitting(.black), .silver)
+
+        XCTAssertEqual(DeviceSize.watch.colors, [.jetBlack, .silver, .spaceGray, .roseGold])
+        XCTAssertEqual(DeviceSize.watch.fitting(.black), .jetBlack)
+        XCTAssertEqual(DeviceSize.watch.fitting(.burgundy), .roseGold)
+
+        XCTAssertEqual(DeviceSize.watchUltra.colors, [.naturalTitanium, .blackTitanium])
+        XCTAssertEqual(DeviceSize.watchUltra.fitting(.silver), .naturalTitanium)
+        XCTAssertEqual(DeviceSize.watchUltra.fitting(.black), .blackTitanium)
+
+        XCTAssertEqual(DeviceSize.watchUltra4.colors, [.naturalTitanium, .blackTitanium])
+        XCTAssertEqual(DeviceSize.watchUltra4.fitting(.silver), .naturalTitanium)
+        XCTAssertEqual(DeviceSize.watchUltra4.fitting(.black), .blackTitanium)
+
+        // Every finish a device advertises fits itself unchanged.
+        for size in DeviceSize.names.map(\.1) {
+            for color in size.colors {
+                XCTAssertEqual(size.fitting(color), color, "\(size) \(color)")
+            }
+        }
     }
 
     func testEveryDeviceChoiceHasANameToSaveUnder() {
-        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "iphone-17", "air", "android", "pixel-xl", "galaxy", "laptop", "laptop-16", "laptop-oled", "laptop-16-oled", "duo", "watch", "watch-ultra", "monitor", "monitor-xdr", "imac"])
+        XCTAssertEqual(Set(DeviceSize.names.map(\.0)), ["pro", "pro-max", "iphone-17", "air", "android", "pixel-xl", "galaxy", "laptop", "laptop-16", "laptop-oled", "laptop-16-oled", "duo", "watch", "watch-ultra", "watch-ultra-4", "monitor", "monitor-xdr", "imac"])
         XCTAssertEqual(Set(Stage.names.map(\.0)), ["none", "concrete", "walnut", "oak", "obsidian", "loft", "midnight"])
         XCTAssertEqual(Set(Stage.allCases), Set(Stage.names.map(\.1)))
         for (name, value) in Stage.names { XCTAssertEqual(Stage.named(name), value) }
         XCTAssertEqual(Set(DeviceColor.names.map(\.0)), ["silver", "black", "glacier", "burgundy", "blue", "orange",
-                                                         "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white",
+                                                         "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white", "pink-gold",
                                                          "lavender", "sage", "mist-blue", "sky-blue", "light-gold", "cloud-white", "space-black",
-                                                         "green", "pink", "yellow", "purple"])
+                                                         "green", "pink", "yellow", "purple",
+                                                         "night-sky", "star-white",
+                                                         "jet-black", "space-gray", "rose-gold",
+                                                         "natural-titanium", "black-titanium"])
         // Every finish a phone comes in can be saved.
         for size in DeviceSize.names.map(\.1) { for color in size.colors { XCTAssertNotNil(DeviceColor.names.first { $0.1 == color }) } }
         XCTAssertEqual(Set(DuoPose.names.map(\.0)), ["open", "book", "closed", "tabletop", "tent", "open-portrait", "handheld"])

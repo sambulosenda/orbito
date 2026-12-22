@@ -22,12 +22,15 @@ public enum BackgroundMode: String, CaseIterable, Identifiable, Codable, Sendabl
 /// switch (`DeviceTrack.hidden`) and lock.
 public enum TrackLane: String, Codable, CaseIterable, Sendable {
     case titles, captions, camera, device, rotation, blur, video, taps, music, voice, effects
+    /// The times a hand is in the picture for.
+    case hand
     /// A foldable's cover screen: its own recording, under the video.
     case cover
 
     /// Whether the row has an off switch. Blurs don't: one switched off would export what it
     /// hides. The video is the scene itself.
-    public var canSwitchOff: Bool { self != .blur && self != .video }
+    /// The hand's own switch is in the Device inspector.
+    public var canSwitchOff: Bool { self != .blur && self != .video && self != .hand }
 
     /// The row's name, for messages.
     public var title: String {
@@ -38,6 +41,7 @@ public enum TrackLane: String, Codable, CaseIterable, Sendable {
         case .device: return "Device"
         case .rotation: return "Rotation"
         case .blur: return "Blur"
+        case .hand: return "Hand"
         case .video: return "Video"
         case .taps: return "Taps"
         case .music: return "Music"
@@ -87,6 +91,8 @@ public struct ProjectFile: Codable, Sendable {
     public var clips: [ClipRef]?
     public var motion: MotionPreset
     public var aspect: OutputAspect
+    /// Custom export dimensions when `aspect == .custom`.
+    public var customSize: CustomExportSize? = nil
     public var backgroundMode: BackgroundMode
     public var color1: Rgb
     public var color2: Rgb
@@ -99,6 +105,8 @@ public struct ProjectFile: Codable, Sendable {
     public var shots: [CameraShot]
     public var crop: CropSettings
     public var censors: [Censor]
+    /// The times a hand is in the picture for; none: throughout (where the style has a hand).
+    public var hands: [HandClip]? = nil
     public var touches: TouchSet
     public var edits: EditList?
     public var trimStart: Double
@@ -130,6 +138,8 @@ public struct ProjectFile: Codable, Sendable {
     public var lockedDeviceTracks: [UUID]? = nil
     /// A picture lighting the device in place of the studio.
     public var environmentImage: URL? = nil
+    /// On-screen UI chrome (iOS status bar, browser frame, macOS menu bar, dock, desktop padding).
+    public var screenChrome: ScreenChrome? = nil
     /// The pre-rendered scene the recordings play in, in place of the 3D devices.
     public var scene: SceneChoice? = nil
     /// The way back to each file the project uses, by its path, for the sandboxed copy of the
@@ -406,6 +416,7 @@ extension ProjectFile {
     public func renderOptions() -> ExportOptions {
         var o = ExportOptions()
         o.aspect = aspect
+        o.customSize = customSize
         o.touches = edits.map { $0.remap(touches) } ?? touches
         o.edits = edits
         o.audio = liveAudio
@@ -415,10 +426,12 @@ extension ProjectFile {
         o.cameraShots = liveShots
         o.crop = crop
         o.censors = censorRegions(censors, edits: edits)
+        o.handSpans = handSpans(hands ?? [], edits: edits)
         o.cards = cards
         o.motion = motion
         o.background = background
         o.environment = environmentImage
+        o.screenChrome = screenChrome ?? ScreenChrome()
         o.scene = scene?.options
         o.style = style
         o.primaryPlacement = primaryPlacement ?? PrimaryPlacement()

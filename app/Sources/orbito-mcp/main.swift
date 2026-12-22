@@ -272,7 +272,9 @@ let toolDefinitions: [[String: Any]] = [
 "template": ["type": "string"],
                 "look": ["type": "string"],
                 "motion": ["type": "string", "description": "A motion preset name from list_presets."],
-                "aspect": ["type": "string", "description": "16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
+                "aspect": ["type": "string", "description": "16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom (with width & height)."],
+                "width": ["type": "integer", "description": "Custom canvas width in pixels (320-3840, even; sets aspect to custom when paired with height)."],
+                "height": ["type": "integer", "description": "Custom canvas height in pixels (320-3840, even; sets aspect to custom when paired with width)."],
                 "background": ["type": "string", "enum": ["auto", "gradient", "solid", "blur", "transparent"]],
                 "color1": ["type": "string", "description": "#RRGGBB: the solid colour, or the gradient's top."],
                 "color2": ["type": "string", "description": "#RRGGBB: the gradient's bottom."],
@@ -294,6 +296,11 @@ let toolDefinitions: [[String: Any]] = [
                 "bloom_threshold": ["type": "number", "description": "0.5-1.5: how bright a part must be to glow (default about 1)."],
                 "bloom_spread": ["type": "number", "description": "0-1: how far the glow reaches."],
                 "motion_blur": ["type": "number", "description": "0-1: smears fast moves as a camera's shutter does (0 off; 0.5 the default)."],
+                "hand": ["type": "string", "enum": ["none", "light", "medium", "dark"], "description": "A hand holds the phone, in that skin; its thumb plays the recording's taps (3D phones only; none takes it away)."],
+                "hand_left": ["type": "boolean", "description": "The left hand holds it (default the right)."],
+                "hand_second": ["type": "boolean", "description": "A second hand reaches in to press the taps the thumb can't reach (default true)."],
+                "hand_taps": ["type": "string", "enum": ["both", "thumb", "finger"], "description": "Whose fingers press the taps. both (default): the holding hand's thumb where it reaches, the other hand's finger elsewhere. thumb: the far taps show as ripples only. finger: the other hand presses them all and the holding hand only holds."],
+                "hand_times": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "When the hand is in the picture: a list of [from, to] in the recording's seconds (each 2 s or more). It reaches in to take the phone at from, and lets go and leaves at to; taps outside those times show as ripples only. An empty list: it holds the phone throughout (the default)."],
                 "vignette_softness": ["type": "number", "description": "0-1: how gradually the vignette sets in (0 a tight edge, 1 from near the middle; 0.5 by default)."],
                 "face_cam": ["type": "string", "description": "Absolute path to a video of the presenter: shown as a face cam, a bubble in a corner over everything (the cards too), unmoved by the camera, from the video's start; its sound goes on the Voice row. Replaces a face cam there was; \"\" removes it."],
                 "face_cam_corner": ["type": "string", "enum": ["bottom_right", "bottom_left", "top_right", "top_left"], "description": "Its corner: the one farthest from the device and the titles."],
@@ -335,8 +342,27 @@ let toolDefinitions: [[String: Any]] = [
                 "brand_accent": ["type": "string", "description": "Accent, #RRGGBB: callouts, taps, highlighted caption words, a face cam's ring."],
                 "brand_font": ["type": "string", "description": "A font family on this Mac, e.g. \"SF Pro Rounded\", \"New York\", \"Avenir Next\"."],
                 "brand_logo_in_corner": ["type": "boolean", "description": "The logo small in the top right for the whole video."],
-                "device": ["type": "string", "enum": ["screen", "laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front; laptop is the OLED MacBook Pro 14, as is macbook-pro-14, macbook-pro-16 the 16-inch, and -notch the older model with the notch), imac-24 (3D iMac 24 on its bent-plate stand, in silver, blue, green, yellow, orange, pink or purple), studio-display (3D Apple Studio Display on its aluminium stand) or studio-display-xdr (the thinner Studio Display XDR, on an arm and an upright plate), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, or watch-ultra for the larger titanium one: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
-                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white", "lavender", "sage", "mist-blue", "sky-blue", "light-gold", "cloud-white", "space-black", "green", "pink", "yellow", "purple"], "description": "The device's finish. iPhone Pro: silver, black, glacier, burgundy, blue, orange. iPhone 17: lavender, sage, mist-blue, white, black. iPhone Air: sky-blue, light-gold, cloud-white, space-black. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, cobalt-violet, silver-shadow, white. iMac: silver, blue, green, yellow, orange, pink, purple."],
+                "device": ["type": "string", "enum": ["screen", "laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra", "watch-ultra-4"], "description": "What the recording plays on: the screen alone (with rounded corners and a shadow), a laptop (a Mac app's or a website's recording: the screen in its lid, a keyboard in front; laptop is the OLED MacBook Pro 14, as is macbook-pro-14, macbook-pro-16 the 16-inch, and -notch the older model with the notch), imac-24 (3D iMac 24 on its bent-plate stand, in silver, blue, green, yellow, orange, pink or purple), studio-display (3D Apple Studio Display on its aluminium stand) or studio-display-xdr (the thinner Studio Display XDR, on an arm and an upright plate), a phone (iphone-duo is the foldable: see duo_pose), or a watch (watch, watch-ultra or watch-ultra-4 for Apple Watch Ultra 4: the screen in its case, on a band fastened in a loop; it's the whole watch that's framed, so the screen is a smaller share of the frame than a phone's: raise device_scale for a closer look). A tablet-shaped recording plays on a tablet whichever phone is chosen."],
+                "device_color": ["type": "string", "description": "The device's finish, OR any #RRGGBB hex string for a custom anodised metallic body finish. Named finishes — iPhone Pro: silver, black, glacier, burgundy, blue, orange. iPhone 17: lavender, sage, mist-blue, white, black. iPhone Air: sky-blue, light-gold, cloud-white, space-black. iPhone Duo: night-sky, star-white. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, white, sky-blue, cobalt-violet, silver-shadow, pink-gold. MacBook Pro: silver, space-black. Studio Display / XDR: silver. iMac: silver, blue, green, yellow, orange, pink, purple. Apple Watch: jet-black, silver, space-gray, rose-gold. Apple Watch Ultra and Ultra 4: natural-titanium, black-titanium."],
+                "hide_notch": ["type": "boolean", "description": "Hides the iPhone Dynamic Island, Android camera punch-hole, or MacBook notch for an uninterrupted screen."],
+                "screen_sharpen": ["type": "number", "description": "0-1 (default 0.7): magnification-only close-up sharpening on tap-zooms and macro shots."],
+                "exposure": ["type": "number", "description": "-2 to 2 EV (0 neutral): exposure grading across the whole frame."],
+                "contrast": ["type": "number", "description": "0.5 to 1.5 (1 neutral): contrast grading across the whole frame."],
+                "saturation": ["type": "number", "description": "0 to 2 (1 neutral, 0 monochrome): colour saturation grading across the whole frame."],
+                "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"], "description": "Draws a clean transparent iOS status bar (9:41, signal, Wi-Fi, battery) directly on the 3D screen. auto picks light or dark ink from the top of the recording."],
+                "status_bar_time": ["type": "string", "description": "Clock text shown in the status bar or menu bar (default \"9:41\")."],
+                "browser_frame": ["type": "string", "enum": ["off", "light", "dark"], "description": "Wraps a web/SaaS recording in a macOS browser toolbar with traffic lights and URL pill."],
+                "browser_url": ["type": "string", "description": "Address displayed inside the browser URL bar (e.g. \"bezelcut.app\")."],
+                "menu_bar": ["type": "boolean", "description": "Adds the macOS menu bar along the top of the screen: Apple menu, the app's menus, status icons, date and clock."],
+                "menu_bar_app": ["type": "string", "description": "The app named in the menu bar when there is no browser frame (with one it is Safari). Left out, a recording Bezelcut made of a Mac window uses that app's name, anything else Finder. Turns menu_bar on."],
+                "dock": ["type": "boolean", "description": "Adds a floating frosted macOS Dock along the bottom of the screen."],
+                "screen_padding": ["type": "number", "description": "0-0.16: insets the recording over a desktop wallpaper with soft window shadow."],
+                "screen_backdrop": ["type": "string", "enum": ["gradient", "solid", "image"], "description": "Desktop wallpaper style behind padded/browser/menu-bar chrome."],
+                "screen_backdrop_image": ["type": "string", "description": "The desktop picture: a wallpaper that comes with the app (Aurora, Bloom, Lagoon, Dusk, Midnight, Graphite, Ruby, Forest, Citrus, Sand, Sky, Pastel) or a picture file's path. Sets screen_backdrop to image."],
+                "screen_backdrop_color1": ["type": "string", "description": "#RRGGBB primary desktop wallpaper colour."],
+                "screen_backdrop_color2": ["type": "string", "description": "#RRGGBB secondary desktop wallpaper gradient colour."],
+                "outer_video": ["type": "string", "description": "Absolute path to a paired outer cover display video or screenshot for the foldable iPhone Duo (auto-switches device to iphone-duo; \"\" or \"none\" removes it)."],
+                "outer_video_offset": ["type": "number", "description": "-10 to 10: sync offset in seconds for the paired iPhone Duo outer cover video relative to the inner screen."],
                 "duo_pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "The foldable's pose for the whole video (it makes the device an iphone-duo): closed (the cover screen), book (part open, hinge upright), open (flat, the inner screen wide), open-portrait (flat, stood upright), handheld (upright and leaning back, as held), tabletop (the lower half flat on a table, the upper standing), tent. A recording made in Bezelcut of a foldable's Simulator comes with its folds on the timeline; edit_timeline op fold adds or changes them."],
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
                 "lid_opens": ["type": "boolean", "description": "A Realistic laptop starts shut and swings its lid open as it enters (true by default)."],
@@ -382,8 +408,8 @@ let toolDefinitions: [[String: Any]] = [
                 "lid_open": ["type": "number", "description": "lid: the same as a share, 0 shut to 1 at rest."],
                 "pose": ["type": "string", "enum": ["closed", "book", "open", "open-portrait", "handheld", "tabletop", "tent"], "description": "fold: the pose the phone eases to."],
                 "fold_deg": ["type": "number", "description": "fold: the hinge's angle, 0-180, when the pose's own isn't it."],
-                "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame."],
-                "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
+                "exit": ["type": "string", "enum": ["hold", "slide", "flip", "tumble", "drop", "push", "fade", "dip-to-black"], "description": "ending: how the device leaves at the end; hold keeps it on the last frame; fade dissolves through the background; dip-to-black fades the whole scene to black."],
+                "entrance": ["type": "string", "enum": ["none", "slide", "flip", "tumble", "drop", "push", "fade", "dip-to-black"], "description": "ending: how the device arrives at the start (none: the motion preset's own arrival)."],
                 "id": ["type": "string", "description": "The clip (ids from describe_project); for roll, the clip after the cut. fold, delete_fold: the fold (describe_project's folds)."],
                 "time": ["type": "number", "description": "split, freeze: where. fold: when the phone starts to move."],
                 "gap": ["type": "boolean", "description": "delete_clip: leave the clip's time empty (the background shows) instead of closing up."],
@@ -418,8 +444,9 @@ let toolDefinitions: [[String: Any]] = [
                 "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
                 "pitch": ["type": "number"], "roll": ["type": "number"],
                 "style": ["type": "string", "enum": ["realistic", "flat", "screen"], "description": "screen: the recording alone, no device round it."],
-                "device": ["type": "string", "enum": ["laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra"], "description": "set: which device it is."],
-                "device_color": ["type": "string", "enum": ["silver", "black", "glacier", "burgundy", "blue", "orange", "obsidian", "porcelain", "moonstone", "jade", "cobalt-violet", "silver-shadow", "white", "lavender", "sage", "mist-blue", "sky-blue", "light-gold", "cloud-white", "space-black", "green", "pink", "yellow", "purple"], "description": "set: its finish. An iPhone 17 comes in lavender, sage, mist-blue, white and black; an iPhone Air in sky-blue, light-gold, cloud-white and space-black; a Pixel in obsidian, porcelain, moonstone and jade; a Galaxy in black, cobalt-violet, silver-shadow and white; an iMac in silver, blue, green, yellow, orange, pink and purple; the others in the first six."],
+                "device": ["type": "string", "enum": ["laptop", "macbook-pro-14", "macbook-pro-16", "macbook-pro-14-notch", "macbook-pro-16-notch", "imac-24", "studio-display", "studio-display-xdr", "iphone-pro", "iphone-pro-max", "iphone-17", "iphone-air", "iphone-duo", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra", "watch", "watch-ultra", "watch-ultra-4"], "description": "set: which device it is."],
+                "device_color": ["type": "string", "description": "set: its named finish OR any #RRGGBB hex string for a custom anodised metallic body colour. Named finishes — iPhone Pro: silver, black, glacier, burgundy, blue, orange. iPhone 17: lavender, sage, mist-blue, white, black. iPhone Air: sky-blue, light-gold, cloud-white, space-black. iPhone Duo: night-sky, star-white. Pixel: obsidian, porcelain, moonstone, jade. Galaxy: black, white, sky-blue, cobalt-violet, silver-shadow, pink-gold. MacBook Pro: silver, space-black. Studio Display / XDR: silver. iMac: silver, blue, green, yellow, orange, pink, purple. Apple Watch: jet-black, silver, space-gray, rose-gold. Apple Watch Ultra and Ultra 4: natural-titanium, black-titanium."],
+                "hide_notch": ["type": "boolean", "description": "set: hides Dynamic Island, camera punch-hole, or MacBook notch on this device."],
                 "linked": ["type": "boolean", "description": "Moves with Device 1 (its motion and moves) or on its own."],
                 "hidden": ["type": "boolean"],
                 "name": ["type": "string", "description": "set: the device's name on the timeline."],
@@ -590,7 +617,9 @@ let toolDefinitions: [[String: Any]] = [
                 "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status."],
                 "path": ["type": "string", "description": "Absolute path of the file to write; its extension picks the format (optional with preview)."],
                 "replace": ["type": "boolean", "description": "Write over a file already there (default false)."],
-                "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920): titles and the device are refitted as in the app. Check it first with review_project export_shapes."],
+                "aspect": ["type": "string", "description": "Export in another shape than the project's (16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom with width & height). Check it first with review_project export_shapes."],
+                "width": ["type": "integer", "description": "Custom export width in pixels (320-3840, even; paired with height)."],
+                "height": ["type": "integer", "description": "Custom export height in pixels (320-3840, even; paired with width)."],
                 "quality": ["type": "string", "enum": ["1080p", "1440p", "4k"], "description": "The shorter side: 1080, 1440 or 2160 px. Default: the project's export setting."],
                 "codec": ["type": "string", "enum": ["hevc", "h264"], "description": ".mp4: HEVC (default, smaller) or H.264 (plays everywhere, older browsers and social uploads)."],
                 "max_mbps": ["type": "number", "description": ".mp4: the most the video averages, in megabits a second, for a small web file: about 4-8 for a 1080p hero, 10-16 for 4K. Default: Bezelcut's own (about 40 for 4K60 HEVC)."],
@@ -760,7 +789,11 @@ let toolDefinitions: [[String: Any]] = [
                 "layout": ["type": "string", "description": "Multi-device layout: angledPair, sideBySide, heroAndSupport, fan, sequence, or ecosystemDesk."],
                 "preset": ["type": "string", "description": "Motion preset name (e.g. tilt-slide, float, spin-reveal, orbit-glide)."],
                 "look": ["type": "string", "description": "Named studio look: studio, daylight, dramatic, floating, mirror, or mockup."],
-                "aspect": ["type": "string", "description": "Output aspect: 16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
+                "aspect": ["type": "string", "description": "Output aspect: 16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom (with width & height)."],
+                "width": ["type": "integer", "description": "Custom pixel width (320-3840, even; paired with height)."],
+                "height": ["type": "integer", "description": "Custom pixel height (320-3840, even; paired with width)."],
+                "outer_video": ["type": "string", "description": "Optional paired outer cover screen recording or screenshot for iPhone Duo."],
+                "outer_video_offset": ["type": "number", "description": "Optional sync offset in seconds for outer_video."],
                 "title": ["type": "string", "description": "Optional headline text."],
                 "rotation_markers": [
                     "type": "array",
@@ -851,7 +884,23 @@ let toolDefinitions: [[String: Any]] = [
                 "output_path": ["type": "string", "description": "Absolute path to output (.mp4, .mov, .gif, or .png)."],
                 "preset": ["type": "string", "description": "Motion preset name (default tilt-slide). Call list_presets for all 39."],
                 "look": ["type": "string", "description": "Named look: studio, daylight, dramatic, floating, mirror, mockup."],
-                "aspect": ["type": "string", "description": "16:9, 9:16, 4:5, 1:1, appstore-886x1920, appstore-1080x1920."],
+                "aspect": ["type": "string", "description": "16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom (with width & height)."],
+                "width": ["type": "integer", "description": "Custom output width in pixels (320-3840, even; paired with height)."],
+                "height": ["type": "integer", "description": "Custom output height in pixels (320-3840, even; paired with width)."],
+                "outer_video": ["type": "string", "description": "Optional paired outer cover screen video or screenshot for iPhone Duo."],
+                "outer_video_offset": ["type": "number", "description": "Sync offset in seconds for outer_video."],
+                "device_color": ["type": "string", "description": "Named finish or #RRGGBB custom metallic body colour."],
+                "hide_notch": ["type": "boolean", "description": "Hide Dynamic Island, punch-hole camera, or MacBook notch."],
+                "exposure": ["type": "number", "description": "-2..2 EV colour grading exposure."],
+                "contrast": ["type": "number", "description": "0.5..1.5 colour grading contrast."],
+                "saturation": ["type": "number", "description": "0..2 colour grading saturation."],
+                "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"]],
+                "browser_frame": ["type": "string", "enum": ["off", "light", "dark"]],
+                "browser_url": ["type": "string"],
+                "menu_bar": ["type": "boolean"],
+                "menu_bar_app": ["type": "string", "description": "The app named in the menu bar (Finder when left out; Safari with a browser frame)."],
+                "dock": ["type": "boolean"],
+                "screen_padding": ["type": "number"],
                 "resolution": ["type": "string", "description": "4k or 1080p (default 1080p)."],
                 "codec": ["type": "string", "description": "hevc, h264, or prores4444 (use .mov for prores4444)."],
                 "fps": ["type": "integer", "description": "Frame rate (30 or 60, default 60)."],
@@ -1330,8 +1379,8 @@ func imageResult(_ image: CGImage, savedTo url: URL, info: [String: Any], inline
 }
 
 /// The pixel size of a picture of `shape` whose longer side is `long`.
-func pictureSize(_ shape: OutputAspect, long: Int) -> (width: Int, height: Int) {
-    let full = shape.size(.hd1080)
+func pictureSize(_ shape: OutputAspect, long: Int, customSize: CustomExportSize? = nil) -> (width: Int, height: Int) {
+    let full = shape.size(.hd1080, custom: customSize)
     let long = min(max(long, 64), 3840) / 2 * 2
     if full.width >= full.height {
         return (long, max(2, Int((Double(long) * Double(full.height) / Double(full.width) / 2).rounded()) * 2))
@@ -1602,7 +1651,26 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 "multiDeviceLayouts": MultiDeviceLayout.allCases.map { ["id": $0.rawValue, "title": $0.title, "help": $0.help] },
                 "captionStyles": CaptionPreset.allCases.map { ["id": $0.rawValue, "title": $0.title, "summary": $0.summary] },
                 "aspects": OutputAspect.allCases.map(\.rawValue),
+                "transitions": TransitionKind.names.map(\.0),
                 "codecs": ["hevc", "h264", "prores4444"],
+                "device_screen_sizes": [
+                    "iphone-pro": ["width": 1206, "height": 2622],
+                    "iphone-pro-max": ["width": 1320, "height": 2868],
+                    "iphone-17": ["width": 1206, "height": 2622],
+                    "iphone-air": ["width": 1260, "height": 2736],
+                    "iphone-duo": ["inner": ["width": 2007, "height": 2853], "outer": ["width": 1398, "height": 2034]],
+                    "pixel-10-pro": ["width": 1280, "height": 2856],
+                    "pixel-10-pro-xl": ["width": 1344, "height": 2992],
+                    "galaxy-s26-ultra": ["width": 1440, "height": 3120],
+                    "macbook-pro-14": ["width": 3024, "height": 1964],
+                    "macbook-pro-16": ["width": 3456, "height": 2234],
+                    "imac-24": ["width": 4480, "height": 2520],
+                    "studio-display": ["width": 5120, "height": 2880],
+                    "studio-display-xdr": ["width": 6016, "height": 3384],
+                    "watch": ["width": 416, "height": 496],
+                    "watch-ultra": ["width": 410, "height": 502],
+                    "watch-ultra-4": ["width": 422, "height": 514],
+                ],
             ])
 
         case "record":
@@ -1824,7 +1892,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             let scene = try await stills(for: p)
             let timing = scene.timing
             let t = min(max(time, -timing.lead), timing.content + timing.tail)
-            let size = pictureSize(shape, long: min((args["size"] as? NSNumber)?.intValue ?? 960, 1920))
+            let size = pictureSize(shape, long: min((args["size"] as? NSNumber)?.intValue ?? 960, 1920), customSize: p.file.customSize)
             guard let image = try scene.images(at: [timing.lead + t], width: size.width, height: size.height).first else {
                 return toolResult("couldn't render that frame", isError: true)
             }
@@ -1856,9 +1924,9 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 let to = min(max((args["to"] as? NSNumber)?.doubleValue ?? (cards ? last : timing.content - 1.0 / 60), from), last)
                 times = (0..<count).map { from + (to - from) * Double($0) / Double(count - 1) }
             }
-            let full = shape.size(.hd1080)
+            let full = shape.size(.hd1080, custom: p.file.customSize)
             let tall = full.height > full.width
-            let cell = pictureSize(shape, long: min(max((args["cell_size"] as? NSNumber)?.intValue ?? 360, 96), 960))
+            let cell = pictureSize(shape, long: min(max((args["cell_size"] as? NSNumber)?.intValue ?? 360, 96), 960), customSize: p.file.customSize)
             let columns = min(max((args["columns"] as? NSNumber)?.intValue ?? (tall ? 6 : 4), 1), 12)
             let sheet = try scene.contactSheet(at: times.map { timing.lead + $0 }, aspect: shape, columns: columns, cellWidth: cell.width) { at in
                 let t = at - timing.lead
@@ -1890,7 +1958,23 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             var bgChoice: BackgroundChoice = .auto
             if let look = args["look"] as? String { applyNamedLook(look, style: &style, background: &bgChoice) }
             let preset = (args["preset"] as? String).flatMap { name in motionPresets.first { $0.name == name }?.preset } ?? .tiltSlide
-            let aspect = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? .landscape
+            var aspect = (args["aspect"] as? String).flatMap(OutputAspect.init(rawValue:)) ?? .landscape
+            var customSize: CustomExportSize? = nil
+            if let w = (args["width"] as? NSNumber)?.intValue, let h = (args["height"] as? NSNumber)?.intValue {
+                aspect = .custom
+                customSize = CustomExportSize(width: w, height: h)
+            }
+            var outerVideoURL: URL? = nil
+            if let op = args["outer_video"] as? String, !op.isEmpty {
+                let u = URL(fileURLWithPath: op)
+                guard FileManager.default.fileExists(atPath: u.path) else {
+                    return toolResult("outer_video not found: \(op)", isError: true)
+                }
+                outerVideoURL = u
+                style.deviceSize = .duo
+                style.screenOnly = false
+            }
+            let outerOffset = (args["outer_video_offset"] as? NSNumber)?.doubleValue
             var primaryPlacement = PrimaryPlacement()
             var primaryVisibleEnd: Double? = nil
             var extraTracks: [DeviceTrack] = []
@@ -1936,6 +2020,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 var video: String
                 var motion: MotionPreset
                 var aspect: OutputAspect
+                var customSize: CustomExportSize?
                 var backgroundMode: String
                 var color1: Rgb
                 var color2: Rgb
@@ -1953,6 +2038,8 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 var primaryPlacement: PrimaryPlacement?
                 var primaryVisibleEnd: Double?
                 var rotationMarkers: [DeviceRotation]?
+                var outerVideo: URL?
+                var outerVideoOffset: Double?
                 var captions: CaptionTrack?
             }
             let (bgMode, c1, c2): (String, Rgb, Rgb) = {
@@ -1968,6 +2055,7 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 video: inputURL.path,
                 motion: preset,
                 aspect: aspect,
+                customSize: customSize,
                 backgroundMode: bgMode,
                 color1: c1,
                 color2: c2,
@@ -1985,6 +2073,8 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 primaryPlacement: primaryPlacement.isIdentity ? nil : primaryPlacement,
                 primaryVisibleEnd: primaryVisibleEnd,
                 rotationMarkers: rotations.isEmpty ? nil : rotations,
+                outerVideo: outerVideoURL,
+                outerVideoOffset: outerOffset,
                 captions: captions.isEmpty ? nil : captions
             )
             let enc = JSONEncoder()
@@ -2022,6 +2112,10 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 options.aspect = aspect
                 if aspect.isAppStore { options.codec = .h264; options.fps = 30 }
             }
+            if let w = (args["width"] as? NSNumber)?.intValue, let h = (args["height"] as? NSNumber)?.intValue {
+                options.aspect = .custom
+                options.customSize = CustomExportSize(width: w, height: h)
+            }
             if let p = args["preset"] as? String, let found = motionPresets.first(where: { $0.name == p }) {
                 options.motion = found.preset
             }
@@ -2049,6 +2143,50 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             if let e = (args["end"] as? NSNumber)?.doubleValue { options.end = e }
             if let st = (args["still_time"] as? NSNumber)?.doubleValue { options.stillTime = st }
             if let az = (args["auto_zoom"] as? NSNumber)?.floatValue { options.style.autoZoom = az }
+            if let op = args["outer_video"] as? String, !op.isEmpty {
+                let u = URL(fileURLWithPath: op)
+                guard FileManager.default.fileExists(atPath: u.path) else {
+                    return toolResult("outer_video not found: \(op)", isError: true)
+                }
+                options.outerVideo = u
+                options.style.deviceSize = .duo
+                options.style.screenOnly = false
+            }
+            if let off = (args["outer_video_offset"] as? NSNumber)?.doubleValue {
+                options.outerVideoOffset = min(max(off, -10), 10)
+            }
+            if let dc = args["device_color"] as? String {
+                if dc.hasPrefix("#"), let rgb = Rgb(hex: dc) {
+                    options.style.customFinish = true
+                    options.style.customFinishColor = rgb
+                    options.style.clay = false
+                } else if let col = DeviceColor.named(dc) {
+                    options.style.deviceColor = col
+                }
+            }
+            if let hide = args["hide_notch"] as? Bool { options.style.hideNotch = hide }
+            if let v = (args["exposure"] as? NSNumber)?.floatValue { options.style.gradeExposure = min(max(v, -2), 2) }
+            if let v = (args["contrast"] as? NSNumber)?.floatValue { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
+            if let v = (args["saturation"] as? NSNumber)?.floatValue { options.style.gradeSaturation = min(max(v, 0), 2) }
+            if let sb = args["status_bar"] as? String, let mode = ScreenChrome.StatusBarStyle(rawValue: sb) {
+                options.screenChrome.statusBar = mode
+            }
+            if let bf = args["browser_frame"] as? String, let theme = ScreenChrome.ChromeTheme(rawValue: bf) {
+                options.screenChrome.browserFrame = theme
+            }
+            if let u = args["browser_url"] as? String {
+                options.screenChrome.browserURL = u
+                if options.screenChrome.browserFrame == .off, !u.isEmpty { options.screenChrome.browserFrame = .dark }
+            }
+            if let on = args["menu_bar"] as? Bool { options.screenChrome.menuBar = on }
+            if let app = args["menu_bar_app"] as? String, !app.isEmpty {
+                options.screenChrome.menuBarApp = app
+                if args["menu_bar"] == nil { options.screenChrome.menuBar = true }
+            }
+            if let on = args["dock"] as? Bool { options.screenChrome.dock = on }
+            if let pad = (args["screen_padding"] as? NSNumber)?.floatValue {
+                options.screenChrome.screenPadding = min(max(pad, 0), 0.16)
+            }
 
             // Multi-device tracks + 1-click layout.
             if let extraPaths = args["extra_devices"] as? [String], !extraPaths.isEmpty {

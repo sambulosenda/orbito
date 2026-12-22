@@ -1,14 +1,20 @@
 import AnimatorKit
 import SwiftUI
 
-/// The video: a filmstrip, clips (click to select), badges, tap markers in their own strip
-/// underneath, and trim handles that turn yellow while you drag them.
+/// The video: clean solid clip bars (click to select), subtle recording waveform when present,
+/// tap markers in their own strip underneath, and trim handles that turn yellow while dragged.
 struct VideoTrack: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let scale: TimelineScale
     let height: CGFloat
+    /// Quiet studio slate shared across video, device and cover bars.
+    static let clipTint = Color(red: 0.32, green: 0.38, blue: 0.52)
+    /// Cool frost tint so freeze frames read cleanly at a glance.
+    static let freezeTint = Color(red: 0.28, green: 0.48, blue: 0.62)
+    @State private var hoveringUnsplit = false
     @State private var trimming: Bool? // true: start handle, false: end handle
+    @State private var hoverTrim: Bool? // true: start handle, false: end handle
     /// A clip edge being dragged: which clip, which edge, and the edited time it's at.
     @State private var edgeDrag: (index: Int, leading: Bool, t: Double)?
     /// A clip being moved: which one, and where the pointer is (track x).
@@ -24,54 +30,46 @@ struct VideoTrack: View {
     @State private var slipDrag: (index: Int, dx: CGFloat)?
     /// A cut being rolled (⌥-drag on it): the clip after it, and the edited time it's at.
     @State private var rollDrag: (index: Int, t: Double)?
-    private let handleWidth: CGFloat = 10
+    private let handleWidth: CGFloat = 8
 
     var body: some View {
         let x0 = scale.x(preview.trimStart), x1 = scale.x(preview.trimEnd)
         let reach = trimming != nil
         let r = TimelineMetrics.radius
+        let hasWaveform = preview.hasRecordingAudio && preview.hasAudibleRecordingAudio
+        let muted = model.audio.recordingVolume < 0.01
         ZStack(alignment: .topLeading) {
-            Group {
-                if preview.isStill {
-                    StillStrip(image: preview.filmstrip.first ?? preview.poster, seconds: preview.primaryDuration,
-                               width: scale.width, height: height)
-                } else {
-                    Filmstrip(frames: preview.filmstrip, width: scale.width, height: height)
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-            .overlay(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: r, style: .continuous).strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
-                    .frame(width: scale.width, height: height)
-                    .allowsHitTesting(false)
-            }
+            // Subtle lane backdrop matching Overlays, Device tracks and Audio.
+            RoundedRectangle(cornerRadius: r, style: .continuous)
+                .fill(Color.primary.opacity(0.04))
+                .frame(width: scale.width, height: height)
+                .allowsHitTesting(false)
 
-            // Outside the trim: dimmed (on top of the shade over every lane, TrimShade).
-            Rectangle().fill(.black.opacity(0.35)).frame(width: max(0, x0), height: height)
-            Rectangle().fill(.black.opacity(0.35)).frame(width: max(0, scale.width - x1), height: height).offset(x: x1)
+            if preview.isStill {
+                StillStrip(name: model.input?.deletingPathExtension().lastPathComponent,
+                           seconds: preview.primaryDuration, width: scale.width, height: height)
+            }
 
             let segs = model.clipSegments
             if segs.isEmpty && !preview.isStill {
                 // Unsplit recording: clicking selects clip 0 (for Crop, Auto-Blur, Sound & Taps)
                 // and commits the skimmed frame; right-click offers clip tools.
-                Rectangle()
-                    .fill(Color.clear)
-                    .frame(width: scale.width, height: height)
-                    .contentShape(Rectangle())
+                VideoClipSurface(tint: Self.clipTint, selected: model.selectedClip == 0, hovering: hoveringUnsplit,
+                                 muted: muted, peaks: preview.recordingAudioPeaks,
+                                 audioFrom: 0, audioSeconds: preview.primaryDuration, showWaveform: hasWaveform)
                     .overlay {
-                        if model.selectedClip == 0 {
-                            RoundedRectangle(cornerRadius: r, style: .continuous)
-                                .strokeBorder(Color.accentColor, lineWidth: 2)
-                                .background(RoundedRectangle(cornerRadius: r, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-                        }
+                        ClipChip(name: model.input?.deletingPathExtension().lastPathComponent,
+                                 seconds: preview.primaryDuration, speed: nil,
+                                 leading: handleWidth + 6, trailing: handleWidth + 6,
+                                 hasWaveform: hasWaveform, availableWidth: scale.width)
                     }
+                    .frame(width: scale.width, height: height)
+                    .contentShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+                    .onHover { hoveringUnsplit = $0 }
                     .onTapGesture {
                         model.commitSkim()
                         guard !model.refuseLocked(.video) else { return }
                         model.selectedClip = model.selectedClip == 0 ? nil : 0
-                    }
-                    .overlay(alignment: .topLeading) {
-                        ClipChip(name: model.input?.deletingPathExtension().lastPathComponent, seconds: preview.primaryDuration, speed: nil)
                     }
                     .accessibilityElement()
                     .accessibilityLabel("Video clip")
@@ -114,10 +112,12 @@ struct VideoTrack: View {
             }
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 let lifted = moveDrag?.index == i
-                ClipCell(index: i, label: seg.label, recording: model.recordingStartingAt(segment: i), seconds: seg.duration,
-                         split: segs.count > 1, height: height)
-                    .frame(width: max(2, width(of: i, segs)), height: height)
-                    .scaleEffect(lifted ? 1.06 : 1)
+                let w = max(2, width(of: i, segs))
+                ClipCell(index: i, start: seg.start, label: seg.label, recording: model.recordingStartingAt(segment: i),
+                         seconds: seg.duration, split: segs.count > 1, isLast: i == segs.count - 1,
+                         clipWidth: w, height: height, preview: preview)
+                    .frame(width: w, height: height)
+                    .scaleEffect(lifted ? 1.04 : 1)
                     .shadow(color: .black.opacity(lifted ? 0.5 : 0), radius: lifted ? 10 : 0, y: lifted ? 5 : 0)
                     .offset(x: lifted ? (moveDrag.map { $0.x - $0.grab } ?? 0) : (live?.xs[i] ?? scale.x(seg.start)),
                             y: lifted ? -4 : 0)
@@ -129,6 +129,18 @@ struct VideoTrack: View {
                     .gesture(!model.isLocked(.video) && seg.label != "Gap" && (segs.count > 1 || model.timelineTool == .position)
                              ? moveGesture(i, segs: segs) : nil)
             }
+            // Outside the trim: dimmed (on top of the shade over every lane, TrimShade).
+            ZStack(alignment: .topLeading) {
+                if x0 > 0 {
+                    Rectangle().fill(.black.opacity(0.35)).frame(width: x0, height: height)
+                }
+                if scale.width - x1 > 0 {
+                    Rectangle().fill(.black.opacity(0.35)).frame(width: scale.width - x1, height: height).offset(x: x1)
+                }
+            }
+            .frame(width: scale.width, height: height, alignment: .topLeading)
+            .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+            .allowsHitTesting(false)
             // Clip edges at the cuts (plus the trailing edge of a final freeze frame).
             ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
                 if !model.isLocked(.video) {
@@ -361,23 +373,27 @@ struct VideoTrack: View {
     }
 
     private func trimHandle(start: Bool, reach: Bool) -> some View {
-        UnevenRoundedRectangle(
+        let hovered = hoverTrim == start && !reach
+        return UnevenRoundedRectangle(
             topLeadingRadius: start ? TimelineMetrics.radius : 0, bottomLeadingRadius: start ? TimelineMetrics.radius : 0,
             bottomTrailingRadius: start ? 0 : TimelineMetrics.radius, topTrailingRadius: start ? 0 : TimelineMetrics.radius)
-            // At rest, a dark tab with a white grip, so it reads as a handle over light frames as
-            // well as dark ones (a bare white grip vanished over a white screen); yellow while trimming.
-            .fill(reach ? Color.yellow : Color.black.opacity(0.55))
+            // Quietly integrated at rest, warm amber highlight on hover, crisp yellow while dragging.
+            .fill(reach ? Color.yellow : hovered ? Color.yellow.opacity(0.3) : Color.black.opacity(0.24))
             .overlay {
                 if reach {
                     Image(systemName: start ? "chevron.compact.left" : "chevron.compact.right")
-                        .font(.system(size: 11, weight: .heavy))
-                        .foregroundStyle(.black.opacity(0.7))
+                        .font(.system(size: 10, weight: .heavy))
+                        .foregroundStyle(.black.opacity(0.75))
                 } else {
-                    Capsule().fill(.white.opacity(0.9)).frame(width: 2.5, height: height * 0.4)
+                    Capsule()
+                        .fill(hovered ? Color.yellow : Color.primary.opacity(0.5))
+                        .frame(width: 2, height: height * 0.36)
                 }
             }
             .frame(width: handleWidth, height: height)
+            .animation(.easeOut(duration: 0.14), value: hovered)
             .contentShape(Rectangle().inset(by: -5))
+            .onHover { on in hoverTrim = on ? start : (hoverTrim == start ? nil : hoverTrim) }
             .hoverCursor(.resizeLeftRight)
             .highPriorityGesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrack"))
                 .onChanged { v in
@@ -400,7 +416,7 @@ struct VideoTrack: View {
     }
 }
 
-/// The skimmer: a thin line and the time under the pointer.
+/// The skimmer: a crisp hairline and adaptive time pill under the pointer.
 private struct SkimLine: View {
     let preview: PreviewController
     let scale: TimelineScale
@@ -409,16 +425,16 @@ private struct SkimLine: View {
     var body: some View {
         let x = scale.x(preview.time)
         ZStack(alignment: .top) {
-            Rectangle().fill(Color.white.opacity(0.7)).frame(width: 1, height: height)
-                .shadow(color: .black.opacity(0.6), radius: 1)
+            Rectangle().fill(Color.primary.opacity(0.65)).frame(width: 1, height: height)
             Text(formatTime(preview.displayTime(preview.time)))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .foregroundStyle(.black)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(Capsule().fill(Color.white))
+                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(Color(nsColor: .windowBackgroundColor))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1.5)
+                .background(Capsule().fill(Color.primary))
+                .shadow(color: .black.opacity(0.22), radius: 2, y: 1)
                 .fixedSize()
-                .offset(y: -16)
+                .offset(y: -18)
         }
         .frame(width: 60, height: height, alignment: .top)
         .offset(x: x - 30)
@@ -427,91 +443,117 @@ private struct SkimLine: View {
     }
 }
 
-/// Frames tiled at the recording's aspect ratio, so phone screens read as phone screens.
-/// A screenshot on the timeline: the picture once, then its name and how long it shows.
-struct StillStrip: View {
-    @Environment(AppModel.self) private var model
-    let image: CGImage?
-    let seconds: Double
-    let width: CGFloat
-    let height: CGFloat
+/// Solid tinted surface shared by video clips, stills and device bars, with an optional
+/// bottom-aligned recording waveform when the clip carries audible sound.
+struct VideoClipSurface: View {
+    let tint: Color
+    let selected: Bool
+    var hovering = false
+    var muted = false
+    var peaks: [Float] = []
+    var audioFrom: Double = 0
+    var audioSeconds: Double = 0
+    var showWaveform = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(height: height - 6)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+        let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+        ZStack(alignment: .bottomLeading) {
+            shape.fill(Color(nsColor: .windowBackgroundColor))
+            shape.fill(tint.opacity(selected ? 0.5 : hovering ? 0.42 : 0.34))
+            if showWaveform, !peaks.isEmpty, audioSeconds > 0 {
+                RecordingWaveform(peaks: peaks, from: audioFrom, seconds: audioSeconds)
+                    .foregroundStyle(Color.primary.opacity(muted ? 0.1 : 0.24))
+                    .frame(height: 13)
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 3)
+                    .allowsHitTesting(false)
             }
-            Label("Screenshot", systemImage: "photo").font(.system(size: 11, weight: .semibold))
-            Menu {
-                ForEach([3.0, 4, 5, 6, 8, 10, 12, 15, 20, 30], id: \.self) { s in
-                    Toggle("\(Int(s)) seconds", isOn: Binding(get: { abs(seconds - s) < 0.01 }, set: { _ in model.setStillLength(s) }))
-                }
-            } label: {
-                Text("Shows for \(Int(seconds.rounded())) s")
-                    .font(.system(size: 11))
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help("How long the screenshot plays")
-            Spacer(minLength: 0)
         }
-        .padding(.leading, 3)
-        .frame(width: width, height: height, alignment: .leading)
-        .background(Color.primary.opacity(0.07))
-        .contentShape(Rectangle())
+        .clipShape(shape)
         .overlay {
-            if model.selectedClip == 0 {
-                RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-            }
+            shape.strokeBorder(selected ? Color.accentColor : tint.opacity(0.65), lineWidth: selected ? 2 : 1)
         }
-        .onTapGesture {
-            model.selectedClip = model.selectedClip == 0 ? nil : 0
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Screenshot")
-        .accessibilityAction { model.selectedClip = model.selectedClip == 0 ? nil : 0 }
     }
 }
 
-/// Frames as wide tiles: a tall phone screen is cropped to its top part, so each tile is big
-/// enough to recognise instead of a sliver.
-struct Filmstrip: View {
-    let frames: [CGImage]
-    let width: CGFloat
-    let height: CGFloat
+/// Subtle bottom-aligned audio bars inside a video clip when the recording carries sound.
+private struct RecordingWaveform: View {
+    let peaks: [Float]
+    let from: Double
+    let seconds: Double
+    let perSecond: Double = 40
 
     var body: some View {
         Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-            let aspect = frames.first.map { CGFloat($0.width) / CGFloat(max($0.height, 1)) } ?? 0.46
-            // At least nearly square; wider recordings keep their own shape.
-            let tile = max(12, height * aspect, min(height * 1.1, 80))
-            let count = Int(ceil(size.width / (tile + 1)))
-            let n = frames.count
-            for i in 0..<max(count, 0) {
-                let x = CGFloat(i) * (tile + 1)
-                let rect = CGRect(x: x, y: 0, width: tile, height: height)
-                guard n > 0 else {
-                    // Until frames arrive, empty tiles so the track never looks broken.
-                    ctx.fill(Path(rect), with: .color(.white.opacity(0.1)))
-                    continue
+            guard !peaks.isEmpty, seconds > 0, size.width > 1 else { return }
+            var path = Path()
+            let step: CGFloat = 2.5
+            let barW: CGFloat = 1.5
+            var x: CGFloat = 0
+            while x < size.width {
+                let t = from + Double(x / size.width) * seconds
+                let i = Int(t * perSecond)
+                let v = i >= 0 && i < peaks.count ? CGFloat(peaks[i]) : 0
+                if v > 0.005 {
+                    // Gentle perceptual curve so spoken voice reads clearly at low heights.
+                    let scaled = min(1, pow(v, 0.55))
+                    let hh = max(1.5, scaled * size.height)
+                    path.addRoundedRect(in: CGRect(x: x, y: size.height - hh, width: barW, height: hh),
+                                        cornerSize: CGSize(width: 0.75, height: 0.75))
                 }
-                let centre = (x + tile / 2) / max(size.width, 1)
-                let img = frames[min(n - 1, max(0, Int(centre * CGFloat(n))))]
-                // Fill the tile's width, from the top of the frame, and cut off what hangs below.
-                var cell = ctx
-                cell.clip(to: Path(rect))
-                cell.draw(Image(decorative: img, scale: 1), in: CGRect(x: x, y: 0, width: tile, height: max(height, tile / aspect)))
+                x += step
             }
+            ctx.fill(path, with: .foreground)
         }
-        .frame(width: width, height: height)
-        .allowsHitTesting(false)
+    }
+}
+
+/// A screenshot on the timeline: a clean solid bar with its name and how long it shows.
+struct StillStrip: View {
+    @Environment(AppModel.self) private var model
+    let name: String?
+    let seconds: Double
+    let width: CGFloat
+    let height: CGFloat
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+        VideoClipSurface(tint: VideoTrack.clipTint, selected: model.selectedClip == 0, hovering: hovering)
+            .overlay(alignment: .leading) {
+                HStack(spacing: 8) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                    Text(name ?? "Screenshot")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Menu {
+                        ForEach([3.0, 4, 5, 6, 8, 10, 12, 15, 20, 30], id: \.self) { s in
+                            Toggle("\(Int(s)) seconds", isOn: Binding(get: { abs(seconds - s) < 0.01 }, set: { _ in model.setStillLength(s) }))
+                        }
+                    } label: {
+                        Text("Shows for \(Int(seconds.rounded())) s")
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("How long the screenshot plays")
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14)
+            }
+            .frame(width: width, height: height)
+            .contentShape(shape)
+            .onHover { hovering = $0 }
+            .onTapGesture {
+                model.selectedClip = model.selectedClip == 0 ? nil : 0
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Screenshot")
+            .accessibilityAction { model.selectedClip = model.selectedClip == 0 ? nil : 0 }
     }
 }
 
@@ -547,7 +589,7 @@ struct TapMarks: View {
     }
 
     private func jump(to track: TouchTrack) {
-        model.commitSkim() // or leaving the filmstrip would undo the jump
+        model.commitSkim() // or leaving the video track would undo the jump
         preview.pause()
         preview.seek(to: max(0, track.begin - 0.3))
         model.select(.tap(track.begin))
@@ -558,30 +600,43 @@ struct TapMarks: View {
 struct ClipCell: View {
     @Environment(AppModel.self) private var model
     let index: Int
+    let start: Double
     let label: String?
     /// The recording's name, when this clip is where a recording starts (and there are several).
     let recording: String?
     /// How long the clip plays (edited seconds), and whether the video is in several clips.
     let seconds: Double
     let split: Bool
+    let isLast: Bool
+    let clipWidth: CGFloat
     let height: CGFloat
+    let preview: PreviewController
+    @State private var hovering = false
+
+    private var leadingSeam: CGFloat { index > 0 && clipWidth > 8 ? 1 : 0 }
+    private var trailingSeam: CGFloat { !isLast && clipWidth > 8 ? 1 : 0 }
 
     var body: some View {
         if label == "Gap" { gap } else { clip }
     }
 
-    /// A gap: the frames under it never show (the device is out of the frame), so it covers them.
+    /// A gap: empty time where the device is out of the frame.
     private var gap: some View {
-        GapFill()
+        let rowHasWaveform = preview.hasRecordingAudio && preview.hasAudibleRecordingAudio
+        return GapFill()
             .overlay {
                 if model.selectedClip == index {
                     RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
                         .strokeBorder(Color.accentColor, lineWidth: 2)
                 }
             }
-            .overlay(alignment: .topLeading) {
-                ClipChip(name: "Gap", seconds: seconds, speed: nil, symbol: "square.dashed")
+            .overlay {
+                ClipChip(name: "Gap", seconds: seconds, speed: nil, symbol: "square.dashed",
+                         leading: index == 0 ? 14 : 8, trailing: isLast ? 14 : 8,
+                         hasWaveform: rowHasWaveform, availableWidth: clipWidth - leadingSeam - trailingSeam)
             }
+            .padding(.leading, leadingSeam)
+            .padding(.trailing, trailingSeam)
             .contentShape(Rectangle())
             .onTapGesture {
                 model.commitSkim()
@@ -600,23 +655,27 @@ struct ClipCell: View {
     }
 
     private var clip: some View {
-        Rectangle()
-            .fill(Color.clear)
-            .contentShape(Rectangle())
+        let isFreeze = label == "Freeze"
+        let rowHasWaveform = preview.hasRecordingAudio && preview.hasAudibleRecordingAudio
+        let hasWaveform = !isFreeze && rowHasWaveform
+        let muted = model.audio.recordingVolume < 0.01
+        let hasTransition = index > 0 && model.transition(intoClip: index) != nil
+        let chipLeading: CGFloat = index == 0 ? 14 : (hasTransition ? 12 : 8)
+        let chipTrailing: CGFloat = isLast ? 14 : 8
+        return VideoClipSurface(tint: isFreeze ? VideoTrack.freezeTint : VideoTrack.clipTint,
+                                selected: model.selectedClip == index, hovering: hovering, muted: muted,
+                                peaks: preview.recordingAudioPeaks, audioFrom: start, audioSeconds: seconds,
+                                showWaveform: hasWaveform)
             .overlay {
-                if model.selectedClip == index {
-                    // Accent, not white: recordings of light screens would hide a white outline.
-                    RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
-                        .strokeBorder(Color.accentColor, lineWidth: 2)
-                        .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.accentColor.opacity(0.12)))
-                }
+                ClipChip(name: recording ?? (split ? "Clip \(index + 1)" : model.input?.deletingPathExtension().lastPathComponent),
+                         seconds: seconds, speed: label, symbol: isFreeze ? "snowflake" : "film",
+                         leading: chipLeading, trailing: chipTrailing,
+                         hasWaveform: rowHasWaveform, availableWidth: clipWidth - leadingSeam - trailingSeam)
             }
-            .overlay(alignment: .leading) {
-                if index > 0 {
-                    Rectangle().fill(Color(nsColor: .windowBackgroundColor)).frame(width: 2)
-                }
-            }
-            .overlay(alignment: .topLeading) { badges }
+            .padding(.leading, leadingSeam)
+            .padding(.trailing, trailingSeam)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
             .onTapGesture {
                 model.commitSkim() // the clicked frame becomes the playhead
                 guard !model.refuseLocked(.video) else { return }
@@ -718,12 +777,6 @@ struct ClipCell: View {
             .accessibilityLabel("Clip \(index + 1)\(recording.map { ", " + $0 } ?? "")\(label.map { ", " + $0 } ?? "")")
             .accessibilityAddTraits(model.selectedClip == index ? [.isButton, .isSelected] : .isButton)
     }
-
-    /// One chip: what the clip is, how long it plays and its speed, instead of badges over its frames.
-    private var badges: some View {
-        ClipChip(name: recording ?? (split ? "Clip \(index + 1)" : model.input?.deletingPathExtension().lastPathComponent),
-                 seconds: seconds, speed: label)
-    }
 }
 
 /// Diagonal hatching on the track's own colour: empty time.
@@ -751,55 +804,127 @@ struct GapFill: View {
     }
 }
 
-/// A clip's name, length and speed (or Freeze) in one pill at its top-left corner. In a short
-/// clip it gives up the name, then the length, rather than spilling over the next clip.
+/// A clip's icon, name, length and speed (or Freeze) laid directly on the bar. Long names
+/// truncate smoothly while the duration and speed badge stay intact; very narrow clips shed
+/// details cleanly rather than spilling into their neighbours.
 struct ClipChip: View {
     let name: String?
     let seconds: Double
     let speed: String?
     /// The icon before the name, and its colour (a device track's link shows in the accent).
     var symbol = "film"
-    var symbolTint: Color = .white
+    var symbolTint: Color = .secondary
     /// Small icons after the rest (a device track's rotations, or that it's hidden).
     var marks: [String] = []
-    /// Room on the left: the trim handle and a transition's badge on a clip, a poster on a device track.
-    var leading: CGFloat = 12
+    /// Room on each side (for trim handles or transition badges).
+    var leading: CGFloat = 10
+    var trailing: CGFloat = 10
+    /// Sit slightly higher when a recording waveform runs along the bottom of the bar.
+    var hasWaveform = false
+    /// Width of the bar this label sits in, so long names truncate instead of disappearing.
+    var availableWidth: CGFloat? = nil
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            pill(name: name, length: true)
-            pill(name: nil, length: true)
-            pill(name: nil, length: false)
-            Color.clear.frame(width: 0, height: 0)
+        let room = availableWidth.map { $0 - leading - trailing }
+        Group {
+            if let room, room >= 100 {
+                fullRow
+            } else if let room, room < 14 {
+                Color.clear.frame(width: 0, height: 0)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    if availableWidth == nil {
+                        compactRow(name: name, length: true, showSymbol: true)
+                    }
+                    compactRow(name: nil, length: true, showSymbol: true)
+                    compactRow(name: nil, length: true, showSymbol: false)
+                    compactRow(name: nil, length: false, showSymbol: speed == nil)
+                    Color.clear.frame(width: 0, height: 0)
+                }
+            }
         }
         .padding(.leading, leading)
-        .padding(.trailing, 4)
-        .padding(.top, 4)
+        .padding(.trailing, trailing)
+        .padding(.top, hasWaveform ? 6 : 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: hasWaveform ? .topLeading : .leading)
         .allowsHitTesting(false)
     }
 
-    @ViewBuilder private func pill(name: String?, length: Bool) -> some View {
-        if name == nil && !length && speed == nil {
+    private var fullRow: some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(symbolTint)
+                .fixedSize()
+                .layoutPriority(1)
+            if let name {
+                Text(name)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Text(Self.length(seconds))
+                .font(.system(size: 11).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .fixedSize()
+                .layoutPriority(1)
+            if let speed {
+                speedBadge(speed)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+            ForEach(marks, id: \.self) { m in
+                Image(systemName: m)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder private func compactRow(name: String?, length: Bool, showSymbol: Bool) -> some View {
+        if name == nil && !length && speed == nil && marks.isEmpty && !showSymbol {
             Color.clear.frame(width: 0, height: 0)
         } else {
             HStack(spacing: 5) {
-                if let name {
-                    Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(symbolTint)
-                    Text(name).lineLimit(1)
+                if showSymbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(symbolTint)
                 }
-                if length { Text(Self.length(seconds)).monospacedDigit().foregroundStyle(.white.opacity(0.7)) }
-                if let speed { Text(speed).fontWeight(.semibold).foregroundStyle(.yellow) }
+                if let name {
+                    Text(name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                if length {
+                    Text(Self.length(seconds))
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                if let speed { speedBadge(speed) }
                 ForEach(marks, id: \.self) { m in
-                    Image(systemName: m).font(.system(size: 9, weight: .semibold)).foregroundStyle(.white.opacity(0.8))
+                    Image(systemName: m)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
             }
-            .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-            .background(Capsule().fill(.black.opacity(0.72)))
             .fixedSize()
         }
+    }
+
+    private func speedBadge(_ text: String) -> some View {
+        let tint: Color = text == "Freeze" ? .cyan : .orange
+        return Text(text)
+            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(tint.opacity(0.18)))
     }
 
     static func length(_ s: Double) -> String {
@@ -852,7 +977,7 @@ struct AudioTrack: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .foregroundStyle(.secondary)
-                .padding(.leading, 4)
+                .padding(.leading, 6)
                 .frame(width: scale.width, height: h, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color.primary.opacity(0.04)))
                 .disabled(model.input == nil)
@@ -873,6 +998,7 @@ private struct AudioClipBar: View {
     @State private var dragMove: Double?
     @State private var dragLead: Double?
     @State private var dragTail: Double?
+    @State private var hovering = false
 
     private var colour: Color {
         // One green for all audio: the lane's label says which kind it is.
@@ -889,7 +1015,8 @@ private struct AudioClipBar: View {
         ZStack(alignment: .leading) {
             // Tinted like the bars above: a wash of green, the waveform in it.
             RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(Color(nsColor: .windowBackgroundColor))
-            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).fill(colour.opacity(selected ? 0.36 : 0.22))
+            RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous)
+                .fill(colour.opacity(selected ? 0.36 : hovering ? 0.29 : 0.22))
             Waveform(peaks: model.audioPeaks[clip.url] ?? [], from: clip.sourceIn + (dragLead ?? 0) * clip.rate, seconds: shownLen * clip.rate,
                      loop: clip.loop, fileLength: model.audioLengths[clip.url] ?? 0)
                 .foregroundStyle(colour.opacity(0.7))
@@ -931,8 +1058,11 @@ private struct AudioClipBar: View {
         .frame(width: width, height: h)
         .clipShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
         .overlay { RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous).strokeBorder(selected ? Color.accentColor : colour.opacity(0.6), lineWidth: selected ? 2 : 1) }
+        .shadow(color: .black.opacity(dragMove != nil ? 0.3 : 0), radius: 4, y: 2)
         .overlay(alignment: .leading) { edge(leading: true) }
         .overlay(alignment: .trailing) { edge(leading: false) }
+        .contentShape(RoundedRectangle(cornerRadius: TimelineMetrics.radius, style: .continuous))
+        .onHover { hovering = $0 }
         .offset(x: scale.x(preview.trimStart + start))
         .onTapGesture {
             if !NSEvent.modifierFlags.intersection([.shift, .command]).isEmpty {
@@ -1059,7 +1189,7 @@ private struct Waveform: View {
 }
 
 extension TransitionKind: CaseIterable {
-    public static var allCases: [TransitionKind] { [.slide, .flip, .tumble, .drop, .push] }
+    public static var allCases: [TransitionKind] { [.slide, .flip, .tumble, .drop, .push, .fade, .dipToBlack] }
 
     var title: String {
         switch self {
@@ -1068,6 +1198,8 @@ extension TransitionKind: CaseIterable {
         case .tumble: "Tumble"
         case .drop: "Drop"
         case .push: "Push Through"
+        case .fade: "Fade"
+        case .dipToBlack: "Dip to Black"
         }
     }
 
@@ -1078,6 +1210,8 @@ extension TransitionKind: CaseIterable {
         case .tumble: "arrow.up.arrow.down.circle"
         case .drop: "arrow.down.to.line"
         case .push: "arrow.up.left.and.arrow.down.right"
+        case .fade: "circle.lefthalf.filled"
+        case .dipToBlack: "moon.fill"
         }
     }
 }

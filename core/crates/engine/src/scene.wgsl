@@ -1,5 +1,10 @@
 // All lighting is done in linear space. Render targets are *_srgb, so the hardware encodes.
 
+struct DeskContact {
+    bounds: vec4<f32>,
+    shape: vec4<f32>,
+};
+
 struct Globals {
     view_proj: mat4x4<f32>,
     model: mat4x4<f32>,
@@ -12,7 +17,7 @@ struct Globals {
     shadow: vec4<f32>,      // strength, input quarter turns (clockwise), time, output aspect (w/h)
     resolution: vec4<f32>,  // width, height, 1/width, 1/height
     bg_params: vec4<f32>,   // mode (0 solid, 1 gradient, 2 image, 3 blurred video, 4 transparent, 5 video), image aspect, video display aspect, Duo state
-    style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), nano-texture matte (0..1), fold crease shading (0..1)
+    style: vec4<f32>,       // shadow blur scale, screen sleep (0 awake..1 off), Duo pane (+1 inner, -1 cover), sin(half bend)
     mirror: mat4x4<f32>,    // model mirrored about the floor
     refl: vec4<f32>,        // reflection strength, floor y, flat device (0/1), outline's middle above the screen's (`PhoneDims::centre_y`)
     // Per visible touch: [x, y, fill radius, fill alpha], [ring radius, ring alpha, ring width, hide original]
@@ -36,7 +41,7 @@ struct Globals {
     shadow_geo: vec4<f32>,   // 1 = on the floor (else a wall), floor y, footprint depth, 1 = device on its side
     pointer: vec4<f32>,      // the drawn pointer: tip x, y (display coordinates), height (screen heights), alpha
     laptop: vec4<f32>,       // a laptop's base: sin and cos of the lid's lean, depth, thickness
-    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop; 1 for a desktop display, -1 for a phone from Apple's model
+    laptop_hinge: vec4<f32>, // its hinge y, z (the lid's space); 1 for a laptop or negative loop centre z for a watch; 1 for a desktop display, -1 for a phone from Apple's model
     highlight: array<vec4<f32>, 2>,       // controls picked out: x, y, w, h (displayed video; MAX_HIGHLIGHTS)
     highlight_fx: array<vec4<f32>, 2>,    // opacity, dim of the rest, room round it, corner radius (screen heights)
     highlight_color: array<vec4<f32>, 2>, // the outline's linear colour, width (screen heights)
@@ -51,8 +56,20 @@ struct Globals {
     lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, unused x2
     env_bg: vec4<f32>,      // the studio as the background (1 = on), its tilt (rad), its contrast, unused
     stage_model: mat4x4<f32>, // 3D desk stage world transform (stage-local y = 0 is the resting surface)
-    stage: vec4<f32>,         // kind (0 none, 1 concrete, 2 walnut, 3 oak, 4 obsidian), wall_z, has_mat, unused
+    stage: vec4<f32>,         // kind, wall_z, mood, unused
+    desk_lamp: vec4<f32>,     // local diffuser position and lamp scale (0 when hidden)
+    lamp_direction: vec4<f32>,
+    contacts: array<DeskContact, 8>,
     light_vp: mat4x4<f32>,    // orthographic light-space view-projection for the 2048x2048 3D shadow map
+    grade: vec4<f32>,         // exposure (EV), contrast (1 neutral), saturation (1 neutral), dip-to-black (0..1)
+    chrome_rect: vec4<f32>,   // x, y, w, h in 0..1 screen space occupied by the recording (default 0,0,1,1)
+    screen_fx: vec4<f32>,     // close-up sharpen (0..1), chrome active (0/1), fade composite opacity (0..1), unused
+    hand_limbs: array<vec4<f32>, 4>, // a hand's shadow: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
+    hand_widths: vec4<f32>,  // and each one's half width (0: none)
+    limb_a: array<vec4<f32>, 36>, // the hands' bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 36>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
+    limb_n: vec4<f32>,       // how many (x)
+    hand_units: vec4<f32>,   // a hand: device units to a metre, metres to a unit of its UVs, the holding hand's reach past the device, unused
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -60,6 +77,8 @@ struct Globals {
 @group(0) @binding(2) var env_samp: sampler;
 // How much light reaches each pixel of a device (see "occlusion" below): 1 where nothing is in its way.
 @group(0) @binding(3) var occl_tex: texture_2d<f32>;
+// Optional screen-space UI chrome (iOS status bar, macOS menu bar / dock / browser window), premultiplied sRGB RGBA8.
+@group(0) @binding(4) var chrome_tex: texture_2d<f32>;
 @group(1) @binding(0) var video_tex: texture_2d<f32>;
 @group(1) @binding(1) var video_samp: sampler;
 @group(1) @binding(2) var bg_tex: texture_2d<f32>;
@@ -807,7 +826,8 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
     let corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
-    let local = corners[i] * (g.phone.xy + vec2<f32>(SHADOW_MARGIN)) + vec2<f32>(0.0, g.refl.w);
+    // A hand reaches well past the device: the shadow's card grows to hold it (post.z).
+    let local = corners[i] * max(g.phone.xy + vec2<f32>(SHADOW_MARGIN), vec2<f32>(select(0.0, g.hand_units.z + SHADOW_MARGIN, g.shadow_geo.x < 0.5))) + vec2<f32>(0.0, g.refl.w);
     let world = g.model * vec4<f32>(local, 0.0, 1.0);
     var p: vec3<f32>;
     if (g.shadow_geo.x > 0.5) {
@@ -833,6 +853,23 @@ fn vs_shadow(@builtin(vertex_index) i: u32) -> ShOut {
             let q = vec3<f32>(local.x, g.laptop_hinge.x, g.laptop_hinge.y) + dir * s - up * (g.laptop.w + 0.004);
             p = (g.model * vec4<f32>(q, 1.0)).xyz;
         }
+    } else if (g.laptop_hinge.z < 0.0) {
+        // A watch has almost as much depth as height. A planar shadow
+        // collapses to a line as it turns. Project the three semi-axes of
+        // the loop's bounding ellipsoid onto the wall along the key light.
+        let centre = (g.model * vec4<f32>(0.0, 0.0, g.laptop_hinge.z, 1.0)).xyz;
+        let slope = g.light_dir.xy / max(g.light_dir.z, 0.001);
+        let origin = centre.xy + slope * min(g.phone.w - centre.z, 0.0);
+        let radii = vec3<f32>(g.phone.x * 0.88, g.phone.y, 0.96);
+        let axes = mat3x3<f32>(g.model[0].xyz, g.model[1].xyz, g.model[2].xyz);
+        let dx = (vec3<f32>(1.0, 0.0, -slope.x) * axes) * radii;
+        let dy = (vec3<f32>(0.0, 1.0, -slope.y) * axes) * radii;
+        // Factor the projected ellipse into a scale and shear of a unit
+        // disc, preserving the blur in both axes throughout a rotation.
+        let width = max(length(dx), 1e-5);
+        let shear = dot(dx, dy) / width;
+        let height = sqrt(max(dot(dy, dy) - shear * shear, 1e-8));
+        p = vec3<f32>(origin + vec2<f32>(local.x * width, dot(local, vec2<f32>(shear, height))), g.phone.w);
     } else {
         // Project the phone's mid-plane onto the shadow plane along the light direction (never forward).
         let travel = -g.light_dir.xyz;
@@ -853,6 +890,10 @@ fn sd_round_rect(p: vec2<f32>, half: vec2<f32>, r: f32) -> f32 {
 @fragment
 fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     if (floor_light()) { return light_pool(in.local); }
+    if (g.shadow_geo.x < 0.5 && g.laptop_hinge.z < 0.0) {
+        // The open loop blocks less light than a solid slab.
+        return 0.58 * shadow_at(length(in.local) - 0.94);
+    }
     let p = in.local - vec2<f32>(0.0, g.refl.w);
     if (g.stage.x > 0.5 && g.refl.w < -0.1) {
         // A stand-mounted display (Studio Display): crisp soft shadow right under the foot
@@ -864,7 +905,25 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
         let a = g.shadow.x * (0.48 * foot + 0.24 * canopy * canopy);
         return vec4<f32>(vec3<f32>(0.0), a);
     }
-    var out = shadow_at(sd_round_rect(p, g.phone.xy, g.phone.z));
+    var d = sd_round_rect(p, g.phone.xy, g.phone.z);
+    // The hand holding it, on a wall behind: its limbs' shadows run into the device's (the limbs
+    // are in the model's space, as `local` is). A floor shadow is the device's footprint; a hand
+    // in the air leaves none there.
+    if (g.shadow_geo.x < 0.5) {
+        for (var i = 0; i < 4; i++) {
+            let w = g.hand_widths[i];
+            if (w > 0.0) {
+                let a = g.hand_limbs[i].xy;
+                let ab = g.hand_limbs[i].zw - a;
+                let t = clamp(dot(in.local - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+                let dl = length(in.local - a - ab * t) - w;
+                // A smooth union: no crease where a limb's shadow meets the next.
+                let h = clamp(0.5 + 0.5 * (dl - d) / 0.15, 0.0, 1.0);
+                d = mix(dl, d, h) - 0.15 * h * (1.0 - h);
+            }
+        }
+    }
+    var out = shadow_at(d);
     if (g.stage.x > 0.5) {
         // On a 3D desk, SSAO already supplies the tight contact occlusion; keep cast shadow pure dark & soft.
         out = vec4<f32>(vec3<f32>(0.0), out.a * 0.62);
@@ -1245,6 +1304,13 @@ fn fs_bloom_up(in: BgOut) -> @location(0) vec4<f32> {
     return vec4<f32>(c, 1.0);
 }
 
+// Composites a fading device rendered opaquely into an offscreen linear buffer onto the scene.
+@fragment
+fn fs_fade_comp(in: BgOut) -> @location(0) vec4<f32> {
+    let px = vec2<i32>(in.pos.xy);
+    return textureLoad(video_tex, px, 0) * g.screen_fx.z;
+}
+
 // ---------- post: final ----------
 
 // Scene (binding 0) + bloom (binding 2) + Front titles (binding 3, premultiplied) to the output.
@@ -1258,13 +1324,34 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
     let glow = textureSampleLevel(bg_tex, video_samp, in.uv, 0.0).rgb * g.bloom.x * 0.45;
     c += glow;
     a = max(a, min(max(glow.r, max(glow.g, glow.b)), 1.0));
+    let opaque = u32(g.bg_params.x + 0.5) != 4u;
+    // Colour grading (exposure EV, perceptual contrast, Rec.709 saturation) in straight space so
+    // transparent exports keep clean alpha edges; skipped bit-for-bit when neutral.
+    if (abs(g.grade.x) > 1e-4 || abs(g.grade.y - 1.0) > 1e-4 || abs(g.grade.z - 1.0) > 1e-4) {
+        var gc = select(vec3<f32>(0.0), c / max(a, 1e-5), a > 1e-5);
+        gc *= exp2(g.grade.x);
+        if (abs(g.grade.y - 1.0) > 1e-4) {
+            let s = clamp((to_srgb(max(gc, vec3<f32>(0.0))) - 0.5) * g.grade.y + 0.5, vec3<f32>(0.0), vec3<f32>(4.0));
+            gc = to_linear(s);
+        }
+        if (abs(g.grade.z - 1.0) > 1e-4) {
+            let luma = dot(gc, vec3<f32>(0.2126, 0.7152, 0.0722));
+            gc = max(mix(vec3<f32>(luma), gc, g.grade.z), vec3<f32>(0.0));
+        }
+        c = gc * a;
+    }
     // The vignette darkens the picture towards its corners, under Front titles; not on a
     // transparent output, whose picture is only the device.
-    let opaque = u32(g.bg_params.x + 0.5) != 4u;
     if (g.post.x > 0.0 && opaque) {
         let r = length(in.uv - 0.5) * 1.41421356;
         let fall = smoothstep(mix(0.8, 0.05, g.post.y), 1.05, r);
         c *= 1.0 - g.post.x * 0.9 * fall;
+    }
+    // Dip-to-Black clip/entrance/exit transition: fades scene cleanly to black (or clear on transparent).
+    if (g.grade.w > 1e-4) {
+        let keep = clamp(1.0 - g.grade.w, 0.0, 1.0);
+        c *= keep;
+        if (!opaque) { a *= keep; }
     }
     let front = textureLoad(small_tex, px, 0);
     c = c * (1.0 - front.a) + front.rgb;
@@ -1287,9 +1374,365 @@ fn fs_final(in: BgOut) -> @location(0) vec4<f32> {
     return vec4<f32>(to_linear(encoded), a);
 }
 
+// ---------- a hand holding the device ----------
+
+@group(1) @binding(0) var hand_tex: texture_2d<f32>;
+@group(1) @binding(1) var hand_samp: sampler;
+// height (0.5 flat, a millimetre either way), ambient occlusion, how thin the flesh is, fingernail
+@group(1) @binding(2) var hand_detail: texture_2d<f32>;
+// The video averaged small: the screen's light on the fingers over it.
+@group(1) @binding(3) var hand_screen: texture_2d<f32>;
+
+// How near the ray from `p` along `l` (a unit vector) comes to finger bone `i`: the gap between
+// them (negative: it goes through), and how far along the ray that is.
+fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
+    let a = g.limb_a[i].xyz;
+    let ab = g.limb_b[i].xyz - a;
+    let ao = p - a;
+    let abab = max(dot(ab, ab), 1e-8);
+    let abl = dot(ab, l);
+    let aol = dot(ao, l);
+    let aoab = dot(ao, ab);
+    let den = abab - abl * abl;
+    var s = 0.0;
+    if (den > 1e-7) { s = clamp((aoab - aol * abl) / den, 0.0, 1.0); }
+    var t = max(s * abl - aol, 0.0);
+    s = clamp((aoab + t * abl) / abab, 0.0, 1.0);
+    t = max(s * abl - aol, 0.0);
+    return vec2<f32>(length(ao + l * t - ab * s) - g.limb_a[i].w, t);
+}
+
+// How much of a light along `l` reaches `p` past the fingers: 1 all of it. The shadow's edge is
+// sharp where the finger is close and soft where it is far.
+fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
+    var lit = 1.0;
+    let n = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 36; i++) {
+        if (i >= n) { break; }
+        if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
+        let h = limb_ray(p, l, i);
+        // The limbs are rounder than the fingers they stand for: a shadow from one is kept soft
+        // and partial, so its outline never shows.
+        let soft = 0.03 + 0.34 * h.y;
+        lit = min(lit, mix(0.45, 1.0, smoothstep(-soft * 0.4, soft, h.x)));
+    }
+    return lit;
+}
+
+// How closed in `p` is by the fingers near it: 0 open, 1 touched.
+fn limb_near(p: vec3<f32>, reach: f32) -> f32 {
+    var near = 0.0;
+    let n = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 36; i++) {
+        if (i >= n) { break; }
+        if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
+        let a = g.limb_a[i].xyz;
+        let ab = g.limb_b[i].xyz - a;
+        let s = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+        let d = length(p - a - ab * s) - g.limb_a[i].w;
+        near = max(near, 1.0 - smoothstep(0.0, reach, d));
+    }
+    return near;
+}
+
+fn hash2(p: vec2<f32>) -> vec2<f32> {
+    let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
+    return fract(sin(q) * 43758.5453);
+}
+
+// The skin's finest relief: a net of furrows between cells, 0 on a cell and 1 in a furrow.
+fn skin_cells(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 8.0;
+    var d2 = 8.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y));
+            let d = length(o + hash2(i + o) - f);
+            if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+        }
+    }
+    return 1.0 - smoothstep(0.0, 0.22, d2 - d1);
+}
+
+// The hand's surface height at `uv`, in metres: the baked creases and wrinkles, and under them
+// the furrows (`fine` fades those out before they get smaller than a pixel).
+fn hand_height(uv: vec2<f32>, fine: f32, nail: f32, taut: f32) -> f32 {
+    // Taut skin (over a bent knuckle) has its folds drawn out: the relief keeps its broad run
+    // and its finest grain, and loses what lies between.
+    let relief = textureSample(hand_detail, hand_samp, uv).r
+        + taut * (textureSampleLevel(hand_detail, hand_samp, uv, TAUT_LOD).r - textureSampleLevel(hand_detail, hand_samp, uv, TAUT_FINE).r);
+    let baked = (relief - 0.5) * 0.002;
+    let mm = uv * g.hand_units.y * 1000.0;
+    let furrows = skin_cells(mm / 0.42) * 0.6 + skin_cells(mm / 0.17 + vec2<f32>(3.7, 1.3)) * 0.4;
+    return baked - furrows * 0.000028 * fine * (1.0 - nail);
+}
+
+// The smaller copies of the hand's textures that taut skin is read from. In the one a texel is
+// some 3 mm of skin across (in a 4096 atlas): a knuckle's folds are gone and its tone is left.
+// In the other it is a third of a millimetre: all but the pores. Their difference is the folds.
+const TAUT_LOD: f32 = 5.0;
+const TAUT_FINE: f32 = 2.0;
+
+// ---------- the hand's own lights ----------
+// A hand is lit as a photographer lights one: a key from above the camera to the left, a rim
+// either side from behind (its outline glows on a dark backdrop), a top light and a fill from by
+// the lens. They are fixed to the view, so the hand is modelled whichever way the device turns.
+// On a dark backdrop the rims lead and the fill all but goes; on a light one the room fills in.
+const HAND_LIGHTS: i32 = 5;
+
+// Where light `i` comes from, in view space (x right, y up, z toward the camera), on a light
+// backdrop (`dark` 0) and a dark one (1): there the key comes round to the side and a little
+// behind, so much of the hand falls into shadow, as in a low-key photograph.
+fn hand_light_dir(i: i32, dark: f32) -> vec3<f32> {
+    switch i {
+        case 0: { return normalize(mix(vec3<f32>(-0.55, 0.62, 0.56), vec3<f32>(0.88, 0.4, -0.08), dark)); }
+        case 1: { return normalize(vec3<f32>(0.82, 0.28, -0.5)); }
+        case 2: { return normalize(mix(vec3<f32>(-0.86, 0.12, -0.49), vec3<f32>(-0.7, 0.45, -0.55), dark)); }
+        case 3: { return normalize(vec3<f32>(0.05, 0.96, -0.27)); }
+        default: { return normalize(vec3<f32>(0.5, -0.18, 0.85)); }
+    }
+}
+
+// Its colour and strength.
+fn hand_light_col(i: i32, dark: f32) -> vec3<f32> {
+    switch i {
+        case 0: { return vec3<f32>(1.0, 0.97, 0.95) * mix(1.08, 0.9, dark); }
+        case 1: { return vec3<f32>(1.0, 0.96, 0.92) * mix(0.24, 0.54, dark); }
+        case 2: { return vec3<f32>(0.92, 0.95, 1.0) * mix(0.2, 0.3, dark); }
+        case 3: { return vec3<f32>(1.0, 0.97, 0.93) * mix(0.21, 0.2, dark); }
+        default: { return vec3<f32>(0.88, 0.94, 1.0) * mix(0.16, 0.14, dark); }
+    }
+}
+
+// How big it is (soft shadows, wide highlights).
+fn hand_light_size(i: i32) -> f32 {
+    switch i {
+        case 0: { return 0.56; }
+        case 3: { return 0.5; }
+        default: { return 0.25; }
+    }
+}
+
+// The camera's axes in the world (right, up, toward the camera), from the view-projection:
+// its last row is the view's depth axis, its first the view's x.
+fn view_axes() -> mat3x3<f32> {
+    let m = g.view_proj;
+    let back = -normalize(vec3<f32>(m[0].w, m[1].w, m[2].w));
+    let x = vec3<f32>(m[0].x, m[1].x, m[2].x);
+    let right = normalize(x - back * dot(x, back));
+    return mat3x3<f32>(right, cross(back, right), back);
+}
+
+// The device as a box with rounded sides, in its own space: the distance from `p` to it.
+fn sd_phone(p: vec3<f32>) -> f32 {
+    let r = min(g.phone.z, min(g.phone.x, g.phone.y));
+    let q = abs(p.xy) - g.phone.xy + vec2<f32>(r);
+    let w = vec2<f32>(length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - r, abs(p.z) - g.dof.z);
+    return min(max(w.x, w.y), 0.0) + length(max(w, vec2<f32>(0.0)));
+}
+
+// How much of a light along `l` reaches `p` past the device: its edge sharp near the device and
+// softer further off, wider for a bigger light (stepping along the ray, the nearest it passes).
+fn phone_light(p: vec3<f32>, l: vec3<f32>, size: f32) -> f32 {
+    var lit = 1.0;
+    let unit = g.phone.y;
+    var t = 0.006 * unit;
+    for (var i = 0; i < 24; i++) {
+        let h = sd_phone(p + l * t);
+        // A ray grazing the edge sees half the softbox. Follow it a little way
+        // inside as well, so both halves of the penumbra fall across the palm.
+        lit = min(lit, 0.5 + 0.5 * h / (0.009 * unit + size * t));
+        t += clamp(abs(h), 0.012 * unit + 0.14 * t, 0.45 * unit);
+        if (lit < 0.005 || t > 3.0 * unit) { break; }
+    }
+    return smoothstep(0.0, 1.0, lit);
+}
+
+// A highlight's shape (GGX, with its visibility term), widened for a light of `size`.
+fn ggx(n: vec3<f32>, h: vec3<f32>, ndv: f32, nl: f32, rough: f32, size: f32) -> f32 {
+    let a = min(rough * rough + size * 0.12, 1.0);
+    let a2 = a * a;
+    let nh = max(dot(n, h), 0.0);
+    let dd = nh * nh * (a2 - 1.0) + 1.0;
+    let k = a * 0.5;
+    let vis = 0.25 / max((nl * (1.0 - k) + k) * (ndv * (1.0 - k) + k), 1e-4);
+    return a2 / (3.14159 * dd * dd) * vis;
+}
+
+// A shadow in skin: light that went in nearby comes out in it, red the most, so its edge warms.
+fn skin_shadow(s: f32) -> vec3<f32> {
+    let c = clamp(s, 0.0, 1.0);
+    return mix(vec3<f32>(c), pow(vec3<f32>(c), vec3<f32>(0.5, 0.82, 1.0)), 0.45);
+}
+
+@fragment
+fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
+    let ng = normalize(in.normal);
+    let v = normalize(g.cam_pos.xyz - in.world);
+    // Skin over a bent knuckle is pulled taut (the vertex says how far, see `hand::Taut`): the
+    // folds it lay in open out, and with them their dark lines, their relief and their shade.
+    let taut = clamp(in.pbr.x, 0.0, 1.0) * 0.9;
+    let base = max(textureSample(hand_tex, hand_samp, in.uv).rgb
+        + taut * (textureSampleLevel(hand_tex, hand_samp, in.uv, TAUT_LOD).rgb - textureSampleLevel(hand_tex, hand_samp, in.uv, TAUT_FINE).rgb), vec3<f32>(0.0));
+    let det_as_is = textureSample(hand_detail, hand_samp, in.uv);
+    let det = vec4<f32>(clamp(det_as_is.rgb
+        + taut * (textureSampleLevel(hand_detail, hand_samp, in.uv, TAUT_LOD).rgb - textureSampleLevel(hand_detail, hand_samp, in.uv, TAUT_FINE).rgb), vec3<f32>(0.0), vec3<f32>(1.0)), det_as_is.a);
+    let nail = det.a;
+
+    // The relief turns the normal: the height's slope along the texture's axes, carried into the
+    // world by how the texture lies on the surface here (its derivatives across the pixel).
+    let dp1 = dpdx(in.world);
+    let dp2 = dpdy(in.world);
+    let duv1 = dpdx(in.uv);
+    let duv2 = dpdy(in.uv);
+    let metre = g.hand_units.x * length(g.model[1].xyz);             // world units to a metre of hand
+    let footprint = max(length(duv1), length(duv2));
+    let px_mm = footprint * g.hand_units.y * 1000.0;
+    let fine = 1.0 - smoothstep(0.05, 0.14, px_mm);
+    let e = max(0.5 / f32(textureDimensions(hand_detail).x), footprint * 0.5);
+    let hu = (hand_height(in.uv + vec2<f32>(e, 0.0), fine, nail, taut) - hand_height(in.uv - vec2<f32>(e, 0.0), fine, nail, taut)) / (2.0 * e);
+    let hv = (hand_height(in.uv + vec2<f32>(0.0, e), fine, nail, taut) - hand_height(in.uv - vec2<f32>(0.0, e), fine, nail, taut)) / (2.0 * e);
+    let dhdx = (hu * duv1.x + hv * duv1.y) * metre;
+    let dhdy = (hu * duv2.x + hv * duv2.y) * metre;
+    let r1 = cross(dp2, ng);
+    let r2 = cross(ng, dp1);
+    let det3 = dot(dp1, r1);
+    let slope = sign(det3) * (dhdx * r1 + dhdy * r2) / max(abs(det3), 1e-12);
+    // Keep the ridge of a crease, but suppress sparkling normals at atlas edges.
+    let n = normalize(ng - slope * inverseSqrt(1.55 + 3.0 * dot(slope, slope)));
+
+    let ndv = max(dot(n, v), 0.0);
+    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let n_own = normalize((g.inv_model * vec4<f32>(ng, 0.0)).xyz);
+    let gap = sd_phone(p);
+    let contact = (1.0 - smoothstep(0.0, 0.04, gap)) * (1.0 - nail);
+    // Pressure pales the pads. Let the painted colour show through the nail plate.
+    let albedo = base * (vec3<f32>(1.0) + contact * vec3<f32>(0.035, 0.12, 0.14));
+    // Light scatters under skin, red furthest: red is lit as if the surface were smooth and goes
+    // on round past where it turns from the light, blue sees every furrow and stops at the edge.
+    let n_red = normalize(mix(n, ng, 0.75));
+    let n_green = normalize(mix(n, ng, 0.35));
+    let wrap = vec3<f32>(0.28, 0.16, 0.11);
+    let axes = view_axes();
+    // A backdrop counts as light if any of it is (a gradient that runs dark is still a light scene).
+    let backdrop = max(dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), dot(g.bg_bottom.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let dark = 1.0 - smoothstep(0.03, 0.3, backdrop);
+    let exposure = mix(1.0, g.env.x, 0.5);
+    let rough = mix(0.54 + 0.07 * (1.0 - det.g) - 0.055 * taut, 0.30, nail);
+    let f0 = mix(0.023, 0.042, nail);
+    var lit = vec3<f32>(0.0);
+    var shine = vec3<f32>(0.0);
+    var through = vec3<f32>(0.0);
+    for (var i = 0; i < HAND_LIGHTS; i++) {
+        let l = normalize(axes * hand_light_dir(i, dark));
+        let col = hand_light_col(i, dark) * exposure;
+        let size = hand_light_size(i);
+        let l_own = normalize((g.inv_model * vec4<f32>(l, 0.0)).xyz);
+        // The device in the way, and (for the key) a finger in the way of it.
+        var s = phone_light(p + n_own * 0.01 * g.phone.y, l_own, size);
+        if (i == 0) { s = min(s, limb_light(p + n_own * 0.012, l_own)); }
+        let ndl = vec3<f32>(dot(n_red, l), dot(n_green, l), dot(n, l));
+        // Soft terminator, wider for red light diffusing through the dermis.
+        let diffuse_lobe = 0.5 * (ndl + sqrt(ndl * ndl + wrap * wrap));
+        lit += col * diffuse_lobe * skin_shadow(s);
+        // Its highlight: the skin's oil, broken up by the furrows (they turn `n`), wider for a
+        // bigger light.
+        // Two lobes: a sharp one from the film of oil, a broad one from the skin under it.
+        let h = normalize(l + v);
+        let nl = max(dot(n, l), 0.0);
+        let fr = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+        let lobes = mix(0.28 * ggx(n, h, ndv, nl, rough * 0.72, size) + 0.72 * ggx(n, h, ndv, nl, rough, size),
+                        0.35 * ggx(n, h, ndv, nl, 0.2, size * 0.6) + 0.65 * ggx(n, h, ndv, nl, 0.36, size * 1.5), nail);
+        shine += col * fr * nl * s * lobes;
+        // Thin flesh (fingers, their tips, the web of the thumb) glows red with a light behind it.
+        let behind = max(dot(-ng, l), 0.0) * (0.35 + 0.65 * pow(max(dot(v, -l), 0.0), 2.0));
+        through += col * behind * s;
+    }
+    // The room's own light fills in, more on a light backdrop.
+    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.3, 0.12, dark);
+    // The screen lights what is over it and turned towards it, in its own colours.
+    let over = p.z - g.dof.z;
+    let beside = max(abs(p.x) - g.phone.x, abs(p.y) - g.phone.y);
+    let screen_d = (vec2<f32>(p.x / g.phone.x, -p.y / g.phone.y) * 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    let screen_light = textureSampleLevel(hand_screen, hand_samp, video_uv(clamp(screen_d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb;
+    let glow = screen_light * (1.0 - clamp(g.style.y, 0.0, 1.0)) * smoothstep(-0.02, 0.03, over) * exp(-max(over, 0.0) / 0.42)
+        * (1.0 - smoothstep(-0.05, 0.3, beside)) * pow(clamp(0.5 - 0.5 * n_own.z, 0.0, 1.0), 1.5) * 0.62;
+    let glows = (through * 0.3 + irradiance(-ng) * 0.1) * vec3<f32>(1.0, 0.36, 0.24) * (0.15 + 0.85 * det.b);
+    // Shadow in skin is warm: where little light reaches (between fingers, in creases, against
+    // the device) red is lost last.
+    // Over the glass there is the screen's own light: only what all but touches it is closed in.
+    let open = max(smoothstep(-0.01, 0.16, gap), smoothstep(0.0, 0.035, over) * (1.0 - smoothstep(-0.04, 0.02, beside)));
+    let shade = mix(0.38, 1.0, open) * mix(1.0, det.g, 0.85);
+    let occl = pow(vec3<f32>(shade), vec3<f32>(0.72, 1.0, 1.12));
+    let crease = pow(vec3<f32>(mix(1.0, det.g, 0.45)), vec3<f32>(0.72, 1.0, 1.12));
+    // The sides of adjacent fingers see little of the room, especially when
+    // curled. The outward normal excludes bones behind this patch of skin.
+    let closed = limb_cover(p + n_own * 0.015, n_own);
+    let bounce = vec3<f32>(1.0) - closed * vec3<f32>(0.36, 0.47, 0.51);
+    let diffuse = albedo * (lit * crease * (1.0 - 0.16 * closed) + (room * occl + glows) * bounce + glow);
+    // The room in the skin's sheen, and the lights' own highlights.
+    let r = reflect(-v, n);
+    let fe = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(0.5, 0.9, nail);
+    let spec = (env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.35, 0.22, dark), 0.85, nail) + shine * mix(1.0, det.g, 0.7)) * bounce;
+    // Fine hairs catch light at grazing angles.
+    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade;
+    return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
+}
+
+// How much of the room a hand hides from a point `p` of the device it holds, facing `n` (the
+// device's own space): 0 none, towards 1 under it. Each bone is a round bar, which hides as
+// much of an evenly lit room as its width is to its distance (that is exact for a long bar
+// straight overhead), and nothing when it lies behind the surface. A finger's bones run end to
+// end and count once, by the one that hides most; fingers and the palm's bars lie side by
+// side, each in its own part of the sky, and add up.
+fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    var cover = 0.0;
+    var part = -1.0;
+    var most = 0.0;
+    let count = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 36; i++) {
+        if (i >= count) { break; }
+        let a = g.limb_a[i].xyz;
+        let ab = g.limb_b[i].xyz - a;
+        let s = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-8), 0.0, 1.0);
+        let to = a + ab * s - p;
+        let far = max(length(to), 1e-5);
+        // The limbs are drawn a little thinner than the fingers they stand for.
+        let wide = g.limb_a[i].w * 1.16;
+        // Finite segments cover less of the sky than an infinite cylinder.
+        // In particular, a distant palm must not turn the entire back grey.
+        let span = length(ab);
+        let hides = min(wide / far, 1.0) * max(dot(n, to / far), 0.0)
+            * min((0.55 * span + wide) / far, 1.0);
+        if (g.limb_b[i].w != part) {
+            cover += (1.0 - cover) * most;
+            most = 0.0;
+            part = g.limb_b[i].w;
+        }
+        most = max(most, hides);
+    }
+    return cover + (1.0 - cover) * most;
+}
+
+// The light a hand's fingers leave the body of the device they hold (the glass has its own, see
+// `screen_color`). A finger lying on the back or wrapped round the frame keeps the room's light
+// from the body beside it: a soft dark that deepens to where they touch. Without it the hand
+// reads as laid over a picture of a phone. And a finger in the key light's way casts its shadow.
+fn hand_on_body(in: VOut) -> f32 {
+    if (g.limb_n.x < 0.5) { return 1.0; }
+    let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let n = normalize((g.inv_model * vec4<f32>(in.normal, 0.0)).xyz);
+    let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
+    let key = mix(1.0, limb_light(p + n * 0.012, l), smoothstep(0.0, 0.2, dot(n, l)) * 0.7);
+    // Light still comes in under and between the fingers, off the skin itself: never black.
+    return (1.0 - 0.72 * limb_cover(p, n)) * key;
+}
+
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
-    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
+    let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r * hand_on_body(in);
     return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit)), 1.0);
 }
 
@@ -1356,6 +1799,32 @@ fn lid_spill(in: VOut) -> vec3<f32> {
     return matte + screen_average() * mirrored * fres * gain * down;
 }
 
+// Measured Pro lens centres relative to the bounds of the three covers, in mm.
+// Resolve the closest barrel per fragment, including across the large plateau triangles.
+fn barrel_offset(xy: vec2<f32>) -> vec2<f32> {
+    let side = xy - vec2<f32>(-9.08, 0.09);
+    let pair = xy - select(vec2<f32>(8.98, -9.62), vec2<f32>(9.08, 9.62), xy.y > 0.0);
+    return select(pair, side, dot(side, side) < dot(pair, pair));
+}
+
+// Flat AR-coated sapphire. The display and its surround share the same
+// reflection so a black app joins the mask without a visible screen rectangle.
+fn sapphire(near: vec3<f32>, ndv: f32, rough: f32) -> vec3<f32> {
+    let edge = pow(1.0 - saturate(ndv), 4.0);
+    let env = env_lod_tinted(near, env_lod(rough), 0.04);
+    let reflected = env * (0.005 + 0.32 * edge) * vec3<f32>(0.90, 0.97, 1.0);
+    return reflected / (vec3<f32>(1.0) + reflected / (0.014 + 0.22 * edge));
+}
+
+// The Duo's glossy cover and its black surround share a single sheet of
+// glass. Roll bright studio strips off smoothly as the leaf swings past.
+fn duo_cover_glass(near: vec3<f32>, ndv: f32) -> vec3<f32> {
+    let edge = pow(1.0 - saturate(ndv), 4.0);
+    let room = env_lod_tinted(near, env_lod(0.055), 0.14);
+    let spec = room * vec3<f32>(0.94, 0.98, 1.0) * (0.006 + 0.19 * edge);
+    return spec / (vec3<f32>(1.0) + spec / (0.028 + 0.14 * edge));
+}
+
 fn phone_color(in: VOut) -> vec3<f32> {
     let n = normalize(in.normal);
     var pro_display = false;
@@ -1374,7 +1843,8 @@ fn phone_color(in: VOut) -> vec3<f32> {
     let grain_wide = 1.0 - smoothstep(0.35, 0.9, grain_step / 3.5);
     // A perforated strip (a display's vent): `uv.x` below -1.5 is minus (2 + the hole column),
     // `uv.y` the place across the row, both in hole pitches. How finely the pixel resolves them:
-    let perf_step = length(fwidth(in.uv));
+    let fwidth_uv = fwidth(in.uv);
+    let perf_step = length(fwidth_uv);
     // Negative grain selects satin-brushed metal (currently the Duo rails).
     // Evaluate derivatives before material branches to retain valid uniform control flow.
     let brush_coord = dot(grain_cell.xz, vec2<f32>(0.81, 0.59));
@@ -1496,6 +1966,33 @@ fn phone_color(in: VOut) -> vec3<f32> {
         let polish = metal * (1.0 - smoothstep(0.1, 0.3, base_rough));
         let spec_k = tint_k * (1.0 - 0.85 * polish);
         c = diffuse + env_lod_tinted(near, env_lod(rough), spec_k) * f;
+        // Ultra 4 bead-blasted titanium. The broad lobe softens the strip
+        // reflection while a finer, filtered grain stays fixed to the metal.
+        if (abs(in.material - 3.15) < 0.005) {
+            let satin = env_lod_tinted(normalize(near + n * 0.47), env_lod(max(0.54, rough)), 0.16);
+            // Rotate the noise lattice off the case axes so the broad flat
+            // surfaces don't resolve rows of grains in a macro shot.
+            let cells = grain_cell - dot(grain_cell, vec3<f32>(2.0 / 3.0));
+            let fleck = grain_noise(cells * 1.18) - 0.5;
+            let amount = 1.0 - smoothstep(0.6, 1.8, grain_step);
+            let key = env_lod_tinted(near, env_lod(rough), 0.20) * f;
+            let base = env_lod_tinted(n, ENV_LEVELS, 0.20) * in.color * (1.0 - metal);
+            c = ((base + key) * 0.86 + satin * in.color * 0.29) * (1.0 + 0.25 * fleck * amount);
+        }
+        // Light scattered through the moulded walls of the Ocean Band. UV.y
+        // carries the local transmission weight, high at the thin tube rims.
+        if (abs(in.material - 3.4) < 0.005) {
+            let rim = pow(1.0 - min(ndv, 1.0), 2.0);
+            let thin = in.uv.y;
+            let wrap = env_lod_tinted(-n, ENV_LEVELS, 0.18);
+            let scatter = mix(irradiance(n), wrap, 0.38) * sqrt(in.color);
+            let sheen = env_lod_tinted(near, env_lod(rough), 0.10);
+            // The satin skin reflects a narrow light along the rolls. Keep
+            // the transmitted lobe broad and strongest at the bore mouths.
+            let key = 0.62 + 0.44 * ndl;
+            let body = env_lod_tinted(n, ENV_LEVELS, 0.18) * in.color;
+            c = body * key + scatter * (0.14 + 0.43 * thin) + sheen * (0.055 + 0.17 * rim);
+        }
         // A material a third past its kind is an iPhone Pro finish: blasted, anodised aluminium
         // or etched glass, whose colour is its reflectance. These read off fits to Apple's own
         // model under a studio set, in place of the lighting above: how bright the silver
@@ -1550,25 +2047,56 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // A broad directional reflection lobe gives brushed titanium a satin sweep.
         // Other materials keep the existing isotropic shading path.
-        if (in.uv.y < 0.0) {
+        // The measured housing and optics use UV for their local coordinates.
+        let housing = measured_phone && abs(in.material - 3.1) < 0.01;
+        let optics = measured_phone && abs(in.material - 4.1) < 0.15;
+        let watch_grille = abs(in.material - 3.45) < 0.005;
+        let grille = (measured_phone && abs(in.material - 3.2) < 0.01) || watch_grille;
+        let finish_uv = select(in.uv, vec2<f32>(0.0, 1.32), housing);
+        // Fabric and chain links use millimetres along and across the band.
+        // Filter each repeat before it falls below the pixel footprint.
+        let fabric = abs(in.material - 3.47) < 0.005;
+        let chain = abs(in.material - 3.49) < 0.005;
+        let surface = select(finish_uv, vec2<f32>(0.0), optics || grille || fabric || chain);
+        if (fabric) {
+            let thread = in.uv * vec2<f32>(10.0, 13.0);
+            let over = sin(thread.x + 0.75 * sin(thread.y)) * cos(thread.y);
+            let yarn = 0.36 * over + 0.18 * cos(thread.x * 2.0);
+            let visible = 1.0 - smoothstep(0.10, 0.38, perf_step);
+            let fuzz = grain_noise(grain_cell * 0.58) - 0.5;
+            let sheen = 0.08 * pow(1.0 - min(ndv, 1.0), 2.0);
+            c = (diffuse * 1.14 + irradiance(n) * (0.012 + sheen)) *
+                (1.0 + yarn * visible + fuzz * 0.27 * grain_wide);
+        }
+        if (chain) {
+            // Opposite sides of a loop catch the strip light in alternation.
+            let q = in.uv * vec2<f32>(6.4, 8.5);
+            let wave = q.y + 1.65 * sin(q.x);
+            let link = 0.5 + 0.5 * cos(wave);
+            let light = 0.5 + 0.5 * sin(wave + q.x);
+            let visible = 1.0 - smoothstep(0.14, 0.48, perf_step);
+            let wire = (0.27 + 0.85 * link + 1.15 * pow(light, 5.0));
+            c *= mix(0.86, wire, visible);
+        }
+        if (surface.y < 0.0) {
             let axis = normalize(g.model[1].xyz);
             let tangent_raw = axis - n * dot(axis, n);
             let fallback = cross(n, normalize(g.model[0].xyz));
             let tangent = normalize(select(fallback, tangent_raw, dot(tangent_raw, tangent_raw) > 0.01));
-            let spread = 0.18 * abs(in.uv.y);
+            let spread = 0.18 * abs(surface.y);
             let streak = (env_lod_tinted(normalize(near + tangent * spread), env_lod(rough), spec_k)
                         + env_lod_tinted(normalize(near - tangent * spread), env_lod(rough), spec_k)) * 0.5;
             c = diffuse + mix(env_lod_tinted(near, env_lod(rough), spec_k), streak, 0.65) * f;
             let brush = sin(brush_coord * 6.2831853) * sin(brush_coord * 2.3999632);
-            c *= 1.0 + brush * 0.025 * brush_filter * abs(in.uv.y);
+            c *= 1.0 + brush * 0.025 * brush_filter * abs(surface.y);
         }
         // Light also falls off from the lit end of the device to the far one.
         let along = dot(in.world - g.model[3].xyz, l) / size;
         c *= 1.0 + 0.11 * clamp(along, -1.0, 1.0);
         // Blasted metal: a fine grain fixed to the surface. It fades out before its cells get
         // smaller than a pixel, so it shows in a close-up and never shimmers at a distance.
-        let perforated = in.uv.x < -1.5;
-        let grain = select(in.uv.y, 0.5, perforated);
+        let perforated = surface.x < -1.5;
+        let grain = select(surface.y, 0.5, perforated);
         if (grain > 0.0 && grain_fine > 0.0) {
             let id = floor(grain_cell);
             let speck = hash(id.xy + id.z * vec2<f32>(37.0, 17.0)) - 0.5;
@@ -1576,11 +2104,30 @@ fn phone_color(in: VOut) -> vec3<f32> {
         }
         // Grain above 1 is a coarser blast as well (the Duo's spine): soft mottling a few
         // cells wide, which still reads when the whole device is in frame.
-        if (in.uv.y > 1.0 && !perforated && grain_wide > 0.0) {
-            c *= 1.0 + (grain_noise(grain_cell / 3.5) + grain_noise(grain_cell / 1.6) - 1.0) * 0.36 * grain_wide * (in.uv.y - 1.0);
+        if (surface.y > 1.0 && !perforated && grain_wide > 0.0) {
+            c *= 1.0 + (grain_noise(grain_cell / 3.5) + grain_noise(grain_cell / 1.6) - 1.0) * 0.36 * grain_wide * (surface.y - 1.0);
         }
         // Contact shadows baked into the mesh where parts meet.
-        c *= 1.0 - clamp(in.uv.x, 0.0, 1.0);
+        c *= 1.0 - clamp(surface.x, 0.0, 1.0);
+        if (grille) {
+            // Diagonal acoustic weave. Average the wires to a dark tone once
+            // their pitch is smaller than a pixel, including at grazing angles.
+            let weave = cos((in.uv.x + in.uv.y) * 46.0) + cos((in.uv.x - in.uv.y) * 46.0);
+            let resolved = 1.0 - smoothstep(0.025, 0.085, perf_step);
+            if (watch_grille) {
+                let wires = cos(in.uv.x * 41.0) * cos(in.uv.y * 41.0);
+                let visible = 1.0 - smoothstep(0.05, 0.105, perf_step);
+                c = (vec3<f32>(0.008) + c * 0.65) * (1.0 + 0.76 * wires * visible);
+            } else {
+                c *= 0.32 + 0.15 * weave * resolved;
+            }
+        }
+        if (housing) {
+            // Contact shadow under the camera collars. Only the raised rear deck sees it.
+            let rear = -dot(n, normalize(g.model[2].xyz));
+            let gap = max(length(barrel_offset(in.uv)) - 7.25, 0.0);
+            c *= 1.0 - smoothstep(0.55, 0.95, rear) * (0.39 * exp(-gap * 2.7) + 0.16 * exp(-gap * 0.55));
+        }
         // Printed laptop key legends: soften peak white once strokes drop below a pixel so small
         // glyphs stay smooth at full-frame distance while remaining crisp bright white up close.
         if (g.laptop_hinge.z > 0.5 && metal < 0.05 && min(in.color.r, min(in.color.g, in.color.b)) > 0.5) {
@@ -1590,10 +2137,26 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // Round holes through the sheet, one per pitch, dark inside. Finer than a pixel they
         // become the tone they average to, so a far-off vent is an even grey and never shimmers.
         if (perforated) {
-            let q = vec2<f32>(fract(-in.uv.x) - 0.5, in.uv.y - 0.5);
-            let radius = 0.3;
-            let drawn = 1.0 - smoothstep(radius - perf_step * 0.6, radius + perf_step * 0.6, length(q));
-            let hole = mix(0.297, drawn, 1.0 - smoothstep(0.3, 0.75, perf_step));
+            let speaker = g.laptop_hinge.z > 0.5;
+            let q = vec2<f32>(fract(-in.uv.x) - 0.5, select(in.uv.y, fract(in.uv.y), speaker) - 0.5);
+            let radius = select(0.30, 0.255, speaker);
+            let step_size = select(perf_step, max(fwidth_uv.x, fwidth_uv.y), speaker);
+            let aa = max(0.001, step_size * select(0.6, 0.44, speaker));
+            let drawn = 1.0 - smoothstep(radius - aa, radius + aa, length(q));
+            var average = 0.297;
+            if (speaker) {
+                // At a shallow angle the rows merge before their columns do.
+                // Integrate a circular bore along the compressed axis so some
+                // texture survives without sparkling on the moving deck.
+                let x = select(q.y, q.x, fwidth_uv.x < fwidth_uv.y);
+                let chord = 2.0 * sqrt(max(radius * radius - x * x, 0.0));
+                let fine = 1.0 - smoothstep(0.14, 0.63, min(fwidth_uv.x, fwidth_uv.y));
+                average = mix(0.204, chord, fine);
+                if (abs(in.material - 3.1) < 0.01) {
+                    c *= 0.72 + 0.16 * in.uv.y / 138.0;
+                }
+            }
+            let hole = mix(average, drawn, 1.0 - smoothstep(0.3, select(0.75, 0.82, speaker), step_size));
             c = mix(c, vec3<f32>(0.0015), hole);
         }
         // Behind glass: the flat sapphire pane over a camera reflects the studio sharply, in one
@@ -1622,11 +2185,40 @@ fn phone_color(in: VOut) -> vec3<f32> {
             // Dual-stage optical AR coating reflections: a cool violet outer element sheen and a
             // deeper curved emerald-cyan caustic from the internal glass group. On measured phones
             // restrict this to the glossy curved optical elements so matte dark baffles stay jet black.
-            let ar_k = select(1.0, smoothstep(0.30, 0.08, in.pbr.y), measured_phone);
+            let ar_k = select(1.0, 1.0 - smoothstep(0.08, 0.30, in.pbr.y), measured_phone);
             let inner1 = normalize(pane * 0.92 + n * 0.40);
             let inner2 = normalize(pane * 0.78 - n * 0.35);
             c += env_lod_tinted(reflect(-v, inner1), env_lod(0.09), cover_wash) * vec3<f32>(0.38, 0.48, 0.95) * (0.008 * ar_k);
             c += env_lod_tinted(reflect(-v, inner2), env_lod(0.14), cover_wash) * vec3<f32>(0.30, 0.85, 0.65) * (0.007 * ar_k);
+            if (optics && in.material < 4.1) {
+                // Two curved elements beneath the planar sapphire. Their opposing
+                // curvatures move the coloured reflections apart as the device turns.
+                let q = barrel_offset(in.uv) / 6.43;
+                let rad = length(q);
+                let aa = max(optic_aa / 6.43, 0.002);
+                let axis_x = normalize(g.model[0].xyz);
+                let axis_y = normalize(g.model[1].xyz);
+                let xy = select(q, vec2<f32>(-q.y, q.x), g.phone.x > g.phone.y);
+                let slope = axis_x * xy.x + axis_y * xy.y;
+                let outer = reflect(-v, normalize(pane + slope * 0.84));
+                let inner = reflect(-v, normalize(pane - slope * 1.35));
+                let blue = env_lod_tinted(outer, env_lod(0.055), 0.0) * vec3<f32>(0.009, 0.017, 0.044);
+                let green = env_lod_tinted(inner, env_lod(0.085), 0.0) * vec3<f32>(0.006, 0.028, 0.023);
+                let opening = 1.0 - smoothstep(0.41 - aa, 0.49 + aa, rad);
+                let sheen = blue + green;
+                c += opening * sheen / (vec3<f32>(1.0) + sheen / 0.115);
+                // The fine annular ridges of the black baffle fade to their mean at distance.
+                let detail = 1.0 - smoothstep(0.018, 0.065, aa);
+                let baffle = smoothstep(0.48, 0.56, rad) * (1.0 - smoothstep(0.86, 0.94, rad));
+                c += vec3<f32>(baffle * (0.0025 + 0.002 * cos(94.25 * rad) * detail));
+            } else if (optics) {
+                // Fresnel diffuser above the warm flash emitter.
+                let rad = length(in.uv);
+                let grooves = cos(rad * 75.4) * (1.0 - smoothstep(0.03, 0.095, optic_aa));
+                let emitter = 1.0 - smoothstep(0.26, 0.42, rad);
+                c += vec3<f32>(1.0, 0.87, 0.61) * (0.14 + 0.22 * emitter + 0.07 * grooves)
+                   * (1.0 - smoothstep(0.83, 0.98, rad)) * (0.35 + 0.65 * ndp);
+            }
         }
     } else if (in.material < 0.5) {
         // Brushed metal frame.
@@ -1638,7 +2230,14 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // sparkles along the glass-to-rail join.
         let front_axis = normalize(g.model[2].xyz);
         let face_n = select(-front_axis, front_axis, dot(front_axis, v) >= 0.0);
-        let glass_n = normalize(mix(face_n, n, 0.35));
+        let sapphire_pane = abs(in.material - 1.25) < 0.005;
+        let watch_crystal = abs(in.material - 1.2) < 0.01 || sapphire_pane;
+        let lidar = abs(in.material - 1.1) < 0.01;
+        let phone_edge = g.laptop_hinge.w < -0.5 && !lidar;
+        // The Duo body is drawn with the inner panel's globals. Its outer
+        // glass can face the opposite way from the whole-device axis.
+        let duo = g.style.z > 0.5;
+        let glass_n = normalize(mix(face_n, n, select(0.35, 1.0, watch_crystal || phone_edge || duo)));
         let glass_r = reflect(-v, glass_n);
         let glass_ndv = max(dot(glass_n, v), 0.0);
         let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
@@ -1663,6 +2262,25 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // the glass sees the dim room, 50 under a light, past 100 where it turns edge-on.
         let ceiling = select(mix(0.016, 0.0042, deep), 0.2, display);
         c = vec3<f32>(select(mix(0.0035, 0.0012, deep), 0.0022, display)) + glass_refl / (vec3<f32>(1.0) + glass_refl / ceiling);
+        if (duo) {
+            c = vec3<f32>(0.004, 0.0045, 0.0055) + duo_cover_glass(near, glass_ndv);
+        } else if (sapphire_pane) {
+            c = vec3<f32>(0.0009) + sapphire(near, glass_ndv, glass_rough);
+        } else if (watch_crystal || phone_edge) {
+            // Keep face-on black ink deep, let the rolled edge mirror a studio strip.
+            let roll = 1.0 - max(dot(face_n, n), 0.0);
+            let edge = smoothstep(0.005, 0.16, roll);
+            let reflected = env_lod_tinted(near, env_lod(glass_rough), 0.06) * f;
+            let strength = select(0.55, 0.94, watch_crystal);
+            c += strength * edge * reflected / (vec3<f32>(1.0) + reflected / 0.40);
+        } else if (lidar) {
+            let rad = length(in.uv);
+            let window = 1.0 - smoothstep(0.78, 0.94, rad);
+            let pupil = 1.0 - smoothstep(0.35 - optic_aa, 0.35 + optic_aa, rad);
+            let rim = 1.0 - smoothstep(0.015, 0.045 + optic_aa, abs(rad - 0.89));
+            c = vec3<f32>(0.003, 0.003, 0.005) + window * vec3<f32>(0.007, 0.006, 0.012) * (1.0 - pupil)
+              + vec3<f32>(0.021 * rim) + glass_refl / (vec3<f32>(1.0) + glass_refl / 0.075);
+        }
     } else {
         // Back: dark satin glass.
         let albedo = vec3<f32>(0.03, 0.032, 0.036);
@@ -1826,37 +2444,131 @@ fn highlight_layer(d: vec2<f32>, base: vec3<f32>, aa: f32) -> vec3<f32> {
     return c;
 }
 
+// Intersect the reflected view ray with the opposite OLED. Work in units
+// of one leaf width, with +x pointing out from the hinge on either side.
+// Return reflected light and the fraction of the studio hidden by the leaf.
+fn duo_bounce(in: VOut, ray: vec3<f32>, ndv: f32, d: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+    let pos = vec2<f32>(in.pbr.y, in.color.x);
+    let px = dpdx(pos);
+    let py = dpdy(pos);
+    let wx = dpdx(in.world);
+    let wy = dpdy(in.world);
+    let det = px.x * py.y - px.y * py.x;
+    let side = sign(pos.x);
+    let half_bend = g.style.w;
+    // Avoid reintroducing masked content through the downsampled video.
+    if (g.censor_params.x > 0.0 || abs(det) < 1e-12 || abs(in.pbr.x) < 1.0 || half_bend < 0.02) {
+        return vec4<f32>(0.0);
+    }
+    // This same basis also works in portrait and in the mirrored floor pass.
+    let across = normalize((wx * py.y - wy * px.y) * sign(det));
+    let up = normalize((wy * px.x - wx * py.x) * sign(det));
+    let outward = side * dot(ray, across);
+    let co = 2.0 * half_bend * half_bend - 1.0; // cosine of the opening angle
+    let si = sqrt(max(0.0, 1.0 - co * co));
+    let facing = ndv * co - outward * si;
+    if (facing <= 0.0) { return vec4<f32>(0.0); }
+    let gap = in.color.z;
+    let t = (abs(pos.x) * si + gap * (1.0 + co)) / facing;
+    let along = (abs(pos.x) + t * outward) * co + (t * ndv - gap) * si;
+    let hit = vec2<f32>(-side * along, pos.y + t * dot(ray, up) * in.color.y);
+    let border = min(min(along, 1.0 - along), 1.0 - abs(hit.y));
+    if (border <= 0.0) { return vec4<f32>(0.0); }
+
+    // Extrapolate the recording's affine UV map across the unfolded sheet.
+    // This includes the current crop, scroll and any in-progress rotation.
+    let delta = hit - pos;
+    let uv = d + (dx * dot(delta, vec2<f32>(py.y, -py.x)) + dy * dot(delta, vec2<f32>(-px.y, px.x))) / det;
+    let asleep = saturate(g.style.y + g.bg_params.w * smoothstep(-0.88, 0.06, hit.x));
+    let coverage = smoothstep(0.0, 0.07, border) * smoothstep(1.0, 1.6, abs(in.pbr.x))
+        * smoothstep(0.02, 0.35, facing) * smoothstep(0.02, 0.28, half_bend);
+    if (asleep >= 1.0) { return vec4<f32>(0.0, 0.0, 0.0, coverage); }
+    // small_tex is already in display orientation. Spread the reflection
+    // with travel distance so tiny moving text doesn't sparkle in the glass.
+    let radius = 0.004 + 0.008 * min(t, 1.0);
+    let offset = radius * vec2<f32>(1.0 / max(g.bg_params.z, 0.1), 1.0);
+    var light = textureSampleLevel(small_tex, video_samp, uv, 0.0).rgb * 0.36;
+    for (var i = 0; i < 4; i++) {
+        let corner = vec2<f32>(f32(i & 1), f32(i >> 1)) * 2.0 - 1.0;
+        light += textureSampleLevel(small_tex, video_samp, uv + offset * corner, 0.0).rgb * 0.16;
+    }
+    return vec4<f32>(light * (1.0 - asleep) * coverage, coverage);
+}
+
 fn screen_color(in: VOut) -> vec3<f32> {
-    let d = (in.uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
-    // The video has no mipmaps, so when the screen is drawn smaller than the video (most
-    // exports) plain bilinear sampling skips texels and fine text shimmers. Average a 3x3 grid
-    // across this pixel's footprint instead (a box filter); when magnified the taps collapse
-    // onto one bilinear sample.
+    // Remap through optional screen chrome content viewport (default 0,0,1,1 = identity).
+    let content_uv = (in.uv - g.chrome_rect.xy) / max(g.chrome_rect.zw, vec2<f32>(1e-4));
+    let inside_content = content_uv.x >= 0.0 && content_uv.x <= 1.0 && content_uv.y >= 0.0 && content_uv.y <= 1.0;
+    let d = (content_uv - 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+    // Derivatives must stay in uniform control flow for WGSL.
     let dx = dpdx(d);
     let dy = dpdy(d);
+    let v_uv = video_uv(d);
+    let v_dx = dpdx(v_uv);
+    let v_dy = dpdy(v_uv);
+    let aa_screen = length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0)));
+    let tex_size = vec2<f32>(textureDimensions(video_tex));
+    let footprint = max(length(v_dx * tex_size), length(v_dy * tex_size));
     var c = vec3<f32>(0.0);
-    for (var j = 0; j < 3; j++) {
-        for (var i = 0; i < 3; i++) {
-            let o = vec2<f32>(f32(i), f32(j)) / 3.0 - 1.0 / 3.0;
-            c += textureSampleLevel(video_tex, video_samp, video_uv(d + dx * o.x + dy * o.y), 0.0).rgb;
+    if (footprint < 1.0 && g.screen_fx.x > 0.001) {
+        // Close-up magnification: smooth edge-tightening reconstruction + 5-tap output-scale
+        // perceptual Contrast-Adaptive Sharpening (CAS), strictly clamped to [mn, mx] so UI text
+        // and icons stay crisp on tap-zooms and macro shots with zero haloing or pixelation.
+        let sharpen = clamp(g.screen_fx.x, 0.0, 1.0);
+        let mag = smoothstep(1.0, 0.55, footprint);
+        let strength = sharpen * mag;
+        let inv_tex = 1.0 / max(tex_size, vec2<f32>(1.0));
+        // Gentle sub-texel ramp tightening keeps diagonal 3D edges smooth while removing soft
+        // bilinear haze on magnified UI typography.
+        let tp = v_uv * tex_size - 0.5;
+        let ti = floor(tp);
+        let tf = fract(tp);
+        let band = mix(1.0, max(footprint * 1.55, 0.44), strength);
+        let tf_lin = clamp((tf - 0.5) / band + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+        let tf_s = mix(tf_lin, tf_lin * tf_lin * (3.0 - 2.0 * tf_lin), 0.35 * strength);
+        let uv_c = clamp((ti + tf_s + 0.5) * inv_tex, vec2<f32>(0.0), vec2<f32>(1.0));
+        // Sample the 5-tap CAS cross at output-pixel scale (capped within one source texel).
+        let px_step = clamp(vec2<f32>(length(v_dx), length(v_dy)) * 1.15, inv_tex * 0.35, inv_tex * 0.85);
+        let e = textureSampleLevel(video_tex, video_samp, uv_c, 0.0).rgb;
+        let b = textureSampleLevel(video_tex, video_samp, clamp(uv_c + vec2<f32>(0.0, -px_step.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        let d_t = textureSampleLevel(video_tex, video_samp, clamp(uv_c + vec2<f32>(-px_step.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        let f = textureSampleLevel(video_tex, video_samp, clamp(uv_c + vec2<f32>(px_step.x, 0.0), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        let h = textureSampleLevel(video_tex, video_samp, clamp(uv_c + vec2<f32>(0.0, px_step.y), vec2<f32>(0.0), vec2<f32>(1.0)), 0.0).rgb;
+        let eg = to_srgb(max(e, vec3<f32>(0.0)));
+        let bg = to_srgb(max(b, vec3<f32>(0.0)));
+        let dg = to_srgb(max(d_t, vec3<f32>(0.0)));
+        let fg = to_srgb(max(f, vec3<f32>(0.0)));
+        let hg = to_srgb(max(h, vec3<f32>(0.0)));
+        let mn = min(eg, min(min(bg, hg), min(dg, fg)));
+        let mx = max(eg, max(max(bg, hg), max(dg, fg)));
+        let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3<f32>(1e-5)), vec3<f32>(0.0), vec3<f32>(1.0)));
+        let peak = -0.21 * strength;
+        let w = amp * peak;
+        let sharp_s = clamp((eg + w * (bg + dg + fg + hg)) / max(1.0 + 4.0 * w, vec3<f32>(1e-4)), mn, mx);
+        c = to_linear(sharp_s);
+    } else {
+        // The video has no mipmaps, so when the screen is drawn smaller than the video (most
+        // exports) plain bilinear sampling skips texels and fine text shimmers. Average a 3x3 grid
+        // across this pixel's footprint instead (a box filter).
+        for (var j = 0; j < 3; j++) {
+            for (var i = 0; i < 3; i++) {
+                let o = vec2<f32>(f32(i), f32(j)) / 3.0 - 1.0 / 3.0;
+                c += textureSampleLevel(video_tex, video_samp, video_uv(d + dx * o.x + dy * o.y), 0.0).rgb;
+            }
         }
+        c /= 9.0;
     }
-    c /= 9.0;
-    // How far asleep the screen is here. The iPhone Duo's inner display goes a half at a time:
-    // the second half is `bg_params.w` further asleep than the first (4 more than that when
-    // the hinge lies across the picture).
-    let across = g.bg_params.w > 2.0;
-    // (No line down the hinge between a half that's soft and one that's sharp: the soft half
-    // comes into focus across its own width, softest at its far edge.)
-    let second = smoothstep(-0.44, 0.03, select(in.uv.x - 0.5, 0.5 - in.uv.y, across));
-    let sleep = clamp(g.style.y + (g.bg_params.w - select(0.0, 4.0, across)) * second, 0.0, 1.0);
+    // Duo inner glass carries physical distance in bend and leaf half-widths.
+    // The soft edge stays on the swinging leaf even as the recording rotates.
+    let second = smoothstep(-0.88, 0.06, in.pbr.y);
+    let sleep = clamp(g.style.y + g.bg_params.w * second, 0.0, 1.0);
     // Going to sleep, and waking, the picture goes soft before it goes dark: a disc of samples,
     // most of the weight at its middle. Spread wide, samples of the picture itself show as so
     // many faint copies of it (a weave, over a grid of small things), so as the disc widens
     // they're taken from the picture averaged small instead (`small_tex`, for these screens),
     // where each is already an area of it.
     if (sleep > 0.004 && sleep < 0.996) {
-        let reach = 0.042 * smoothstep(0.0, 0.55, sleep);
+        let reach = 0.028 * smoothstep(0.04, 0.72, sleep);
         let small = smoothstep(0.006, 0.016, reach);
         let wide = vec2<f32>(1.0 / max(g.bg_params.z, 1e-3), 1.0);
         var soft = vec3<f32>(0.0);
@@ -1878,10 +2590,21 @@ fn screen_color(in: VOut) -> vec3<f32> {
         }
         c = soft / total;
     }
-    c = censor_layer(d, c);
-    c = touch_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
-    c = pointer_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
-    c = highlight_layer(d, c, length(fwidth(d * vec2<f32>(g.bg_params.z, 1.0))));
+    if (inside_content) {
+        c = censor_layer(d, c);
+        c = touch_layer(d, c, aa_screen);
+        c = pointer_layer(d, c, aa_screen);
+        c = highlight_layer(d, c, aa_screen);
+    } else {
+        c = vec3<f32>(0.0);
+    }
+    if (g.screen_fx.y > 0.5) {
+        let ch = textureSampleLevel(chrome_tex, video_samp, in.uv, 0.0);
+        if (ch.a > 1e-4) {
+            let ch_lin = to_linear(clamp(ch.rgb / ch.a, vec3<f32>(0.0), vec3<f32>(1.0)));
+            c = mix(c, ch_lin, ch.a);
+        }
+    }
     if (g.refl.z > 0.5) { return mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep); }
     let n = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
@@ -1893,9 +2616,8 @@ fn screen_color(in: VOut) -> vec3<f32> {
     let room = 2.0;
     let b = dot(at, r);
     let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + room * room, 0.0)) - b));
-    let nano = clamp(g.style.z, 0.0, 1.0);
-    let crease = abs(g.style.w);
-    let crease_horiz = g.style.w < 0.0;
+    let inner_pane = g.style.z > 0.5;
+    let crease = g.style.w;
     // How much of the glass's reflection shows over the picture: a lit screen outshines the room
     // in its glass, and over a dark app what's left reads as a grey haze (round the Dynamic
     // Island, where the studio's light lands), so it's faint there and fainter over black. Asleep,
@@ -1910,31 +2632,68 @@ fn screen_color(in: VOut) -> vec3<f32> {
     c = mix(c, vec3<f32>(0.004, 0.0045, 0.0055), sleep);
     // A folding display seen from well off its face (a leaf mid-swing) gives less light the
     // further round it turns: the leaf darkens as it goes, as it would in a room.
-    if (nano > 0.5 || g.style.z < -0.5) {
+    if (abs(g.style.z) > 0.5) {
         c *= mix(0.22, 1.0, smoothstep(0.05, 0.8, max(dot(n, v), 0.0)));
     }
-    // Subtle physical fold-valley ambient occlusion along the hinge crease when bent in Book/Tabletop.
-    if (crease > 0.001) {
-        let fold_axis = select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz);
-        let valley = exp(-fold_axis * fold_axis / 0.0022);
-        c *= 1.0 - valley * crease * 0.11;
+    // Only the flexible strip turns sharply. Occlusion spreads out from
+    // the valley as the leaves approach one another. Use the actual surface
+    // normals for the moving highlight, softened in the crease.
+    let distance_to_hinge = abs(in.pbr.x);
+    let bend = (1.0 - smoothstep(0.45, 1.15, distance_to_hinge)) * crease;
+    if (crease > 0.0) {
+        let width = 0.70 + 1.35 * crease;
+        let valley = exp(-distance_to_hinge * distance_to_hinge / (width * width));
+        let grazing = 1.0 - clamp(dot(n, v), 0.0, 1.0);
+        c *= 1.0 - valley * crease * (0.19 + 0.16 * grazing);
     }
-    // Ceramic Shield 2 glossy outer glass vs. Apple Nano-Texture matte inner folding OLED:
-    // nano-texture scatters studio highlights into a wider, softer satin sheen with lower glare.
-    // Across the bend the glass turns through the whole fold angle in a few millimetres: a sharp
-    // reflection there squeezes the studio's lights into a bright line down the hinge. The bend
-    // scatters instead, so one half's reflection runs softly into the other's.
-    var bend = 0.0;
-    if (crease > 0.001) {
-        bend = smoothstep(0.045, 0.02, abs(select(in.uv.x - 0.5, in.uv.y - 0.5, crease_horiz))) * min(crease * 5.0, 1.0);
+    let rough = 0.035;
+    let f0 = select(0.018, 0.013, inner_pane);
+    let refl_gain = select(0.42, 0.30, inner_pane);
+    let sapphire_pane = abs(in.material - 1.25) < 0.005;
+    let ndv = saturate(dot(n, v));
+    var spec_env: vec3<f32>;
+    if (g.style.z < -0.5) {
+        spec_env = duo_cover_glass(near, ndv) * mix(0.65, 1.0, sleep);
+    } else if (inner_pane) {
+        let bounce = duo_bounce(in, r, ndv, d, dx, dy);
+        // As the leaf swings past the camera, its glass catches a narrow
+        // studio highlight. Ease back to a soft finish as the phone opens.
+        let swing = smoothstep(0.0, 0.65, crease) * (0.38 + 0.62 * smoothstep(0.05, 0.7, 1.0 - ndv));
+        let rim = pow(1.0 - ndv, 3.0);
+        let gloss = mix(0.24, 0.066, swing);
+        let room_light = env_lod_tinted(near, env_lod(mix(gloss, 0.42, bend)), 0.12);
+        let scatter = room_light * (0.003 + 0.09 * rim + 0.008 * bend + swing * (0.015 + 0.34 * rim));
+        let limit = 0.012 + 0.065 * rim + 0.015 * bend + swing * (0.085 + 0.24 * rim);
+        let studio = scatter / (vec3<f32>(1.0) + scatter / limit);
+        let reflectance = 0.09 + 0.66 * (1.0 - ndv) * (1.0 - ndv);
+        spec_env = studio * (1.0 - bounce.a) + bounce.rgb * reflectance;
+    } else if (sapphire_pane) {
+        spec_env = sapphire(near, dot(n, v), 0.035);
+    } else {
+        spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
     }
-    let rough = mix(mix(0.035, 0.24, nano), 0.8, bend);
-    let f0 = mix(0.018, 0.013, nano);
-    let refl_gain = mix(0.42, 0.30, nano);
-    let spec_env = min(env_lod_at(near, env_lod(rough)) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain, vec3<f32>(glass_most)) * glass;
+    if (g.limb_n.x > 0.5) {
+        let p_own = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+        // A fingertip close to the glass shades it: tight and dark where it touches.
+        let close = limb_near(p_own, 0.16);
+        c *= 1.0 - 0.36 * close * close;
+        // And the glass mirrors the finger in place of the room behind it.
+        var seen = 0.0;
+        let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
+        let count = i32(g.limb_n.x + 0.5);
+        for (var i = 0; i < 36; i++) {
+            if (i >= count) { break; }
+            if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
+            let h = limb_ray(p_own, r_own, i);
+            seen = max(seen, 1.0 - smoothstep(-0.006, 0.006 + 0.08 * h.y + select(0.0, 0.1, inner_pane), h.x));
+        }
+        spec_env = mix(spec_env, irradiance(-n) * vec3<f32>(0.62, 0.42, 0.34) * fresnel(max(dot(n, v), 0.0), f0) * refl_gain * glass, seen);
+    }
     c += spec_env;
-    let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * mix(0.018, 0.009, nano);
-    c += vec3<f32>(sheen * glass);
+    // The foldable's sheen comes from the room reflected in its curved
+    // surface. A sweep painted into video UVs would spin with the content.
+    let sheen = smoothstep(0.32, 0.0, abs(in.uv.x * 0.62 - in.uv.y + 0.24)) * select(0.018, 0.0, abs(g.style.z) > 0.5);
+    if (!sapphire_pane) { c += vec3<f32>(sheen * glass); }
     return c;
 }
 
@@ -2076,23 +2835,31 @@ fn vs_shadow_stage(in: VIn) -> @builtin(position) vec4<f32> {
 // 24-tap rotated Vogel-disk hardware PCF shadow lookup (returns 0 in shadow .. 1 fully lit).
 fn stage_shadow(world_pos: vec3<f32>, n: vec3<f32>, l: vec3<f32>, frag: vec2<f32>) -> f32 {
     let ndl = max(dot(n, l), 0.0);
-    let biased = world_pos + n * (0.008 + 0.016 * (1.0 - ndl)) + l * 0.006;
+    let biased = world_pos + n * (0.004 + 0.009 * (1.0 - ndl)) + l * 0.004;
     let lp = g.light_vp * vec4<f32>(biased, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     let depth = ndc.z;
     // Softly fade outside the orthographic shadow frustum so distant walls stay cleanly lit.
-    let in_bounds = step(0.01, uv.x) * step(uv.x, 0.99) * step(0.01, uv.y) * step(uv.y, 0.99) * step(0.0, depth) * step(depth, 0.999);
+    let edge = min(uv, vec2<f32>(1.0) - uv);
+    let in_bounds = smoothstep(0.008, 0.065, min(edge.x, edge.y)) * step(0.0, depth) * step(depth, 0.999);
     let rot = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
     // Penumbra radius in shadow-map UV (~10.5 texels on 2048 -> silky architectural softbox/window penumbra).
     let radius = 0.0050;
+    // Compare each tap at the receiver's own depth. A single reference depth casts a
+    // shadow from the tabletop onto itself, especially in the low golden-hour light.
+    let axes = transpose(mat3x3<f32>(g.light_vp[0].xyz, g.light_vp[1].xyz, g.light_vp[2].xyz));
+    let normal = vec3<f32>(dot(n, axes[0]), dot(n, axes[1]), dot(n, axes[2]));
+    let scale = vec2<f32>(dot(axes[0], axes[0]), dot(axes[1], axes[1]));
+    let gradient = normal.xy * dot(axes[2], axes[2]) / (scale * max(-normal.z, 0.012));
+    let depth_gradient = gradient * vec2<f32>(2.0, -2.0);
     var acc = 0.0;
     for (var i = 0; i < 24; i++) {
         let r = sqrt((f32(i) + 0.5) / 24.0) * radius;
         let a = f32(i) * 2.3999632 + rot;
         let off = vec2<f32>(cos(a), sin(a)) * r;
         let suv = clamp(uv + off, vec2<f32>(0.001), vec2<f32>(0.999));
-        acc += textureSampleCompareLevel(shadow_map, shadow_samp, suv, depth);
+        acc += textureSampleCompareLevel(shadow_map, shadow_samp, suv, depth + dot(depth_gradient, off));
     }
     return mix(1.0, acc / 24.0, in_bounds);
 }
@@ -2213,7 +2980,7 @@ fn ridged_fbm(p_in: vec2<f32>) -> f32 {
 
 // Architectural solid-timber plank wood grain: cathedral rings + crisp longitudinal fibers +
 // open pores + medullary rays + micro-bevelled plank seams.
-fn wood_grain(p: vec2<f32>, grain_scale: f32) -> vec3<f32> {
+fn wood_grain(p: vec2<f32>, grain_scale: f32, footprint: f32) -> vec3<f32> {
     let plank_w = 0.68;
     let plank_id = floor(p.y / plank_w);
     let plank_v = fract(p.y / plank_w);
@@ -2230,9 +2997,16 @@ fn wood_grain(p: vec2<f32>, grain_scale: f32) -> vec3<f32> {
     let fibers = noise2(vec2<f32>(q.x * 7.5, q.y * 54.0));
     let vessels = smoothstep(0.68, 0.94, noise2(vec2<f32>(q.x * 16.0, q.y * 120.0)));
     let rays = noise2(vec2<f32>(q.x * 32.0, q.y * 6.0)) * 0.08;
-    let grain = clamp(sharp * 0.48 + fine_rings * 0.16 + fibers * 0.24 + rays - vessels * 0.26, 0.0, 1.0);
+    // Suppress subpixel pores first and retain long bands through a camera move.
+    let pores = 1.0 - smoothstep(0.0008, 0.0042, footprint * grain_scale);
+    let detail = 1.0 - smoothstep(0.003, 0.016, footprint * grain_scale);
+    let grain = clamp(0.23 + sharp * 0.48 + (fine_rings - 0.5) * 0.16 * detail
+        + ((fibers - 0.5) * 0.24 - vessels * 0.26) * pores + (rays - 0.04) * detail, 0.0, 1.0);
     let plank_tone = hash(vec2<f32>(plank_id, 13.7));
-    return vec3<f32>(grain, seam, plank_tone);
+    let band = 1.0 - smoothstep(0.009, 0.045, footprint * grain_scale);
+    let broad = noise2(q * vec2<f32>(1.4, 0.29));
+    let tone = mix(0.42 + (broad - 0.5) * 0.21, grain, 0.33 + 0.44 * band);
+    return vec3<f32>(tone, mix(0.95, seam, 0.30 + 0.70 * band), plank_tone);
 }
 
 // Coherent 3D architectural window sunbeam / gobo light projected along a raking sun ray onto both
@@ -2281,12 +3055,15 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     let lp = in.local;
     let wall_z = g.stage.y;
     let dark_theme = (kind == 2u || kind == 4u || kind == 6u);
-    let has_lamp = g.stage.w > 0.5;
+    let has_lamp = g.desk_lamp.w > 0.0;
 
     // Anti-aliasing fade for fine procedural micro-detail so distant pixels never shimmer.
     let fw = length(fwidth(lp.xz));
     let fw_xy = length(fwidth(lp.xy));
     let fine_aa = 1.0 - smoothstep(0.012, 0.055, fw);
+    let micro_aa = 1.0 - smoothstep(0.002, 0.011, fw);
+    let cup = g.contacts[2].bounds;
+    let cup_radius = length(lp.xz - cup.xy) / max(cup.z, 0.001);
     let wall_aa = 1.0 - smoothstep(0.015, 0.065, fw_xy);
 
     // STAGE_LAMP_GLOW (14.0): warm HDR tungsten bulb diffuser inside the architectural desk lamp.
@@ -2296,7 +3073,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         if (mood == 1u) { glow_gain = 1.25; }
         else if (mood == 2u) { glow_gain = 3.00; }
         else if (mood == 3u) { glow_gain = 4.00; }
-        let warm = vec3<f32>(1.00, 0.74, 0.40) * glow_gain;
+        let warm = vec3<f32>(1.00, 0.74, 0.40) * glow_gain * (0.61 + 0.39 * abs(dot(n, v)));
         return vec4<f32>(warm, 1.0);
     }
 
@@ -2309,9 +3086,29 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     var wall_ao_mul = 1.0;
     var sss_col = vec3<f32>(0.0);
 
-    if (in.material > 18.5) {
+    if (in.material > 23.5) {
+        // Touch ID sensor glass.
+        albedo = select(vec3<f32>(0.63, 0.64, 0.65), vec3<f32>(0.018, 0.020, 0.024), dark_theme);
+        rough = 0.22;
+    } else if (in.material > 22.5) {
+        // Black gasket around each key and the inside of the USB-C socket.
+        albedo = select(vec3<f32>(0.095), vec3<f32>(0.003), dark_theme);
+        rough = 0.85;
+        f0 = 0.008;
+    } else if (in.material > 21.5) {
+        // Silver anodised aluminium exposed between the black keys.
+        albedo = select(vec3<f32>(0.49, 0.51, 0.54), vec3<f32>(0.72, 0.75, 0.80), dark_theme);
+        rough = 0.43;
+        metal = 0.38;
+    } else if (in.material > 20.5) {
+        albedo = select(vec3<f32>(0.065), vec3<f32>(0.64), dark_theme);
+        rough = 0.68;
+    } else if (in.material > 19.5) {
+        albedo = mix(vec3<f32>(0.052, 0.026, 0.010), vec3<f32>(0.06, 0.092, 0.022), smoothstep(0.46, 1.38, lp.y));
+        rough = 0.78;
+    } else if (in.material > 18.5) {
         // STAGE_SHELF (19.0): floating architectural timber or honed slate wall shelf.
-        let w = wood_grain(lp.xz * 1.4, 1.1);
+        let w = wood_grain(lp.xz * 1.4, 1.1, fw);
         if (kind == 3u) {
             albedo = mix(vec3<f32>(0.32, 0.23, 0.145), vec3<f32>(0.50, 0.39, 0.27), w.x);
             rough = 0.52;
@@ -2348,15 +3145,27 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             accent_col = vec3<f32>(0.72, 0.54, 0.34);
         }
         // Minimalist geometric architectural arch + offset horizon circle + line composition
-        let arch_d = max(abs(u.x - 0.48) - 0.24, max(u.y - 0.52, 0.14 - u.y));
-        let arch_top = length((u - vec2<f32>(0.48, 0.52)) * vec2<f32>(1.0, 0.78)) - 0.24;
-        let in_arch = 1.0 - smoothstep(-0.008, 0.008, min(arch_d, select(1.0, arch_top, u.y >= 0.52)));
+        let arch_top = length(vec2<f32>(u.x - 0.48, max(0.0, u.y - 0.52) * 1.36)) - 0.24;
+        let in_arch = 1.0 - smoothstep(-0.008, 0.008, max(0.14 - u.y, arch_top));
         let in_block = step(0.14, u.x) * step(u.x, 0.86) * step(0.12, u.y) * step(u.y, 0.24);
         let in_orb = 1.0 - smoothstep(0.105, 0.115, length((u - vec2<f32>(0.66, 0.73)) * vec2<f32>(1.0, 1.28)));
         var col = bg_col;
         col = mix(col, accent_col, in_block * 0.75);
         col = mix(col, arch_col, in_arch);
         col = mix(col, orb_col, in_orb);
+        // Horizontal layers of ink for the oak and loft prints, a single eclipse for the dark rooms.
+        if (kind == 3u || kind == 5u) {
+            let sun = 1.0 - smoothstep(0.194, 0.204, length((u - vec2<f32>(0.60, 0.61)) * vec2<f32>(1.0, 1.36)));
+            let far = 1.0 - smoothstep(0.0, 0.009, u.y - 0.40 - 0.14 * sin(u.x * 4.6 + 1.2));
+            let near = 1.0 - smoothstep(0.0, 0.009, u.y - 0.21 - 0.12 * sin(u.x * 4.4 - 2.1));
+            let hills = select(vec3<f32>(0.085, 0.14, 0.12), vec3<f32>(0.20, 0.083, 0.047), kind == 5u);
+            col = mix(mix(mix(bg_col, arch_col, sun), accent_col, far), hills, near);
+        } else if (kind == 4u || kind == 6u) {
+            let r = length((u - vec2<f32>(0.5, 0.56)) * vec2<f32>(1.0, 1.36));
+            col = mix(bg_col, vec3<f32>(0.022, 0.025, 0.03), 1.0 - smoothstep(0.31, 0.32, r));
+            col = mix(col, orb_col, 1.0 - smoothstep(0.005, 0.012, abs(r - 0.32)));
+            col = mix(col, accent_col, 1.0 - smoothstep(0.25, 0.26, u.y));
+        }
         albedo = col + paper;
         rough = 0.88;
         f0 = 0.025;
@@ -2364,18 +3173,18 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         // STAGE_FOLIAGE (17.0): sculpted botanical leaves with midrib vein, lateral veins & backlit SSS.
         let across = abs(in.uv.x - 0.5) * 2.0; // 0 at midrib .. 1 at blade margin
         let along = in.uv.y;
-        let midrib = exp(-across * across * 95.0);
+        let midrib = exp(-across * across * 340.0) * (1.0 - 0.65 * along);
         let veins = pow(0.5 + 0.5 * sin((along * 11.0 - across * 4.2) * 3.1415927), 5.0) * (1.0 - across) * 0.35;
-        let var_tone = hash(floor(lp.xz * 3.5)) * 0.14;
-        let dark_leaf = vec3<f32>(0.028, 0.068, 0.026);
-        let mid_leaf = vec3<f32>(0.052, 0.118, 0.042);
+        let var_tone = noise2(lp.xz * 3.5 + lp.y * 2.7) * 0.20;
+        let dark_leaf = vec3<f32>(0.008, 0.032, 0.013);
+        let mid_leaf = vec3<f32>(0.038, 0.11, 0.039);
         let vein_col = vec3<f32>(0.095, 0.165, 0.062);
         var col = mix(dark_leaf, mid_leaf, clamp(along * 0.55 + (1.0 - across) * 0.35 + var_tone, 0.0, 1.0));
         col = mix(col, vein_col, clamp(midrib * 0.45 + veins, 0.0, 0.7));
         albedo = col;
         rough = 0.34 + across * 0.10;
         f0 = 0.042;
-        sss_col = vec3<f32>(0.16, 0.28, 0.07);
+        sss_col = vec3<f32>(0.085, 0.20, 0.042);
     } else if (in.material > 15.5) {
         // STAGE_PLANTER (16.0): matte architectural ribbed stoneware planter (terracotta or volcanic charcoal).
         let speckle = smoothstep(0.82, 0.96, noise2(lp.xy * 55.0 + lp.z * 38.0)) * fine_aa;
@@ -2421,7 +3230,10 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         f0 = 0.025;
     } else if (in.material > 10.5) {
         // STAGE_NOTEBOOK (11.0): woven linen bookcloth (light stages) or fine matte saddle leather (dark stages).
-        let weave = (sin(lp.x * 180.0) * sin(lp.z * 180.0)) * 0.06 * fine_aa + (noise2(lp.xz * 65.0) - 0.5) * 0.08 * fine_aa;
+        let leather = dark_theme || kind == 5u;
+        let cloth = sin(lp.x * 360.0) * sin(lp.z * 360.0) * 0.085;
+        let pebble = (noise2(lp.xz * 96.0) - 0.5) * 0.21;
+        let weave = select(cloth, pebble, leather) * micro_aa + (noise2(lp.xz * 43.0) - 0.5) * 0.08 * fine_aa;
         if (kind == 1u) {
             albedo = vec3<f32>(0.16, 0.175, 0.195) * (1.0 + weave); // architectural slate-navy linen
             rough = 0.82;
@@ -2453,16 +3265,20 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             albedo = mix(vec3<f32>(0.22, 0.14, 0.075), vec3<f32>(0.36, 0.24, 0.135), cork * 0.7 + speck * 0.3);
             rough = 0.86;
         }
+        albedo *= mix(0.44, 1.0, smoothstep(0.61, 0.81, cup_radius));
         f0 = 0.03;
     } else if (in.material > 7.5) {
         // STAGE_COFFEE (8.0): rich glossy espresso with subtle golden crema meniscus ring.
-        let crema = smoothstep(0.42, 0.94, fbm2(lp.xz * 18.0));
-        albedo = mix(vec3<f32>(0.014, 0.007, 0.004), vec3<f32>(0.082, 0.040, 0.016), crema * 0.50);
-        rough = 0.07;
-        f0 = 0.048;
+        let swirl = fbm2(lp.xz * 24.0);
+        let rim = smoothstep(0.55, 0.66, cup_radius + (swirl - 0.5) * 0.11);
+        let bubbles = noise2(lp.xz * 185.0);
+        let crema = clamp(rim * (0.78 + (bubbles - 0.5) * micro_aa) + smoothstep(0.48, 0.88, swirl) * 0.15, 0.0, 1.0);
+        albedo = mix(vec3<f32>(0.019, 0.006, 0.002), vec3<f32>(0.235, 0.095, 0.028), crema);
+        rough = mix(0.09, 0.41, crema);
+        f0 = 0.028;
     } else if (in.material > 6.5) {
         // STAGE_CERAMIC (7.0): artisanal matte stoneware ceramic with subtle mineral speckle.
-        let speckle = smoothstep(0.84, 0.96, noise2(lp.xy * 65.0 + lp.z * 41.0)) * fine_aa;
+        let speckle = smoothstep(0.84, 0.96, noise2(lp.xy * 160.0 + lp.z * 105.0)) * fine_aa;
         if (dark_theme) {
             albedo = vec3<f32>(0.045, 0.044, 0.046) * (1.0 - speckle * 0.25);
             rough = 0.42;
@@ -2470,34 +3286,33 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             albedo = vec3<f32>(0.68, 0.65, 0.60) * (1.0 - speckle * 0.18);
             rough = 0.46;
         }
+        // The polished lip catches the key light above a satin body.
+        rough -= 0.20 * max(0.0, n.y);
+        albedo *= mix(0.64, 1.0, smoothstep(0.65, 0.72, cup_radius));
         f0 = 0.045;
     } else if (in.material > 5.5) {
         // STAGE_TRACKPAD (6.0): satin-frosted Apple Magic Trackpad glass surface.
-        albedo = select(vec3<f32>(0.76, 0.765, 0.78), vec3<f32>(0.052, 0.054, 0.060), dark_theme);
-        rough = 0.24;
-        f0 = 0.05;
+        albedo = select(vec3<f32>(0.76, 0.765, 0.78), vec3<f32>(0.016, 0.017, 0.021), dark_theme);
+        rough = 0.39;
+        f0 = 0.035;
     } else if (in.material > 4.5) {
         // STAGE_KEYCAP (5.0): precision low-profile scissor-switch keycap with subtle laser-etched legend.
-        let cap_base = select(vec3<f32>(0.78, 0.785, 0.795), vec3<f32>(0.032, 0.033, 0.038), dark_theme);
-        let legend_col = select(vec3<f32>(0.24, 0.25, 0.27), vec3<f32>(0.36, 0.38, 0.42), dark_theme);
+        let cap_base = select(vec3<f32>(0.78, 0.785, 0.795), vec3<f32>(0.023, 0.025, 0.030), dark_theme);
         if (in.uv.x < 0.0) {
             // Tapered side skirt
             albedo = cap_base * 0.56;
         } else {
-            // Top face with soft perimeter dish shading + subtle centered micro-legend glyph
+            // Soft perimeter shading under the printed legends.
             var col = cap_base;
             if (in.uv.x <= 1.2) {
                 let d_edge = min(min(in.uv.x, 1.0 - in.uv.x), min(in.uv.y, 1.0 - in.uv.y));
                 let rim = smoothstep(0.0, 0.14, d_edge);
                 col *= mix(0.88, 1.0, rim);
-                let gpos = abs(in.uv - vec2<f32>(0.42, 0.56));
-                let glyph = (1.0 - smoothstep(0.06, 0.13, max(gpos.x * 1.1, gpos.y * 1.4))) * fine_aa;
-                col = mix(col, legend_col, glyph * 0.52);
             }
             albedo = col;
         }
-        rough = 0.46;
-        f0 = 0.035;
+        rough = select(0.46, 0.58, dark_theme);
+        f0 = select(0.035, 0.021, dark_theme);
     } else if (in.material > 3.5) {
         // STAGE_METAL (4.0): crisp neutral bead-blasted anodized aluminium (keyboard, trackpad, MagSafe stand).
         let grain = (noise2(lp.xz * 180.0 + lp.y * 90.0) - 0.5) * 0.05 * fine_aa;
@@ -2520,7 +3335,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         // STAGE_MAT (2.0): tactile bevelled desk mat (charcoal wool-felt on Walnut, black stitched leather on Obsidian/Midnight).
         let weave_a = noise2(lp.xz * 78.0);
         let weave_b = noise2(lp.xz * 195.0 + vec2<f32>(4.2, 9.1));
-        let grain = (weave_a * 0.6 + weave_b * 0.4 - 0.5) * fine_aa;
+        let grain = (weave_a - 0.5) * 0.6 * fine_aa + (weave_b - 0.5) * 0.4 * micro_aa;
         if (kind == 4u || kind == 6u) {
             albedo = vec3<f32>(0.012, 0.0125, 0.014) * (1.0 + grain * 0.24);
             rough = 0.60 + grain * 0.08;
@@ -2531,11 +3346,14 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             f0 = 0.025;
         }
         if (n.y > 0.7) {
-            let mp = abs(in.uv) * vec2<f32>(2.65, 1.15);
-            let edge_d = max(mp.x - 2.65, mp.y - 1.15);
+            let edge_d = sd_round_rect(lp.xz - vec2<f32>(0.0, 0.16), in.uv, 0.075);
             let stitch_band = 1.0 - smoothstep(0.002, 0.006, abs(edge_d + 0.035));
             let dash = smoothstep(0.35, 0.65, sin((lp.x + lp.z) * 140.0) * 0.5 + 0.5);
-            albedo = mix(albedo, albedo * 1.45 + vec3<f32>(0.009), stitch_band * dash * 0.58 * fine_aa);
+            albedo = mix(albedo, albedo * 1.45 + vec3<f32>(0.009), stitch_band * dash * 0.65 * fine_aa);
+            if (kind != 2u) {
+                let leather = vec2<f32>(weave_a - 0.5, weave_b - 0.5);
+                n = normalize(n + vec3<f32>(leather.x, 0.0, leather.y) * 0.068 * micro_aa);
+            }
         }
     } else if (in.material > 0.5) {
         // STAGE_WALL (1.0): bespoke architectural studio wall per desk stage, wrapping seamlessly
@@ -2561,13 +3379,13 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             let slat_id = floor(wp.x / pitch);
             let is_slat = smoothstep(0.24, 0.30, cell) * (1.0 - smoothstep(0.92, 0.98, cell));
             let slat_edge = (smoothstep(0.24, 0.33, cell) - smoothstep(0.89, 0.98, cell));
-            let slat_grain = wood_grain(vec2<f32>(wp.y * 0.7, wp.x * 0.4 + slat_id * 1.3), 1.15);
+            let slat_grain = wood_grain(vec2<f32>(wp.y * 0.7, wp.x * 0.4 + slat_id * 1.3), 1.15, fw_xy);
             let slat_col = mix(vec3<f32>(0.034, 0.017, 0.009), vec3<f32>(0.098, 0.050, 0.023), slat_grain.x) * (0.86 + 0.24 * slat_grain.z);
-            let felt_col = vec3<f32>(0.007, 0.007, 0.008);
+            let felt_col = vec3<f32>(0.012, 0.009, 0.008);
             albedo = mix(felt_col, slat_col, is_slat);
             let lamp = exp(-dot((wp - vec2<f32>(0.0, 1.25)) * vec2<f32>(0.24, 0.26), (wp - vec2<f32>(0.0, 1.25)) * vec2<f32>(0.24, 0.26)));
-            albedo *= 0.62 + 1.05 * lamp;
-            albedo += vec3<f32>(0.022, 0.011, 0.004) * lamp * is_slat;
+            albedo *= 0.48 + 0.78 * lamp;
+            albedo += vec3<f32>(0.012, 0.006, 0.003) * lamp * is_slat;
             wall_bump_x = (smoothstep(0.24, 0.34, cell) - smoothstep(0.88, 0.98, cell) - 0.5) * 0.55 * wall_aa;
             wall_ao_mul = mix(0.45, 1.0, slat_edge);
             rough = mix(0.95, 0.50, is_slat);
@@ -2630,12 +3448,12 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             rough = clamp(0.68 + (1.0 - macro_n) * 0.18 + pits * 0.14, 0.62, 0.92);
             f0 = 0.034;
             let eps = 0.014;
-            let bx = fbm2((p2 + vec2<f32>(eps, 0.0)) * 2.9) - mid_n;
-            let bz = fbm2((p2 + vec2<f32>(0.0, eps)) * 2.9) - mid_n;
+            let bx = fbm2((p2 + vec2<f32>(eps, 0.0)) * 2.7 + vec2<f32>(5.4, 2.1)) - mid_n;
+            let bz = fbm2((p2 + vec2<f32>(0.0, eps)) * 2.7 + vec2<f32>(5.4, 2.1)) - mid_n;
             bump = vec2<f32>(bx, bz) * 0.22 * fine_aa;
         } else if (kind == 2u) {
             // Dark oiled American walnut planks with crisp plank seams & silky open-pore sheen.
-            let w = wood_grain(p2, 1.12);
+            let w = wood_grain(p2, 1.12, fw);
             let dark_wood = vec3<f32>(0.022, 0.010, 0.0045);
             let mid_wood = vec3<f32>(0.086, 0.042, 0.018);
             let warm_wood = vec3<f32>(0.125, 0.062, 0.026);
@@ -2645,12 +3463,12 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             rough = clamp(0.36 + (1.0 - w.x) * 0.22 + (1.0 - w.y) * 0.28, 0.32, 0.78);
             f0 = 0.044;
             let eps = 0.007;
-            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.12);
-            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.12);
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.12, fw);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.12, fw);
             bump = vec2<f32>((w_dx.x - w.x) * 0.28, (w_dz.x - w.x) * 0.28 + (w_dz.y - w.y) * 0.65) * fine_aa;
         } else if (kind == 3u) {
             // Pale Scandinavian natural white oak planks with crisp grain, pores & subtle plank seams.
-            let w = wood_grain(p2, 1.18);
+            let w = wood_grain(p2, 1.18, fw);
             let grain_dark = vec3<f32>(0.27, 0.192, 0.118);
             let grain_light = vec3<f32>(0.50, 0.398, 0.278);
             var col = mix(grain_dark, grain_light, w.x);
@@ -2659,8 +3477,8 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             rough = clamp(0.48 + (1.0 - w.x) * 0.20 + (1.0 - w.y) * 0.22, 0.42, 0.80);
             f0 = 0.036;
             let eps = 0.007;
-            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.18);
-            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.18);
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.18, fw);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.18, fw);
             bump = vec2<f32>((w_dx.x - w.x) * 0.24, (w_dz.x - w.x) * 0.24 + (w_dz.y - w.y) * 0.55) * fine_aa;
         } else if (kind == 4u) {
             // Honed Nero Marquina / dark obsidian basalt stone with crisp fractured calcite veins!
@@ -2682,7 +3500,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             bump = vec2<f32>(bx, bz) * 0.22 * fine_aa;
         } else if (kind == 5u) {
             // Golden Loft: warm honey-cognac smoked European oak planks with rich oil-rubbed sheen.
-            let w = wood_grain(p2, 1.10);
+            let w = wood_grain(p2, 1.10, fw);
             let grain_dark = vec3<f32>(0.075, 0.036, 0.014);
             let grain_mid = vec3<f32>(0.22, 0.122, 0.052);
             let grain_hi = vec3<f32>(0.30, 0.178, 0.078);
@@ -2692,8 +3510,8 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
             rough = clamp(0.38 + (1.0 - w.x) * 0.18 + (1.0 - w.y) * 0.24, 0.34, 0.74);
             f0 = 0.044;
             let eps = 0.007;
-            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.10);
-            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.10);
+            let w_dx = wood_grain(p2 + vec2<f32>(eps, 0.0), 1.10, fw);
+            let w_dz = wood_grain(p2 + vec2<f32>(0.0, eps), 1.10, fw);
             bump = vec2<f32>((w_dx.x - w.x) * 0.26, (w_dz.x - w.x) * 0.26 + (w_dz.y - w.y) * 0.60) * fine_aa;
         } else {
             // Midnight Studio (6u): dark architectural matte charcoal-linoleum / micro-textured slate desk.
@@ -2734,7 +3552,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     }
     let f0_col = mix(vec3<f32>(f0), albedo, metal);
     let fres = f0_col + (max(vec3<f32>(1.0 - rough), f0_col) - f0_col) * pow(1.0 - ndv, 5.0);
-    let spec_scale = mix(0.40, 0.94, metal);
+    let spec_scale = mix(0.31, 0.94, metal);
     let spec_raw = env_lod_tinted(r, env_lod(rough), 0.02) * fres * spec_scale;
     let spec_cap = mix(0.22, 0.90, metal);
     let spec_env = spec_raw / (vec3<f32>(1.0) + spec_raw / spec_cap);
@@ -2769,7 +3587,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         key_gain = 0.32;
     }
     // Real cast shadows modulate the directional key & window sunbeam cleanly, leaving ambient IBL soft.
-    let key_vis = mix(0.24, 1.0, pcf);
+    let key_vis = mix(0.14, 1.0, pcf);
     var direct = key_col * ndl * key_gain * key_vis;
     if (sun_kind == 1u) {
         // Golden-hour architectural window sunbeam across concrete wall & tabletop, shadowed by real 3D geometry!
@@ -2783,6 +3601,9 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     }
     var c = albedo * (1.0 - metal) * (irr * irr_gain + direct) + spec_env + key_col * spec_key * g.env.x * key_vis;
 
+    // The window also blocks part of the ambient sky. Keep light from the desk lamp independent.
+    c *= mix(0.66, 1.0, pcf);
+
     // Backlit subsurface translucency on sculpted botanical leaves so foliage glows warmly in sunlight.
     if (in.material > 16.5 && in.material < 17.5) {
         let back_s = pow(clamp(dot(v, -shadow_l), 0.0, 1.0), 2.2) * 0.65 + (0.28 + 0.55 * sun);
@@ -2792,29 +3613,32 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     // Real practical architectural desk lamp warm spotlight casting a golden tungsten pool across
     // the left workspace, espresso cup, desk grain, and subtle specular catchlights (active when lamp on).
     if (has_lamp) {
-        let lamp_local = vec3<f32>(-1.86, 1.34, -0.78);
+        let lamp_local = g.desk_lamp.xyz;
         let lamp_world = (g.stage_model * vec4<f32>(lamp_local, 1.0)).xyz;
         let to_lamp = lamp_world - in.world;
         let d_lamp = length(to_lamp);
         let l_dir = to_lamp / max(d_lamp, 1e-4);
-        let aim_world = normalize((g.stage_model * vec4<f32>(0.48, -0.80, 0.42, 0.0)).xyz);
+        let aim_world = normalize((g.stage_model * g.lamp_direction).xyz);
         let spot_cos = dot(-l_dir, aim_world);
-        let spot_cone = smoothstep(0.05, 0.68, spot_cos);
-        let atten = spot_cone / (0.48 + d_lamp * d_lamp * 0.34);
+        let spot_cone = smoothstep(0.56, 0.94, spot_cos);
+        let lamp_range = d_lamp / g.desk_lamp.w;
+        let atten = spot_cone / (0.48 + lamp_range * lamp_range * 0.34);
         let l_ndl = max(dot(n, l_dir), 0.0);
         let l_h = normalize(l_dir + v);
         let l_spec = pow(max(dot(n, l_h), 0.0), spec_pow) * (spec_pow + 2.0) * 0.015 * f0_col * l_ndl;
-        var lamp_gain = select(0.95, 2.55, dark_theme || kind == 5u);
+        var lamp_gain = select(0.65, 2.25, dark_theme || kind == 5u);
         if (mood == 1u) { lamp_gain = 0.42; }
         else if (mood == 2u) { lamp_gain = 2.40; }
         else if (mood == 3u) { lamp_gain = 3.25; }
-        let lamp_col = vec3<f32>(1.00, 0.64, 0.28) * lamp_gain;
+        let lamp_col = vec3<f32>(1.00, 0.57, 0.24) * lamp_gain;
         c += (albedo * (1.0 - metal) * l_ndl * 1.05 + l_spec * 1.6) * lamp_col * atten;
     }
 
     // Midnight Studio or Night mood: crisp overhead monitor lightbar casting a subtle clean work-light pool on the keyboard & desk mat.
-    if ((kind == 6u || mood == 3u) && mood != 1u && (in.material < 0.5 || (in.material > 1.5 && in.material < 2.5) || (in.material > 3.5 && in.material < 6.5))) {
-        let bar_d = length((lp.xz - vec2<f32>(0.15, 0.58)) * vec2<f32>(0.55, 0.95));
+    let work_surface = in.material < 0.5 || (in.material > 1.5 && in.material < 2.5)
+        || (in.material > 3.5 && in.material < 6.5) || in.material > 20.5;
+    if ((kind == 6u || mood == 3u) && mood != 1u && work_surface) {
+        let bar_d = length((lp.xz - vec2<f32>(g.model[3].x, 0.58)) * vec2<f32>(0.55, 0.95));
         let bar_pool = exp(-bar_d * bar_d * 1.15);
         c += albedo * (1.0 - metal) * vec3<f32>(0.78, 0.84, 1.00) * bar_pool * select(0.26, 0.20, kind != 6u);
     }
@@ -2826,9 +3650,11 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
         let bias_pool = exp(-dot(d_wall, d_wall) * 1.10);
         if (kind == 6u || mood == 3u) {
             // Midnight Studio / Night mood: dual-zone pro creator wall wash (warm amber left + electric indigo center-right)
-            let indigo_pool = exp(-dot((in.world.xy - dev_c.xy - vec2<f32>(0.55, 0.20)) * vec2<f32>(0.32, 0.44), (in.world.xy - dev_c.xy - vec2<f32>(0.55, 0.20)) * vec2<f32>(0.32, 0.44)));
-            let amber_pool = exp(-dot((in.world.xy - dev_c.xy - vec2<f32>(-1.65, 0.30)) * vec2<f32>(0.38, 0.48), (in.world.xy - dev_c.xy - vec2<f32>(-1.65, 0.30)) * vec2<f32>(0.38, 0.48)));
-            let boost = select(0.75, 1.0, dark_theme);
+            let indigo = (in.world.xy - dev_c.xy - vec2<f32>(1.42, 0.16)) * vec2<f32>(0.44, 0.50);
+            let indigo_pool = exp(-dot(indigo, indigo));
+            let amber = (in.world.xy - dev_c.xy - vec2<f32>(-2.1, 0.30)) * vec2<f32>(0.55, 0.58);
+            let amber_pool = exp(-dot(amber, amber));
+            let boost = select(0.75, 1.65, dark_theme);
             c += vec3<f32>(0.24, 0.40, 1.00) * (albedo * 3.0 + vec3<f32>(0.085)) * indigo_pool * 0.30 * boost;
             c += vec3<f32>(1.00, 0.52, 0.16) * (albedo * 2.8 + vec3<f32>(0.080)) * amber_pool * 0.34 * boost;
         } else {
@@ -2839,7 +3665,7 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     }
 
     // Physical bounce of the live device screen onto the desk, mat, keyboard, and props in front of it.
-    if (in.material < 0.5 || (in.material > 1.5 && in.material < 2.5) || (in.material > 3.5 && in.material < 6.5)) {
+    if (work_surface) {
         let dev_c = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
         let dev_f = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
         let rel = in.world - dev_c;
@@ -2853,6 +3679,26 @@ fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
     // Screen-space ambient occlusion + crisp crevice contact shadows across desk, props, and device base.
     let occl = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r;
     c *= mix(1.0, occl, select(0.92, 0.62, in.material > 0.5 && in.material < 1.5));
+
+    // Short-range ambient occlusion stays locked to the mesh through camera sweeps.
+    // Use the nearest footprint so adjacent shadows don't double-darken a narrow gap.
+    if ((in.material < 0.5 || abs(in.material - 2.0) < 0.5) && n.y > 0.7) {
+        var contact = 0.0;
+        for (var i = 0; i < 8; i++) {
+            let f = g.contacts[i];
+            if (f.shape.w > 0.0) {
+                let delta = lp.xz - f.bounds.xy;
+                let local = vec2<f32>(dot(delta, f.shape.xy), dot(delta, vec2<f32>(-f.shape.y, f.shape.x)));
+                let d = max(0.0, sd_round_rect(local, f.bounds.zw, f.shape.z));
+                // Thin accessories block less ambient light than upright props.
+                let spread = select(0.16, 0.065, i == 3 || i == 4 || i == 5);
+                let core = exp(-d * 94.0);
+                let soft = exp(-d * 2.2 / spread);
+                contact = max(contact, (0.36 * core + 0.33 * soft) * f.shape.w);
+            }
+        }
+        c *= 1.0 - contact;
+    }
 
     // Gentle studio lens vignette across the desk/wall.
     let uv = in.pos.xy * g.resolution.zw;

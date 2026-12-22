@@ -12,6 +12,7 @@ extension AppModel {
         var clips: [FootageClip]
         var motion: MotionPreset
         var aspect: OutputAspect
+        var customSize = CustomExportSize()
         var backgroundMode: BackgroundMode
         var color1: Color
         var color2: Color
@@ -24,6 +25,7 @@ extension AppModel {
         var shots: [CameraShot]
         var crop: CropSettings
         var censors: [Censor]
+        var hands: [HandClip] = []
         var touches: TouchSet
         var edits: EditList?
         var trim = Trim()
@@ -38,6 +40,7 @@ extension AppModel {
         var captions = CaptionTrack()
         var offLanes: Set<TrackLane> = []
         var environmentImage: URL? = nil
+        var screenChrome = ScreenChrome()
         var callouts: [Callout] = []
         var scene: SceneChoice? = nil
     }
@@ -66,14 +69,14 @@ extension AppModel {
     }
 
     var snapshot: Snapshot {
-        Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, backgroundMode: backgroundMode, color1: color1, color2: color2,
+        Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, customSize: customSize, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
-                 shots: shots, crop: crop, censors: censors, touches: touches, edits: edits, trim: trim,
+                 shots: shots, crop: crop, censors: censors, hands: hands, touches: touches, edits: edits, trim: trim,
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
                  rotationMarkers: rotationMarkers, foldMarkers: foldMarkers, outerVideo: outerVideo, outerVideoOffset: outerVideoOffset,
                  captions: captions, offLanes: offLanes,
-                 environmentImage: environmentImage, callouts: callouts, scene: scene)
+                 environmentImage: environmentImage, screenChrome: screenChrome, callouts: callouts, scene: scene)
     }
 
     /// Moves the in or out point as one step of its own (I, O and Clear Trim).
@@ -173,7 +176,10 @@ extension AppModel {
             (a.deviceModel != b.deviceModel || a.deviceSize != b.deviceSize, "Device Model"),
             (a.flat != b.flat || a.screenOnly != b.screenOnly, "Device Style"),
             (a.lidIntro != b.lidIntro, "Lid Opening"),
-            (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
+            (a.watchBand != b.watchBand, "Watch Strap"),
+            (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.customFinish != b.customFinish || a.customFinishColor != b.customFinishColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
+            (a.hideNotch != b.hideNotch, "Notch"),
+            (a.gradeExposure != b.gradeExposure || a.gradeContrast != b.gradeContrast || a.gradeSaturation != b.gradeSaturation, "Colour"),
             (a.cornerRadius != b.cornerRadius || a.screenCorner != b.screenCorner, "Corner Radius"),
             (size || place || turn, [size, place, turn].filter { $0 }.count > 1 ? "Placement"
                 : size ? "Device Size" : place ? "Device Position" : "Device Rotation"),
@@ -195,6 +201,7 @@ extension AppModel {
             (a.bgParallax != b.bgParallax, "Background Depth"),
             (a.bgGrain != b.bgGrain || a.grainWholeFrame != b.grainWholeFrame, "Grain"),
             (a.vignette != b.vignette || a.vignetteSoftness != b.vignetteSoftness, "Vignette"),
+            (a.hand != b.hand || a.handLeft != b.handLeft || a.handPointer != b.handPointer || a.handThumb != b.handThumb, "Hand"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),
@@ -278,13 +285,15 @@ extension AppModel {
             return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change"
         }
         if a.censors != b.censors { return "Blur" }
+        if a.hands != b.hands { return a.hands.count < b.hands.count ? "Add Hand" : a.hands.count > b.hands.count ? "Delete Hand" : "Hand Change" }
         if a.crop != b.crop { return "Crop" }
         if a.touches != b.touches { return "Taps" }
         if a.cards != b.cards { return "Intro & Outro" }
         if a.audio != b.audio { return "Audio Change" }
         if a.motion != b.motion { return "Motion Preset" }
-        if a.aspect != b.aspect { return "Format" }
+        if a.aspect != b.aspect || a.customSize != b.customSize { return "Format" }
         if a.environmentImage != b.environmentImage { return "Studio Light" }
+        if a.screenChrome != b.screenChrome { return "Screen UI" }
         if a.scene != b.scene { return "Rendered Scene" }
         if a.style != b.style { return Self.styleStepName(a.style, b.style) }
         return "Background Change"
@@ -421,6 +430,7 @@ extension AppModel {
         restoreCount += 1
         let this = restoreCount
         motion = s.motion
+        customSize = s.customSize
         aspect = s.aspect
         backgroundMode = s.backgroundMode
         color1 = s.color1
@@ -428,6 +438,7 @@ extension AppModel {
         backgroundImage = s.backgroundImage
         backgroundVideo = s.backgroundVideo
         environmentImage = s.environmentImage
+        screenChrome = s.screenChrome
         scene = s.scene
         style = s.style
         audio = s.audio
@@ -437,6 +448,7 @@ extension AppModel {
         shots = s.shots
         crop = s.crop
         censors = s.censors
+        hands = s.hands
         touches = s.touches
         extraTracks = s.extraTracks
         primaryPlacement = s.primaryPlacement
@@ -520,6 +532,7 @@ extension AppModel {
         pauses = nil
         edits = nil
         censors = []
+        hands = []
         // What was made for the last recording doesn't follow to this one: its titles, camera
         // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
         titles = []
@@ -621,7 +634,7 @@ extension AppModel {
         let current = Bezels.bezelID(deviceModel: style.deviceModel).flatMap { Bezels.bezel(id: $0) }
         guard current != nil || style.deviceModel.isEmpty else { return }
         let picked = Bezels.pick(forScreen: preview.videoSize, among: Bezels.devices(), current: current,
-                                 size: style.deviceSize, color: style.deviceColor.title)
+                                 size: style.deviceSize, color: style.deviceSize.fitting(style.deviceColor).title)
         let id = picked.map(Bezels.modelID) ?? ""
         if style.deviceModel != id { style.deviceModel = id }
     }
@@ -654,6 +667,7 @@ extension AppModel {
     func takeLook(from other: AppModel) {
         lookFromComputer = other.input == nil ? nil : DeviceSize.isComputerScreen(pixels: other.preview.videoSize)
         motion = other.motion
+        customSize = other.customSize
         aspect = other.aspect
         backgroundMode = other.backgroundMode
         color1 = other.color1
@@ -662,6 +676,7 @@ extension AppModel {
         backgroundVideo = other.backgroundVideo
         style = other.style
         environmentImage = other.environmentImage
+        screenChrome = other.screenChrome
         scene = other.scene
     }
 

@@ -3,16 +3,16 @@ import Combine
 import SwiftUI
 
 /// The bottom panel: tools, transport and zoom on top; then the ruler, the event track (titles,
-/// camera moves, blurs), the video with its taps, and the music. Drag the top edge to resize:
-/// extra height goes to the filmstrip. It takes at most `maxShare` of the column it's in, so the
-/// preview keeps its room however many tracks there are: past that, the tracks scroll.
+/// camera moves, blurs), the video with its taps, and the music. Drag the top edge to resize.
+/// It takes at most `maxShare` of the column it's in, so the preview keeps its room however many
+/// tracks there are: past that, the tracks scroll.
 struct TimelinePanel: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     /// The canvas column's height (preview and timeline); 0 before it's measured.
     var available: CGFloat = 0
     static let maxShare: CGFloat = 0.55
-    @AppStorage("timelineHeight") private var storedHeight: Double = 236
+    @AppStorage("timelineHeight") private var storedHeight: Double = 360
     @State private var pinchBase: CGFloat = 1
     @State private var resizeOrigin: Double?
     @State private var scrollBox = ScrollViewBox()
@@ -30,24 +30,29 @@ struct TimelinePanel: View {
         let fixed = TimelineMetrics.rulerHeight + EventTrack.height(rows: rows) + suggest + extraDevices + extraGap + AudioTrack.height(model)
             + CoverTrack.height(model)
             + TimelineMetrics.tapStrip(model) + TimelineMetrics.trackGap * 3 + 24 // and room under the last lane
-        let minHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + (preview.isStill ? 40 : TimelineMetrics.minVideo)
-        // A screenshot is one picture: its row needs far less room than a recording's filmstrip.
-        let maxVideo = preview.isStill ? 48 : TimelineMetrics.maxVideo
-        let maxHeight = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + fixed + maxVideo
+        let naturalMin = TimelineMetrics.headerHeight + fixed + TimelineMetrics.minVideo
+        let naturalMax = TimelineMetrics.headerHeight + fixed + TimelineMetrics.maxVideo
         // Never more than its share of the column, nor less than the bar and a couple of rows.
-        let chrome = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight
-        let floor = chrome + TimelineMetrics.rulerHeight + 2 * TimelineMetrics.eventRow + TimelineMetrics.trackGap * 2
+        let floor = TimelineMetrics.gripHeight + TimelineMetrics.headerHeight + TimelineMetrics.rulerHeight + 2 * TimelineMetrics.eventRow + TimelineMetrics.trackGap * 2
         let cap = available > 0 ? max(floor, available * Self.maxShare) : .greatestFiniteMagnitude
-        // As short as its tracks allow, unless the cap is shorter still.
-        let hi = min(maxHeight, cap), lo = min(minHeight, hi)
-        let height = min(max(CGFloat(storedHeight), lo), hi)
-        // Shorter than every track needs: the filmstrip at its smallest and the tracks scroll.
+        // Only show the drag grip when the timeline is tall enough to resize meaningfully.
+        let showGrip = naturalMin > cap || naturalMin > floor + 130
+        let gripH: CGFloat = showGrip ? TimelineMetrics.gripHeight : 0
+        let chrome = gripH + TimelineMetrics.headerHeight
+        let minHeight = naturalMin + gripH
+        let maxHeight = naturalMax + gripH
+        let hi = min(maxHeight, cap)
+        let lo = showGrip ? min(floor + 60, hi) : hi
+        let height = showGrip ? min(max(CGFloat(storedHeight), lo), hi) : hi
+        // Shorter than every track needs: the video lane at its smallest and the tracks scroll.
         let overflows = height < minHeight - 0.5
-        let videoHeight = overflows ? (preview.isStill ? 40 : TimelineMetrics.minVideo) : height - chrome - fixed
+        let videoHeight = overflows ? TimelineMetrics.minVideo : min(TimelineMetrics.maxVideo, max(TimelineMetrics.minVideo, height - chrome - fixed))
         let tracksHeight = fixed + videoHeight
 
         VStack(spacing: 0) {
-            grip(min: lo, max: hi, current: height)
+            if showGrip {
+                grip(min: lo, max: hi, current: height)
+            }
             TimelineHeader(preview: preview)
                 .frame(height: TimelineMetrics.headerHeight)
                 .padding(.horizontal, TimelineMetrics.horizontalInset)
@@ -56,6 +61,9 @@ struct TimelinePanel: View {
             HStack(alignment: .top, spacing: 0) {
             TrackLabels(preview: preview, videoHeight: videoHeight)
                 .frame(width: TrackLabels.width)
+            Rectangle()
+                .fill(Color.primary.opacity(0.07))
+                .frame(width: 1)
             GeometryReader { geo in
                 let width = max(geo.size.width - TimelineMetrics.horizontalInset * 2, 10) * model.timelineZoom
                 // The cards take room either side of the scene, at the same seconds-to-points.
@@ -133,6 +141,12 @@ struct TimelinePanel: View {
         // Just above the panel's left corner: clear of every track, the ruler and the canvas's toolbar.
         .overlay(alignment: .topLeading) {
             TimelineNoticeView().fixedSize().padding(.leading, TimelineMetrics.horizontalInset)
+                .alignmentGuide(.top) { $0[.bottom] + 8 }
+        }
+        // Floating contextual selection actions above the trailing corner: selecting an item never
+        // shifts or collapses the header tools below.
+        .overlay(alignment: .topTrailing) {
+            SelectionTools().fixedSize().padding(.trailing, TimelineMetrics.horizontalInset)
                 .alignmentGuide(.top) { $0[.bottom] + 8 }
         }
         .onChange(of: model.timelineZoom) { _, z in pinchBase = z }
@@ -219,7 +233,9 @@ struct TrackLabels: View {
                     .padding(.top, TimelineMetrics.eventGap)
             }
             Color.clear.frame(height: TimelineMetrics.trackGap)
-            LaneLabel(text: model.hasMultipleDevices ? "Device 1" : "Video", symbol: model.hasMultipleDevices ? "iphone.gen3" : "film", lane: .video)
+            LaneLabel(text: model.hasMultipleDevices ? "Device 1" : "Video",
+                      symbol: model.hasMultipleDevices ? "iphone.gen3" : "film",
+                      lane: .video, hasRecordingAudio: preview.hasRecordingAudio)
                 .frame(height: videoHeight)
             // The strip of tap markers under the video, named when there are any.
             Group {
@@ -276,12 +292,15 @@ struct LaneLabel: View {
     let symbol: String
     var lane: TrackLane?
     var deviceTrack: UUID?
+    /// Primary video row with embedded sound: offers a quick mute switch beside its lock.
+    var hasRecordingAudio = false
     /// The row is switched off: its name is dimmed, as its items are.
     var dimmed = false
     var highlighted = false
     /// Clicking the name (a device track's selects it).
     var action: (() -> Void)?
     @State private var hovering = false
+    @State private var unmutedVolume: Float = 1
     /// A device track's name being typed (double-click or Rename… to start).
     @State private var renaming: String?
     @FocusState private var nameFocused: Bool
@@ -328,6 +347,7 @@ struct LaneLabel: View {
             }
             Spacer(minLength: 2)
             HStack(spacing: 0) {
+                if hasRecordingAudio { muteButton.opacity(hovering || isRecordingMuted ? 1 : 0.45) }
                 if hasEye { eye.opacity(hovering || isOff ? 1 : 0.45) }
                 if hasLock { lock.opacity(hovering || isLocked ? 1 : 0.45) }
             }
@@ -358,6 +378,29 @@ struct LaneLabel: View {
     private var isLocked: Bool {
         if let deviceTrack { return model.isLocked(deviceTrack: deviceTrack) }
         return lane.map { model.isLocked($0) } ?? false
+    }
+
+    private var isRecordingMuted: Bool { model.audio.recordingVolume < 0.01 }
+
+    private var muteButton: some View {
+        Button {
+            model.checkpoint()
+            if isRecordingMuted {
+                model.audio.recordingVolume = max(0.2, unmutedVolume)
+            } else {
+                unmutedVolume = model.audio.recordingVolume
+                model.audio.recordingVolume = 0
+            }
+        } label: {
+            Image(systemName: isRecordingMuted ? "speaker.slash.fill" : "speaker.wave.2")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isRecordingMuted ? Color.accentColor : .secondary)
+                .frame(width: 16, height: 18)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .help(isRecordingMuted ? "Unmute the recording's sound" : "Mute the recording's sound")
+        .accessibilityLabel(isRecordingMuted ? "Unmute recording audio" : "Mute recording audio")
     }
 
     private var eye: some View {
@@ -506,15 +549,14 @@ struct TimelineHeader: View {
             AddTools(labels: labels)
             Divider().frame(height: 16)
             ClipTools(labels: 0)
-            SelectionTools()
         }
         .frame(height: 34)
     }
 }
 
 /// The timeline header's row: the first view at the leading edge, the third at the trailing edge,
-/// the second centred between them where there's room. The third keeps its widest form while the
-/// first can still make room by taking a narrower one; only then does the third narrow.
+/// the second centred between them where there's room. When space tightens, secondary trailing
+/// labels compact before primary leading menus ("Overlays", "Animations") drop their names.
 struct HeaderLayout: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
@@ -525,24 +567,39 @@ struct HeaderLayout: Layout {
         guard subviews.count == 3 else { return }
         let (leading, middle, trailing) = (subviews[0], subviews[1], subviews[2])
         let mid = middle.sizeThatFits(.unspecified)
-        let gap: CGFloat = 20 // at least this much between neighbours: on a flat bar, space is what groups them
+        let gap: CGFloat = 12
         let room = max(0, bounds.width - mid.width - gap * 2)
-        var trailingWidth = trailing.sizeThatFits(.unspecified).width
-        var leadingOffer = max(0, room - trailingWidth)
-        let leadingWidth = leading.sizeThatFits(ProposedViewSize(width: leadingOffer, height: bounds.height)).width
-        if leadingWidth > leadingOffer {
-            // The leading group is as narrow as it gets: the trailing one fits into what's left.
-            leadingOffer = leadingWidth + 0.5
-            let offer = max(0, room - leadingWidth)
-            trailingWidth = trailing.sizeThatFits(ProposedViewSize(width: offer, height: bounds.height)).width
-            trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
-                           proposal: ProposedViewSize(width: max(offer, trailingWidth), height: bounds.height))
+        let leadingFull = leading.sizeThatFits(.unspecified).width
+        let trailingFull = trailing.sizeThatFits(.unspecified).width
+
+        let leadingOffer: CGFloat
+        let trailingOffer: CGFloat
+        if leadingFull + trailingFull <= room {
+            leadingOffer = leadingFull + 0.5
+            trailingOffer = trailingFull + 0.5
         } else {
-            trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
-                           proposal: ProposedViewSize(width: trailingWidth + 0.5, height: bounds.height))
+            // Try keeping primary leading labels ("Overlays", "Animations") while compacting trailing.
+            let trailingBudget = max(0, room - leadingFull)
+            let trailingFit = trailing.sizeThatFits(ProposedViewSize(width: trailingBudget, height: bounds.height)).width
+            if leadingFull + trailingFit <= room + 0.5 {
+                leadingOffer = leadingFull + 0.5
+                trailingOffer = max(trailingBudget, trailingFit + 0.5)
+            } else {
+                // Window is genuinely narrow: let leading drop to icons, then fit trailing into the rest.
+                let leadingMin = leading.sizeThatFits(ProposedViewSize(width: max(0, room - trailingFit), height: bounds.height)).width
+                leadingOffer = leadingMin + 0.5
+                let rem = max(0, room - leadingMin)
+                let t = trailing.sizeThatFits(ProposedViewSize(width: rem, height: bounds.height)).width
+                trailingOffer = max(rem, t + 0.5)
+            }
         }
+
+        let leadingWidth = leading.sizeThatFits(ProposedViewSize(width: leadingOffer, height: bounds.height)).width
+        let trailingWidth = trailing.sizeThatFits(ProposedViewSize(width: trailingOffer, height: bounds.height)).width
         leading.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
                       proposal: ProposedViewSize(width: leadingOffer, height: bounds.height))
+        trailing.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                       proposal: ProposedViewSize(width: trailingOffer, height: bounds.height))
         // Centred in the header, moved aside only as far as a neighbour needs.
         let lowest = bounds.minX + leadingWidth + gap, highest = max(lowest, bounds.maxX - trailingWidth - gap - mid.width)
         middle.place(at: CGPoint(x: min(max(bounds.midX - mid.width / 2, lowest), highest), y: bounds.midY), anchor: .leading,
@@ -656,6 +713,9 @@ struct OverlayItems: View {
         Button("Picture…") { model.switchMode(to: .edit); model.addPicture() }
         Button("Caption") { model.addCaptionCue() }
         Button("Blur Area") { model.switchMode(to: .edit); model.drawCensor() }
+        if Hands.holds(model.style), !model.preview.isStill, model.sourceDuration >= HandClip.shortest {
+            Button("Hand") { model.addHandAtPlayhead() }
+        }
         Button("Tap") { guard !model.refuseLocked(.taps) else { return }; model.inspectClip(); model.addingTaps = true }
         Button("Face Cam…") { model.chooseFaceCam() }
         Divider()
@@ -734,31 +794,62 @@ struct AddTools: View {
     }
 }
 
-/// What's selected on the timeline, with copy, duplicate and delete. Hidden when nothing is.
+/// Floating contextual pill for timeline selection actions (copy, duplicate, delete, clear).
+/// Floats above the trailing edge of the timeline so selecting an item never shifts header controls.
 struct SelectionTools: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if model.hasTimelineSelection {
-            let n = model.allSelected.count
-            HStack(spacing: 0) {
-                Divider().frame(height: 16).padding(.horizontal, 4)
-                if n > 1 {
-                    Text("\(n) selected")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 2)
+        ZStack {
+            if model.hasTimelineSelection {
+                let n = model.allSelected.count
+                HStack(spacing: 2) {
+                    if n > 1 {
+                        Text("\(n) selected")
+                            .font(.system(size: 11, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 6)
+                            .padding(.trailing, 2)
+                    }
+                    actionButton("doc.on.doc", help: "Copy (⌘C); ⌘V pastes at the playhead") { model.copyTimelineSelection() }
+                    actionButton("plus.square.on.square", help: "Duplicate (⌘D)") { model.duplicateTimelineSelection() }
+                    actionButton("trash", help: "Delete the selected items (⌫)", destructive: true) { model.deleteAllSelected() }
+                    Divider().frame(height: 12).padding(.horizontal, 2)
+                    actionButton("xmark", help: "Deselect (Esc)", size: 10) { model.select(nil) }
                 }
-                ToolButton(symbol: "doc.on.doc", help: "Copy (⌘C); ⌘V pastes at the playhead") { model.copyTimelineSelection() }
-                ToolButton(symbol: "plus.square.on.square", help: "Duplicate (⌘D)") { model.duplicateTimelineSelection() }
-                ToolButton(symbol: "trash", help: "Delete the selected items (⌫)") { model.deleteAllSelected() }
-                ToolButton(symbol: "xmark", help: "Deselect (Esc)") { model.select(nil) }
-                    .font(.system(size: 10))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .floatingGlass(in: Capsule(), interactive: true)
+                .materialEdge(Capsule())
+                .environment(\.colorScheme, .dark)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.96, anchor: .bottomTrailing).combined(with: .opacity))
             }
-            .foregroundStyle(.primary)
-            .fixedSize()
-            .transition(.opacity)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: model.hasTimelineSelection)
+    }
+
+    private func actionButton(_ symbol: String, help: String, size: CGFloat = 12, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(destructive ? Color.red.opacity(0.9) : Color.primary)
+                .frame(width: 24, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TactilePressStyle())
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// Subtle physical scale feedback on press for timeline buttons.
+struct TactilePressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -820,7 +911,7 @@ struct ToolButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) { ToolIcon(symbol: symbol, title: title) }
-            .buttonStyle(.borderless)
+            .buttonStyle(TactilePressStyle())
             .help(help)
             .accessibilityLabel(help)
     }
@@ -829,7 +920,10 @@ struct ToolButton: View {
 /// Back to start, a frame back, play, a frame on, the time, and the preview's speed.
 struct Transport: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.colorScheme) private var colorScheme
     let preview: PreviewController
+    @State private var hoveringPlay = false
+    @State private var hoveringNote = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -837,14 +931,14 @@ struct Transport: View {
                 Image(systemName: "backward.end.fill").font(.system(size: 12))
                     .frame(width: 26, height: 26).contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(TactilePressStyle())
             .help("Back to the start")
             .accessibilityLabel("Back to start")
             Button { model.step(frames: -1) } label: {
                 Image(systemName: "backward.frame.fill").font(.system(size: 12))
                     .frame(width: 24, height: 26).contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(TactilePressStyle())
             .help("Previous frame (←, ⇧← a second)")
             .accessibilityLabel("Previous frame")
             Button { preview.togglePlay() } label: {
@@ -852,10 +946,11 @@ struct Transport: View {
                     .font(.system(size: 13, weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 28, height: 28)
-                    .background(Circle().fill(.primary.opacity(0.1)))
+                    .background(Circle().fill(.primary.opacity(hoveringPlay ? 0.16 : 0.1)))
                     .contentShape(Circle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(TactilePressStyle())
+            .onHover { hoveringPlay = $0 }
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
             .contextMenu { SpeedChoices(preview: preview) }
@@ -863,14 +958,15 @@ struct Transport: View {
                 Image(systemName: "forward.frame.fill").font(.system(size: 12))
                     .frame(width: 24, height: 26).contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(TactilePressStyle())
             .help("Next frame (→, ⇧→ a second)")
             .accessibilityLabel("Next frame")
-            // In a recessed field, as an editor's timecode is: the one thing in the row that's a readout.
+            // In a recessed field, as an editor's timecode is: adaptive to both light and dark.
             TimeReadout(preview: preview)
                 .padding(.horizontal, 8)
                 .frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.black.opacity(0.22)))
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(colorScheme == .dark ? Color.black.opacity(0.28) : Color.primary.opacity(0.06)))
                 .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
             Menu { SpeedChoices(preview: preview) } label: {
                 Text(SpeedChoices.label(preview.playbackRate))
@@ -884,8 +980,7 @@ struct Transport: View {
             .fixedSize()
             .help("Preview speed (exports always play at normal speed)")
             .accessibilityLabel("Preview speed")
-            // Say what should change, here: the way in to notes, beside the moment they're about.
-            // While one is being worked on, the button is its status, with a way to stop it.
+            // Say what should change, here: calm neutral pill at rest; glows softly while working.
             if let working = model.notes.notes.first(where: { $0.state == .working }) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
@@ -903,21 +998,25 @@ struct Transport: View {
                 .padding(.leading, 9).padding(.trailing, 4)
                 .frame(height: 26)
                 .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1))
                 .help("“\(working.text)”")
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Note in progress")
             } else {
                 Button { model.openNote() } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: "text.bubble.fill").font(.system(size: 11))
-                        Text("Note").font(.system(size: 11, weight: .semibold))
+                        Image(systemName: "text.bubble.fill").font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                        Text("Note").font(.system(size: 11, weight: .medium))
                     }
                     .padding(.horizontal, 9)
                     .frame(height: 26)
-                    .background(Capsule().fill(Color.accentColor.opacity(0.22)))
+                    .background(Capsule().fill(Color.primary.opacity(hoveringNote ? 0.13 : 0.08)))
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(TactilePressStyle())
+                .onHover { hoveringNote = $0 }
                 .disabled(model.input == nil)
                 .help("Tell Bezelcut what to change here (⇧⌘K)")
                 .accessibilityLabel("Give a note")
@@ -976,7 +1075,8 @@ struct ZoomSlider: View {
             Capsule().fill(Color.primary.opacity(0.2)).frame(height: 4)
             Capsule().fill(Color.primary.opacity(0.6)).frame(width: knob / 2 + f * (width - knob), height: 4)
             Circle().fill(.white)
-                .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.3), radius: 1, y: 0.5)
                 .frame(width: knob, height: knob)
                 .offset(x: f * (width - knob))
         }
@@ -1044,38 +1144,46 @@ struct ToolModes: View {
 
     private func mode(_ t: AppModel.TimelineTool, _ symbol: String, _ help: String) -> some View {
         let on = model.timelineTool == t
+        // Default Select uses a calm elevated surface; special editing tools (Blade, Slip, Position)
+        // light up in the accent colour so an active mode never goes unnoticed.
+        let special = on && t != .select
         return Button { model.timelineTool = t } label: {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: on ? .semibold : .regular))
-                .foregroundStyle(on ? Color.white : Color.primary)
+                .foregroundStyle(special ? Color.white : on ? Color.primary : Color.secondary)
                 .frame(width: 26, height: 22)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? Color.accentColor : .clear))
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(special ? Color.accentColor : on ? Color.primary.opacity(0.14) : Color.clear))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TactilePressStyle())
         .help(help)
         .accessibilityLabel(String(help.prefix { $0 != ":" }))
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-/// An on/off switch in the timeline's bar, lit when on.
+/// An on/off switch in the timeline's bar: calm surface fill when on, muted when off.
 struct ModeToggle: View {
     let on: Bool
     let symbol: String
     let name: String
     let help: String
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12))
-                .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                .font(.system(size: 11.5, weight: on ? .medium : .regular))
+                .foregroundStyle(on ? Color.primary : Color.secondary.opacity(hovering ? 0.9 : 0.55))
                 .frame(width: 24, height: 24)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.primary.opacity(on ? 0.11 : hovering ? 0.06 : 0)))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(TactilePressStyle())
+        .onHover { hovering = $0 }
         .help(help + (on ? " · On" : " · Off"))
         .accessibilityLabel(name)
         .accessibilityValue(on ? "On" : "Off")

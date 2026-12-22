@@ -67,6 +67,11 @@ fi
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
 # Apple's own AR models of the MacBook Pro and iPhone 18 Pro, converted by scripts/device-model.
 ditto "$REPO_ROOT/app/Resources/AppleModels" "$APP/Contents/Resources/AppleModels"
+# The hand that holds a phone (tools/hands builds it; README there). Without the folder the app
+# has no Hand section.
+if [ -f "$REPO_ROOT/app/Resources/Hands/hand_r.glb" ]; then
+    ditto "$REPO_ROOT/app/Resources/Hands" "$APP/Contents/Resources/Hands"
+fi
 # duo-pose: what folds an iPhone Duo simulator while Bezelcut records it (an iOS Simulator
 # program; skipped, with a note, on a Mac without the simulator SDK).
 "$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"

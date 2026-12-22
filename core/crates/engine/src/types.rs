@@ -102,6 +102,7 @@ pub struct Style {
     pub device_color: mesh::DeviceColor,
     /// Which phone the procedural device is (a loaded model, a tablet and the flat look ignore it).
     pub device_size: mesh::DeviceSize,
+    pub watch_band: crate::watch::WatchBand,
     /// Foldable iPhone Duo posture (Open, Book, Closed, Tabletop, Tent).
     pub duo_pose: DuoPose,
     /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
@@ -229,6 +230,18 @@ pub struct Style {
     pub stage_prop_mask: u32,
     /// Time-of-day / lighting mood override on any 3D desk (`Auto`, `Daylight`, `GoldenHour`, `Night`).
     pub stage_mood: stage::StageMood,
+    /// Magnification-only Contrast-Adaptive Sharpening on screen close-ups (`0.0` off .. `1.0`).
+    pub screen_sharpen: f32,
+    /// Custom brushed/anodised metallic device finish (`custom_finish_color` in sRGB) instead of
+    /// a fixed `device_color` preset. Distinct from matte `clay`.
+    pub custom_finish: bool,
+    pub custom_finish_color: [f32; 3],
+    /// Hide the Dynamic Island, Android punch-hole camera, or MacBook notch/camera pill.
+    pub hide_notch: bool,
+    /// Colour grading: exposure in stops (-2..2 EV), contrast (0.5..1.5, 1 neutral), saturation (0..2, 1 neutral).
+    pub grade_exposure: f32,
+    pub grade_contrast: f32,
+    pub grade_saturation: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +376,7 @@ impl Default for Style {
             device_roll_deg: 0.0,
             device_color: mesh::DeviceColor::Silver,
             device_size: mesh::DeviceSize::Pro,
+            watch_band: Default::default(),
             duo_pose: DuoPose::Open,
             duo_fold_deg: 180.0,
             lid_intro: true,
@@ -427,11 +441,26 @@ impl Default for Style {
             stage_props: true,
             stage_prop_mask: stage::PROP_ALL,
             stage_mood: stage::StageMood::Auto,
+            screen_sharpen: 0.7,
+            custom_finish: false,
+            custom_finish_color: [0.54, 0.545, 0.56],
+            hide_notch: false,
+            grade_exposure: 0.0,
+            grade_contrast: 1.0,
+            grade_saturation: 1.0,
         }
     }
 }
 
 impl Style {
+    pub(crate) fn body_options(&self) -> mesh::BodyOptions {
+        mesh::BodyOptions {
+            watch_band: self.watch_band,
+            custom_color: self.custom_finish.then_some(self.custom_finish_color),
+            hide_notch: self.hide_notch,
+            island: self.island,
+        }
+    }
     pub(crate) fn corner_r(&self) -> f32 {
         0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
     }
@@ -608,6 +637,7 @@ pub struct ExtraDeviceConfig {
     pub device_model: Option<std::sync::Arc<model::DeviceModel>>,
     pub device_color: mesh::DeviceColor,
     pub device_size: mesh::DeviceSize,
+    pub watch_band: crate::watch::WatchBand,
     pub device_logo: bool,
     pub flat: bool,
     /// The screen alone, with corners `screen_corner` (see [`Style::screen_only`]).
@@ -615,6 +645,9 @@ pub struct ExtraDeviceConfig {
     pub screen_corner: f32,
     pub clay: bool,
     pub clay_color: [f32; 3],
+    pub custom_finish: bool,
+    pub custom_finish_color: [f32; 3],
+    pub hide_notch: bool,
     pub corner_radius: f32,
     /// When true, moves rigidly with the primary device's motion, transitions, and device moves.
     pub linked: bool,
@@ -641,6 +674,15 @@ pub struct ExtraDeviceConfig {
 }
 
 impl ExtraDeviceConfig {
+    pub(crate) fn body_options(&self) -> mesh::BodyOptions {
+        mesh::BodyOptions {
+            watch_band: self.watch_band,
+            custom_color: self.custom_finish.then_some(self.custom_finish_color),
+            hide_notch: self.hide_notch,
+            island: [0.0; 3],
+        }
+    }
+
     pub(crate) fn corner_r(&self) -> f32 {
         0.05 + 0.2 * self.corner_radius.clamp(0.0, 1.0)
     }

@@ -66,6 +66,7 @@ extension Style {
         deviceModel = o.deviceModel
         deviceColor = o.deviceColor
         deviceSize = o.deviceSize
+        watchBand = o.watchBand
         deviceLogo = o.deviceLogo
         lidIntro = o.lidIntro
         studio = o.studio
@@ -105,6 +106,17 @@ extension Style {
         bgParallax = o.bgParallax
         clay = o.clay
         clayColor = o.clayColor
+        customFinish = o.customFinish
+        customFinishColor = o.customFinishColor
+        hideNotch = o.hideNotch
+        hand = o.hand
+        handLeft = o.handLeft
+        handThumb = o.handThumb
+        handPointer = o.handPointer
+        screenSharpen = o.screenSharpen
+        gradeExposure = o.gradeExposure
+        gradeContrast = o.gradeContrast
+        gradeSaturation = o.gradeSaturation
         glow = o.glow
         glowColor = o.glowColor
     }

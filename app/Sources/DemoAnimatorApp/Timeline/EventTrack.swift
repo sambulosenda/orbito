@@ -2,7 +2,7 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, callout, caption, camera, device, rotation, fold, blur
+    case title, callout, caption, camera, device, rotation, fold, hand, blur
 
     /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
     /// brightest thing on the timeline; names are in the text colour.
@@ -15,12 +15,13 @@ enum EventKind {
         case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
         case .rotation: return Color(red: 0.93, green: 0.40, blue: 0.64) // not Captions' orange
         case .fold: return Color(red: 0.46, green: 0.58, blue: 0.98)
+        case .hand: return Color(red: 0.92, green: 0.62, blue: 0.48)
         case .blur: return Color(red: 0.60, green: 0.60, blue: 0.64)
         }
     }
 
     /// Top to bottom on the timeline.
-    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .fold, .blur]
+    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .fold, .hand, .blur]
 
     var lane: String {
         switch self {
@@ -31,6 +32,7 @@ enum EventKind {
         case .device: return "Device"
         case .rotation: return "Rotation"
         case .fold: return "Fold"
+        case .hand: return "Hand"
         case .blur: return "Blur"
         }
     }
@@ -44,6 +46,7 @@ enum EventKind {
         case .device: return "iphone.gen3"
         case .rotation: return "rotate.right"
         case .fold: return "book.pages"
+        case .hand: return "hand.raised.fill"
         case .blur: return "eye.slash.fill"
         }
     }
@@ -134,6 +137,7 @@ struct EventTrack: View {
             out.append(TimelineEvent(id: "f" + m.id.uuidString, kind: .fold, modelID: m.id,
                                      start: m.at, end: m.at + m.duration, label: m.pose.title, symbol: m.pose.symbol))
         }
+        if model.style.hand != 0, Hands.holds(model.style) { out += Self.handBars(model.hands, edits: model.edits, duration: preview.duration) }
         out += blurBars(model.censors, edits: model.edits, duration: preview.duration)
         out.sort { $0.start < $1.start }
         // Each kind on its own rows (titles, camera, device, blurs), and a kind takes another row
@@ -183,6 +187,20 @@ struct EventTrack: View {
     /// with slivers too short to name. A run of them over the same kind of thing, each starting
     /// where the last ended and near where it was, is one bar: click it and the run is selected.
     /// Blurs drawn by hand are never joined: two of them in a row are two decisions.
+    /// A bar for each time a hand is in the picture for; a time split by a cut shows as its
+    /// pieces, which can't be dragged (as a blur's can't).
+    static func handBars(_ hands: [HandClip], edits: EditList?, duration: Double) -> [TimelineEvent] {
+        hands.flatMap { clip -> [TimelineEvent] in
+            let spans = handSpans([clip], edits: edits)
+            return spans.enumerated().compactMap { i, span in
+                let (start, end) = (max(0, span.start), min(duration, span.end))
+                guard end > start else { return nil }
+                return TimelineEvent(id: "h\(clip.id.uuidString)-\(i)", kind: .hand, modelID: clip.id, start: start, end: end,
+                                     label: "Hand", movable: spans.count == 1)
+            }
+        }
+    }
+
     static func blurBars(_ censors: [Censor], edits: EditList?, duration: Double) -> [TimelineEvent] {
         struct Piece { let censor: Censor; let start: Double; let end: Double; let index: Int; let alone: Bool }
         var pieces: [Piece] = []
@@ -288,12 +306,23 @@ struct EventTrack: View {
                         marquee = nil
                     })
             if events.isEmpty {
-                Text("Titles, moves and blurs appear here. Use Overlays or Animations to add one at the playhead, or ⌘V to paste.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .frame(height: TimelineMetrics.eventRow)
-                    .padding(.leading, 4)
-                    .allowsHitTesting(false)
+                // Quiet interactive prompt matching empty Audio below.
+                Menu {
+                    OverlayItems(model: model)
+                    Divider()
+                    AnimationItems(model: model)
+                } label: {
+                    Label("Add a title, zoom, blur or move", systemImage: "plus")
+                        .font(.system(size: 11))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .foregroundStyle(.secondary)
+                .padding(.leading, 6)
+                .frame(height: TimelineMetrics.eventRow, alignment: .leading)
+                .disabled(model.input == nil)
+                .help("Add an overlay or animation at the playhead (or ⌘V to paste)")
             }
             ForEach(events.filter { $0.lane != nil }) { event in
                 if let lane = event.lane {
@@ -345,6 +374,7 @@ struct EventTrack: View {
         case .camera, .device: return .shot(e.modelID)
         case .rotation: return .rotation(e.modelID)
         case .fold: return .fold(e.modelID)
+        case .hand: return .hand(e.modelID)
         case .blur: return .censor(e.modelID)
         }
     }
@@ -500,6 +530,14 @@ struct EventTrack: View {
             guard let i = model.foldMarkers.firstIndex(where: { $0.id == e.modelID }) else { return }
             model.foldMarkers[i].at = max(0, s)
             model.foldMarkers[i].duration = min(2.5, max(0.2, en - s))
+        case .hand:
+            guard let i = model.hands.firstIndex(where: { $0.id == e.modelID }) else { return }
+            // Kept in recording time, as a blur is; long enough for the hand to come in and leave.
+            let a = model.edits?.sourceTime(at: s) ?? s
+            let b = model.edits?.sourceTime(at: en) ?? en
+            guard b - a >= HandClip.shortest else { return }
+            model.hands[i].start = a
+            model.hands[i].end = b
         case .blur:
             guard let i = model.censors.firstIndex(where: { $0.id == e.modelID }) else { return }
             // Censors are kept in recording time; the bar is in edited time.
@@ -589,6 +627,8 @@ struct EventTrack: View {
             }
             Divider()
             Button("Delete Fold Keyframe", role: .destructive) { model.removeFoldMarker(e.modelID) }
+        case .hand:
+            Button("Delete Hand Time", role: .destructive) { model.removeHand(e.modelID) }
         case .blur:
             if e.members.count <= 1 {
                 Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
