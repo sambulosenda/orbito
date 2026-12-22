@@ -410,7 +410,12 @@ impl PhoneDims {
             DeviceSize::Galaxy => (2.5, 5.75, 3.95, 0.6),
             DeviceSize::PixelXl => (2.9, 8.8, 4.25, 1.35),
             _ => (2.9, 8.8, 4.3, 1.35),
-        }).map(|(border, corner, half_depth, edge): (f32, f32, f32, f32)| (border / 75.0 * k, corner / 75.0 * k, half_depth / 75.0 * k, edge / 75.0 * k));
+        }).map(|(border, corner, half_depth, edge): (f32, f32, f32, f32)| {
+            // On its side its short edge is the 2 units, not its long one: it's that much larger.
+            let border_up = border / 75.0 * k;
+            let k = if screen_aspect > 1.0 { k / ((1.0 - border_up) / screen_aspect + border_up) } else { k };
+            (border / 75.0 * k, corner / 75.0 * k, half_depth / 75.0 * k, edge / 75.0 * k)
+        });
         // A tablet in millimetres: iPad Pro's 8.45 mm border and 11.9 mm corner, its edge rounded
         // over 0.875 mm, 5.3 mm thick (the 13" 5.1), `mm` being a millimetre in units of half its
         // height (whichever way round it's held). The 11" and 13" share all but thickness, so the

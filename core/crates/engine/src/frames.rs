@@ -750,13 +750,13 @@ fn android(c: &mut Canvas, l: &Layout, kind: FrameKind, color: &str) {
     let metal = match color {
         "Obsidian" => Metal::new([0.78, 0.80, 0.80], 0.2, 0.02),
         "Porcelain" => Metal::new([0.95, 0.92, 0.86], 0.0, 0.02),
-        "Moonstone" => Metal::new([0.66, 0.72, 0.80], 0.1, 0.02),
-        "Jade" => Metal::new([0.84, 0.91, 0.84], 0.0, 0.02),
+        "Moonstone" => Metal::new([0.74, 0.76, 0.83], 0.1, 0.02),
+        "Jade" => Metal::new([0.91, 0.86, 0.77], 0.0, 0.02),
         "Sky Blue" => Metal::new([0.74, 0.84, 0.93], 0.0, 0.045),
-        "Cobalt Violet" => Metal::new([0.44, 0.40, 0.64], 0.15, 0.08),
+        "Cobalt Violet" => Metal::new([0.42, 0.43, 0.55], 0.15, 0.08),
         "Silver Shadow" => Metal::new([0.80, 0.81, 0.83], 0.0, 0.05),
         "White" => Metal::new([0.93, 0.93, 0.92], 0.0, 0.04),
-        "Pink Gold" => Metal::new([0.92, 0.80, 0.76], 0.0, 0.045),
+        "Pink Gold" => Metal::new([0.93, 0.85, 0.79], 0.0, 0.045),
         _ => Metal::new([0.34, 0.34, 0.35], 0.3, 0.12),
     };
     let screen = hole_rect(l);
