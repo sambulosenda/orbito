@@ -724,7 +724,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -741,7 +741,7 @@ extension AgentBridge {
                 guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
                 taps = t
             }
-            let hold = args["hand_hold"] as? Bool
+            let hold = args["hand_hold"] as? Bool, both = args["hand_both"] as? Bool
             // Against the device this call leaves it with, once everything is changed: what a
             // refusal undoes.
             let gives = skin.map { $0 != 0 } ?? false
@@ -751,6 +751,9 @@ extension AgentBridge {
                 }
                 if hold == false, !Hands.canOnlyPoint(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+                }
+                if both == true, !Hands.canBeInBoth(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
                 }
             }
             // The times the hand is in the picture for, recording seconds; none: throughout.
@@ -779,6 +782,7 @@ extension AgentBridge {
                 }
                 if let taps { taps.apply(to: &model.style) }
                 if let hold { model.style.handHold = hold }
+                if let both { model.style.handBoth = both }
                 if let times { model.hands = times }
             }
         }
@@ -1344,6 +1348,7 @@ extension AgentBridge {
             r["hand_second"] = st.handPointer
             r["hand_taps"] = Hands.Taps(st).rawValue
             if Hands.canOnlyPoint(st) { r["hand_hold"] = st.handHold }
+            if Hands.canBeInBoth(st) { r["hand_both"] = st.handBoth }
             if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()

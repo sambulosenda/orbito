@@ -137,12 +137,19 @@ private struct HandLookRows: View {
             InspectorSegmented(model.style.handHold ? "Holds With" : "Points With", selection: $model.style.handLeft,
                                items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
         }
+        if Hands.canBeInBoth(model.style) {
+            InspectorSegmented("Held In", selection: $model.style.handBoth,
+                               items: [SegmentItem(false, "One Hand"), SegmentItem(true, "Two Hands")])
+                .help("Two Hands: while it lies open, one hand is on each half. Shut, it is in the right hand only.")
+        }
         if Hands.canOnlyPoint(model.style), !model.style.handHold {
             // The finger presses them all.
         } else if !Hands.thumbReaches(model.style, displayAspect: model.preview.displayAspect) {
             InspectorSegmented("Taps With", selection: Binding(get: { model.style.handPointer }, set: { ($0 ? Hands.Taps.both : .thumb).apply(to: &model.style) }),
                                items: [SegmentItem(true, "Finger"), SegmentItem(false, "None")])
-                .help("Held by its side, the thumb stays at the edge: the other hand's finger presses the taps, or they show as ripples only.")
+                .help(Hands.canBeInBoth(model.style) && model.style.handBoth
+                    ? "With the phone in both hands no finger is free: taps show as ripples, but for those on the shut phone."
+                    : "Held by its side, the thumb stays at the edge: the other hand's finger presses the taps, or they show as ripples only.")
         } else {
             InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
                                items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })

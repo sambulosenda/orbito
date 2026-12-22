@@ -376,11 +376,14 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertFalse(model.style.handHold)
         // And a refusal leaves nothing changed.
         let before = model.style
-        for args: [String: Any] in [["device": "iphone-duo", "hand_hold": false], ["device": "watch", "hand": "dark"]] {
+        for args: [String: Any] in [["device": "iphone-duo", "hand_hold": false], ["hand_both": true], ["device": "watch", "hand": "dark"]] {
             let no = try await callBridge("set_style", args: args.merging(["project": proj]) { $1 })
             XCTAssertEqual(no["ok"] as? Bool, false, "\(no)")
             XCTAssertEqual(model.style, before)
         }
+        let two = try await callBridge("set_style", args: ["project": proj, "device": "iphone-duo", "hand_hold": true, "hand_both": true])
+        XCTAssertEqual((two["result"] as? [String: Any])?["hand_both"] as? Bool, true, "\(two)")
+        XCTAssertTrue(model.style.handBoth)
     }
 
     func testSetStyleCustomFinishNotchGradingChromeOuterVideoAndCustomSizeOverBridge() async throws {

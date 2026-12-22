@@ -144,6 +144,9 @@ public enum Hands {
     /// off): a phone or an iPad. The Duo is always held.
     public static func canOnlyPoint(_ style: Style) -> Bool { holds(style) && style.deviceSize != .duo }
 
+    /// Whether it can be in two hands (`handBoth`): the Duo, while it lies open.
+    public static func canBeInBoth(_ style: Style) -> Bool { holds(style) && style.deviceSize == .duo }
+
     /// Whether a hand opens this device's lid: a 3D laptop's. It comes in as the lid opens from
     /// shut (as the laptop enters, or at a lid key), pushes it up and leaves; and, with
     /// `handPointer`, is on its trackpad while the recording's pointer moves or clicks.

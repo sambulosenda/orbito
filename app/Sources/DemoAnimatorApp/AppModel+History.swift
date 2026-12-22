@@ -204,7 +204,7 @@ extension AppModel {
             (a.bgGrain != b.bgGrain || a.grainWholeFrame != b.grainWholeFrame, "Grain"),
             (a.vignette != b.vignette || a.vignetteSoftness != b.vignetteSoftness, "Vignette"),
             (a.hand != b.hand || a.handLeft != b.handLeft || a.handPointer != b.handPointer || a.handThumb != b.handThumb
-                || a.handHold != b.handHold, "Hand"),
+                || a.handHold != b.handHold || a.handBoth != b.handBoth, "Hand"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),

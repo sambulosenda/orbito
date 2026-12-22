@@ -2253,7 +2253,8 @@ mod tests {
     }
 
     /// A hand on the Duo's right half stays on it, and out of the other half, as that opens and
-    /// shuts, its thumb going from the inner screen to the cover and back.
+    /// shuts, its fingers going from its back to round the hinge and back. The left hand holds the
+    /// left half the same way.
     #[test]
     fn a_hand_on_the_duo_keeps_clear_of_the_half_that_folds() {
         use crate::duo::{self, DuoPose, FoldMarker};
@@ -2264,7 +2265,7 @@ mod tests {
         for i in 0..=60 {
             let t = i as f64 * 0.1;
             let state = duo::state_at(DuoPose::Open, 180.0, &shut, t);
-            let shift = duo::thumb_over(DuoPose::Open, 180.0, &shut, state.fold_deg, t);
+            let shift = duo::fingers_round(state.fold_deg);
             let m = hand.posed_with(&grip, Held { shift, ..Held::REST }, half.half.y, false);
             let [right, left] = duo::halves(&state);
             let to_left = left.inverse() * right;
@@ -2282,13 +2283,34 @@ mod tests {
             let body = duo::right_half_body(shift == 1.0);
             let deep: Vec<f32> = (0..=20).map(|i| {
                 let away = i as f32 / 20.0 * 0.6;
-                let m = hand.posed_with(&grip, Held { shift: duo::thumb_lifted(shift, away), away, ..Held::REST }, half.half.y, false);
+                let m = hand.posed_with(&grip, Held { shift, away, ..Held::REST }, half.half.y, false);
                 m.vertices.iter().map(|v| (body.half - (Vec3::from(v.pos) - Vec3::new(0.0, body.centre_y, body.centre_z)).abs()).min_element() / mm).fold(0.0, f32::max)
             }).collect();
             assert!(deep.iter().all(|&d| d < 3.1), "letting go of it {}: {deep:.1?}", if shift == 1.0 { "shut" } else { "open" });
         }
         over.dedup();
-        assert_eq!(over, [0.0, 1.0, 0.0], "the thumb goes over to the cover and back");
+        assert_eq!(over, [0.0, 1.0, 0.0], "the fingers go round the hinge and back");
+    }
+
+    /// Two hands on an open Duo stay out of each other, however far it is open, and the second is
+    /// there only while it is.
+    #[test]
+    fn two_hands_hold_an_open_duo() {
+        use crate::duo::{self, DuoPose::*, FoldMarker};
+        let (hand, grip, half, mm) = (shipped_hand(), shipped("duo.txt"), duo::right_half_body(false).half, 2.0 / 117.8);
+        for fold in [100.0, 130.0, 150.0, 165.0, 180.0] {
+            let [right, left] = duo::halves(&duo::state_at(Book, fold, &[], 0.0));
+            let held = Held { shift: duo::fingers_round(fold), ..Held::REST };
+            let skin = |on: Mat4, is_left: bool| hand.posed_with(&grip, held, half.y, is_left).vertices.iter().step_by(6).map(|v| on.transform_point3(Vec3::from(v.pos)) / mm).collect::<Vec<_>>();
+            let (r, l) = (skin(right, false), skin(left, true));
+            // How far each is over the plane between them: the hinge's, down the middle.
+            let (across_r, across_l) = (r.iter().map(|p| -p.x).fold(f32::MIN, f32::max), l.iter().map(|p| p.x).fold(f32::MIN, f32::max));
+            assert!(across_r < 0.5 && across_l < 0.5, "{fold} degrees: {across_r:.1} and {across_l:.1} mm over the middle");
+        }
+        let to = |at, pose, fold_deg| FoldMarker { at, pose, fold_deg, duration: 1.0, turned: false };
+        assert_eq!(duo::held_open_spans(Closed, 0.0, &[to(2.0, Book, 150.0), to(5.0, Open, 180.0), to(9.0, Closed, 0.0), to(12.0, OpenPortrait, 180.0)]), [[3.0, 9.0]]);
+        assert_eq!(duo::held_open_spans(Open, 180.0, &[]), [[f64::NEG_INFINITY, f64::INFINITY]]);
+        assert!(duo::held_open_spans(Closed, 0.0, &[]).is_empty());
     }
 
     #[test]

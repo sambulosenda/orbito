@@ -151,11 +151,11 @@ struct Globals {
     chrome_rect: [f32; 4],
     /// Screen sharpening strength (0..1), screen chrome active (0/1), fade composite opacity (0..1), unused.
     screen_fx: [f32; 4],
-    /// A hand's shadow: four limbs (forearm, palm, fingers, thumb), each a line from x, y to
-    /// x, y in the device's plane
-    hand_limbs: [[f32; 4]; 4],
+    /// The shadows of the hands that hold it: four limbs each (forearm, palm, fingers, thumb), a
+    /// line from x, y to x, y in the device's plane
+    hand_limbs: [[f32; 4]; 8],
     /// and each limb's half width; all 0 with no hand
-    hand_widths: [f32; 4],
+    hand_widths: [[f32; 4]; 2],
     /// The hands' finger bones, for the shadows they cast on each other and on the glass: each
     /// from `limb_a` xyz to `limb_b` xyz in the device's space, `limb_a` w thick;
     limb_a: [[f32; 4]; MAX_LIMBS],
@@ -178,8 +178,10 @@ pub struct HandSetup<'a> {
     /// from the device's other side. Its thumb plays the touches it can reach.
     pub hold: Option<(hand::Grip, bool)>,
     /// How it holds a Duo that is open and turned a quarter; `hold` is by its right half, its
-    /// thumb over the shut phone's cover in the grip's `taps`.
+    /// fingers round the shut phone's hinge in the grip's `taps`.
     pub hold_tall: Option<hand::Grip>,
+    /// A Duo that lies open is in two hands: the left one holds its left half as `hold` does the right.
+    pub both: bool,
     /// Whether that hand's thumb plays the touches it reaches; if not they are the pointing
     /// hand's too.
     pub thumb: bool,
@@ -207,6 +209,8 @@ struct GpuHand {
     /// Device-space units to a metre of hand, and metres of skin to a unit of its UVs.
     units: [f32; 2],
     hold: Option<GpuHold>,
+    /// The left hand on an open Duo's left half.
+    second: Option<GpuHold>,
     pointer: Option<GpuPointer>,
 }
 
@@ -246,12 +250,12 @@ struct GpuPointer {
 }
 
 /// How far past the device a hand's shadow limbs go, in the device's units.
-fn shadow_reach(limbs: &[[f32; 4]; 4], widths: &[f32; 4]) -> f32 {
-    limbs.iter().zip(widths).fold(0.0f32, |m, (l, w)| m.max(l[0].abs().max(l[1].abs()).max(l[2].abs()).max(l[3].abs()) + w))
+fn shadow_reach(limbs: &[[f32; 4]; 8], widths: &[[f32; 4]; 2]) -> f32 {
+    limbs.iter().zip(widths.as_flattened()).fold(0.0f32, |m, (l, w)| m.max(l[0].abs().max(l[1].abs()).max(l[2].abs()).max(l[3].abs()) + w))
 }
 
 /// The most finger bones that cast shadows (see `Globals::limb_a`).
-const MAX_LIMBS: usize = 36;
+const MAX_LIMBS: usize = 40;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -1668,12 +1672,17 @@ impl Engine {
         if self.is_duo() {
             let st = &self.cfg.style;
             let shift = if duo::held_at(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t) == duo::HeldBy::Half {
-                duo::thumb_over(st.duo_pose, st.duo_fold_deg, &self.fold_markers, self.duo_screens(t).0.fold_deg, t)
+                duo::fingers_round(self.duo_screens(t).0.fold_deg)
             } else { 0.0 };
-            let (_, points) = hand::dealt(&spans, &self.duo_touches(), None, false, aspect);
+            let (_, mut points) = hand::dealt(&spans, &self.duo_touches(), None, false, aspect);
+            if h.second.is_some() {
+                // (no third hand presses what is in two)
+                let two = self.second_times();
+                points.retain(|tr| [tr.begin() - 0.8, tr.begin(), tr.end() + 0.8].iter().all(|&t| hand::away(&two, t) >= 1.0));
+            }
             let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
             let away = hand::away(&spans, at);
-            return (hand::Held { shift: duo::thumb_lifted(shift, away), away, loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }, pointer);
+            return (hand::Held { shift, away, loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }, pointer);
         }
         if spans.is_empty() && hold.is_none_or(|hold| hold.thumb) {
             let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &self.touches, at, self.touch_offset, aspect, hold.left));
@@ -1684,6 +1693,12 @@ impl Engine {
         let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &thumbs, at, self.touch_offset, aspect, hold.left));
         let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
         (hand::Held { away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..thumb }, pointer)
+    }
+
+    /// Where the left hand on an open Duo's left half is at `t`.
+    fn second_pose(&self, t: f64) -> hand::Held {
+        let (at, spans) = (t + self.touch_offset, self.second_times());
+        hand::Held { shift: duo::fingers_round(self.duo_screens(t).0.fold_deg), away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }
     }
 
     /// The hand of a laptop at `t`, while it is in the picture: it opens the lid, and works the
@@ -1747,6 +1762,10 @@ impl Engine {
             let on = self.holding(hold, t);
             limbs.extend(h.model.held_limbs(on.grip, thumb, on.half_h, on.left).iter().map(|l| l.transformed(&on.on, 1.0)));
         }
+        if let Some((hold, held)) = h.second.as_ref().map(|hold| (hold, self.second_pose(t))).filter(|(_, held)| held.away < 1.0) {
+            let on = self.holding(hold, t);
+            limbs.extend(h.model.held_limbs(on.grip, held, on.half_h, on.left).iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&on.on, 1.0) }));
+        }
         limbs.truncate(MAX_LIMBS);
         limbs
     }
@@ -1775,7 +1794,7 @@ impl Engine {
         let body = duo::right_half_body(state.fold_deg < 1.0);
         let n = |v: f32| (v * 20000.0).round() as i32;
         let [x, y, z, w] = state.pose_rot.to_array().map(n);
-        HoldOn { grip: &hold.grip, left: false, on: duo::right_half(&state), half_h: body.half.y, body, key: [2, n(state.fold_deg * 0.05), x, y, z, w] }
+        HoldOn { grip: &hold.grip, left: hold.left, on: duo::halves(&state)[hold.left as usize], half_h: body.half.y, body, key: [2, n(state.fold_deg * 0.05), x, y, z, w] }
     }
 
     /// The times the hands are in the picture for (see `set_hand_spans`), less those a Duo is
@@ -1785,7 +1804,18 @@ impl Engine {
             return (&self.hand_spans[..]).into();
         }
         let st = &self.cfg.style;
-        let held: Vec<[f64; 2]> = duo::held_spans(st.duo_pose, st.duo_fold_deg, &self.fold_markers).iter().map(|s| s.map(|v| v + self.touch_offset)).collect();
+        self.within_hand_spans(duo::held_spans(st.duo_pose, st.duo_fold_deg, &self.fold_markers))
+    }
+
+    /// The times the second hand is on an open Duo, as `hand_times`.
+    fn second_times(&self) -> std::borrow::Cow<'_, [[f64; 2]]> {
+        let st = &self.cfg.style;
+        self.within_hand_spans(duo::held_open_spans(st.duo_pose, st.duo_fold_deg, &self.fold_markers))
+    }
+
+    /// The times the hands are in the picture for that a Duo can be `held` in (output seconds).
+    fn within_hand_spans(&self, held: Vec<[f64; 2]>) -> std::borrow::Cow<'_, [[f64; 2]]> {
+        let held: Vec<[f64; 2]> = held.iter().map(|s| s.map(|v| v + self.touch_offset)).collect();
         if held == [[f64::NEG_INFINITY, f64::INFINITY]] {
             return (&self.hand_spans[..]).into();
         }
@@ -1825,7 +1855,8 @@ impl Engine {
     fn sync_hand(&self, t: f64) {
         let Some(h) = &self.hand else { return };
         let (thumb, pointing) = self.hand_poses(t);
-        if let Some(hold) = &h.hold {
+        let second = h.second.as_ref().map(|hold| (hold, self.second_pose(t)));
+        for (hold, thumb) in h.hold.as_ref().map(|hold| (hold, thumb)).into_iter().chain(second) {
             let on = self.holding(hold, t);
             let key = Some((thumb.key(), on.key));
             let mut guard = hold.mesh.lock().unwrap_or_else(|e| e.into_inner());
@@ -1876,6 +1907,9 @@ impl Engine {
                 ],
             });
             let half_h = self.hand_half_h();
+            let second = s.hold.as_ref().filter(|(_, left)| s.both && !left && self.is_duo()).map(|(grip, _)| {
+                GpuHold { grip: grip.clone(), tall: None, left: true, thumb: false, mesh: std::sync::Mutex::new((None, None)) }
+            });
             let hold = s.hold.map(|(grip, left)| {
                 GpuHold { grip, tall: s.hold_tall, left, thumb: s.thumb, mesh: std::sync::Mutex::new((None, None)) }
             });
@@ -1894,7 +1928,7 @@ impl Engine {
                     usage: wgpu::BufferUsages::INDEX,
                 }), indices.len() as u32)
             });
-            GpuHand { triangles, units: [2.0 * half_h / height, s.model.uv_scale()], model: s.model, skin, hold, pointer }
+            GpuHand { triangles, units: [2.0 * half_h / height, s.model.uv_scale()], model: s.model, skin, hold, second, pointer }
         });
     }
 
@@ -2837,11 +2871,17 @@ impl Engine {
         } else {
             ([Mat4::IDENTITY.to_cols_array_2d(); 2], [0.0; 4])
         };
-        // The holding hand's shadow, where the hand is now (it shifts to type).
-        let hand_shadow = self.hand.as_ref().and_then(|h| h.hold.as_ref().map(|hold| (hold, self.hand_poses(t).0)).filter(|(_, held)| held.away < 1.0).map(|(hold, held)| {
-            let on = self.holding(hold, t);
-            h.model.shadow_limbs(on.grip, held, on.half_h, on.left, on.on)
-        })).unwrap_or(([[0.0; 4]; 4], [0.0; 4]));
+        // The holding hands' shadows, where the hands are now (one shifts to type).
+        let mut hand_shadow = ([[0.0; 4]; 8], [[0.0; 4]; 2]);
+        if let Some(h) = &self.hand {
+            let holds = [h.hold.as_ref().map(|hold| (hold, self.hand_poses(t).0)), h.second.as_ref().map(|hold| (hold, self.second_pose(t)))];
+            for (i, (hold, held)) in holds.into_iter().enumerate().filter_map(|(i, h)| Some((i, h.filter(|(_, held)| held.away < 1.0)?))) {
+                let on = self.holding(hold, t);
+                let (limbs, widths) = h.model.shadow_limbs(on.grip, held, on.half_h, on.left, on.on);
+                hand_shadow.0[4 * i..4 * i + 4].copy_from_slice(&limbs);
+                hand_shadow.1[i] = widths;
+            }
+        }
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -3153,7 +3193,7 @@ impl Engine {
         let [cx, cy, cw, ch] = dev.crop;
         let mut g = *primary;
         // The hand holds the main device only.
-        g.hand_widths = [0.0; 4];
+        g.hand_widths = [[0.0; 4]; 2];
         g.limb_n = [0.0; 4];
         g.hand_units = [0.0; 4];
         g.model = model.to_cols_array_2d();
@@ -3445,6 +3485,7 @@ impl Engine {
         let duo_guard = if self.is_duo() { Some(self.duo_gpu.lock().unwrap_or_else(|e| e.into_inner())) } else { None };
         let duo_meshes = duo_guard.as_ref().and_then(|g| g.as_ref());
         let hold_mesh = self.hand.as_ref().and_then(|h| h.hold.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
+        let second_mesh = self.hand.as_ref().and_then(|h| h.second.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         let pointer_mesh = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).map(|p| p.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         // Bind groups for active extra devices that have a live frame texture.
         let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
@@ -3777,7 +3818,7 @@ impl Engine {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &h.skin, &[]);
                     pass.set_pipeline(&self.hand_pipe);
-                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
                         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..mesh.count, 0, 0..1);
