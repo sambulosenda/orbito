@@ -13,13 +13,7 @@ struct DeviceHandSection: View {
             InspectorSection("Hand", id: "deviceHand", isOn: Binding(
                 get: { model.style.hand != 0 },
                 set: { model.style.hand = $0 ? Hands.Skin.medium.rawValue : 0 })) {
-                InspectorSegmented("Skin", selection: $model.style.hand,
-                                   items: Hands.Skin.allCases.map { SegmentItem($0.rawValue, $0.title) })
-                InspectorSegmented("Holds With", selection: $model.style.handLeft,
-                                   items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-                InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
-                                   items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
-                    .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
+                HandLookRows()
                 if !model.preview.isStill, model.sourceDuration >= HandClip.shortest {
                     InspectorSegmented("In the Picture", selection: Binding(get: { !model.hands.isEmpty }, set: { model.handForATime($0) }),
                                        items: [SegmentItem(false, "Throughout"), SegmentItem(true, "For a Time")])
@@ -36,6 +30,22 @@ struct DeviceHandSection: View {
             }
             .help("A hand holds the phone and its thumb plays the recording's taps.")
         }
+    }
+}
+
+/// What the hand looks like and which one it is: the same for every time it is in the picture.
+private struct HandLookRows: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSegmented("Skin", selection: $model.style.hand,
+                           items: Hands.Skin.allCases.map { SegmentItem($0.rawValue, $0.title) })
+        InspectorSegmented("Holds With", selection: $model.style.handLeft,
+                           items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
+        InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
+                           items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
+            .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
     }
 }
 
@@ -77,7 +87,10 @@ struct HandClipInspector: View {
         if let clip = model.hands.first(where: { $0.id == id }) {
             InspectorSection("Hand", id: "handClip") {
                 HandClipRow(clip: clip, removable: false)
-                Text("The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves. Its skin and which hand it is are in the Device tab.")
+                HandLookRows()
+                Text(model.hands.count > 1
+                     ? "The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves. Its skin and which hand it is are the same each time."
+                     : "The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
