@@ -22,11 +22,18 @@ RELEASES="$REPO_ROOT/build/releases"
 SPARKLE_BIN="$REPO_ROOT/app/.build/artifacts/sparkle/Sparkle/bin"
 
 BUCKET="bezelcut-downloads"
+SITE="https://bezelcut.com"
 
 # The size of a disk image the live site serves from the bucket (worker.js marks those with
 # X-Store: r2); nothing for one it doesn't.
 stored() {
-    curl -sI "https://bezelcut.com/$1" | tr -d '\r' | awk 'tolower($1) == "x-store:" && $2 == "r2" { r2 = 1 } tolower($1) == "content-length:" { n = $2 } END { if (r2) print n }'
+    curl -sI "$SITE/$1" | tr -d '\r' | awk 'tolower($1) == "x-store:" && $2 == "r2" { r2 = 1 } tolower($1) == "content-length:" { n = $2 } END { if (r2) print n }'
+}
+
+# The MD5 of a disk image the live site serves from the bucket: what R2 gives as the ETag of a
+# file put in one piece, as wrangler puts these. Nothing for one it doesn't serve from there.
+stored_md5() {
+    curl -sI "$SITE/$1" | tr -d '\r' | awk 'tolower($1) == "x-store:" && $2 == "r2" { r2 = 1 } tolower($1) == "etag:" { e = $2 } END { gsub(/^W\/|"/, "", e); if (r2) print e }'
 }
 
 # Disk images from before the rename are called Orbito-<version>.dmg; they stay in the feed.
@@ -74,11 +81,11 @@ if [ -n "$LATEST" ]; then
         echo "==> update feed: every release is in it already, kept as signed"
     fi
     # The disk images, into the bucket: each release under its own name, where it never changes,
-    # so one the site already serves from the bucket at its size is left alone; then the latest
+    # so one the site already serves from the bucket, byte for byte, is left alone; then the latest
     # as Bezelcut.dmg. Before the page and the feed, so neither ever points at what isn't there.
     for dmg in "${DMGS[@]}"; do
         name="$(basename "$dmg")"
-        if [ "$(stored "releases/$name")" = "$(stat -f %z "$dmg")" ]; then
+        if [ "$(stored_md5 "releases/$name")" = "$(md5 -q "$dmg")" ]; then
             echo "==> $name: in the bucket already"
         else
             wrangler r2 object put "$BUCKET/releases/$name" --file "$dmg" --content-type application/octet-stream --remote
@@ -112,9 +119,14 @@ if [ "$code" != 206 ]; then
 fi
 echo "==> range requests: 206"
 
-# The download is the latest release, whole, from the bucket.
+# The download is the latest release, whole, from the bucket. The version before this one can go on
+# answering for a few seconds, and the check above doesn't tell them apart: ask again.
 if [ -n "$LATEST" ]; then
-    live="$(stored Bezelcut.dmg)"
+    for try in 1 2 3 4 5 6 7 8 9 10; do
+        live="$(stored Bezelcut.dmg)"
+        [ "$live" = "$(stat -f %z "$LATEST")" ] && break
+        sleep 3
+    done
     if [ "$live" != "$(stat -f %z "$LATEST")" ]; then
         echo "/Bezelcut.dmg is \"$live\" bytes from the bucket, not the $(stat -f %z "$LATEST") of $(basename "$LATEST"). See site/worker.js and the bucket $BUCKET." >&2
         exit 1

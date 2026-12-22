@@ -123,7 +123,7 @@ async function diskImage(request, bucket, key, head) {
     });
 
     const held = request.headers.get('If-None-Match');
-    if (held && held.split(',').some((tag) => tag.trim().replace(/^W\//, '') === about.httpEtag)) {
+    if (held && (held.trim() === '*' || held.split(',').some((tag) => tag.trim().replace(/^W\//, '') === about.httpEtag))) {
       headers.delete('Content-Length');
       return new Response(null, { status: 304, headers });
     }
