@@ -164,7 +164,27 @@ final class HandTests: XCTestCase {
         let laptop = ["--device-size", "laptop"], hand = laptop + ["--hand", "light"]
         XCTAssertGreaterThan(try difference(still("laptop", laptop, at: "0.65"), still("laptop-hand", hand, at: "0.65")), 0.01, "no hand opens the lid")
         XCTAssertLessThan(try difference(still("open", laptop, at: "4"), still("open-hand", hand, at: "4")), 0.0005, "the hand stays")
+        // With clicks to make, it is on the trackpad for them, unless it is to open the lid only.
+        let log = folder.appendingPathComponent("taps.json")
+        try Data(#"[{"t":3.9,"x":0.5,"y":0.5,"phase":"began"},{"t":4.1,"x":0.5,"y":0.5,"phase":"ended"}]"#.utf8).write(to: log)
+        let clicks = ["--taps", log.path]
+        let bare = try still("click", laptop + clicks, at: "4")
+        XCTAssertGreaterThan(try difference(bare, still("click-hand", hand + clicks, at: "4")), 0.01, "no hand is on the trackpad")
+        XCTAssertLessThan(try difference(bare, still("click-lid", hand + clicks + ["--no-trackpad"], at: "4")), 0.0005, "it only opens the lid")
         let bad = try runCLI([clip.path, folder.appendingPathComponent("o.png").path, "--hand", "green"])
         XCTAssertEqual(bad.status, 2)
+    }
+
+    func testTheCameraLooksAtTheTrackpadAndBack() {
+        var s = defaultStyle
+        XCTAssertTrue(Hands.cameraIsUntouched(s))
+        Hands.lookAtTrackpad(&s)
+        XCTAssertGreaterThan(s.cameraPitchDeg, 15)
+        XCTAssertFalse(Hands.cameraIsUntouched(s))
+        Hands.lookBack(&s)
+        XCTAssertTrue(Hands.cameraIsUntouched(s))
+        s.cameraPitchDeg = 40
+        Hands.lookBack(&s)
+        XCTAssertEqual(s.cameraPitchDeg, 40, "a camera of the user's own stays")
     }
 }

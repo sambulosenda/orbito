@@ -506,6 +506,7 @@ mod tests {
             let base = d.base.unwrap();
             let body = m.body(&d, DeviceColor::Silver, true);
             let mut pad = 0.0f32;
+            let mut pad_along = Vec2::new(f32::INFINITY, 0.0);
             let mut foot_min = Vec2::splat(f32::INFINITY);
             let mut foot_max = -foot_min;
             let mut contacts = Vec::new();
@@ -514,7 +515,10 @@ mod tests {
                 let x = pos.x / k.x;
                 let along = pos.dot(base.dir()) / k.y;
                 let height = pos.dot(base.up()) / k.y;
-                if v.pbr == [0.34, 0.24] { pad = pad.max(x); }
+                if v.pbr == [0.34, 0.24] {
+                    pad = pad.max(x);
+                    pad_along = Vec2::new(pad_along.x.min(along), pad_along.y.max(along));
+                }
                 if height < -11.5 && x > 0.0 && along > 150.0 {
                     let p = Vec2::new(x, along);
                     foot_min = foot_min.min(p);
@@ -524,6 +528,10 @@ mod tests {
                     contacts.push(d.half_w / k.x - x.abs());
                 }
             }
+            // (where the hand takes the pad to be)
+            let on = crate::laptop::trackpad(&d);
+            let (half_w, ends) = (on.half.x / k.y, Vec2::new(on.along - on.half.y, on.along + on.half.y) / k.y);
+            assert!((half_w - pad).abs() < 2.0 && ends.distance(pad_along) < 3.0, "{half_w} {ends} is not the pad's {pad} {pad_along}");
             (pad, foot_max - foot_min, contacts)
         };
         let (small, feet, pins) = spans(DeviceSize::LaptopOled);

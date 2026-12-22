@@ -95,12 +95,26 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
 - `shades.py` makes the skins between and beyond the three painted ones (fair, brown, deep) from the
   app's own JPEGs: the nearest painting with its average brought to another tone. `install.sh` runs it.
 
-- `lid.py` poses the hand that opens a laptop (`lid.txt`): palm up, the fingers in a row under the
-  lip. Its lines are `point.py`'s, but the hand is aimed by its forearm, `tip` is the middle of the
-  index fingertip's ball, and after the lifting pose come three more, each after a `pose` line:
-  reaching in, high up with the lid, at ease as it leaves. The engine (`lid_hand.rs`) goes between
-  them, works out where the hand is from the lid's own angle, so finger and lid can't part, and
-  draws the forearm out longer: a laptop's picture is wider than an arm.
+- `lid.py` poses the hand that opens a laptop (`lid.txt`), as one does it: palm down, the thumb
+  under the lid's lip at the notch and the fingers flat on top; part of the way up the fingers come
+  off over the edge and the thumb pushes the lid on. Its lines are `point.py`'s, but the hand is
+  aimed by its forearm and `tip` is the middle of the index fingertip's ball. After the hold of a
+  shut lid come six more poses, each after a `pose` line: open round the lip, the holds of a lid
+  open by 15, 30, 45 and 60 degrees, and at ease as it leaves. They are fitted: at each angle the
+  thumb's ball has to be on the lid's face and the fingers' on its back. It prints `HOLD`, the table
+  that `lid_hand.rs` has to have; the engine goes between the poses by the lid's own angle, so hand
+  and lid can't part, and draws the last of the upper arm out longer, the way it already goes: a
+  laptop's picture is wider than an arm.
+
+- `trackpad.py` poses the same hand on the trackpad (`trackpad.txt`, laid out as `lid.txt`): palm
+  down, the index fingertip on the glass, the others resting just over it. Its other poses are the
+  index reaching out, drawn in and raised before a click, the whole hand loose as it comes and
+  goes, and two fingers down to scroll. They are fitted: the engine (`pad_hand.rs`) moves the hand
+  by its index fingertip, so a reach has to be level and a lift straight up, or the palm bobs with
+  every click. `SLOPE`, `ROLL` and `RAISE` are in both files and have to agree. The finger strokes
+  the pad as the recording's pointer moves and lifts to start again where the pointer rests; with
+  no pointer path it goes from click to click. Its joints are listed as `lid.txt`'s are, in the
+  same order, so the hand that opened the lid can turn into this one.
 
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
@@ -172,6 +186,17 @@ seven arrangements are the table in `relax.sh`. The larger hold is fitted with:
 `out/` was last written (a finger under the phone's bottom edge, the index finger's pad flat on
 the glass). To take up a new fit, copy it there, run `install.sh`, then the engine's `hand::` tests.
 `install.sh` also runs `web.py`, which smooths a burr the scan has between the middle and ring finger.
+Then `seams.py` closes the seams the scan was stitched along: grooves up the index and ring finger (the
+longest 46 mm) that a light from the side drew as cracks in the skin. They are in the mesh, not in the
+painted skins: a render with a blank skin and a blank detail map still has them.
+Last, `arm.py` makes the arm behind the hand again, from the wrist's seam on: the scan has 22 cm of it,
+near enough a tube in a plain drawn skin. The new one is 56 cm with the knob of the ulna, the forearm's
+muscles, an elbow and an upper arm (tables at the top of the file), in skin grown from the painted back
+of the hand, with veins, hairs and a paler inside. It also paints the web of the thumb. It works once on
+a mesh and says so the second time. `ONLY=medium` does one tone. `out/` is older than the last repairs to
+the nails, which are only in the app's pictures: to change the arm alone, give it those (`git show` the
+mesh, the three painted skins, `hand_detail.jpg` and `hand_detail_a.png` from before the arm, into a
+folder), not `out/`.
 
 The files are 15 MB (9.8 MB under the DMG's LZMA: the pictures 6.6, the mesh 3.7 of its 9),
 which takes a 21 MB DMG past the site's 25 MiB limit for one file.

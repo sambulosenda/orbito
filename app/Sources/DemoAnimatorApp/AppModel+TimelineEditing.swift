@@ -337,6 +337,7 @@ extension AppModel {
             if let p = take.pointer?.remapped({ $0 + start }) {
                 if var have = merged.pointer {
                     have.path = TouchTrack(points: (have.path.points + p.path.points).sorted { $0.t < $1.t })
+                    have.scroll = PointerPath.scrolled([have.scroll, p.scroll].compactMap { $0 })
                     merged.pointer = have
                 } else {
                     merged.pointer = p

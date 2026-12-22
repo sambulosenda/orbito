@@ -4,7 +4,7 @@ import SwiftUI
 /// A hand holding the phone (or an iPad, or the Duo): its thumb plays the recording's taps, and a
 /// second hand reaches in for the ones the thumb can't reach. Only round a 3D device. It holds the phone throughout, or
 /// reaches in to take it and lets go again at the times given (`AppModel.hands`). A laptop's hand
-/// opens its lid.
+/// opens its lid and works its trackpad.
 struct DeviceHandSection: View {
     @Environment(AppModel.self) private var model
 
@@ -33,16 +33,79 @@ struct DeviceHandSection: View {
         } else if Hands.opensLid(model.style) {
             InspectorSection("Hand", id: "deviceHand", isOn: Binding(
                 get: { model.style.hand != 0 },
-                set: { model.style.hand = $0 ? Hands.Skin.medium.rawValue : 0 })) {
+                set: { on in
+                    model.checkpoint()
+                    model.setLaptopHand(on ? Hands.Skin.medium.rawValue : 0)
+                })) {
                 HandSkinRow()
-                InspectorSegmented("Opens With", selection: $model.style.handLeft,
+                InspectorSegmented("Which Hand", selection: $model.style.handLeft,
                                    items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-                Text("The hand comes in when the lid opens from shut: with Open the Lid on, or at a lid key.")
+                Toggle("Use the Trackpad", isOn: Binding(get: { model.style.handPointer }, set: { on in
+                    model.checkpoint()
+                    model.setLaptopHand(model.style.hand, trackpad: on)
+                }))
+                    .help("The hand's finger follows the recording's pointer on the trackpad and presses at its clicks. Two fingers push what's scrolled.")
+                if model.handIsOnTrackpad, !model.cameraShowsTrackpad {
+                    Button("Look at the Trackpad") {
+                        model.checkpoint()
+                        model.lookAtTrackpad()
+                    }
+                        .buttonStyle(InspectorPillButtonStyle())
+                        .help("Tilts the camera down: from straight ahead the arm is in front of the screen.")
+                }
+                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and is on the trackpad while the pointer moves, clicks or scrolls.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .help("A hand reaches in, opens the laptop's lid and leaves.")
+            .help("A hand opens the laptop's lid and works its trackpad.")
+        }
+    }
+}
+
+extension AppModel {
+    /// Whether a hand works the laptop's trackpad in this video: it is on, with something to do.
+    var handIsOnTrackpad: Bool {
+        style.hand != 0 && style.handPointer && Hands.opensLid(style) && (!touches.isEmpty || touches.pointer != nil)
+    }
+
+    /// Whether the camera looks down at the deck, where the hand is.
+    var cameraShowsTrackpad: Bool {
+        let camera = shots.filter { !$0.isDevice }
+        let keyed = camera.flatMap(\.keys).map(\.pitch).min() ?? 0
+        return style.cameraPitchDeg + keyed >= Hands.leastPitch
+    }
+
+    /// Brings the camera to the trackpad: the director's move made again for it, or the scene's camera.
+    func lookAtTrackpad() {
+        if hasDirectorMove, !isLocked(.camera) {
+            direct()
+        } else {
+            Hands.lookAtTrackpad(&style)
+        }
+    }
+
+    private func direct() {
+        let chosen = selectedShot
+        if applyDirector() { selectedShot = chosen.flatMap { id in shots.contains { $0.id == id } ? id : nil } }
+    }
+
+    /// Gives a laptop a hand (0: takes it away), on its trackpad or only to open its lid. The
+    /// camera goes to the trackpad with a hand that is on it, and back without: the director's
+    /// move is made again, or the scene's camera moves. One of the user's own stays as it is.
+    func setLaptopHand(_ skin: UInt32, trackpad: Bool? = nil) {
+        let was = handIsOnTrackpad
+        var s = style
+        s.hand = skin
+        if let trackpad { s.handPointer = trackpad }
+        style = s
+        guard handIsOnTrackpad != was else { return }
+        if hasUntouchedDirectorMove, !isLocked(.camera) {
+            direct()
+        } else if was {
+            Hands.lookBack(&style)
+        } else if !shots.contains(where: { !$0.isDevice }), Hands.cameraIsUntouched(style) {
+            Hands.lookAtTrackpad(&style)
         }
     }
 }

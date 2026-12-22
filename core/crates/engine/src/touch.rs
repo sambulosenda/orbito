@@ -36,15 +36,30 @@ impl TouchTrack {
         if t <= pts[0].t as f64 {
             return [pts[0].x, pts[0].y];
         }
-        for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            if t <= b.t as f64 {
-                let s = if b.t > a.t { ((t - a.t as f64) / (b.t - a.t) as f64) as f32 } else { 1.0 };
-                return [a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s];
-            }
+        // (a Mac recording's pointer has 60 points a second: looked up, not gone through)
+        let next = pts.partition_point(|p| (p.t as f64) < t);
+        if let Some(&b) = pts.get(next) {
+            let a = pts[next - 1];
+            let s = if b.t > a.t { ((t - a.t as f64) / (b.t - a.t) as f64) as f32 } else { 1.0 };
+            return [a.x + (b.x - a.x) * s, a.y + (b.y - a.y) * s];
         }
         let l = pts[pts.len() - 1];
         [l.x, l.y]
+    }
+}
+
+impl TouchTrack {
+    /// `position`, smoothed over 60 ms either way: a drawn pointer's.
+    pub fn smoothed(&self, t: f64) -> [f32; 2] {
+        let (mut x, mut y, mut w) = (0.0f32, 0.0f32, 0.0f32);
+        for k in -3i32..=3 {
+            let wk = (-((k * k) as f32) / 4.5).exp();
+            let [px, py] = self.position(t + k as f64 * 0.02);
+            x += px * wk;
+            y += py * wk;
+            w += wk;
+        }
+        [x / w, y / w]
     }
 }
 
@@ -119,21 +134,14 @@ pub fn pointer_uniform(path: &TouchTrack, t: f64, height: f32, clicks: &[TouchTr
     if path.points.is_empty() || height <= 0.0 || t < path.begin() - 0.2 || t > path.end() + 0.5 {
         return [0.0; 4];
     }
-    let (mut x, mut y, mut w) = (0.0f32, 0.0f32, 0.0f32);
-    for k in -3i32..=3 {
-        let wk = (-((k * k) as f32) / 4.5).exp();
-        let [px, py] = path.position(t + k as f64 * 0.02);
-        x += px * wk;
-        y += py * wk;
-        w += wk;
-    }
+    let [x, y] = path.smoothed(t);
     // Shown or not, averaged over the last 0.15 s: it fades in rather than pops.
     let mut alpha = 0.0;
     for k in 0..4 {
         alpha += pointer_shown(path, t - k as f64 * 0.05, clicks);
     }
     let span = ((t - path.begin() + 0.2) / 0.2).clamp(0.0, 1.0) * ((path.end() + 0.5 - t) / 0.3).clamp(0.0, 1.0);
-    [x / w, y / w, height, (alpha / 4.0 * span) as f32]
+    [x, y, height, (alpha / 4.0 * span) as f32]
 }
 
 /// 1 while the pointer moves (or a click is near), falling to 0 once it has been still a while.

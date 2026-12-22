@@ -276,6 +276,22 @@ fn main() {
             .collect();
         engine.set_touches(tracks, 0.0, 0.03);
     }
+    // CURSOR=t,x,y[;t,x,y…]: a Mac recording's pointer, at those places at those times.
+    if let Ok(list) = std::env::var("CURSOR") {
+        let points = list.split(';').filter_map(|one| {
+            let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+            (n.len() == 3).then(|| engine::TouchPoint { t: n[0], x: n[1], y: n[2] })
+        }).collect();
+        engine.set_pointer(Some(engine::TouchTrack { points }), 0.03);
+    }
+    // SCROLL=t,x,y[;…]: how far the fingers have scrolled by those times, in screens.
+    if let Ok(list) = std::env::var("SCROLL") {
+        let points = list.split(';').filter_map(|one| {
+            let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+            (n.len() == 3).then(|| engine::TouchPoint { t: n[0], x: n[1], y: n[2] })
+        }).collect();
+        engine.set_scroll(Some(engine::TouchTrack { points }));
+    }
     // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png, hand_detail.png and GRIP=<file>
     // (default grip.txt) in that folder, as tools/hands writes them. HAND_LEFT=1 for the left hand.
     if let Ok(dir) = std::env::var("HAND") {
@@ -298,6 +314,8 @@ fn main() {
             hold_tall: std::fs::read_to_string(dir.join("duo_tall.txt")).ok().map(|text| engine::hand::Grip::parse(&text).expect("duo_tall")),
             thumb: std::env::var("THUMB").as_deref() != Ok("0"),
             pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(std::env::var("POINTER_FILE").unwrap_or_else(|_| "pointer.txt".into()))).expect("pointer")).expect("pointer"), !left)),
+            // TRACKPAD=<file>: a laptop's hand works its trackpad too (trackpad.txt).
+            trackpad: std::env::var("TRACKPAD").ok().map(|f| engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(f)).expect("trackpad")).expect("trackpad")),
             device_height: height,
             skin_rgba: &rgba,
             detail_rgba: &detail,

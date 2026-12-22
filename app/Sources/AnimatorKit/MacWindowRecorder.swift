@@ -95,6 +95,9 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// The pointer's tip, about 60 times a second while it moves (and now and then while it
     /// doesn't): seconds from the first frame, 0..1 of the window (beyond, outside it).
     private var pointer: [(t: Double, x: Float, y: Float)] = []
+    /// How far the fingers have scrolled so far, right and down, in the window's widths and heights.
+    private var scroll: [(t: Double, x: Float, y: Float)] = []
+    @MainActor private var scrollMonitor: Any?
     /// The window's height in points, for the pointer's size.
     private var windowHeight: CGFloat = 0
     @MainActor private var pointerTimer: Timer?
@@ -273,6 +276,9 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             self?.note(event)
         }
+        scrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
+            self?.noteScroll(event)
+        }
         let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.samplePointer() }
         }
@@ -338,6 +344,31 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         }
     }
 
+    /// Notes a scroll over the window, while the fingers make it (a page runs on by itself after).
+    @MainActor private func noteScroll(_ event: NSEvent) {
+        guard event.momentumPhase.isEmpty, let start = lock.withLock({ first }) else { return }
+        let t = event.timestamp - start.seconds
+        guard t >= 0, let (rect, top) = windowBounds(now: event.timestamp) else { return }
+        let p = NSEvent.mouseLocation
+        guard rect.contains(CGPoint(x: p.x, y: top - p.y)) else { return }
+        // A wheel counts in lines. With natural scrolling the page goes the way the fingers do.
+        let by = (event.hasPreciseScrollingDeltas ? 1 : 10) * (event.isDirectionInvertedFromDevice ? 1 : -1) as CGFloat
+        let dx = Float(event.scrollingDeltaX * by / rect.width), dy = Float(event.scrollingDeltaY * by / rect.height)
+        lock.withLock { Self.addScroll(&scroll, t: t, dx: dx, dy: dy) }
+    }
+
+    /// Adds to what is scrolled so far, about a point a frame, with one where each scroll starts.
+    static func addScroll(_ scroll: inout [(t: Double, x: Float, y: Float)], t: Double, dx: Float, dy: Float) {
+        guard dx != 0 || dy != 0 else { return }
+        let (x, y) = scroll.last.map { ($0.x, $0.y) } ?? (0, 0)
+        if let last = scroll.last, t - last.t < 1.0 / 60, scroll.count > 1 {
+            scroll[scroll.count - 1] = (last.t, x + dx, y + dy)
+            return
+        }
+        if scroll.last.map({ t - $0.t > 0.1 }) ?? true { scroll.append((max(0, t - 1.0 / 60), x, y)) }
+        scroll.append((t, x + dx, y + dy))
+    }
+
     @MainActor private func note(_ event: NSEvent) {
         guard let start = lock.withLock({ first }) else { return }
         // Where the window is now (it may have moved), in the same top-left-origin points as the pointer.
@@ -369,10 +400,11 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// pointer's path.
     public var recordedTouches: TouchSet? {
         var set = Self.touches(lock.withLock { self.points })
-        let (path, height) = lock.withLock { (pointer, windowHeight) }
+        let (path, height, scroll) = lock.withLock { (pointer, windowHeight, scroll) }
         if !path.isEmpty, height > 0 {
             set.pointer = PointerPath(path: TouchTrack(points: path.map { TouchPoint(t: Float($0.t), x: $0.x, y: $0.y) }),
-                                      height: Float(Self.pointerHeight / height))
+                                      height: Float(Self.pointerHeight / height),
+                                      scroll: scroll.isEmpty ? nil : TouchTrack(points: scroll.map { TouchPoint(t: Float($0.t), x: $0.x, y: $0.y) }))
         }
         return set
     }
@@ -430,13 +462,15 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         guard writer.status == .completed else {
             throw SimulatorError.failed("“\(window.name)” wasn't recorded: \(writer.error?.localizedDescription ?? "the movie couldn't be finished").")
         }
-        recordLog.info("finished \(self.url.lastPathComponent, privacy: .public): \((end - first).seconds) s, \(self.points.count) click events, \(self.pointer.count) pointer samples")
+        recordLog.info("finished \(self.url.lastPathComponent, privacy: .public): \((end - first).seconds) s, \(self.points.count) click events, \(self.pointer.count) pointer samples, \(self.scroll.count) scroll samples")
         return url
     }
 
     @MainActor private func stopWatching() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
         pointerTimer?.invalidate()
         pointerTimer = nil
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }

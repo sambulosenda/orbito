@@ -843,6 +843,16 @@ impl Pointer {
     }
 }
 
+/// A moving hand's joints: those of a file, `to` how far to each of its other poses (the wrist's
+/// first and then each finger's), and, while it `turning`s into another file's, that one's and
+/// how far. The two files' joints are in one order.
+#[derive(Clone, Copy, Debug)]
+pub struct Pointing<'a> {
+    pub of: &'a Pointer,
+    pub to: &'a [[f32; 6]],
+    pub turning: Option<(&'a Pointer, &'a [[f32; 6]], f32)>,
+}
+
 /// Where the pointing hand is at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointerPose {
@@ -861,7 +871,7 @@ const LOOSE_THUMB: f32 = 0.16;
 const LOOSE_FINGERS: f32 = 0.025;
 
 /// A slow wander about 0, within -1 to 1, that doesn't come round again in a clip's time.
-fn wander(t: f64, seed: f64) -> f32 {
+pub(crate) fn wander(t: f64, seed: f64) -> f32 {
     let w = |period: f64, k: f64| (t / period * std::f64::consts::TAU + seed * k).sin();
     (0.5 * w(5.3, 1.0) + 0.32 * w(3.1, 2.3) + 0.18 * w(1.9, 4.1)) as f32
 }
@@ -1302,37 +1312,58 @@ impl HandModel {
     /// The hand that opens a lid, its joints part of the way to its other poses: `to` has how far
     /// for each pose, the wrist's first and then each finger's. In the pointer's own space with
     /// the index fingertip at the origin whatever the pose.
-    pub fn pointing_as(&self, pointer: &Pointer, to: &[[f32; 6]]) -> Vec<Vertex> {
-        let (rotations, globals, to_own) = self.pose_between(pointer, to);
+    pub fn pointing_as(&self, pose: &Pointing) -> Vec<Vertex> {
+        let (rotations, globals, to_own) = self.pose_across(pose);
         self.deform(&globals, &rotations, to_own, None)
     }
 
     /// The same hand's fingers, palm and forearm as limbs.
-    pub fn pointing_limbs(&self, pointer: &Pointer, to: &[[f32; 6]]) -> Vec<Limb> {
-        let (_, globals, to_own) = self.pose_between(pointer, to);
+    pub fn pointing_limbs(&self, pose: &Pointing) -> Vec<Limb> {
+        let (_, globals, to_own) = self.pose_across(pose);
         let mut limbs = self.limbs(&globals);
         // (the palm and the arm are in the light's way here as the fingers are, so not `Limb::PALM`)
         limbs.extend(self.palm(&globals).into_iter().map(|l| Limb { part: l.part - Limb::PALM + 20.0, ..l }));
         let at = |name: &str| self.joints.iter().position(|j| j.name == name).map(|i| globals[i].w_axis.truncate());
         if let (Some(elbow), Some(wrist)) = (at("lowerarm01.R"), at("wrist.R")) {
-            limbs.push(Limb { a: wrist, b: wrist + (elbow - wrist) * 2.5, r: 0.026, part: 30.0 });
+            // (thicker past its middle; and on past the elbow)
+            let thick = wrist.lerp(elbow, 0.45);
+            limbs.push(Limb { a: wrist, b: thick, r: 0.027, part: 30.0 });
+            limbs.push(Limb { a: thick, b: wrist + (elbow - wrist) * 2.4, r: 0.035, part: 30.0 });
         }
         limbs.iter().map(|l| l.transformed(&to_own, 1.0)).collect()
     }
 
-    fn pose_between(&self, pointer: &Pointer, to: &[[f32; 6]]) -> (Vec<(String, Quat)>, Vec<Mat4>, Mat4) {
-        let rotations: Vec<(String, Quat)> = pointer.rotations.iter().map(|(name, q)| {
+    fn pose_across(&self, pose: &Pointing) -> (Vec<(String, Quat)>, Vec<Mat4>, Mat4) {
+        let mut rotations = Self::pose_between(pose.of, pose.to);
+        let (mut own, mut over) = (pose.of.pad, 0.0);
+        if let Some((other, to, k)) = pose.turning {
+            for ((_, q), (_, o)) in rotations.iter_mut().zip(Self::pose_between(other, to)) {
+                *q = q.slerp(o, k);
+            }
+            (own, over) = (own.lerp(other.pad, k), k);
+        }
+        let globals = self.globals(&rotations);
+        // (the same point of the fingertip in either file, to a hair)
+        let tip = |p: &Pointer| match self.joints.iter().position(|j| j.name == "finger2-3.R") {
+            Some(i) => (globals[i] * self.globals(&p.rotations)[i].inverse()).transform_point3(p.tip),
+            None => p.tip,
+        };
+        let at = pose.turning.map_or(tip(pose.of), |(other, ..)| tip(pose.of).lerp(tip(other), over));
+        let axis = pose.of.axis;
+        let own = (own - axis * own.dot(axis)).normalize();
+        let basis = Mat3::from_cols(axis, own, axis.cross(own));
+        (rotations, globals, Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-at))
+    }
+
+    /// The joints of `pointer` part of the way to its other poses.
+    fn pose_between(pointer: &Pointer, to: &[[f32; 6]]) -> Vec<(String, Quat)> {
+        pointer.rotations.iter().map(|(name, q)| {
             let which = finger_joint(name).map_or(0, |(f, _)| f as usize).min(5);
             let q = pointer.poses.iter().zip(to).fold(*q, |q, (pose, k)| {
                 pose.iter().find(|(n, _)| n == name).map_or(q, |(_, other)| q.slerp(*other, k[which]))
             });
             (name.clone(), q)
-        }).collect();
-        let (still, globals) = (self.globals(&pointer.rotations), self.globals(&rotations));
-        let end = self.joints.iter().position(|j| j.name == "finger2-3.R");
-        let tip = end.map_or(pointer.tip, |i| (globals[i] * still[i].inverse()).transform_point3(pointer.tip));
-        let basis = Mat3::from_cols(pointer.axis, pointer.pad, pointer.axis.cross(pointer.pad));
-        (rotations, globals, Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-tip))
+        }).collect()
     }
 
     /// The holding hand's fingers and palm as limbs in the device's space, the hand as `held` has it.

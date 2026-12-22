@@ -723,7 +723,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -734,10 +734,10 @@ extension AgentBridge {
                     throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
                 if skin != 0, !Hands.holds(model.style), !Hands.opensLid(model.style) {
-                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid: not a watch, a desktop display, a flat frame or the screen alone.")
+                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
                 }
             }
-            let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
+            let left = args["hand_left"] as? Bool, second = (args["hand_trackpad"] ?? args["hand_second"]) as? Bool
             var taps: Hands.Taps?
             if let name = args["hand_taps"] as? String {
                 guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
@@ -759,9 +759,13 @@ extension AgentBridge {
             }
             parts.append("Hand")
             changes.append {
-                if let skin { model.style.hand = skin }
                 if let left { model.style.handLeft = left }
-                if let second { model.style.handPointer = second }
+                if Hands.opensLid(model.style) {
+                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second)
+                } else {
+                    if let second { model.style.handPointer = second }
+                    if let skin { model.style.hand = skin }
+                }
                 if let taps { taps.apply(to: &model.style) }
                 if let times { model.hands = times }
             }
@@ -1313,6 +1317,7 @@ extension AgentBridge {
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()
             r["hand_left"] = st.handLeft
+            r["hand_trackpad"] = st.handPointer
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         r["screen_sharpen"] = r3(st.screenSharpen)

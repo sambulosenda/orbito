@@ -49,11 +49,16 @@ public struct PointerPath: Equatable, @unchecked Sendable, Codable {
     public var height: Float
     /// How big it's drawn: 1 the system's own size; 0 not drawn.
     public var scale: Float
+    /// What was scrolled: at each time, how far the fingers had gone by then, right and down, in
+    /// the window's widths and heights (for a hand on a laptop's trackpad). None in recordings
+    /// made before it was kept.
+    public var scroll: TouchTrack?
 
-    public init(path: TouchTrack, height: Float, scale: Float = PointerPath.defaultScale) {
+    public init(path: TouchTrack, height: Float, scale: Float = PointerPath.defaultScale, scroll: TouchTrack? = nil) {
         self.path = path
         self.height = height
         self.scale = scale
+        self.scroll = scroll
     }
 
     /// Half as big again as the system's: a pointer reads at the size of a video.
@@ -71,7 +76,32 @@ public struct PointerPath: Equatable, @unchecked Sendable, Codable {
     /// The same pointer along a path with its times changed by `map` (nil: that moment is gone).
     public func remapped(_ map: (Double) -> Double?) -> PointerPath? {
         let pts = path.points.compactMap { p in map(Double(p.t)).map { TouchPoint(t: Float($0), x: p.x, y: p.y) } }
-        return pts.isEmpty ? nil : PointerPath(path: TouchTrack(points: pts), height: height, scale: scale)
+            .sorted { $0.t < $1.t } // (clips can play in another order than they were recorded)
+        return pts.isEmpty ? nil : PointerPath(path: TouchTrack(points: pts), height: height, scale: scale,
+                                               scroll: Self.scrolled(scroll.map { [$0] } ?? [], map))
+    }
+
+    /// Scrolls one after the other, their times changed by `map`: what was scrolled in a moment
+    /// that's gone doesn't count towards the rest.
+    public static func scrolled(_ scrolls: [TouchTrack], _ map: (Double) -> Double? = { $0 }) -> TouchTrack? {
+        var steps: [(t: Double, x: Float, y: Float)] = []
+        for s in scrolls {
+            var last: TouchPoint?
+            for p in s.points {
+                if let t = map(Double(p.t)) {
+                    steps.append((t, last.map { p.x - $0.x } ?? 0, last.map { p.y - $0.y } ?? 0))
+                    last = p
+                } else {
+                    last = nil
+                }
+            }
+        }
+        guard !steps.isEmpty else { return nil }
+        var (x, y): (Float, Float) = (0, 0)
+        return TouchTrack(points: steps.sorted { $0.t < $1.t }.map { s in
+            (x, y) = (x + s.x, y + s.y)
+            return TouchPoint(t: Float(s.t), x: x, y: y)
+        })
     }
 }
 

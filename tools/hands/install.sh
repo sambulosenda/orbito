@@ -13,22 +13,31 @@ mkdir -p "$to"
 rm -f "$to"/hand_*.png "$to"/hand_*.jpg
 cp "$here/out/hand_r.glb" "$to/hand_r.glb"
 cp "$here/settled/pointer.txt" "$to/pointer.txt"
+# The scan's burr between two fingers comes off and its seams up two others are closed. Then the arm
+# is built on past the wrist, and its skin with it (arm.py takes the skins as PNG and gives them back).
+PY=${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}
+"$PY" "$here/web.py" "$to/hand_r.glb"
+"$PY" "$here/seams.py" "$to/hand_r.glb"
+skins=$(mktemp -d)
 for t in light medium dark; do
     from=$here/out/hand_$t.png
     if [ "$1" = painted ]; then from=$here/out/hand_painted_$t.png; fi
     if [ "$1" = photo ] && [ $t = dark ]; then from=$here/out/hand_photo.png; fi
-    magick "$from" -alpha off -quality 90 -sampling-factor 4:4:4 "$to/hand_$t.jpg"
+    cp "$from" "$skins/hand_$t.png"
 done
-magick "$here/out/hand_detail.png" -alpha off -quality 92 -sampling-factor 4:4:4 "$to/hand_detail.jpg"
-magick "$here/out/hand_detail.png" -alpha extract -depth 8 -define png:color-type=0 "$to/hand_detail_a.png"
-# The scan's burr between two fingers comes off, then each phone gets its hold (from settled/, not
-# out/: copy regrip.py's held*.txt there to take up a new fit).
-"${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/web.py" "$to/hand_r.glb"
+cp "$here/out/hand_detail.png" "$skins/hand_detail.png"
+"$PY" "$here/arm.py" "$to/hand_r.glb" "$skins" "$skins"
+for t in light medium dark; do magick "$skins/hand_$t.png" -alpha off -quality 90 -sampling-factor 4:4:4 "$to/hand_$t.jpg"; done
+magick "$skins/hand_detail.png" -alpha off -quality 92 -sampling-factor 4:4:4 "$to/hand_detail.jpg"
+magick "$skins/hand_detail.png" -alpha extract -depth 8 -define png:color-type=0 "$to/hand_detail_a.png"
+rm -r "$skins"
+# Each phone gets its hold (from settled/, not out/: copy regrip.py's held*.txt there to take up a new fit).
 "$here/relax.sh"
 # And its hold by the side edge (sideways, an iPad), a Duo's, and the skins between the painted three.
 "$here/side.sh"
 "$here/duo.sh"
-"${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/shades.py" "$to"
-# The hand that opens a laptop's lid.
-"${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/lid.py" "$to/hand_r.glb" "$to/lid.txt"
+"$PY" "$here/shades.py" "$to"
+# The hand that opens a laptop's lid, and the same hand on its trackpad.
+"$PY" "$here/lid.py" "$to/hand_r.glb" "$to/lid.txt"
+"$PY" "$here/trackpad.py" "$to/hand_r.glb" "$to/trackpad.txt"
 du -sh "$to"

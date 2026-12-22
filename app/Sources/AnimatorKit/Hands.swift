@@ -105,6 +105,31 @@ public enum Hands {
         }
     }
 
+    /// The camera that shows a hand on a laptop's trackpad: down at the deck, and back enough for
+    /// all of it. (From straight ahead the deck is edge-on and the arm is before the screen.)
+    public static let deskPitch: Float = 28, deskDistance: Float = 1.24, deskPan: Float = 0.21
+    /// From less of a tilt than this the arm is in front of the screen.
+    public static let leastPitch: Float = 12
+
+    /// Whether the camera is where it starts, or where `lookAtTrackpad` puts it.
+    static func cameraIs(_ s: Style, pitch: Float, distance: Float, pan: Float) -> Bool {
+        abs(s.cameraPitchDeg - pitch) < 0.01 && abs(s.cameraDistance - distance) < 0.001 && abs(s.cameraPanY - pan) < 0.001
+            && s.cameraYawDeg == 0 && s.cameraPanX == 0
+    }
+
+    public static func cameraIsUntouched(_ s: Style) -> Bool { cameraIs(s, pitch: 0, distance: 1, pan: 0) }
+
+    /// Moves the camera to show the trackpad.
+    public static func lookAtTrackpad(_ s: inout Style) {
+        (s.cameraYawDeg, s.cameraPitchDeg, s.cameraPanX, s.cameraPanY, s.cameraDistance) = (0, deskPitch, 0, deskPan, deskDistance)
+    }
+
+    /// Puts the camera back, if it is still where `lookAtTrackpad` put it.
+    public static func lookBack(_ s: inout Style) {
+        guard cameraIs(s, pitch: deskPitch, distance: deskDistance, pan: deskPan) else { return }
+        (s.cameraPitchDeg, s.cameraPanY, s.cameraDistance) = (0, 0, 1)
+    }
+
     /// What a hand can hold: a 3D phone, upright or on its side, an iPad (any phone with an iPad's
     /// recording) and the Duo; not a flat frame, a bezel picture or the screen alone.
     public static func holds(_ style: Style) -> Bool {
@@ -116,7 +141,8 @@ public enum Hands {
     }
 
     /// Whether a hand opens this device's lid: a 3D laptop's. It comes in as the lid opens from
-    /// shut (as the laptop enters, or at a lid key), pushes it up and leaves.
+    /// shut (as the laptop enters, or at a lid key), pushes it up and leaves; and, with
+    /// `handPointer`, is on its trackpad while the recording's pointer moves or clicks.
     public static func opensLid(_ style: Style) -> Bool {
         isAvailable && !style.flat && !style.screenOnly && style.deviceSize.isLaptop
     }

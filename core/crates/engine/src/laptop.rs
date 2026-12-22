@@ -263,6 +263,38 @@ pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
     }
 }
 
+/// Where a laptop's trackpad is on its deck.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trackpad {
+    /// Its middle, along the deck from the back edge (it is in the middle across), and half its
+    /// width and depth.
+    pub along: f32,
+    pub half: Vec2,
+}
+
+/// The keys' pitch: a MacBook Pro's own 18.8 mm, smaller only where a narrow lid leaves no room.
+fn pitch(d: &PhoneDims) -> f32 {
+    (18.8 * MM * d.hardware_scale).min(d.half_w * 2.0 * 0.885 / 14.5)
+}
+
+/// How far the keys' first row is from the deck's back edge (mm).
+const KEYS_BACK: f32 = 16.5;
+
+pub fn trackpad(d: &PhoneDims) -> Trackpad {
+    let depth = d.base.map_or(0.0, |b| b.depth);
+    let mm = MM * d.hardware_scale;
+    let sixteen = matches!(d.model, DeviceSize::Laptop16 | DeviceSize::Laptop16Oled);
+    if d.base.is_some_and(|b| b.pivot.is_some()) {
+        // Apple's own model (`laptop_model`): the pad's edges as `body` there tells it from the deck.
+        let (back, front, half_w) = if sixteen { (140.5, 239.0, 77.0) } else { (133.5, 212.0, 62.5) };
+        return Trackpad { along: (back + front) / 2.0 * mm, half: Vec2::new(half_w, (front - back) / 2.0) * mm };
+    }
+    let (w, deep) = if sixteen { (160.0, 99.0) } else { (131.0, 82.0) };
+    let (w, deep) = ((w * mm).min(d.half_w * 2.0 * 0.45), (deep * mm).min(depth * 0.38));
+    let along = (depth - 4.5 * mm - deep / 2.0).max((KEYS_BACK + 5.0) * mm + pitch(d) * 6.0 + deep / 2.0);
+    Trackpad { along, half: Vec2::new(w, deep) / 2.0 }
+}
+
 /// The aluminium of the lid and the base, by finish.
 fn metal(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
     match DeviceSize::Laptop.fit(color) {
@@ -758,10 +790,10 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
     // it and the hinge. It's sunk into the deck, the keys standing on its floor with their tops
     // just under the aluminium. (A black plate on the deck with the keys on that, the caps stood
     // 2 mm over the aluminium and looked hung above it.)
-    let pitch = (18.8 * mm).min(d.half_w * 2.0 * 0.885 / 14.5);
+    let pitch = pitch(d);
     let width = pitch * 14.5;
     let rows_depth = pitch * 6.0;
-    let kb_back = 16.5 * mm;
+    let kb_back = KEYS_BACK * mm;
     let well: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.85]);
     // (Its floor is the keys' own black, lit a little less: between keys it shows as dark grey
     // with each key's wall a fine black line against it. Black as the walls, every gap was one
@@ -972,9 +1004,8 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
     // A satin finish over the glass sensor.
     let pad: Part = (MAT_PBR, [alu[0] * 0.76, alu[1] * 0.78, alu[2] * 0.81], [0.32, 0.32]);
     // (131 by 82 mm on a 14-inch MacBook Pro, 160 by 99 on the 16-inch; 3.5 mm under the well.)
-    let (pad_w, pad_d) = if sixteen { (160.0, 99.0) } else { (131.0, 82.0) };
-    let (pad_w, pad_d) = ((pad_w * mm).min(d.half_w * 2.0 * 0.45), (pad_d * mm).min(base.depth * 0.38));
-    let pad_at = (base.depth - 4.5 * mm - pad_d / 2.0).max(kb_back + rows_depth + 5.0 * mm + pad_d / 2.0);
+    let on = trackpad(d);
+    let (pad_w, pad_d, pad_at) = (on.half.x * 2.0, on.half.y * 2.0, on.along);
     slab(&mut mesh, Vec2::new(pad_w / 2.0, pad_d / 2.0), 4.0 * mm, 0.0006, 0.00005, frame(on_top(0.0, pad_at, 0.0006)), pad, pad, pad);
     // The hairline gap round its edge: a crisp dark line, in shadow. (Mid-grey, with the pad's
     // edge rolled and catching the light beside it, the pad had no outline and read as a patch.)

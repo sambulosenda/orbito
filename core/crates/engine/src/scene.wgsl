@@ -935,10 +935,10 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
         let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
         let s = (in.local.y / g.phone.y * 0.5 + 0.5) * g.laptop.z;
         let q = vec3<f32>(in.local.x, g.laptop_hinge.x, g.laptop_hinge.y) + vec3<f32>(0.0, -g.laptop.x, g.laptop.y) * s - up * g.laptop.w;
-        let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
+        let l = hand_shadow_dir();
         let e = abs(in.local - vec2<f32>(0.0, g.refl.w)) / (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
         let near = 1.0 - smoothstep(0.7, 1.0, max(e.x, e.y));
-        let hand = (0.45 * limb_cover(q, up) + 0.5 * (1.0 - limb_light(q, l))) * near * g.shadow.x;
+        let hand = (0.45 * limb_cover(q, up) + 0.5 * (1.0 - limb_shade(q, l))) * near * g.shadow.x;
         out = vec4<f32>(out.rgb * (1.0 - hand), 1.0 - (1.0 - out.a) * (1.0 - hand));
     }
     if (g.stage.x > 0.5) {
@@ -1436,6 +1436,20 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     return lit;
 }
 
+// `limb_light` for a laptop under a hand, which may be a hand's breadth off it: there the shadows of
+// fingers side by side have run together, and the nearest one's alone would leave a streak for each.
+fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
+    var sum = 1e-6;
+    let n = i32(g.limb_n.x + 0.5);
+    for (var i = 0; i < 36; i++) {
+        if (i >= n) { break; }
+        if (g.limb_b[i].w > 99.5) { continue; }
+        let h = limb_ray(p, l, i);
+        sum += exp(-4.0 * h.x / (0.03 + 0.34 * h.y));
+    }
+    return mix(0.45, 1.0, smoothstep(-0.4, 1.0, -0.25 * log(sum)));
+}
+
 // `limb_light` for a point of a hand's own skin. The finger it belongs to is right under it and
 // not in its light: only a bone the ray comes to some way off throws a shadow.
 fn limb_light_on_skin(p: vec3<f32>, l: vec3<f32>) -> f32 {
@@ -1773,7 +1787,10 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let spec = (env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.35, 0.22, dark) * mix(0.5, 1.0, pale), mix(0.5, 0.85, pale), nail) + shine * mix(1.0, det.g, 0.7)) * bounce;
     // Fine hairs catch light at grazing angles.
     let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade * mix(0.3, 1.0, pale);
-    return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
+    // Skin that is closed in and seen edge on would mirror a room that the hand itself is in the way
+    // of: under a palm held over a laptop it shone as a grey patch.
+    let hidden = 1.0 - min(closed * 2.2, 1.0) * (1.0 - smoothstep(0.05, 0.55, ndv)) * (1.0 - nail);
+    return vec4<f32>(shoulder(diffuse + (spec + sheen) * hidden), 1.0);
 }
 
 // How much of the room a hand hides from a point `p` of the device it holds, facing `n` (the
@@ -1811,6 +1828,15 @@ fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return cover + (1.0 - cover) * most;
 }
 
+// The light a hand's shadow is from, in the device's space. An arm over a laptop's keys is a hand's
+// breadth off them: by the scene's own light, which comes from the front, its shadow would fall
+// behind it, out of the camera's sight, and the arm would float. There it comes from overhead.
+fn hand_shadow_dir() -> vec3<f32> {
+    let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
+    if (g.laptop_hinge.z < 0.5) { return l; }
+    return normalize(l * 0.35 + vec3<f32>(0.0, g.laptop.y, g.laptop.x));
+}
+
 // The light a hand's fingers leave the body of the device they hold (the glass has its own, see
 // `screen_color`). A finger lying on the back or wrapped round the frame keeps the room's light
 // from the body beside it: a soft dark that deepens to where they touch. Without it the hand
@@ -1819,8 +1845,10 @@ fn hand_on_body(in: VOut) -> f32 {
     if (g.limb_n.x < 0.5) { return 1.0; }
     let p = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
     let n = normalize((g.inv_model * vec4<f32>(in.normal, 0.0)).xyz);
-    let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
-    let key = mix(1.0, limb_light(p + n * 0.012, l), smoothstep(0.0, 0.2, dot(n, l)) * 0.7);
+    let l = hand_shadow_dir();
+    let facing = smoothstep(0.0, 0.2, dot(n, l));
+    var key = 1.0;
+    if (g.laptop_hinge.z > 0.5) { key = mix(1.0, limb_shade(p + n * 0.012, l), facing * 0.9); } else { key = mix(1.0, limb_light(p + n * 0.012, l), facing * 0.7); }
     // Light still comes in under and between the fingers, off the skin itself: never black.
     return (1.0 - 0.72 * limb_cover(p, n)) * key;
 }

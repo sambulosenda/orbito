@@ -1627,6 +1627,13 @@ impl FrameRenderer {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_pointer(path, height);
     }
 
+    /// What a Mac recording scrolled, for a hand on a laptop's trackpad: at each time (seconds of
+    /// the input video) how far the fingers have gone so far, right and down, in screens.
+    pub fn set_scroll(&self, track: Option<TouchTrack>) {
+        let track = track.and_then(|t| to_engine_tracks(vec![t]).into_iter().next());
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_scroll(track);
+    }
+
     /// The point on the device screen under output position (x, y) (0..1) at time `t`, as
     /// normalized video coordinates, or nil when the screen is not there.
     pub fn screen_point(&self, t: f64, x: f32, y: f32) -> Option<Vec<f32>> {
@@ -2459,7 +2466,7 @@ static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
 /// `hand_<skin>.png` for each skin (any of the pictures may be a JPEG), `grip.txt` and one more
 /// `grip_<phone>.txt` for each other phone, `side*.txt` for those on their sides, `tablet_*.txt`,
-/// `duo*.txt`, `lid.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `duo*.txt`, `lid.txt`, `trackpad.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2483,8 +2490,10 @@ struct HandConfig {
 
 /// The file of the hand that opens a laptop's lid: a `Pointer`, not a grip.
 const LID: &str = "lid.txt";
+/// And of the same hand on its trackpad.
+const TRACKPAD: &str = "trackpad.txt";
 
-/// The hand a style asks for: only round a 3D phone or tablet, or to open a laptop. `aspect` is the screen's: a phone
+/// The hand a style asks for: only round a 3D phone or tablet, or to open a laptop and use it. `aspect` is the screen's: a phone
 /// turned on its side and a tablet are held by their side edge.
 fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let skin = match style.hand {
@@ -2505,8 +2514,8 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
         return Some(HandConfig { folder, skin, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
-        // Nothing to hold: the hand opens the lid.
-        return Some(HandConfig { folder, skin, grip: LID, left: style.hand_left, pointer: true, thumb: false });
+        // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
+        return Some(HandConfig { folder, skin, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2543,13 +2552,17 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         return Err(format!("{}: not the size of the hand's detail map", c.skin));
     }
     if c.grip == LID {
-        let text = std::fs::read_to_string(std::path::Path::new(&c.folder).join(LID)).map_err(|e| format!("{LID}: {e}"))?;
+        let read = |name: &str| {
+            let text = std::fs::read_to_string(std::path::Path::new(&c.folder).join(name)).map_err(|e| format!("{name}: {e}"))?;
+            engine::hand::Pointer::parse(&text).map_err(|e| format!("{name}: {e}"))
+        };
         engine.set_hand(Some(engine::HandSetup {
             model: assets.model.clone(),
             hold: None,
             hold_tall: None,
             thumb: false,
-            pointer: Some((engine::hand::Pointer::parse(&text)?, c.left)),
+            pointer: Some((read(LID)?, c.left)),
+            trackpad: if c.pointer { Some(read(TRACKPAD)?) } else { None },
             device_height: 0.212,
             skin_rgba: &skin.0,
             detail_rgba: &assets.detail.0,
@@ -2568,6 +2581,7 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         hold_tall: if c.grip == "duo.txt" { Some(hand_grip(&c.folder, "duo_tall.txt")?) } else { None },
         thumb: c.thumb,
         pointer,
+        trackpad: None,
         device_height,
         skin_rgba: &skin.0,
         detail_rgba: &assets.detail.0,
