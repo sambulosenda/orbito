@@ -8,6 +8,8 @@ enum Selection: Equatable {
     case title(UUID)
     case shot(UUID)
     case censor(UUID)
+    /// A time a hand is in the picture for.
+    case hand(UUID)
     /// A tap, by when it starts on the edited timeline.
     case tap(Double)
     case music
@@ -111,6 +113,7 @@ extension AppModel {
         case .title(let id): removeTitle(id)
         case .shot(let id): removeShot(id)
         case .censor(let id): removeCensor(id)
+        case .hand(let id): removeHand(id)
         case .tap(let t): if let i = tapIndex(atEdited: t) { removeTap(at: i) }
         case .music: checkpoint(); audio.music = nil
         case .audio(let id): removeAudio(id)

@@ -72,8 +72,7 @@ extension AppModel {
             add("Go to \(mode.title)", "Mode", mode == .style ? "paintpalette" : mode == .edit ? "timeline.selection" : "square.and.arrow.up",
                 "⌘\(mode.shortcut.character)", enabled: hasVideo) { self.switchMode(to: mode) }
         }
-        for (aspect, label) in [(OutputAspect.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"),
-                                (.square, "1:1 Square"), (.appStore886, "App Store Preview")] {
+        for (aspect, label) in OutputFormats.video + OutputFormats.appStore + OutputFormats.appStoreScreenshots {
             add("Format: \(label)", "Format", "aspectratio", enabled: hasVideo && self.aspect != aspect) { self.aspect = aspect }
         }
         for info in motionPresets {

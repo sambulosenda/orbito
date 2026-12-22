@@ -9,7 +9,7 @@ use glam::{Vec2, Vec3};
 
 use crate::laptop::{LaptopBase, LID};
 use crate::measured::Raw;
-use crate::mesh::{DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_PBR};
+use crate::mesh::{srgb_to_linear, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_PBR};
 
 /// Millimetres a unit on the drawn laptop (its lid is 2 units, 212 mm, tall).
 const MM: f32 = 2.0 / 212.0;
@@ -33,7 +33,7 @@ struct Material {
 }
 
 /// The keys' light (a shade down so the studio ceiling doesn't wash the keycaps grey).
-const KEYS_SHADE: f32 = 0.20;
+const KEYS_SHADE: f32 = 0.34;
 
 /// How much wider (each side) and taller/deeper (in total) the 16-inch OLED MacBook Pro is than
 /// the 14-inch Apple AR model (millimetres). Applied piecewise so the keyboard keeps its true
@@ -185,23 +185,39 @@ impl LaptopModel {
     }
 
     pub fn body(&self, d: &PhoneDims, color: DeviceColor, logo: bool) -> Mesh {
+        self.body_with(d, color, logo, None, false)
+    }
+
+    pub fn body_with(&self, d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Option<[f32; 3]>, hide_notch: bool) -> Mesh {
         let sixteen = d.model == DeviceSize::Laptop16Oled;
         let (screen_half, lid_top, _, pivot, ..) = self.sized_metrics(d.model);
         let k = self.scale_of(d);
         // Bead-blasted anodised aluminium lit by the scene's own studio PBR (as `laptop::body`
         // does): reacts to every studio preset, keeps Space Black genuinely dark, and stays
         // consistent across pitch angles without brightness cliffs between deck and edges.
-        let (alu, alu_pbr): ([f32; 3], [f32; 2]) = match color {
-            DeviceColor::Black => ([0.036, 0.037, 0.041], [0.64, 0.40]),
-            _ => ([0.50, 0.51, 0.53], [0.58, 0.36]),
+        let (black, alu, alu_pbr): (bool, [f32; 3], [f32; 2]) = match custom_color {
+            Some(srgb) => {
+                let lin = srgb_to_linear(srgb).map(|v| v.clamp(0.025, 0.78));
+                let luma = lin[0] * 0.2126 + lin[1] * 0.7152 + lin[2] * 0.0722;
+                let dark = luma < 0.16;
+                (dark, lin, [if dark { 0.64 } else { 0.58 }, if dark { 0.40 } else { 0.36 }])
+            }
+            None => {
+                let is_black = DeviceSize::Laptop.fit(color) == DeviceColor::SpaceBlack;
+                if is_black {
+                    (true, [0.036, 0.037, 0.041], [0.64, 0.40])
+                } else {
+                    (false, [0.50, 0.51, 0.53], [0.58, 0.36])
+                }
+            }
         };
         // Etched Force Touch glass trackpad: subtly cooler & smoother satin finish than the
         // surrounding bead-blasted aluminium.
-        let (pad_col, pad_pbr): ([f32; 3], [f32; 2]) = match color {
-            DeviceColor::Black => ([alu[0] * 0.88, alu[1] * 0.90, alu[2] * 0.95], [0.40, 0.25]),
-            _ => ([alu[0] * 0.91, alu[1] * 0.92, alu[2] * 0.95], [0.34, 0.24]),
+        let (pad_col, pad_pbr): ([f32; 3], [f32; 2]) = if black {
+            ([alu[0] * 0.88, alu[1] * 0.90, alu[2] * 0.95], [0.40, 0.25])
+        } else {
+            ([alu[0] * 0.91, alu[1] * 0.92, alu[2] * 0.95], [0.34, 0.24])
         };
-        let black = color == DeviceColor::Black;
         let lean = (self.rest_deg - 90.0).to_radians();
         let base_dir = Vec2::new(-lean.sin(), lean.cos());
         let base_up = Vec2::new(lean.cos(), lean.sin());
@@ -215,6 +231,10 @@ impl LaptopModel {
             let rel14 = Vec2::new(v[1], v[2]) - self.deck_back;
             let along14 = rel14.dot(base_dir);
             let h14 = rel14.dot(base_up);
+            // The card socket extends inboard of the speaker strip. Move the
+            // complete connector rigidly, including the metal spring contacts.
+            let port = !m.lid && m.class == Class::Given && v[0].abs() > 137.0
+                && (18.0..85.0).contains(&along14) && (-8.5..-1.0).contains(&h14);
             let is_legend = m.class == Class::Given && !m.lid && m.color.iter().cloned().fold(1.0, f32::min) > 0.7;
             if sixteen {
                 if m.lid {
@@ -233,21 +253,26 @@ impl LaptopModel {
                             let cols = (-2.0 - uv[0]) * (new_w / old_w);
                             uv[0] = -2.0 - cols.round();
                         }
-                    } else if m.class == Class::Given
-                        && !(0.5..0.65).contains(&m.pbr[1])
-                        && !is_legend
-                        && (vx.abs() > 140.5 || (vx.abs() > 137.0 && h14 > -9.5))
-                    {
-                        // Side port interiors (h > -9.5 mm) and outer screws (|x| > 140.5) shift
-                        // rigidly with the outer wall; underside rubber feet (|x| <= 138.2,
-                        // h < -9.5) stay circular in their recesses.
+                    } else if port || (m.class == Class::Given && vx.abs() > 140.5) {
+                        // Side port interiors and outer screws shift rigidly with the wall.
                         vx += vx.signum() * DX16;
                     } else {
-                        vx += vx.signum() * DX16 * ramp(vx.abs(), 139.6, 140.8);
+                        // Move the feet and their seats toward the corners as a unit.
+                        // Widen the pad through its flat centre, keeping the edge radii.
+                        let bottom = h14 < -9.5;
+                        let palm = (132.0..212.0).contains(&along14) && h14 > -1.0;
+                        let shift = if bottom {
+                            DX16 * ramp(vx.abs(), 80.0, 110.0)
+                        } else if palm {
+                            14.5 * ramp(vx.abs(), 0.0, 52.0) + (DX16 - 14.5) * ramp(vx.abs(), 79.0, 138.0)
+                        } else {
+                            DX16 * ramp(vx.abs(), 139.6, 140.8)
+                        };
+                        vx += vx.signum() * shift;
                     }
                     // Shift base down with the taller lid's hinge pivot, then deepen the gap behind
                     // the trackpad (+7 mm) and the straight middle of the trackpad (+20 mm = +27 mm).
-                    let da = 7.0 * ramp(along14, 131.0, 133.2) + 20.0 * ramp(along14, 145.0, 198.0);
+                    let da = 7.0 * ramp(along14, 131.0, 133.2) + 20.0 * ramp(along14, 145.0, 174.0);
                     vy = vy - DY16 * 0.5 + base_dir.x * da;
                     vz += base_dir.y * da;
                 }
@@ -271,8 +296,8 @@ impl LaptopModel {
                 // into the exact same aluminium as the surrounding deck.
                 Class::Grille => (alu, alu_pbr),
                 Class::Aluminium | Class::Mark => {
-                    // Subtle bead-blasted micro-grain in close-ups (matches the grille's 0.5).
-                    uv[1] = 0.45;
+                    // The satin finish breaks up highlights at close range.
+                    uv[1] = if black { 1.18 } else { 1.24 };
                     if m.lid {
                         // Smoothly soften the lid's back so it carries a gentle studio gradient
                         // instead of a harsh softbox stripe, and stays true to finish across
@@ -284,6 +309,20 @@ impl LaptopModel {
                         let tone = 1.0 + (lift - 1.0) * back;
                         let rough = alu_pbr[1] + (if black { 0.06 } else { 0.14 }) * back;
                         ([alu[0] * tone, alu[1] * tone, alu[2] * tone], [alu_pbr[0], rough])
+                    } else if v[0].abs() > 144.0 && (18.0..85.0).contains(&along14)
+                        && (-7.6..-1.2).contains(&h14) && normal.x.abs() < 0.33
+                    {
+                        // Inner socket walls are shielded from the studio. A small
+                        // bright chamfer survives along the edge of each opening.
+                        let depth = self.lid_half_w - v[0].abs();
+                        uv[0] = 0.30 + 0.66 * ramp(depth, 0.1, 2.7);
+                        (alu.map(|c| 0.56 * c + 0.10), [0.88, 0.24])
+                    } else if v[0].abs() > 149.0 && (87.0..191.0).contains(&along14)
+                        && (-9.0..-5.0).contains(&h14) && normal.x * v[0].signum() * 0.8 - normal.y * 0.6 < 0.14
+                    {
+                        // Inside the long diagonal cooling slots under the side rail.
+                        uv[0] = 0.78 + 0.20 * ramp(self.lid_half_w - v[0].abs(), 1.0, 3.2);
+                        (alu, alu_pbr)
                     } else if v[0].abs() <= 63.0 && (133.0..=212.0).contains(&along14) && h14 <= -0.05 && h14 > -0.8 {
                         if h14 < -0.15 {
                             // Recessed hairline seam groove around the trackpad.
@@ -312,6 +351,27 @@ impl LaptopModel {
                         (alu, alu_pbr)
                     }
                 }
+                Class::Given if port => {
+                    let depth = self.lid_half_w - v[0].abs();
+                    uv[0] = 0.18 + 0.76 * ramp(depth, 1.2, 7.0);
+                    if m.pbr[0] >= 0.7 && m.color[0] > 0.06 {
+                        // Plated MagSafe, Thunderbolt, HDMI and SD contacts.
+                        // The exposed power pins catch the key. Deeper strips
+                        // reflect mostly the black socket surrounding them.
+                        let exposure = 1.0 - 0.90 * ramp(depth, 0.6, 4.0);
+                        ([0.79 * exposure, 0.56 * exposure, 0.24 * exposure], [0.83, 0.31])
+                    } else if m.color[0] > 0.04 && along14 > 35.0 {
+                        ([0.055, 0.058, 0.065], [0.18, 0.46])
+                    } else {
+                        uv[0] = uv[0].max(0.70);
+                        ([0.005, 0.005, 0.006], [0.62, 0.52])
+                    }
+                }
+                Class::Given if !m.lid && h14 < -10.0 && (m.pbr[1] - 0.7).abs() < 0.001 => {
+                    // Fasteners: darken the recessed drive, leave the head metallic.
+                    uv[0] = 0.16 + 0.78 * ramp(h14, -11.10, -10.75);
+                    (alu.map(|c| 0.46 * c + 0.035), [0.86, 0.28])
+                }
                 Class::Given if m.color.iter().cloned().fold(0.0, f32::max) < 0.06 => {
                     if m.lid && pos.z > 0.0 {
                         if m.pbr[1] > 0.7 && m.pbr[1] < 0.95 {
@@ -331,8 +391,16 @@ impl LaptopModel {
                     } else if (0.5..0.65).contains(&m.pbr[1]) {
                         // The keyboard well (`ro ~ 0.60`) sits slightly deeper than the satin keycaps (`ro ~ 0.55`).
                         let well = m.pbr[1] >= 0.59;
-                        uv[0] = if well { 0.88 } else { 1.0 - KEYS_SHADE };
-                        ([0.007, 0.007, 0.008], [0.0, if well { 0.58 } else { 0.46 }])
+                        let sensor = (m.pbr[1] - 0.58).abs() < 0.001;
+                        if sensor {
+                            uv[0] = 0.52;
+                            ([0.009, 0.009, 0.011], [0.44, 0.20])
+                        } else {
+                            let light = KEYS_SHADE * ramp(h14, -0.50, 0.07);
+                            uv[0] = if well { 0.90 } else { 1.0 - light.max(0.04) };
+                            uv[1] = if well { 0.0 } else { 1.20 };
+                            ([0.007, 0.007, 0.008], [0.0, if well { 0.58 } else { 0.46 }])
+                        }
                     } else {
                         uv[0] = 0.5;
                         (m.color, m.pbr)
@@ -348,7 +416,24 @@ impl LaptopModel {
             }
             vertices.push(out);
         }
-        let mut indices = self.indices.clone();
+        let mut indices = if hide_notch {
+            // Omit camera housing & blue lens triangles sitting inside the top screen pill so the
+            // uninterrupted screen covers the pill region cleanly.
+            let mut filtered = Vec::with_capacity(self.indices.len());
+            for tri in self.indices.chunks_exact(3) {
+                let in_pill = tri.iter().any(|&i| {
+                    let v = self.vertices[i as usize];
+                    let m = self.materials[self.vertex_materials[i as usize] as usize];
+                    m.lid && m.class == Class::Given && v[0].abs() < 16.0 && v[1] > self.screen_half.y - 12.0 && v[1] < self.screen_half.y - 0.5 && v[2] > 0.5
+                });
+                if !in_pill {
+                    filtered.extend_from_slice(tri);
+                }
+            }
+            filtered
+        } else {
+            self.indices.clone()
+        };
         // Opaque black backing inside the lid behind the display & camera pill (behind the lens at
         // ~1.39 mm, in front of the back aluminium at -1.67 mm) so steep oblique angles never leak
         // backdrop pixels through the sub-pixel boundary between the screen and bezel cutout.
@@ -409,6 +494,44 @@ mod tests {
             assert!(crate::measured::parse(&bytes).is_err());
             assert!(crate::measured::register(DeviceSize::Pro, &bundled().unwrap()).is_err(), "a laptop isn't a phone");
         }
+    }
+
+    #[test]
+    fn the_larger_deck_widens_the_pad_but_preserves_the_feet_and_connectors() {
+        let Some(bytes) = bundled() else { return };
+        let m = LaptopModel::from_raw(crate::measured::parse(&bytes).unwrap()).unwrap();
+        let spans = |size| {
+            let d = m.dims(1.54, size);
+            let k = m.scale_of(&d);
+            let base = d.base.unwrap();
+            let body = m.body(&d, DeviceColor::Silver, true);
+            let mut pad = 0.0f32;
+            let mut foot_min = Vec2::splat(f32::INFINITY);
+            let mut foot_max = -foot_min;
+            let mut contacts = Vec::new();
+            for v in body.vertices.iter().filter(|v| v.material < LID) {
+                let pos = Vec3::from(v.pos) - base.point(0.0, 0.0, 0.0);
+                let x = pos.x / k.x;
+                let along = pos.dot(base.dir()) / k.y;
+                let height = pos.dot(base.up()) / k.y;
+                if v.pbr == [0.34, 0.24] { pad = pad.max(x); }
+                if height < -11.5 && x > 0.0 && along > 150.0 {
+                    let p = Vec2::new(x, along);
+                    foot_min = foot_min.min(p);
+                    foot_max = foot_max.max(p);
+                }
+                if v.pbr == [0.83, 0.31] {
+                    contacts.push(d.half_w / k.x - x.abs());
+                }
+            }
+            (pad, foot_max - foot_min, contacts)
+        };
+        let (small, feet, pins) = spans(DeviceSize::LaptopOled);
+        let (large, feet16, pins16) = spans(DeviceSize::Laptop16Oled);
+        assert!((large - small - 14.5).abs() < 0.01);
+        assert!(feet.min_element() > 10.0 && feet.distance(feet16) < 0.01);
+        assert!(!pins.is_empty() && pins.len() == pins16.len());
+        assert!(pins.iter().zip(pins16).all(|(a, b)| (a - b).abs() < 0.01));
     }
 
     #[test]

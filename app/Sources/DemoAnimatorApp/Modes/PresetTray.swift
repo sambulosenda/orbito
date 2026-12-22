@@ -214,7 +214,7 @@ private struct TemplateCard: View {
     @ViewBuilder private var still: some View {
         // A template made for a tall frame is shown as one, standing in the card.
         let shape = template.aspect ?? .landscape
-        let frame = shape == .landscape ? CGSize(width: 176, height: 99) : CGSize(width: 56, height: 99)
+        let frame = shape.isWide() ? CGSize(width: 176, height: 99) : CGSize(width: 56, height: 99)
         ZStack {
             Rectangle().fill(.black.opacity(0.85))
             ZStack {
@@ -226,8 +226,8 @@ private struct TemplateCard: View {
                 if template.headline {
                     // Bars where the words go: beside the device, or above it in a tall frame.
                     let at = template.headlinePosition(for: shape)
-                    let k: CGFloat = shape == .landscape ? 1 : 0.5
-                    VStack(alignment: shape == .landscape ? .leading : .center, spacing: 5 * k) {
+                    let k: CGFloat = shape.isWide() ? 1 : 0.5
+                    VStack(alignment: shape.isWide() ? .leading : .center, spacing: 5 * k) {
                         Capsule().fill(.white.opacity(0.92)).frame(width: 58 * k, height: 7 * k)
                         Capsule().fill(.white.opacity(template.subtitle ? 0.6 : 0.92))
                             .frame(width: (template.subtitle ? 50 : 40) * k, height: (template.subtitle ? 4 : 7) * k)

@@ -596,6 +596,17 @@ extension AgentBridge {
             parts.append("Format")
             changes.append { model.aspect = shape }
         }
+        if args["width"] != nil || args["height"] != nil {
+            guard let w = Self.number(args["width"]).map(Int.init), let h = Self.number(args["height"]).map(Int.init) else {
+                throw Refusal("BAD_REQUEST", "Give both width and height (320-3840 px) for a custom canvas size.")
+            }
+            let size = CustomExportSize(width: w, height: h)
+            parts.append("Format")
+            changes.append {
+                model.customSize = size
+                model.aspect = .custom
+            }
+        }
         if let name = args["background"] as? String {
             guard let mode = BackgroundMode(rawValue: name), mode != .image, mode != .video else {
                 throw Refusal("BAD_REQUEST", "background is auto, gradient, solid, blur or transparent")
@@ -709,6 +720,50 @@ extension AgentBridge {
             changes.append {
                 if let vignette { model.style.vignette = vignette }
                 if let vignetteSoftness { model.style.vignetteSoftness = vignetteSoftness }
+            }
+        }
+        // A hand holding the phone.
+        if ["hand", "hand_left", "hand_second", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
+            var skin: UInt32?
+            if let name = args["hand"] as? String {
+                if name == "none" || name.isEmpty {
+                    skin = 0
+                } else if let s = Hands.Skin.allCases.first(where: { $0.title.lowercased() == name.lowercased() }) {
+                    skin = s.rawValue
+                } else {
+                    throw Refusal("BAD_REQUEST", "hand is none, light, medium or dark")
+                }
+                if skin != 0, !Hands.holds(model.style) {
+                    throw Refusal("BAD_REQUEST", "Only a 3D phone can be held: not a laptop, a flat frame or the screen alone.")
+                }
+            }
+            let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
+            var taps: Hands.Taps?
+            if let name = args["hand_taps"] as? String {
+                guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
+                taps = t
+            }
+            // The times the hand is in the picture for, recording seconds; none: throughout.
+            var times: [HandClip]?
+            if let list = args["hand_times"] as? [Any] {
+                let length = model.sourceDuration
+                times = try list.map { item in
+                    guard let pair = (item as? [Any])?.compactMap(Self.number), pair.count == 2 else { throw Refusal("BAD_REQUEST", "hand_times is a list of [from, to] in the recording's seconds") }
+                    let from = max(0, pair[0]), to = min(length, pair[1])
+                    guard to - from >= HandClip.shortest else {
+                        throw Refusal("BAD_REQUEST", "A hand needs \(Int(HandClip.shortest)) seconds to come in and leave: [\(pair[0]), \(pair[1])] is too short (the recording is \(String(format: "%.1f", length)) s).")
+                    }
+                    return HandClip(start: from, end: to)
+                }.sorted { $0.start < $1.start }
+                if model.preview.isStill, times?.isEmpty == false { throw Refusal("BAD_REQUEST", "A screenshot's hand holds it throughout.") }
+            }
+            parts.append("Hand")
+            changes.append {
+                if let skin { model.style.hand = skin }
+                if let left { model.style.handLeft = left }
+                if let second { model.style.handPointer = second }
+                if let taps { taps.apply(to: &model.style) }
+                if let times { model.hands = times }
             }
         }
         // Lens blur, and its focus: a distance, or what's at a point of the frame.
@@ -919,7 +974,7 @@ extension AgentBridge {
         let choices = Self.deviceChoices
         if let name = args["device"] as? String {
             guard let choice = choices[name] else {
-                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop (the OLED MacBook Pro 14), macbook-pro-14, macbook-pro-16, macbook-pro-14-notch, macbook-pro-16-notch, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch or watch-ultra.")
+                throw Refusal("BAD_REQUEST", "device is screen (the recording alone), laptop (the OLED MacBook Pro 14), macbook-pro-14, macbook-pro-16, macbook-pro-14-notch, macbook-pro-16-notch, imac-24, studio-display, studio-display-xdr, iphone-pro, iphone-pro-max, iphone-duo, pixel-10-pro, pixel-10-pro-xl, galaxy-s26-ultra, watch, watch-ultra or watch-ultra-4.")
             }
             parts.append("Device")
             changes.append {
@@ -934,16 +989,143 @@ extension AgentBridge {
             }
         }
         if let name = args["device_color"] as? String {
-            // A finish the phone (the one this call picks, else the current one) comes in.
-            let size = (args["device"] as? String).flatMap { choices[$0]?.size } ?? model.style.deviceSize
-            let color = try Self.finish(name, on: size)
-            parts.append("Device Colour")
-            changes.append {
-                model.style.deviceColor = color
-                if model.style.flat, Bezels.bezelID(deviceModel: model.style.deviceModel)?.hasPrefix(Bezels.builtInPrefix) == true {
-                    model.style.deviceModel = ""
-                    model.pickBezel()
+            if name.hasPrefix("#") {
+                let rgb = try Self.rgb(name)
+                parts.append("Device Colour")
+                changes.append {
+                    model.style.clay = false
+                    model.style.customFinish = true
+                    model.style.customFinishColor = rgb
                 }
+            } else {
+                // A finish the phone (the one this call picks, else the current one) comes in.
+                let size = (args["device"] as? String).flatMap { choices[$0]?.size } ?? model.style.deviceSize
+                let color = try Self.finish(name, on: size)
+                parts.append("Device Colour")
+                changes.append {
+                    model.style.clay = false
+                    model.style.customFinish = false
+                    model.style.deviceColor = color
+                    if model.style.flat, Bezels.bezelID(deviceModel: model.style.deviceModel)?.hasPrefix(Bezels.builtInPrefix) == true {
+                        model.style.deviceModel = ""
+                        model.pickBezel()
+                    }
+                }
+            }
+        }
+        if let hide = args["hide_notch"] as? Bool {
+            parts.append(hide ? "Hide Notch" : "Show Notch")
+            changes.append { model.style.hideNotch = hide }
+        }
+        if let sharp = Self.number(args["screen_sharpen"]) {
+            parts.append("Close-Up Sharpening")
+            changes.append { model.style.screenSharpen = Float(min(max(sharp, 0), 1)) }
+        }
+        // Colour grading: exposure (EV -2..2), contrast (0.5..1.5), saturation (0..2).
+        let gradeExp = Self.number(args["exposure"]).map { Float(min(max($0, -2), 2)) }
+        let gradeCon = Self.number(args["contrast"]).map { Float(min(max($0, 0.5), 1.5)) }
+        let gradeSat = Self.number(args["saturation"]).map { Float(min(max($0, 0), 2)) }
+        if gradeExp != nil || gradeCon != nil || gradeSat != nil {
+            parts.append("Colour")
+            changes.append {
+                if let gradeExp { model.style.gradeExposure = gradeExp }
+                if let gradeCon { model.style.gradeContrast = gradeCon }
+                if let gradeSat { model.style.gradeSaturation = gradeSat }
+            }
+        }
+        // On-screen UI chrome (iOS status bar, macOS browser frame, menu bar, dock, desktop padding).
+        let chromeKeys = ["status_bar", "status_bar_time", "browser_frame", "browser_url", "menu_bar", "dock",
+                          "screen_padding", "screen_backdrop", "screen_backdrop_color1", "screen_backdrop_color2",
+                          "screen_backdrop_image", "menu_bar_app"]
+        if chromeKeys.contains(where: { args[$0] != nil }) {
+            var next = model.screenChrome
+            if let sb = args["status_bar"] as? String {
+                guard let s = ScreenChrome.StatusBarStyle(rawValue: sb) else {
+                    throw Refusal("BAD_REQUEST", "status_bar is off, auto, light or dark.")
+                }
+                next.statusBar = s
+            }
+            if let t = args["status_bar_time"] as? String { next.statusBarTime = String(t.prefix(12)) }
+            if let bf = args["browser_frame"] as? String {
+                guard let theme = ScreenChrome.ChromeTheme(rawValue: bf) else {
+                    throw Refusal("BAD_REQUEST", "browser_frame is off, light or dark.")
+                }
+                next.browserFrame = theme
+            }
+            if let u = args["browser_url"] as? String {
+                next.browserURL = String(u.prefix(64))
+                if args["browser_frame"] == nil, next.browserFrame == .off, !u.isEmpty { next.browserFrame = .dark }
+            }
+            if let on = args["menu_bar"] as? Bool { next.menuBar = on }
+            if let app = args["menu_bar_app"] as? String {
+                let name = String(app.trimmingCharacters(in: .whitespacesAndNewlines).prefix(28))
+                next.menuBarApp = name.isEmpty ? nil : name
+                if args["menu_bar"] == nil, !name.isEmpty { next.menuBar = true }
+            } else if next.menuBar, next.menuBarApp == nil {
+                next.menuBarApp = model.recordedAppName
+            }
+            if let on = args["dock"] as? Bool { next.dock = on }
+            if let pad = Self.number(args["screen_padding"]) { next.screenPadding = Float(min(max(pad, 0), 0.16)) }
+            if let bd = args["screen_backdrop"] as? String {
+                guard let s = ScreenChrome.ScreenBackdropStyle(rawValue: bd) else {
+                    throw Refusal("BAD_REQUEST", "screen_backdrop is gradient, solid or image.")
+                }
+                next.screenBackdrop = s
+            }
+            // A wallpaper that comes with the app, by name, or a picture file of the person's own.
+            if let picture = args["screen_backdrop_image"] as? String {
+                if let name = Wallpapers.available.first(where: { $0.caseInsensitiveCompare(picture) == .orderedSame }),
+                   let url = Wallpapers.installed(name) {
+                    next.screenBackdropImage = url.path
+                } else if FileManager.default.fileExists(atPath: (picture as NSString).expandingTildeInPath) {
+                    next.screenBackdropImage = (picture as NSString).expandingTildeInPath
+                } else {
+                    throw Refusal("NOT_FOUND", "screen_backdrop_image is a picture file, or one of the wallpapers: \(Wallpapers.available.joined(separator: ", ")).")
+                }
+                if args["screen_backdrop"] == nil { next.screenBackdrop = .image }
+            }
+            if next.screenBackdrop == .image, next.screenBackdropImage == nil, let first = Wallpapers.available.first {
+                next.screenBackdropImage = Wallpapers.installed(first)?.path
+            }
+            if let hex = args["screen_backdrop_color1"] as? String { next.screenBackdropColor1 = try Self.rgb(hex) }
+            if let hex = args["screen_backdrop_color2"] as? String { next.screenBackdropColor2 = try Self.rgb(hex) }
+            let applied = next
+            parts.append("Screen UI")
+            changes.append { model.screenChrome = applied }
+        }
+        // Paired outer cover display video/screenshot for a foldable iPhone Duo.
+        if args["outer_video"] != nil || args["outer_video_offset"] != nil {
+            var newOuter: URL??
+            if let path = args["outer_video"] as? String {
+                let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed.lowercased() == "none" {
+                    newOuter = .some(nil)
+                } else {
+                    let url = URL(fileURLWithPath: trimmed)
+                    guard trimmed.hasPrefix("/"), FileManager.default.fileExists(atPath: url.path) else {
+                        throw Refusal("NOT_FOUND", "No cover recording or screenshot at \(trimmed).")
+                    }
+                    do {
+                        _ = try await ClipCheck.info(url)
+                    } catch {
+                        throw Refusal("BAD_REQUEST", "Bezelcut couldn't read \(url.lastPathComponent) as a video or screenshot.")
+                    }
+                    newOuter = .some(url)
+                }
+            }
+            let offset = Self.number(args["outer_video_offset"]).map { min(max($0, -10), 10) }
+            parts.append("Cover Screen")
+            changes.append {
+                if let newOuter {
+                    model.outerVideo = newOuter
+                    if newOuter != nil {
+                        model.style.deviceSize = .duo
+                        model.style.screenOnly = false
+                    } else if offset == nil {
+                        model.outerVideoOffset = 0
+                    }
+                }
+                if let offset { model.outerVideoOffset = offset }
             }
         }
         if let poseName = args["duo_pose"] as? String {
@@ -963,6 +1145,10 @@ extension AgentBridge {
                 model.style.deviceSize = .duo
                 model.style.duoFoldDeg = Float(min(max(deg, 0), 180))
             }
+        }
+        if let on = args["duo_hinge_shade"] as? Bool {
+            parts.append("Duo Screens")
+            changes.append { model.style.duoHingeShade = on }
         }
         if let open = args["lid_opens"] as? Bool {
             parts.append("Lid Opening")
@@ -1011,7 +1197,7 @@ extension AgentBridge {
                     next.id = chosen.id
                     next.mainScreen = nil
                     // A scene is taken in its own shape.
-                    if chosen.portrait != (model.aspect != .landscape) { model.aspect = chosen.portrait ? .portrait : .landscape }
+                    if chosen.portrait != !model.aspect.isWide(custom: model.customSize) { model.aspect = chosen.portrait ? .portrait : .landscape }
                 }
                 if let sceneBrightness { next.brightness = sceneBrightness }
                 if let sceneScreen { next.mainScreen = sceneScreen == "auto" ? nil : sceneScreen }
@@ -1064,7 +1250,7 @@ extension AgentBridge {
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
         r["device"] = model.style.screenOnly ? "screen"
-            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "iphone17": "iphone-17", "air": "iphone-air", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "macbook-pro-14-notch", "laptop16": "macbook-pro-16-notch", "laptopOled": "macbook-pro-14", "laptop16Oled": "macbook-pro-16", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "imac": "imac-24", "watch": "watch", "watchUltra": "watch-ultra"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
+            : ["pro": "iphone-pro", "proMax": "iphone-pro-max", "iphone17": "iphone-17", "air": "iphone-air", "duo": "iphone-duo", "android": "pixel-10-pro", "pixelXl": "pixel-10-pro-xl", "galaxy": "galaxy-s26-ultra", "laptop": "macbook-pro-14-notch", "laptop16": "macbook-pro-16-notch", "laptopOled": "macbook-pro-14", "laptop16Oled": "macbook-pro-16", "monitor": "studio-display", "monitorXdr": "studio-display-xdr", "imac": "imac-24", "watch": "watch", "watchUltra": "watch-ultra", "watchUltra4": "watch-ultra-4"]["\(model.style.deviceSize)"] ?? "\(model.style.deviceSize)"
         if let scene = model.scene {
             r["scene"] = ["id": scene.id, "brightness": Double(scene.brightness), "screen": scene.mainScreen ?? "auto"] as [String: Any]
         }
@@ -1074,12 +1260,35 @@ extension AgentBridge {
             r["stage_mood"] = model.style.stageMood.id
             r["stage_prop_mask"] = Int(model.style.stagePropMask)
         }
-        if !model.style.screenOnly, !model.style.deviceSize.isLaptop, model.style.deviceSize != .duo {
-            r["device_color"] = DeviceColor.names.first { $0.1 == model.style.deviceColor }?.0
+        if !model.style.screenOnly {
+            r["device_color"] = model.style.customFinish
+                ? model.style.customFinishColor.hexString
+                : DeviceColor.names.first { $0.1 == model.style.deviceSize.fitting(model.style.deviceColor) }?.0
+            if model.style.hideNotch { r["hide_notch"] = true }
         }
         if model.style.deviceSize == .duo {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
+            r["duo_hinge_shade"] = model.style.duoHingeShade
+            if let outer = model.outerVideo {
+                r["outer_video"] = outer.path
+                r["outer_video_offset"] = model.outerVideoOffset
+            }
+        }
+        if model.screenChrome.isActive {
+            let sc = model.screenChrome
+            r["screen_chrome"] = [
+                "status_bar": sc.statusBar.rawValue,
+                "status_bar_time": sc.statusBarTime,
+                "browser_frame": sc.browserFrame.rawValue,
+                "browser_url": sc.browserURL,
+                "menu_bar": sc.menuBar,
+                "dock": sc.dock,
+                "screen_padding": Double(sc.screenPadding),
+                "menu_bar_app": sc.menuBarApp ?? "",
+                "screen_backdrop": sc.screenBackdrop.rawValue,
+                "screen_backdrop_image": sc.screenBackdropImage ?? "",
+            ] as [String: Any]
         }
         if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
@@ -1095,7 +1304,18 @@ extension AgentBridge {
         if st.bloom > 0 { r["bloom_threshold"] = r3(st.bloomThreshold); r["bloom_spread"] = r3(st.bloomSpread) }
         r["motion_blur"] = r3(st.motionBlur)
         r["vignette"] = Double(st.vignette)
+        if Hands.holds(st), let skin = Hands.Skin(rawValue: st.hand) {
+            r["hand"] = skin.title.lowercased()
+            r["hand_left"] = st.handLeft
+            r["hand_second"] = st.handPointer
+            r["hand_taps"] = Hands.Taps(st).rawValue
+            if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
+        }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
+        r["screen_sharpen"] = r3(st.screenSharpen)
+        if abs(st.gradeExposure) > 0.001 || abs(st.gradeContrast - 1) > 0.001 || abs(st.gradeSaturation - 1) > 0.001 {
+            r["color_grade"] = ["exposure": r3(st.gradeExposure), "contrast": r3(st.gradeContrast), "saturation": r3(st.gradeSaturation)]
+        }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
                                     "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]
         if let picture = model.environmentImage { light["picture"] = picture.path } else {
@@ -1206,7 +1426,7 @@ extension AgentBridge {
             "imac": (.imac, false), "imac-24": (.imac, false),
             "iphone-pro": (.pro, false), "iphone-pro-max": (.proMax, false), "iphone-17": (.iphone17, false), "iphone-air": (.air, false), "iphone-duo": (.duo, false), "duo": (.duo, false), "android": (.android, false),
             "pixel-10-pro": (.android, false), "pixel-10-pro-xl": (.pixelXl, false), "galaxy-s26-ultra": (.galaxy, false),
-            "watch": (.watch, false), "watch-ultra": (.watchUltra, false),
+            "watch": (.watch, false), "watch-ultra": (.watchUltra, false), "watch-ultra-4": (.watchUltra4, false),
     ]
 
     /// The finish an agent named, if `size` comes in it; refused with its list otherwise.

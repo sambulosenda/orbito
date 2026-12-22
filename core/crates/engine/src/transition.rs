@@ -14,6 +14,10 @@ pub enum TransitionKind {
     Drop,
     /// Flies through the camera, and the next one arrives from far behind.
     Push,
+    /// Smoothly dissolves the device out through the background and back in.
+    Fade,
+    /// Smoothly dips the whole scene to black across the cut and rises back up.
+    DipToBlack,
 }
 
 /// A transition centred on the cut at `at` (output seconds), lasting `duration` in all.
@@ -36,11 +40,15 @@ pub struct TransitionPose {
     /// How much of the shadow is left (a device far behind or flying at the camera casts none
     /// that makes sense on the backdrop).
     pub shadow: f32,
+    /// Device opacity (1 normal .. 0 invisible during Fade).
+    pub opacity: f32,
+    /// Scene dip-to-black factor (0 normal .. 1 solid black during DipToBlack).
+    pub dip: f32,
 }
 
 impl Default for TransitionPose {
     fn default() -> Self {
-        TransitionPose { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, shadow: 1.0 }
+        TransitionPose { x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0, shadow: 1.0, opacity: 1.0, dip: 0.0 }
     }
 }
 
@@ -86,6 +94,14 @@ pub fn pose_at(list: &[DeviceTransition], t: f64) -> TransitionPose {
                 shadow: (1.0 - a * 1.5).max(0.0),
                 ..Default::default()
             },
+            TransitionKind::Fade => {
+                let op = (1.0 - a).clamp(0.0, 1.0);
+                TransitionPose { shadow: op, opacity: op, ..Default::default() }
+            }
+            TransitionKind::DipToBlack => TransitionPose {
+                dip: a.clamp(0.0, 1.0),
+                ..Default::default()
+            },
         };
     }
     TransitionPose::default()
@@ -119,9 +135,41 @@ mod tests {
 
     #[test]
     fn arrives_settled() {
-        for k in [TransitionKind::Slide, TransitionKind::Flip, TransitionKind::Tumble, TransitionKind::Drop, TransitionKind::Push] {
+        for k in [
+            TransitionKind::Slide,
+            TransitionKind::Flip,
+            TransitionKind::Tumble,
+            TransitionKind::Drop,
+            TransitionKind::Push,
+            TransitionKind::Fade,
+            TransitionKind::DipToBlack,
+        ] {
             let p = pose_at(&one(k), 2.4999);
-            assert!(p.x.abs() < 0.01 && p.y.abs() < 0.01 && p.z.abs() < 0.01 && p.yaw.abs() < 0.01 && p.pitch.abs() < 0.01, "{k:?} {p:?}");
+            assert!(
+                p.x.abs() < 0.01
+                    && p.y.abs() < 0.01
+                    && p.z.abs() < 0.01
+                    && p.yaw.abs() < 0.01
+                    && p.pitch.abs() < 0.01
+                    && (p.opacity - 1.0).abs() < 0.01
+                    && p.dip.abs() < 0.01,
+                "{k:?} {p:?}"
+            );
         }
+    }
+
+    #[test]
+    fn fade_and_dip_reach_extremes_at_cut() {
+        let eps = 1e-6;
+        let f_pre = pose_at(&one(TransitionKind::Fade), 2.0 - eps);
+        let f_at = pose_at(&one(TransitionKind::Fade), 2.0);
+        assert!(f_pre.opacity < 1e-3 && f_at.opacity < 1e-3);
+        assert!(f_pre.shadow < 1e-3 && f_at.shadow < 1e-3);
+        assert_eq!(f_at.dip, 0.0);
+
+        let d_pre = pose_at(&one(TransitionKind::DipToBlack), 2.0 - eps);
+        let d_at = pose_at(&one(TransitionKind::DipToBlack), 2.0);
+        assert!(d_pre.dip > 0.999 && d_at.dip > 0.999);
+        assert_eq!(d_at.opacity, 1.0);
     }
 }

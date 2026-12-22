@@ -68,13 +68,14 @@ struct TimelineRuler: View {
     }
 }
 
-/// The playhead: a line in the text colour with dark edges (the accent is kept for selection) across every track, with a head in the ruler you drag to scrub.
-/// Only this view reads `time`, so a playing frame redraws it and nothing else.
+/// The playhead: a crisp hairline in the text colour across every track, with a draggable head in
+/// the ruler. Only this view reads `time`, so a playing frame redraws it and nothing else.
 struct TimelinePlayhead: View {
     @Environment(AppModel.self) private var model
     let preview: PreviewController
     let scale: TimelineScale
     let height: CGFloat
+    @State private var hoveringHead = false
 
     var body: some View {
         // While skimming, the playhead stays where it was; the preview shows the skimmed frame.
@@ -82,20 +83,22 @@ struct TimelinePlayhead: View {
         let head = TimelineMetrics.headSize
         let headTop = TimelineMetrics.rulerHeight - head
         ZStack(alignment: .top) {
-            // Dark edges either side of the line: a shadow alone left it lost over a white screen's
-            // frames, and the accent (red, say) would read as a selection.
             Rectangle()
                 .fill(Color.primary)
-                .frame(width: 1.5, height: max(0, height - TimelineMetrics.rulerHeight + 2))
-                .background(Rectangle().fill(Color.black.opacity(0.6)).frame(width: 3.5))
-                .offset(y: TimelineMetrics.rulerHeight - 2)
+                .frame(width: 1.5, height: max(0, height - TimelineMetrics.rulerHeight + 1))
+                .shadow(color: .black.opacity(0.22), radius: 1)
+                .offset(y: TimelineMetrics.rulerHeight - 1)
                 .allowsHitTesting(false)
             PlayheadHead()
                 .fill(Color.primary)
                 .frame(width: 11, height: head)
-                .shadow(color: .black.opacity(0.3), radius: 1, y: 1)
+                .scaleEffect(hoveringHead ? 1.08 : 1, anchor: .bottom)
+                .shadow(color: .black.opacity(0.28), radius: 1.5, y: 1)
+                .animation(.easeOut(duration: 0.12), value: hoveringHead)
                 .contentShape(Rectangle().inset(by: -4))
                 .padding(.top, headTop) // below the labels; the padding itself doesn't take clicks
+                .onHover { hoveringHead = $0 }
+                .hoverCursor(.resizeLeftRight)
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("timelineContent"))
                     .onChanged { v in
                         preview.pause()

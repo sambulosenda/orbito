@@ -386,15 +386,18 @@ final class AudioWriter {
     }
 }
 
-/// Peak levels of an audio file for drawing its waveform: one value (0..1) per 1/`perSecond`
-/// of a second, the loudest sample in that slice. Decoded at a low rate, mono.
+/// Peak levels of an audio file or composition for drawing its waveform: one value (0..1) per
+/// 1/`perSecond` of a second, the loudest sample in that slice. Decoded at a low rate, mono.
 public enum AudioWaveform {
     public static func peaks(_ url: URL, perSecond: Int = 40) async -> [Float] {
-        let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+        await peaks(AVURLAsset(url: url), perSecond: perSecond)
+    }
+
+    public static func peaks(_ asset: AVAsset, perSecond: Int = 40) async -> [Float] {
+        guard let tracks = try? await asset.loadTracks(withMediaType: .audio), let track = tracks.first,
               let reader = try? AVAssetReader(asset: asset) else { return [] }
         let rate = 8_000.0
-        let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        let out = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: rate,
             AVNumberOfChannelsKey: 1,
@@ -403,13 +406,26 @@ public enum AudioWaveform {
             AVLinearPCMIsNonInterleaved: false,
             AVLinearPCMIsBigEndianKey: false,
         ])
+        out.alwaysCopiesSampleData = false
         reader.add(out)
         guard reader.startReading() else { return [] }
         let bucket = max(1, Int(rate) / max(1, perSecond))
         var peaks: [Float] = []
         var peak: Float = 0
         var n = 0
-        while let sample = out.copyNextSampleBuffer(), let block = CMSampleBufferGetDataBuffer(sample) {
+        while let sample = out.copyNextSampleBuffer() {
+            if Task.isCancelled { reader.cancelReading(); return [] }
+            let pts = CMSampleBufferGetPresentationTimeStamp(sample)
+            if pts.isValid, !pts.seconds.isNaN, pts.seconds > 0 {
+                let targetBucket = Int((pts.seconds * Double(perSecond)).rounded(.down))
+                if targetBucket > peaks.count + 1 {
+                    if n > 0 { peaks.append(min(1, peak)); peak = 0; n = 0 }
+                    if targetBucket > peaks.count {
+                        peaks.append(contentsOf: repeatElement(0, count: targetBucket - peaks.count))
+                    }
+                }
+            }
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             let length = CMBlockBufferGetDataLength(block)
             guard length >= 4 else { continue } // no samples: nothing to copy into
             var data = [Float](repeating: 0, count: length / 4)

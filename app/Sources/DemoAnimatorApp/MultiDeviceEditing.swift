@@ -636,30 +636,31 @@ struct DeviceTrackInspector: View {
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)))
             if track.screenOnly == true {
                 // The screen alone: no model to choose.
-            } else if deviceName == "Tablet" {
-                LabeledContent("Model", value: track.deviceSize == .watch ? "Apple Watch" : track.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.extraTabletName(track.id))
+            } else if deviceName == "Tablet" && !track.deviceSize.isWatch {
+                LabeledContent("Model", value: preview.extraTabletName(track.id))
             } else {
                 InspectorPicker("Model", selection: Binding(get: { track.deviceSize }, set: { size in
                     track.deviceSize = size
                     track.deviceColor = size.fitting(track.deviceColor)
                 })) {
-                    Text("iPhone 18 Pro").tag(DeviceSize.pro)
-                    Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
-                    Text("iPhone 17").tag(DeviceSize.iphone17)
-                    Text("iPhone Air").tag(DeviceSize.air)
-                    Text("iPhone Duo").tag(DeviceSize.duo)
-                    Text("Pixel 10 Pro").tag(DeviceSize.android)
-                    Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
-                    Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
-                    Text("MacBook Pro 14\" OLED").tag(DeviceSize.laptopOled)
-                    Text("MacBook Pro 16\" OLED").tag(DeviceSize.laptop16Oled)
-                    Text("MacBook Pro 14\"").tag(DeviceSize.laptop)
-                    Text("MacBook Pro 16\"").tag(DeviceSize.laptop16)
-                    Text("iMac 24\"").tag(DeviceSize.imac)
-                    Text("Studio Display").tag(DeviceSize.monitor)
-                    Text("Studio Display XDR").tag(DeviceSize.monitorXdr)
-                    Text("Apple Watch").tag(DeviceSize.watch)
-                    Text("Apple Watch Ultra").tag(DeviceSize.watchUltra)
+                    if deviceName != "Tablet" {
+                        Text("iPhone 18 Pro").tag(DeviceSize.pro)
+                        Text("iPhone 18 Pro Max").tag(DeviceSize.proMax)
+                        Text("iPhone 17").tag(DeviceSize.iphone17)
+                        Text("iPhone Air").tag(DeviceSize.air)
+                        Text("iPhone Duo").tag(DeviceSize.duo)
+                        Text("Pixel 10 Pro").tag(DeviceSize.android)
+                        Text("Pixel 10 Pro XL").tag(DeviceSize.pixelXl)
+                        Text("Galaxy S26 Ultra").tag(DeviceSize.galaxy)
+                        Text("MacBook Pro 14\" OLED").tag(DeviceSize.laptopOled)
+                        Text("MacBook Pro 16\" OLED").tag(DeviceSize.laptop16Oled)
+                        Text("MacBook Pro 14\"").tag(DeviceSize.laptop)
+                        Text("MacBook Pro 16\"").tag(DeviceSize.laptop16)
+                        Text("iMac 24\"").tag(DeviceSize.imac)
+                        Text("Studio Display").tag(DeviceSize.monitor)
+                        Text("Studio Display XDR").tag(DeviceSize.monitorXdr)
+                    }
+                    ForEach(DeviceModelPicker.watches, id: \.tag) { Text($0.name).tag($0.size) }
                 }
             }
             let screenOnly = track.screenOnly ?? false
@@ -678,28 +679,55 @@ struct DeviceTrackInspector: View {
             }
             if !screenOnly {
             DeviceFinishSwatches(finish: Binding(
-                get: { track.clay ? .clay : track.flat ? .plain : .frame(track.deviceSize.fitting(track.deviceColor)) },
+                get: {
+                    if track.clay { return .clay }
+                    if track.flat { return .plain }
+                    if track.customFinish == true { return .custom }
+                    return .frame(track.deviceSize.fitting(track.deviceColor))
+                },
                 set: { f in
                     switch f {
-                    case .frame(let c): track.clay = false; track.deviceColor = c
-                    case .plain: track.clay = false
-                    case .clay: track.clay = true
+                    case .frame(let c): track.clay = false; track.customFinish = nil; track.deviceColor = c
+                    case .custom: track.clay = false; track.customFinish = true; if track.customFinishColor == nil { track.customFinishColor = defaultStyle.customFinishColor }
+                    case .plain: track.clay = false; track.customFinish = nil
+                    case .clay: track.clay = true; track.customFinish = nil
                     }
-                }), clayColor: Binding(
+                }),
+                customColor: Binding(
+                    get: { model.color(track.customFinishColor ?? defaultStyle.customFinishColor) },
+                    set: { track.customFinishColor = model.rgbColor($0); track.customFinish = true; track.clay = false }),
+                clayColor: Binding(
                     get: { model.color(track.clayColor) },
-                    set: { track.clayColor = model.rgbColor($0); track.clay = true }),
-                flat: track.flat, hasFrameColours: true, colors: track.deviceSize.colors, clayRgb: track.clayColor, onHover: { f in
+                    set: { track.clayColor = model.rgbColor($0); track.clay = true; track.customFinish = nil }),
+                flat: track.flat,
+                hasFrameColours: true,
+                colors: track.deviceSize.colors,
+                customRgb: track.customFinishColor ?? defaultStyle.customFinishColor,
+                clayRgb: track.clayColor,
+                onHover: { f in
                     guard let f else { model.previewDeviceTrack(track.id, nil); return }
                     model.previewDeviceTrack(track.id, name: "Finish") { t in
                         switch f {
-                        case .frame(let c): t.clay = false; t.deviceColor = c
-                        case .plain: t.clay = false
-                        case .clay: t.clay = true
+                        case .frame(let c): t.clay = false; t.customFinish = nil; t.deviceColor = c
+                        case .custom: t.clay = false; t.customFinish = true; if t.customFinishColor == nil { t.customFinishColor = defaultStyle.customFinishColor }
+                        case .plain: t.clay = false; t.customFinish = nil
+                        case .clay: t.clay = true; t.customFinish = nil
                         }
                     }
                 })
-            if !track.flat && !track.clay && ![.watch, .watchUltra].contains(track.deviceSize) {
+            if track.deviceSize == .watchUltra4 && track.deviceModel.isEmpty {
+                WatchBandPicker(selection: Binding(
+                    get: { track.watchBand ?? .automatic },
+                    set: { track.watchBand = $0 == .automatic ? nil : $0 }
+                ), clay: track.clay && !track.flat)
+            }
+            if !track.flat && !track.clay && !track.deviceSize.isWatch {
                 Toggle("Logo", isOn: $track.deviceLogo)
+            }
+            if !track.flat, deviceName != "Tablet", let notchTitle = track.deviceSize.notchLabel {
+                Toggle(notchTitle, isOn: Binding(
+                    get: { track.hideNotch ?? false },
+                    set: { track.hideNotch = $0 ? true : nil }))
             }
             }
         }
@@ -707,7 +735,7 @@ struct DeviceTrackInspector: View {
         InspectorGroupHeader("Transform")
         InspectorSection("Size & Position", id: "extra.transform") {
             ValueSlider("Size", value: $track.scale, in: 0.35...1.6, format: .percent, default: 0.9, ends: ("iphone", "iphone"))
-            let frame = model.aspect.size(.hd1080)
+            let frame = model.aspect.size(.hd1080, custom: model.customSize)
             PositionControl(title: "Position", x: $track.posX, y: $track.posY, z: $track.posZ,
                             xRange: -1.4...1.4, yRange: -1...1, zRange: -1...0.8,
                             aspect: CGFloat(frame.width) / CGFloat(max(1, frame.height)), centre: (0, 0),

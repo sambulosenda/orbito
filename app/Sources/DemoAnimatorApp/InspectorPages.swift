@@ -732,6 +732,30 @@ struct ScenePage: View {
             }
         }
         .help("Darkens the picture towards its corners, under titles in front. Not on transparent exports.")
+        InspectorSection("Colour", id: "scene.colour", isOn: Binding(
+            get: {
+                abs(model.style.gradeExposure) > 0.001
+                    || abs(model.style.gradeContrast - 1) > 0.001
+                    || abs(model.style.gradeSaturation - 1) > 0.001
+            },
+            set: { on in
+                if on {
+                    model.style.gradeContrast = 1.08
+                    model.style.gradeSaturation = 1.06
+                } else {
+                    model.style.gradeExposure = 0
+                    model.style.gradeContrast = 1
+                    model.style.gradeSaturation = 1
+                }
+            })) {
+            ValueSlider("Exposure", value: $model.style.gradeExposure, in: -2...2, format: .stops, default: 0)
+                .help("Brightens or darkens the whole frame in camera stops (EV)")
+            InspectorPair {
+                ValueSlider("Contrast", value: $model.style.gradeContrast, in: 0.5...1.5, format: .percent, default: 1)
+                ValueSlider("Saturation", value: $model.style.gradeSaturation, in: 0...2, format: .percent, default: 1)
+            }
+        }
+        .help("Adjusts exposure, contrast and colour saturation across the rendered scene")
         InspectorSection("Reflection", isOn: Binding(get: { model.style.reflection > 0 },
                                                      set: { model.style.reflection = $0 ? 0.6 : 0 })) {
             ValueSlider("Strength", value: $model.style.reflection, in: 0.05...1, format: .percent, default: 0.6)
@@ -1062,6 +1086,7 @@ struct VideoPage: View {
 
         InspectorGroupHeader("Look")
         DeviceLookSection(preview: preview)
+        ScreenChromeSection(preview: preview)
         InspectorGroupHeader("Transform")
         DeviceTransformSection()
         InspectorGroupHeader("Lighting")
@@ -1091,11 +1116,24 @@ struct VideoPage: View {
     }
 }
 
-/// How the device is finished: a frame colour, a plain flat bezel, or clay.
+/// How the device is finished: a frame colour, custom brushed/anodised metal, a plain flat bezel, or clay.
 enum DeviceFinish: Hashable {
     case frame(DeviceColor)
+    case custom
     case plain
     case clay
+}
+
+extension DeviceSize {
+    /// Contextual label for the notch / island / camera cutout toggle, or nil on bezel-free devices.
+    var notchLabel: String? {
+        switch self {
+        case .pro, .proMax, .iphone17, .air: return "Hide Dynamic Island"
+        case .android, .pixelXl, .galaxy: return "Hide Camera Cutout"
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled: return "Hide Notch"
+        default: return nil
+        }
+    }
 }
 
 extension DeviceColor {
@@ -1114,6 +1152,7 @@ extension DeviceColor {
         case .cobaltViolet: "Cobalt Violet"
         case .silverShadow: "Silver Shadow"
         case .white: "White"
+        case .pinkGold: "Pink Gold"
         case .lavender: "Lavender"
         case .sage: "Sage"
         case .mistBlue: "Mist Blue"
@@ -1125,6 +1164,13 @@ extension DeviceColor {
         case .pink: "Pink"
         case .yellow: "Yellow"
         case .purple: "Purple"
+        case .nightSky: "Night Sky"
+        case .starWhite: "Star White"
+        case .jetBlack: "Jet Black"
+        case .spaceGray: "Space Gray"
+        case .roseGold: "Rose Gold"
+        case .naturalTitanium: "Natural Titanium"
+        case .blackTitanium: "Black Titanium"
         }
     }
 
@@ -1143,10 +1189,11 @@ extension DeviceColor {
         case .cobaltViolet: Color(red: 0.36, green: 0.32, blue: 0.53)
         case .silverShadow: Color(red: 0.67, green: 0.68, blue: 0.70)
         case .white: Color(red: 0.93, green: 0.93, blue: 0.92)
+        case .pinkGold: Color(red: 0.88, green: 0.75, blue: 0.72)
         case .lavender: Color(red: 0.84, green: 0.81, blue: 0.85)
         case .sage: Color(red: 0.69, green: 0.74, blue: 0.69)
         case .mistBlue: Color(red: 0.65, green: 0.73, blue: 0.82)
-        case .skyBlue: Color(red: 0.78, green: 0.80, blue: 0.82)
+        case .skyBlue: Color(red: 0.71, green: 0.82, blue: 0.91)
         case .lightGold: Color(red: 0.80, green: 0.79, blue: 0.76)
         case .cloudWhite: Color(red: 0.92, green: 0.92, blue: 0.91)
         case .spaceBlack: Color(red: 0.15, green: 0.15, blue: 0.15)
@@ -1154,6 +1201,13 @@ extension DeviceColor {
         case .pink: Color(red: 0.94, green: 0.62, blue: 0.67)
         case .yellow: Color(red: 0.97, green: 0.81, blue: 0.38)
         case .purple: Color(red: 0.62, green: 0.56, blue: 0.82)
+        case .nightSky: Color(red: 0.21, green: 0.27, blue: 0.34)
+        case .starWhite: Color(red: 0.94, green: 0.93, blue: 0.90)
+        case .jetBlack: Color(red: 0.11, green: 0.11, blue: 0.12)
+        case .spaceGray: Color(red: 0.43, green: 0.44, blue: 0.47)
+        case .roseGold: Color(red: 0.86, green: 0.71, blue: 0.66)
+        case .naturalTitanium: Color(red: 0.76, green: 0.73, blue: 0.69)
+        case .blackTitanium: Color(red: 0.17, green: 0.17, blue: 0.18)
         }
     }
 }
@@ -1209,6 +1263,8 @@ struct DeviceLookSection: View {
                 ValueSlider("Fold angle", value: $model.style.duoFoldDeg, in: 0...180, format: .degrees,
                             default: model.style.duoPose.defaultFoldDeg)
                     .help("Continuous hinge opening angle: 0° closed (outer cover screen) to 180° flat open (inner display)")
+                Toggle("Screens fade with hinge", isOn: $model.style.duoHingeShade)
+                    .help("The turning half and the cover blur and darken by how far the phone is folded, even held still")
                 HStack(spacing: 6) {
                     Text("Outer screen")
                     Spacer()
@@ -1286,27 +1342,45 @@ struct DeviceLookSection: View {
                 ])
                 .help("Turns the device and what's on it. To turn it during the video, add a Rotation Marker (Insert menu).")
             if !screenOnly && !bezel {
-            DeviceFinishSwatches(finish: finish, clayColor: Binding(
-                get: { model.color(model.style.clayColor) },
-                set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true }),
-                flat: model.style.flat, hasFrameColours: model.style.deviceModel.isEmpty, colors: model.style.deviceSize.colors,
-                clayRgb: model.style.clayColor, onHover: { f in
+            DeviceFinishSwatches(
+                finish: finish,
+                customColor: Binding(
+                    get: { model.color(model.style.customFinishColor) },
+                    set: { model.style.customFinishColor = model.rgbColor($0); model.style.customFinish = true; model.style.clay = false }),
+                clayColor: Binding(
+                    get: { model.color(model.style.clayColor) },
+                    set: { model.style.clayColor = model.rgbColor($0); model.style.clay = true; model.style.customFinish = false }),
+                flat: model.style.flat,
+                hasFrameColours: model.style.deviceModel.isEmpty,
+                colors: model.style.deviceSize.colors,
+                customRgb: model.style.customFinishColor,
+                clayRgb: model.style.clayColor,
+                onHover: { f in
                     guard let f else { model.previewStyle(nil); return }
                     var look = model.style
                     switch f {
-                    case .frame(let c): look.clay = false; look.deviceColor = c
-                    case .plain: look.clay = false
-                    case .clay: look.clay = true
+                    case .frame(let c): look.clay = false; look.customFinish = false; look.deviceColor = c
+                    case .custom: look.clay = false; look.customFinish = true
+                    case .plain: look.clay = false; look.customFinish = false
+                    case .clay: look.clay = true; look.customFinish = false
                     }
                     model.previewStyle(look, name: "Finish")
                 })
             }
+            if !screenOnly && (model.style.deviceModel.hasPrefix("frame:apple-watch-ultra-4/") ||
+                (model.style.deviceModel.isEmpty && model.style.deviceSize == .watchUltra4 && !model.style.flat)) {
+                WatchBandPicker(selection: $model.style.watchBand, clay: model.style.clay && !bezel)
+            }
             if model.style.deviceModel.isEmpty && !screenOnly {
-                if !model.style.flat && !model.style.clay && !model.style.deviceSize.isLaptop && ![.monitor, .monitorXdr, .imac, .watch, .watchUltra].contains(model.style.deviceSize) {
+                if !model.style.flat && !model.style.clay && !model.style.deviceSize.isLaptop && !model.style.deviceSize.isMonitor && !model.style.deviceSize.isWatch {
                     Toggle("Logo", isOn: $model.style.deviceLogo)
                         .help(model.style.deviceSize.isAndroid && preview.deviceName != "Tablet"
                               ? "The maker's mark on the back (Google's G, or SAMSUNG). It is the maker's trademark: turn it off for a plain back."
                               : "The Apple logo on the back of the device. It is Apple's trademark: turn it off for a plain back.")
+                }
+                if !model.style.flat, preview.deviceName != "Tablet", let notchTitle = model.style.deviceSize.notchLabel {
+                    Toggle(notchTitle, isOn: $model.style.hideNotch)
+                        .help("Hides the front camera cutout or notch for a clean edge-to-edge display")
                 }
             }
             if preview.isStill && preview.videoSize.height > 0 && preview.videoSize.width / preview.videoSize.height < 0.42 {
@@ -1320,30 +1394,165 @@ struct DeviceLookSection: View {
         Binding(get: {
             if model.style.clay { return .clay }
             if model.style.flat || !model.style.deviceModel.isEmpty { return .plain }
+            if model.style.customFinish { return .custom }
             // The finish it's drawn in (another phone's is shown as its nearest).
             return .frame(model.style.deviceSize.fitting(model.style.deviceColor))
         }, set: { f in
             switch f {
             case .frame(let c):
                 model.style.clay = false
+                model.style.customFinish = false
                 model.style.deviceColor = c
+            case .custom:
+                model.style.clay = false
+                model.style.customFinish = true
             case .plain:
                 model.style.clay = false
+                model.style.customFinish = false
             case .clay:
                 model.style.clay = true
+                model.style.customFinish = false
             }
         })
     }
 }
 
-/// Frame colours (realistic), or the plain bezel (flat or a model file), then clay and its colour.
+/// On-screen UI overlays composited directly onto the 3D display (iOS Status Bar, macOS Browser Frame,
+/// Menu Bar, Dock, and Desktop Wallpaper/Padding).
+struct ScreenChromeSection: View {
+    @Environment(AppModel.self) private var model
+    let preview: PreviewController
+
+    private var isComputer: Bool {
+        DeviceSize.isComputerScreen(pixels: preview.videoSize)
+            || model.style.deviceSize.isLaptop
+            || [.monitor, .monitorXdr, .imac].contains(model.style.deviceSize)
+            || model.style.screenOnly
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSection("Screen UI", id: "screenChrome", collapsed: !model.screenChrome.isActive) {
+            if !isComputer || model.screenChrome.statusBar != .off {
+                InspectorSegmented("Status Bar", selection: $model.screenChrome.statusBar, items: ScreenChrome.StatusBarStyle.allCases.map {
+                    SegmentItem($0, $0.title)
+                })
+                .help("Draws a clean transparent iOS status bar (9:41, signal, Wi-Fi, battery) directly on the screen")
+                if model.screenChrome.statusBar != .off {
+                    HStack {
+                        Text("Clock").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("9:41", text: $model.screenChrome.statusBarTime)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 84)
+                            .multilineTextAlignment(.trailing)
+                    }
+                }
+            }
+            if isComputer || model.screenChrome.hasDesktopChrome {
+                InspectorSegmented("Browser", selection: $model.screenChrome.browserFrame, items: ScreenChrome.ChromeTheme.allCases.map {
+                    SegmentItem($0, $0.title)
+                })
+                .help("Wraps your web or SaaS recording in a clean macOS browser toolbar with traffic lights and URL bar")
+                if model.screenChrome.browserFrame != .off {
+                    HStack {
+                        Text("Address").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("bezelcut.app", text: $model.screenChrome.browserURL)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 175)
+                    }
+                }
+                Toggle("macOS Menu Bar", isOn: Binding(
+                    get: { model.screenChrome.menuBar },
+                    set: { on in
+                        var next = model.screenChrome
+                        next.menuBar = on
+                        // A recording Bezelcut made of a Mac window knows whose window it was.
+                        if on, next.menuBarApp == nil { next.menuBarApp = model.recordedAppName }
+                        model.screenChrome = next
+                    }))
+                    .help("Adds the macOS menu bar along the top of the display: the Apple menu, the app's menus, the status icons and the clock")
+                if model.screenChrome.menuBar, model.screenChrome.browserFrame == .off {
+                    HStack {
+                        Text("App Name").font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        TextField("Finder", text: Binding(
+                            get: { model.screenChrome.menuBarApp ?? "" },
+                            set: { model.screenChrome.menuBarApp = $0.isEmpty ? nil : $0 }))
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 175)
+                    }
+                    .help("The app named in the menu bar, in bold beside the Apple menu")
+                }
+                Toggle("macOS Dock", isOn: $model.screenChrome.dock)
+                    .help("Adds the macOS Dock along the bottom of the display, with this Mac's own icons for Apple's apps")
+                ValueSlider("Padding", value: $model.screenChrome.screenPadding, in: 0...0.16, format: .percent, default: 0)
+                    .help("Insets the recording inside a desktop wallpaper frame with soft window shadow. From 8% the window sits clear of the Dock")
+                if model.screenChrome.screenPadding > 0.001 || model.screenChrome.menuBar || model.screenChrome.dock {
+                    // Image is offered when the app has its wallpapers (a bare build has none),
+                    // and starts on the first of them.
+                    let styles = ScreenChrome.ScreenBackdropStyle.allCases.filter {
+                        $0 != .image || !Wallpapers.available.isEmpty || model.screenChrome.screenBackdrop == .image
+                    }
+                    InspectorSegmented("Desktop", selection: Binding(
+                        get: { model.screenChrome.screenBackdrop },
+                        set: { style in
+                            var next = model.screenChrome
+                            next.screenBackdrop = style
+                            if style == .image, next.screenBackdropImage == nil, let first = Wallpapers.available.first {
+                                next.screenBackdropImage = Wallpapers.installed(first)?.path
+                            }
+                            model.screenChrome = next
+                        }), items: styles.map { SegmentItem($0, $0.title) })
+                    if model.screenChrome.screenBackdrop == .image {
+                        InspectorTiles(title: "Wallpaper", selection: Binding(
+                            get: { Wallpapers.name(of: model.screenChrome.screenBackdropImage.map { URL(fileURLWithPath: $0) }) ?? "" },
+                            set: { name in
+                                if let url = Wallpapers.installed(name) { model.screenChrome.screenBackdropImage = url.path }
+                            }), items: Wallpapers.available.map { name in
+                                TileItem(name, name) {
+                                    if let img = Wallpapers.thumbnail(name) {
+                                        Image(decorative: img, scale: 2).resizable().scaledToFill()
+                                    }
+                                }
+                            }, columns: 6, height: 42, fills: true, showsTitles: false)
+                    } else {
+                        HStack(spacing: 10) {
+                            InspectorColorRow(model.screenChrome.screenBackdrop == .gradient ? "Top" : "Colour", selection: Binding(
+                                get: { model.color(model.screenChrome.screenBackdropColor1) },
+                                set: { model.screenChrome.screenBackdropColor1 = model.rgbColor($0) }
+                            ))
+                            if model.screenChrome.screenBackdrop == .gradient {
+                                InspectorColorRow("Bottom", selection: Binding(
+                                    get: { model.color(model.screenChrome.screenBackdropColor2) },
+                                    set: { model.screenChrome.screenBackdropColor2 = model.rgbColor($0) }
+                                ))
+                            }
+                        }
+                    }
+                }
+            }
+            if model.screenChrome.isActive {
+                Button("Clear Screen UI") { model.screenChrome = ScreenChrome() }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .font(.caption.weight(.medium))
+            }
+        }
+    }
+}
+
+/// Frame colours (realistic), custom brushed metal, or the plain bezel (flat or a model file), then clay.
 struct DeviceFinishSwatches: View {
     let finish: Binding<DeviceFinish>
+    let customColor: Binding<Color>?
     let clayColor: Binding<Color>
     let flat: Bool
     let hasFrameColours: Bool
     /// The device's own finishes.
     let colors: [DeviceColor]
+    var customRgb: Rgb = defaultStyle.customFinishColor
     let clayRgb: Rgb
     var onHover: ((DeviceFinish?) -> Void)?
 
@@ -1355,12 +1564,24 @@ struct DeviceFinishSwatches: View {
                 colors.append(active)
             }
             items = colors.map { SwatchItem(value: .frame($0), name: $0.title, color: $0.swatch) }
+            if customColor != nil {
+                items.append(SwatchItem(value: .custom, name: "Custom Metal", color: customRgb.swiftUI))
+            }
         } else {
             items = [SwatchItem(value: .plain, name: hasFrameColours ? "Plain" : "As Modelled", color: Color(white: 0.16))]
         }
         items.append(SwatchItem(value: .clay, name: "Clay", color: clayRgb.swiftUI))
-        return InspectorSwatches(title: "Finish", selection: finish, items: items, custom: clayColor, onHover: onHover)
-            .help("A frame colour, or clay: the whole device in one soft matte colour (the well sets it)")
+        return VStack(alignment: .leading, spacing: 8) {
+            InspectorSwatches(title: "Finish", selection: finish, items: items, custom: nil, onHover: onHover)
+                .help("An official finish, custom anodised metal, or matte clay")
+            if finish.wrappedValue == .custom, let customColor {
+                InspectorColorRow("Metallic Colour", selection: customColor)
+                    .help("Brushed/anodised metallic body colour while keeping realistic specular metal highlights, dark camera lenses, and accents")
+            } else if finish.wrappedValue == .clay {
+                InspectorColorRow("Clay Colour", selection: clayColor)
+                    .help("Matte clay body colour")
+            }
+        }
     }
 }
 
@@ -1371,7 +1592,7 @@ struct DeviceTransformSection: View {
     var body: some View {
         @Bindable var model = model
         let resting = model.restingStyle
-        let frame = model.aspect.size(.hd1080)
+        let frame = model.aspect.size(.hd1080, custom: model.customSize)
         InspectorSection("Size & Position", id: "Transform") {
             ValueSlider("Size", value: $model.style.deviceScale, in: 0.4...1.6, format: .percent,
                         default: resting.deviceScale, ends: ("iphone", "iphone"))
@@ -1457,6 +1678,7 @@ struct DeviceShadowSection: View {
             ShadowTintRow()
         }
         DeviceGlowSection()
+        DeviceHandSection()
     }
 }
 

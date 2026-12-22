@@ -15,6 +15,9 @@ gltf = { version = "1", default-features = false, features = ["utils", "names"] 
 # A laptop's key legends, set in the system's SF Pro: its outlines, filled.
 ttf-parser = "0.25"
 lyon_tessellation = "1"
+# The hand's skin and detail maps (tools/hands writes them): JPEG, or PNG where they are not
+# to lose anything.
+png = "0.17"
+zune-jpeg = "0.5.17"
 
 [dev-dependencies]
-png = "0.17"

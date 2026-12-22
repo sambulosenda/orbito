@@ -108,6 +108,7 @@ fn main() {
     if let Some(v) = knob("REFLECTION") { cfg.style.reflection = v; }
     if let Some(v) = knob("BLOOM") { cfg.style.bloom = v; }
     if let Some(v) = knob("SCREEN_LIGHT") { cfg.style.screen_light = v; }
+    if let Some(v) = knob("LIGHT_ANGLE") { cfg.style.light_angle_deg = v; }
     // YAW / PITCH (degrees): turn the device, e.g. YAW=180 for the back. CLAY=1 for the clay look.
     if let Some(v) = knob("YAW") { cfg.style.device_yaw_deg = v; }
     if let Some(v) = knob("PITCH") { cfg.style.device_pitch_deg = v; }
@@ -135,11 +136,17 @@ fn main() {
     if let Some(v) = knob("CAM_YAW") { cfg.style.camera_yaw_deg = v; }
     if let Some(v) = knob("CAM_PITCH") { cfg.style.camera_pitch_deg = v; }
     if let Some(v) = knob("CAM_PAN_X") { cfg.style.camera_pan_x = v; }
+    if let Some(v) = knob("CAM_PAN_Y") { cfg.style.camera_pan_y = v; }
     if let Some(v) = knob("CAM_DIST") { cfg.style.camera_distance = v; }
     if let Some(v) = knob("CAM_LENS") { cfg.style.camera_lens = v; }
     // LOGO=0: no mark on the back.
     if std::env::var("LOGO").as_deref() == Ok("0") { cfg.style.device_logo = false; }
     // SIZE=max: the larger phone. SIZE=17: iPhone 17, SIZE=air: iPhone Air. SIZE=android: Pixel 10 Pro, SIZE=pixel-xl, SIZE=galaxy. SIZE=laptop: the laptop. SIZE=duo: iPhone Duo.
+    if let Ok(band) = std::env::var("WATCH_BAND") {
+        use engine::watch::WatchBand::*;
+        cfg.style.watch_band = [Automatic, OceanGrey, OceanBlack, OceanKelp, AlpineDesert, AlpineOlive, AlpineBurgundy, TrailBurgundy, TrailUmber, TrailSand, MilaneseNatural, MilaneseBlack]
+            .into_iter().find(|b| format!("{b:?}").eq_ignore_ascii_case(&band)).expect("unknown WATCH_BAND");
+    }
     match std::env::var("SIZE").as_deref() {
         Ok("max") => cfg.style.device_size = engine::mesh::DeviceSize::ProMax,
         Ok("17") => cfg.style.device_size = engine::mesh::DeviceSize::Iphone17,
@@ -154,6 +161,7 @@ fn main() {
         Ok("duo") => cfg.style.device_size = engine::mesh::DeviceSize::Duo,
         Ok("watch") => cfg.style.device_size = engine::mesh::DeviceSize::Watch,
         Ok("watch-ultra") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra,
+        Ok("watch-ultra-4") => cfg.style.device_size = engine::mesh::DeviceSize::WatchUltra4,
         Ok("monitor") => cfg.style.device_size = engine::mesh::DeviceSize::Monitor,
         Ok("monitor-xdr") => cfg.style.device_size = engine::mesh::DeviceSize::MonitorXdr,
         Ok("imac") => cfg.style.device_size = engine::mesh::DeviceSize::Imac,
@@ -193,6 +201,7 @@ fn main() {
         }
     }
     if let Some(v) = knob("FOLD") { cfg.style.duo_fold_deg = v; }
+    if std::env::var("HINGE_SHADE").as_deref() == Ok("1") { cfg.style.duo_hinge_shade = true; }
     // COLOR=silver|black|burgundy|glacier|blue|orange|green|pink|yellow|purple: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;
@@ -214,6 +223,14 @@ fn main() {
             "pink" => Pink,
             "yellow" => Yellow,
             "purple" => Purple,
+            "pink-gold" => PinkGold,
+            "night-sky" => NightSky,
+            "star-white" => StarWhite,
+            "jet-black" => JetBlack,
+            "space-gray" => SpaceGray,
+            "rose-gold" => RoseGold,
+            "natural-titanium" => NaturalTitanium,
+            "black-titanium" => BlackTitanium,
             _ => Silver,
         };
     }
@@ -240,6 +257,51 @@ fn main() {
         };
     }
     let mut engine = Engine::new(cfg).expect("engine");
+    // TAP=t,x,y[;t,x,y…]: touches of 0.12 s at those times and places (across, down the screen).
+    if let Ok(list) = std::env::var("TAP") {
+        let tracks = list
+            .split(';')
+            .filter_map(|one| {
+                let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+                (n.len() == 3).then(|| engine::TouchTrack {
+                    points: vec![engine::TouchPoint { t: n[0], x: n[1], y: n[2] }, engine::TouchPoint { t: n[0] + 0.12, x: n[1], y: n[2] }],
+                })
+            })
+            .collect();
+        engine.set_touches(tracks, 0.0, 0.03);
+    }
+    // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png, hand_detail.png and GRIP=<file>
+    // (default grip.txt) in that folder, as tools/hands writes them. HAND_LEFT=1 for the left hand.
+    if let Ok(dir) = std::env::var("HAND") {
+        let dir = std::path::PathBuf::from(dir);
+        let model = engine::hand::HandModel::load(&dir.join("hand_r.glb")).expect("hand model");
+        println!("{model:?}");
+        let grip_file = std::env::var("GRIP").unwrap_or_else(|_| "grip.txt".into());
+        let grip = engine::hand::Grip::parse(&std::fs::read_to_string(dir.join(grip_file)).expect("grip")).expect("grip");
+        let skin = std::env::var("SKIN").unwrap_or_else(|_| "hand_light.png".into());
+        let read = |name: &str| engine::hand::picture(&dir, name).expect(name);
+        let (rgba, width, height_px) = read(&skin);
+        let (detail, ..) = read("hand_detail.png");
+        // POINTER=1: a second hand (pointer.txt) presses what the thumb can't reach; POINTER=only: no hand holds.
+        let pointer = std::env::var("POINTER").ok();
+        let left = std::env::var("HAND_LEFT").is_ok();
+        let height = grip.device_height;
+        engine.set_hand(Some(engine::HandSetup {
+            model: std::sync::Arc::new(model),
+            hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
+            thumb: std::env::var("THUMB").as_deref() != Ok("0"),
+            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
+            device_height: height,
+            skin_rgba: &rgba,
+            detail_rgba: &detail,
+            skin_width: width,
+            skin_height: height_px,
+        }));
+    }
+    // HAND_SPANS="2,8;12,20": the times the hands are in the picture for.
+    if let Ok(spans) = std::env::var("HAND_SPANS") {
+        engine.set_hand_spans(spans.split(';').filter_map(|s| s.split_once(',')).map(|(a, b)| [a.trim().parse().expect("span"), b.trim().parse().expect("span")]).collect());
+    }
     let ecosystem = std::env::var("ECOSYSTEM").as_deref() == Ok("1");
     if ecosystem {
         engine.set_primary_placement(engine::PrimaryPlacement { pos_x: -0.15, pos_y: 0.0, pos_z: 0.0, scale: 1.0 });
@@ -259,12 +321,16 @@ fn main() {
             device_model: None,
             device_color: engine::mesh::DeviceColor::Burgundy,
             device_size: engine::mesh::DeviceSize::ProMax,
+            watch_band: Default::default(),
             device_logo: true,
             flat: false,
             screen_only: false,
             screen_corner: 0.0,
             clay: false,
             clay_color: [0.9; 3],
+            custom_finish: false,
+            custom_finish_color: [0.54, 0.545, 0.56],
+            hide_notch: false,
             corner_radius: 0.5,
             linked: true,
             preset: engine::Preset::Static,

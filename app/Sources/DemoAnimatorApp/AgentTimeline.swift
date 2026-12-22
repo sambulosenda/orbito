@@ -176,7 +176,7 @@ extension AgentBridge {
                 return .some(k)
             }
             let exit = try kind("exit", still: "hold"), entrance = try kind("entrance", still: "none")
-            guard exit != nil || entrance != nil else { throw Refusal("BAD_REQUEST", "Say exit (hold, slide, flip, tumble, drop, push) or entrance (none, or the same moves).") }
+            guard exit != nil || entrance != nil else { throw Refusal("BAD_REQUEST", "Say exit (hold, slide, flip, tumble, drop, push, fade, dip-to-black) or entrance (none, or the same moves).") }
             _ = try await model.agentStep(exit != nil && entrance == nil ? "Ending" : entrance != nil && exit == nil ? "Entrance" : "Entrance & Ending",
                                           agent: agent, group: group(args)) {
                 if let entrance { model.setEntrance(entrance) }
@@ -758,7 +758,7 @@ extension AgentBridge {
                 // With the device to one side of a wide frame, the words go on the other side (as a
                 // template puts its headline), not centred above it.
                 let side = model.style.deviceX
-                if model.aspect == .landscape, abs(side) > 0.05 {
+                if model.aspect.isWide(custom: model.customSize), abs(side) > 0.05 {
                     added = added.map { t in
                         guard t.background == .none else { return t } // the template's own backing: where it put it
                         return Template.beside(t, deviceOnRight: side > 0, wide: model.deviceIsWide)
@@ -846,6 +846,14 @@ extension AgentBridge {
             guard let s = OutputAspect(rawValue: a) else { throw Refusal("BAD_REQUEST", "aspect is one of \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))") }
             shape = s
         }
+        var customSize: CustomExportSize?
+        if args["width"] != nil || args["height"] != nil {
+            guard let w = Self.number(args["width"]).map(Int.init), let h = Self.number(args["height"]).map(Int.init) else {
+                throw Refusal("BAD_REQUEST", "Give both width and height (320-3840 px) for a custom export size.")
+            }
+            customSize = CustomExportSize(width: w, height: h)
+            shape = .custom
+        }
         var quality: OutputPreset?
         if let q = args["quality"] as? String {
             guard let p = OutputPreset(rawValue: q) else { throw Refusal("BAD_REQUEST", "quality is 1080p, 1440p or 4k.") }
@@ -875,6 +883,7 @@ extension AgentBridge {
                 o.window = window
                 if preview { o.preset = .hd1080; o.fps = 30; o.codec = .h264; o.tenBit = false }
                 if let shape { o.aspect = shape }
+                if let customSize { o.customSize = customSize }
                 if let quality { o.preset = quality }
                 if let fps, [24, 25, 30, 50, 60].contains(fps) { o.fps = fps }
                 if ext == "mov" { o.codec = .prores4444 } else if o.codec == .prores4444 { o.codec = .hevc }

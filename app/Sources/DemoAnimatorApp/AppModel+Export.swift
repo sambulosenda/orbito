@@ -33,6 +33,7 @@ extension AppModel {
         var options = ExportOptions()
         options.preset = quality
         options.aspect = aspect
+        options.customSize = aspect == .custom ? customSize : nil
         options.codec = codec
         options.tenBit = tenBit
         options.touches = editedTouches
@@ -44,11 +45,13 @@ extension AppModel {
         options.cameraShots = liveShots
         options.crop = crop
         options.censors = censorRegions(censors, edits: edits)
+        options.handSpans = handSpans(hands, edits: edits)
         options.cards = cards
         options.fps = fps
         options.motion = motion
         options.background = background
         options.environment = environmentImage
+        options.screenChrome = screenChrome
         options.scene = scene?.options
         options.style = style
         options.primaryPlacement = primaryPlacement
@@ -64,6 +67,7 @@ extension AppModel {
         options.gifFPS = gifFPS
         options.gifWidth = gifWidth
         if stillAtPlayhead { options.stillTime = preview.outputTime(at: preview.time) }
+        if exportRangeEnabled && outputKind != .png { options.window = clampedExportRange }
         if preview.isStill { options.stillDuration = preview.primaryDuration }
         // Also covers an App Store aspect restored from a project or saved settings.
         if aspect.isAppStore { options.codec = .h264; options.fps = 30; options.tenBit = false }
@@ -76,6 +80,8 @@ extension AppModel {
         let folder = exportFolder ?? defaultExportURL().deletingLastPathComponent()
         return ExportPresetSpec.all.filter { batchPresets.contains($0.id) }.map { spec in
             var o = baseOptions()
+            o.window = nil
+            o.customSize = nil
             spec.apply(to: &o)
             let ext = spec.kind == .gif ? "gif" : spec.kind == .png ? "png" : spec.codec.fileExtension
             return (folder.appendingPathComponent("\(fileName) – \(spec.name).\(ext)"), o, spec.name)
@@ -132,7 +138,7 @@ extension AppModel {
     /// only): offers to leave it out of the batch. `batch` is the batch's IDs, or nil for a single
     /// export. Returns the IDs to leave out; nil means don't export. (Not in the screenshot harness.)
     func confirmPreviewLength(batch: [String]?) -> Set<String>? {
-        let length = preview.outputLength
+        let length = batch == nil ? exportDuration : preview.outputLength
         guard !OutputAspect.appStorePreviewLengths.contains(length),
               ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return [] }
         var previews: [String] = []
@@ -217,6 +223,7 @@ extension AppModel {
         let standIns = standInTitles.map(\.text)
         guard standIns.isEmpty else { throw AgentExportRefusal.standIns(standIns) }
         var options = baseOptions()
+        options.window = nil
         options.stillTime = nil
         options.kind = OutputKind(url: url)
         adjust(&options)

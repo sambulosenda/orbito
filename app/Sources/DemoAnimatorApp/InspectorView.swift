@@ -101,6 +101,9 @@ extension AppModel {
         case .censor(let id):
             guard censors.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "censor.\(id)", symbol: "eye.slash", name: "Blur")
+        case .hand(let id):
+            guard hands.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "hand.\(id)", symbol: "hand.raised", name: "Hand")
         case .tap(let t):
             guard tapIndex(atEdited: t) != nil else { return nil }
             return InspectedItem(key: "tap.\(t)", symbol: "hand.tap", name: "Tap")
@@ -567,7 +570,7 @@ struct InspectorLabeledContentStyle: LabeledContentStyle {
     }
 }
 
-enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimetres, points }
+enum SliderFormat { case percent, degrees, multiplier, bounce, seconds, millimetres, points, stops }
 
 /// A title's size as it is shown everywhere: in points on a 1080p video (the value itself is a
 /// fraction of the frame's shorter side).
@@ -657,6 +660,13 @@ struct CanvasPage: View {
                 ForEach(OutputFormats.video, id: \.0) { Text($0.1).tag($0.0) }
                 Divider()
                 ForEach(OutputFormats.appStore, id: \.0) { Text($0.1).tag($0.0) }
+                Divider()
+                ForEach(OutputFormats.appStoreScreenshots, id: \.0) { Text($0.1).tag($0.0) }
+                Divider()
+                Text("Custom Size…").tag(OutputAspect.custom)
+            }
+            if model.aspect == .custom {
+                CustomSizeFields()
             }
         }
         BackgroundSection(preview: preview)
@@ -667,8 +677,57 @@ struct CanvasPage: View {
 
     private var aspect: Binding<OutputAspect> {
         Binding(get: { model.aspect }, set: { a in
+            if a == .custom && model.aspect != .custom {
+                let s = model.aspect.size(.hd1080, custom: model.customSize)
+                model.customSize = CustomExportSize(width: s.width, height: s.height)
+            }
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.86)) { model.aspect = a }
         })
+    }
+}
+
+/// Inline custom pixel width × height inputs with a quick orientation swap button.
+struct CustomSizeFields: View {
+    @Environment(AppModel.self) private var model
+
+    private var widthBinding: Binding<Int> {
+        Binding(
+            get: { model.customSize.width },
+            set: { model.customSize = CustomExportSize(width: $0, height: model.customSize.height) }
+        )
+    }
+
+    private var heightBinding: Binding<Int> {
+        Binding(
+            get: { model.customSize.height },
+            set: { model.customSize = CustomExportSize(width: model.customSize.width, height: $0) }
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Size").font(.callout).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            TextField("W", value: widthBinding, format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 62)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+            Text("×").foregroundStyle(.secondary)
+            TextField("H", value: heightBinding, format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 62)
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+            Button {
+                model.customSize = CustomExportSize(width: model.customSize.height, height: model.customSize.width)
+            } label: {
+                Image(systemName: "arrow.left.arrow.right")
+            }
+            .buttonStyle(.borderless)
+            .help("Swap width and height")
+            .accessibilityLabel("Swap width and height")
+        }
     }
 }
 
@@ -703,6 +762,8 @@ struct ItemPage: View {
             if let shot = model.binding(shot: id) { ShotInspector(shot: shot, length: length) }
         case .censor(let id):
             if let censor = model.binding(censor: id) { CensorInspector(censor: censor, preview: preview) }
+        case .hand(let id):
+            HandClipInspector(id: id)
         case .tap(let t):
             TapInspector(time: t)
         case .audio(let id):
@@ -785,7 +846,7 @@ struct TitleInspector: View {
     }
 
     var body: some View {
-        let frame = model.aspect.size(.hd1080)
+        let frame = model.aspect.size(.hd1080, custom: model.customSize)
         InspectorActions {
             Button {
                 showPresets.toggle()
@@ -1586,9 +1647,11 @@ struct DeviceModelPicker: View {
         ("android", "Pixel 10 Pro", .android),
         ("pixel-xl", "Pixel 10 Pro XL", .pixelXl),
         ("galaxy", "Galaxy S26 Ultra", .galaxy),
-        ("watch", "Apple Watch", .watch),
-        ("watch-ultra", "Apple Watch Ultra", .watchUltra),
     ]
+
+    static let watches: [(tag: String, name: String, size: DeviceSize)] = DeviceSize.names.compactMap { tag, size in
+        size.watchFrameName.map { (tag, $0, size) }
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -1603,8 +1666,7 @@ struct DeviceModelPicker: View {
                 if let current { return "file:" + current.family.id }
                 if computer { return model.style.deviceSize == .imac ? "imac" : model.style.deviceSize == .monitorXdr ? "monitor-xdr" : model.style.deviceSize == .monitor ? "monitor" : (DeviceSize.names.first { $0.1 == model.style.deviceSize && model.style.deviceSize.isLaptop }?.0 ?? "laptop-oled") }
                 if model.style.deviceSize == .duo { return "duo" }
-                if model.style.deviceSize == .watch { return "watch" }
-                if model.style.deviceSize == .watchUltra { return "watch-ultra" }
+                if let watch = Self.watches.first(where: { $0.size == model.style.deviceSize }) { return watch.tag }
                 if model.style.deviceSize == .monitor { return "monitor" }
                 if model.style.deviceSize == .monitorXdr { return "monitor-xdr" }
                 if model.style.deviceSize == .imac { return "imac" }
@@ -1620,13 +1682,14 @@ struct DeviceModelPicker: View {
                     model.style.deviceModel = ""
                     model.style.deviceSize = size
                     model.style.deviceColor = size.fitting(model.style.deviceColor)
-                } else if let phone = Self.phones.first(where: { $0.tag == tag }) {
+                } else if let phone = (Self.phones + Self.watches).first(where: { $0.tag == tag }) {
                     model.style.deviceModel = ""
                     model.style.deviceSize = phone.size
                     model.style.deviceColor = phone.size.fitting(model.style.deviceColor)
                 } else if tag == "tablet" {
                     model.style.deviceModel = ""
                     model.style.deviceSize = .pro
+                    model.style.deviceColor = DeviceSize.pro.fitting(model.style.deviceColor)
                 } else if let family = families.first(where: { "file:" + $0.id == tag }) {
                     model.style.deviceModel = DeviceModels.id(family: family.id, color: family.colors[0].id)
                 } else {
@@ -1644,10 +1707,11 @@ struct DeviceModelPicker: View {
             } else if tablet {
                 Text(model.preview.tabletName).tag("tablet")
                 Text("iPhone Duo").tag("duo")
-                Text("Apple Watch").tag("watch")
-                Text("Apple Watch Ultra").tag("watch-ultra")
             } else {
                 ForEach(Self.phones, id: \.tag) { Text($0.name).tag($0.tag) }
+            }
+            if !computer {
+                ForEach(Self.watches, id: \.tag) { Text($0.name).tag($0.tag) }
             }
             if !families.isEmpty {
                 Divider()

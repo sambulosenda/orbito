@@ -2,7 +2,7 @@
 //! cargo run -p engine --release --example frames -- out_dir
 //! ONLY=<part of a name> writes the frames whose name contains it; LANDSCAPE=1 the turned ones.
 
-use engine::frames::{draw, FrameKind};
+use engine::frames::{draw_for_render, FrameKind};
 
 fn main() {
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| ".".into()));
@@ -14,7 +14,7 @@ fn main() {
             let name = format!("{} - {}", kind.name().replace('"', ""), color);
             if only.as_ref().is_some_and(|o| !name.contains(o.as_str())) { continue; }
             let started = std::time::Instant::now();
-            let f = draw(kind, color, landscape);
+            let f = draw_for_render(kind, color, landscape);
             let took = started.elapsed();
             // PNG keeps colour apart from alpha.
             let mut px = f.rgba.clone();
