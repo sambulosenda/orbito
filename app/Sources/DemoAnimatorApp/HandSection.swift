@@ -78,7 +78,8 @@ extension AppModel {
 
     /// Brings the camera to the trackpad: the director's move made again for it, or the scene's camera.
     func lookAtTrackpad() {
-        if hasDirectorMove, !isLocked(.camera) {
+        // (A Front On move stays level: the scene's camera tilts for it.)
+        if hasDirectorMove, motion != .frontOn, !isLocked(.camera) {
             direct()
         } else {
             Hands.lookAtTrackpad(&style)

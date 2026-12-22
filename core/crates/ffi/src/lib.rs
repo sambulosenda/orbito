@@ -2488,6 +2488,8 @@ struct HandConfig {
     skin: &'static str,
     /// The grip's file: the hand that holds the device.
     grip: &'static str,
+    /// The device: laptops share a file, and the hand is scaled to each.
+    size: DeviceSize,
     /// The holding hand is the left (the pointing one is then the right).
     left: bool,
     /// A second hand reaches in to press the touches the thumb can't reach.
@@ -2519,11 +2521,11 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     if style.device_size == DeviceSize::Duo {
         // By its right half, with the right hand: the left one would have to let go as it opens.
-        return Some(HandConfig { folder, skin, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
         // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
-        return Some(HandConfig { folder, skin, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2546,7 +2548,7 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
             (false, true) => "tablet_11_wide.txt",
         },
     };
-    Some(HandConfig { folder, skin, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
+    Some(HandConfig { folder, skin, size: style.device_size, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
 }
 
 fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {

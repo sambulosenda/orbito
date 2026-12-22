@@ -320,6 +320,20 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertTrue(Hands.cameraIsUntouched(model.style))
     }
 
+    /// A hand asked for together with a device goes on the new device, not the one it replaces.
+    func testAHandAndADeviceInOneRequest() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let model = try await makeLoadedModel(duration: 12, width: 1512, height: 982)
+        model.style.deviceSize = .laptop
+        model.touches = TouchSet(tracks: [TouchSet.tap(at: 3, x: 0.3, y: 0.25)])
+        AgentBridge.shared.testModels = [model]
+        let reply = try await callBridge("set_style", args: ["project": "live:\(model.agentID)", "device": "iphone-pro", "hand": "light"])
+        XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply)")
+        XCTAssertEqual(model.style.hand, 1)
+        XCTAssertTrue(Hands.cameraIsUntouched(model.style), "tilted for the laptop it was")
+        XCTAssertEqual(model.style.cameraPitchDeg, 0)
+    }
+
     func testUltra4OverBridge() async throws {
         let model = try await makeLoadedModel(width: 422, height: 514)
         AgentBridge.shared.testModels = [model]
