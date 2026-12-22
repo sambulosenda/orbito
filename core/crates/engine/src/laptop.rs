@@ -72,7 +72,9 @@ pub fn key_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], open:
 /// silver one went dull. A desk has its own light.)
 pub fn room_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3]) -> f32 {
     if !st.key_light_auto || st.env_background || st.stage != crate::stage::Stage::None { return 1.0; }
-    1.0 - ROOM_DIM * (1.0 - smooth(luminance(bg_top).max(luminance(bg_bottom)), 0.02, 0.10))
+    // (By its brightest channel: a pure deep blue is dark to the eye, and no dark room.)
+    let light = |c: [f32; 3]| Vec3::from(srgb_to_linear(c)).max_element();
+    1.0 - ROOM_DIM * (1.0 - smooth(light(bg_top).max(light(bg_bottom)), 0.02, 0.10))
 }
 
 /// How far they go down in the darkest scene.
@@ -1130,6 +1132,7 @@ mod tests {
         assert!(room_light(&st, black, black) < 0.4);
         assert_eq!(room_light(&st, white, white), 1.0);
         assert_eq!(room_light(&st, [0.36, 0.42, 0.98], [0.09, 0.07, 0.25]), 1.0, "the default indigo isn't a dark room");
+        assert_eq!(room_light(&st, [0.0, 0.0, 0.8], [0.0, 0.0, 0.24]), 1.0, "nor is a deep blue");
         st.stage = crate::stage::Stage::Obsidian;
         assert_eq!(room_light(&st, black, black), 1.0, "a desk has its own light");
         (st.stage, st.key_light_auto) = (crate::stage::Stage::None, false);

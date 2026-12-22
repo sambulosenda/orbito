@@ -2802,7 +2802,9 @@ impl Engine {
         let shadow_up = if shadow_light.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
         let light_vp = Mat4::orthographic_rh(-5.7, 5.7, -3.6, 6.3, 0.5, 20.0) * Mat4::look_at_rh(shadow_eye, shadow_center, shadow_up);
         let highlights = self.highlight_uniforms(t);
-        let room = if self.dims.base.is_some() { laptop::room_light(st, self.cfg.bg_top, self.cfg.bg_bottom) } else { 1.0 };
+        // (Behind a playing video, or nothing, the colours are the recording's: they don't tell.)
+        let seen = !matches!(self.cfg.background, Background::Video | Background::Transparent);
+        let room = if self.dims.base.is_some() && seen { laptop::room_light(st, self.cfg.bg_top, self.cfg.bg_bottom) } else { 1.0 };
         let mut lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
             b.lid_uniform(self.dims.half_h, self.dims.half_depth, self.lid_open(&b, t))
         });

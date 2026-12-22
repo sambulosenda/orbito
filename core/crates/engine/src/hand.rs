@@ -910,6 +910,9 @@ pub fn sway(spans: &[[f64; 2]], t: f64, half: Vec2) -> Mat4 {
     let turn = TURN * k * Vec3::new(wander(t, 1.9), wander(t * 0.83, 5.2), wander(t * 0.91, 3.4));
     // And it gives as the hand closes on it: down into the palm, and up again.
     let taken = spans.iter().map(|s| ((t - s[0] - REACH_IN) / 0.22) as f32).filter(|s| (0.0..9.0).contains(s)).map(|s| (s * (1.0 - s).exp()).powi(2)).fold(0.0, f32::max);
+    // (Over before the hand leaves, when it has it only for a moment.)
+    let left = spans.iter().filter(|s| t < s[1]).map(|s| ((s[1] - REACH_OUT - t) / 0.2) as f32).fold(f32::INFINITY, f32::min);
+    let taken = taken * left.clamp(0.0, 1.0);
     let wrist = Vec3::new(0.0, -1.3 * half.y, 0.0);
     Mat4::from_translation(wrist + Vec3::new(0.0, (wander(t * 0.77, 8.6) * k - taken) * RISE * 2.0 * half.y, 0.0))
         * Mat4::from_quat(Quat::from_euler(glam::EulerRot::YXZ, turn.y, turn.x, turn.z))
@@ -1951,6 +1954,9 @@ mod tests {
             let t = i as f64 / 60.0;
             assert!((top(&spans, t + 1.0 / 60.0) - top(&spans, t)).length() < 0.002, "{t}");
             assert!((easing(&spans, &[tap(5.0, 0.5, 0.5)], t + 1.0 / 60.0) - easing(&spans, &[tap(5.0, 0.5, 0.5)], t)).abs() < 0.05, "{t}");
+            // As short a time as it can have it for.
+            let short = [[2.0, 4.02]];
+            assert!((top(&short, t + 1.0 / 60.0) - top(&short, t)).length() < 0.003, "{t}");
         }
     }
 

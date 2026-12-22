@@ -153,15 +153,15 @@ pub struct Opener {
 /// Where the hand is at `t` (`unit` to a metre), or None while it is out of the picture. One that
 /// `stays` doesn't leave when it has let go: it is on its way elsewhere (`pad_hand`).
 pub fn placement(d: &PhoneDims, base: &LaptopBase, unit: f32, openings: &[Opening], angle: impl Fn(f64) -> f32, t: f64, stays: bool) -> Option<Opener> {
-    let o = openings.iter().find(|o| t < o.to + LEAVE + 1.0 && t > o.from - COME)?;
+    let passes = |o: &Opening| if stays { f64::INFINITY } else { lets_go(o, &angle) };
+    // (Not one it has left already: the next may have begun.)
+    let gone = |o: &Opening| t - passes(o) + 0.12 >= LEAVE;
+    let o = openings.iter().find(|o| t < o.to + LEAVE + 1.0 && t > o.from - COME && !gone(o))?;
     let let_go = LET_GO.min(o.deg * LET_GO_OF);
-    let passes = if stays { f64::INFINITY } else { lets_go(o, &angle) };
+    let passes = passes(o);
     let coming = 1.0 - ((t - (o.from - COME)) / (COME - REST)).clamp(0.0, 1.0);
     let coming = (coming * coming * coming) as f32;
     let leaving = ((t - passes + 0.12) / LEAVE).clamp(0.0, 1.0);
-    if leaving >= 1.0 {
-        return None;
-    }
     let deg = capped(if t < o.from { angle(o.from) } else { angle(t) }, let_go, 14.0);
     let (up, front) = (base.up(), base.dir());
     let ([inward, off, slope, roll], holds) = hold(deg);

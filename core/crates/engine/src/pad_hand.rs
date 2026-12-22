@@ -106,14 +106,20 @@ fn way_between(clicks: &[TouchTrack]) -> Option<TouchTrack> {
 /// The times a track moves.
 fn moves(track: &TouchTrack) -> Vec<[f64; 2]> {
     let mut out: Vec<[f64; 2]> = Vec::new();
-    for w in track.points.windows(2) {
-        if (w[1].x - w[0].x).abs() + (w[1].y - w[0].y).abs() > 0.0012 {
+    // From where it last was a tenth of a second ago, not from the point before: a slow move is
+    // less than this from one frame to the next.
+    let Some(mut since) = track.points.first() else { return out };
+    for p in &track.points[1..] {
+        if (p.x - since.x).abs() + (p.y - since.y).abs() > 0.0012 {
             // (a path has few points while it is still: the move is the last of the gap)
-            let (from, to) = ((w[0].t as f64).max(w[1].t as f64 - 0.1), w[1].t as f64);
+            let (from, to) = ((since.t as f64).max(p.t as f64 - 0.1), p.t as f64);
             match out.last_mut() {
                 Some(l) if from - l[1] < STOP => l[1] = to,
                 _ => out.push([from, to]),
             }
+            since = p;
+        } else if p.t - since.t > 0.1 {
+            since = p;
         }
     }
     out
@@ -136,6 +142,8 @@ impl Plan {
         spans.sort_by(|a, b| a.0[0].total_cmp(&b.0[0]));
         let mut runs: Vec<([f64; 2], bool)> = Vec::new();
         for (mut s, scroll) in spans {
+            // What is left of the pointer's move after a scroll in the middle of it.
+            let mut rest = None;
             if let Some((last, was)) = runs.last_mut() {
                 if *was == scroll && s[0] - last[1] < STOP {
                     last[1] = last[1].max(s[1]);
@@ -143,11 +151,19 @@ impl Plan {
                 }
                 if s[0] < last[1] {
                     // One thing at a time: a scroll takes over from the pointer, not the pointer from it.
-                    if scroll { last[1] = s[0] } else { s[0] = last[1] }
+                    if scroll {
+                        rest = Some([s[1], last[1]]);
+                        last[1] = s[0];
+                    } else {
+                        s[0] = last[1];
+                    }
                 }
             }
             if s[1] - s[0] > 0.02 {
                 runs.push((s, scroll));
+            }
+            if let Some(r) = rest.filter(|r| r[1] - r[0] > 0.02) {
+                runs.push((r, false));
             }
         }
         for ([from, to], scroll) in runs {
@@ -623,6 +639,21 @@ mod tests {
         }
         assert!(!plan.is_empty() && Plan::new(None, None, &[], ASPECT).is_empty());
         assert_eq!(always(&plan).len(), 1, "scrolling alone brings it");
+    }
+
+    #[test]
+    fn the_finger_goes_on_with_the_pointer_after_a_scroll_in_its_way() {
+        let plan = Plan::new(Some(&sampled(&[(2.0, 0.1, 0.5), (10.0, 0.9, 0.5)])), Some(&sampled(&[(5.0, 0.0, 0.0), (6.0, 0.0, 0.6)])), &[], ASPECT);
+        let kinds: Vec<bool> = plan.runs.iter().map(|r| r.scroll).collect();
+        assert_eq!(kinds, [false, true, false], "{:?}", plan.runs);
+        assert!((plan.runs[2].from - 6.0).abs() < 0.1 && (plan.runs[2].to - 10.0).abs() < 0.1, "{:?}", plan.runs);
+    }
+
+    #[test]
+    fn a_slow_pointer_brings_the_hand_too() {
+        // 0.0008 of the screen a frame.
+        let slow = track(&(0..300).map(|i| (2.0 + i as f32 / 60.0, 0.2 + i as f32 * 0.0008, 0.5)).collect::<Vec<_>>());
+        assert_eq!(always(&Plan::new(Some(&slow), None, &[], ASPECT)).len(), 1);
     }
 
     #[test]

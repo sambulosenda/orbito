@@ -566,6 +566,7 @@ extension AgentBridge {
         let model = try window(args, change: true)
         var parts: [String] = []
         var changes: [() -> Void] = []
+        var handChange: (() -> Void)?
         if let name = args["template"] as? String {
             guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
                 throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
@@ -758,7 +759,8 @@ extension AgentBridge {
                 if model.preview.isStill, times?.isEmpty == false { throw Refusal("BAD_REQUEST", "A screenshot's hand holds it throughout.") }
             }
             parts.append("Hand")
-            changes.append {
+            // (After the device: what a hand does depends on it.)
+            handChange = {
                 if let left { model.style.handLeft = left }
                 if Hands.opensLid(model.style) {
                     model.setLaptopHand(skin ?? model.style.hand, trackpad: second)
@@ -992,6 +994,7 @@ extension AgentBridge {
                 }
             }
         }
+        if let handChange { changes.append(handChange) }
         if let name = args["device_color"] as? String {
             if name.hasPrefix("#") {
                 let rgb = try Self.rgb(name)
