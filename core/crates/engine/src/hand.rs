@@ -315,16 +315,18 @@ pub struct Held {
     pub slide: Vec2,
     /// How far it is from holding at all (see `away`): 0 holding, 1 out of the picture.
     pub away: f32,
+    /// How far its grip has eased while it only holds (see `easing`): 0 as fitted, 1 at its loosest.
+    pub loose: f32,
 }
 
 impl Held {
-    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO, away: 0.0 };
+    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO, away: 0.0, loose: 0.0 };
 
     /// Rounded, to tell whether the hand has moved since it was last skinned.
-    pub fn key(&self) -> [[i32; 4]; 4] {
+    pub fn key(&self) -> [[i32; 4]; 5] {
         let q = |i: usize| self.thumb.map_or([i32::MAX; 4], |t| t[i].to_array().map(|v| (v * 20000.0).round() as i32));
         let n = |v: f32| (v * 20000.0).round() as i32;
-        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), n(self.away)]]
+        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), n(self.away)], [(self.loose * 1000.0).round() as i32, 0, 0, 0]]
     }
 }
 
@@ -549,7 +551,7 @@ impl Grip {
         let playing = |g: &Grip| g.thumb_playing(model, tracks, t, aspect, left).map_or((None, Vec2::ZERO), |(joints, slide)| (Some(joints), slide));
         let Some(taps) = &self.taps else {
             let (thumb, slide) = playing(self);
-            return Held { shift: 0.0, thumb, slide, away: 0.0 };
+            return Held { shift: 0.0, thumb, slide, away: 0.0, loose: 0.0 };
         };
         let place = |p: [f32; 2]| if left { [1.0 - p[0], p[1]] } else { p };
         let mut mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && taps.thumb_at(place(tr.position(tr.begin())), aspect).is_some()).collect();
@@ -568,7 +570,7 @@ impl Grip {
             shift = shift.max(there.min(1.0 - glide((t - last - SHIFT_STAY) / SHIFT)));
         }
         let (thumb, slide) = if shift >= 1.0 { playing(taps) } else { (None, Vec2::ZERO) };
-        Held { shift, thumb, slide, away: 0.0 }
+        Held { shift, thumb, slide, away: 0.0, loose: 0.0 }
     }
 
     /// Where the hand is for `held` and how its joints are turned: the hand's space to the
@@ -578,6 +580,14 @@ impl Grip {
     /// let go of it: open, and off along its forearm the further away it is.
     pub fn pose(&self, model: &HandModel, held: Held) -> (Mat4, Vec<(String, Quat)>) {
         let (placed, mut rotations) = self.gripped(model, held);
+        // An easing hand opens a little of the way to one that has let go: off the device, never into it.
+        if let Some(free) = self.free.as_ref().filter(|_| held.loose > 0.0) {
+            for (name, q) in &mut rotations {
+                if let (Some((finger, _)), Some((_, open))) = (finger_joint(name), free.rotations.iter().find(|(n, _)| n == name)) {
+                    *q = q.slerp(*open, held.loose * if finger == 1 { LOOSE_THUMB } else { LOOSE_FINGERS });
+                }
+            }
+        }
         if held.away <= 0.0 {
             return (placed, rotations);
         }
@@ -719,6 +729,55 @@ pub struct PointerPose {
     pub lift: f32,
     /// How far it has drawn back out of the picture: 0 here, 1 gone.
     pub away: f32,
+}
+
+/// How much of the way to an open hand the thumb and the fingers ease at the most.
+const LOOSE_THUMB: f32 = 0.16;
+const LOOSE_FINGERS: f32 = 0.025;
+
+/// A slow wander about 0, within -1 to 1, that doesn't come round again in a clip's time.
+fn wander(t: f64, seed: f64) -> f32 {
+    let w = |period: f64, k: f64| (t / period * std::f64::consts::TAU + seed * k).sin();
+    (0.5 * w(5.3, 1.0) + 0.32 * w(3.1, 2.3) + 0.18 * w(1.9, 4.1)) as f32
+}
+
+/// How much a hand at `t` only holds: 1 while it does, coming to 0 as it takes the device or
+/// lets it go (`spans`, see `away`).
+fn holding(spans: &[[f64; 2]], t: f64) -> f32 {
+    const SETTLED: f64 = 0.8;
+    (1.0 - away(spans, t - SETTLED)) * (1.0 - away(spans, t)) * (1.0 - away(spans, t + SETTLED))
+}
+
+/// How far a holding hand's grip has eased at `t`: people settle a phone in their hand every few
+/// seconds. Not near a touch, where the thumb has work to do.
+pub fn easing(spans: &[[f64; 2]], tracks: &[TouchTrack], t: f64) -> f32 {
+    const CLEAR: f64 = 0.7;
+    let busy = |tr: &TouchTrack| {
+        let (from, to) = (tr.begin() - APPROACH, tr.end() + LIFT + LINGER + HOME);
+        ease(1.0 - (from - t).max(t - to).max(0.0) / CLEAR)
+    };
+    let quiet = tracks.iter().filter(|tr| !tr.points.is_empty()).map(busy).fold(1.0f32, |k, b| k.min(1.0 - b));
+    // Every step has the hand skinned anew: thirty a second are smooth at this pace, and the
+    // moments a frame's motion blur is made of share one.
+    let t = (t * 30.0).round() / 30.0;
+    let w = 0.5 + 0.5 * wander(t, 0.7);
+    holding(spans, t) * quiet * w * w
+}
+
+/// How a held device and its hand drift together at `t`: no one holds a phone quite still. It
+/// turns about the wrist, below the device, by a fraction of a degree. `half` as for `nudge`.
+pub fn sway(spans: &[[f64; 2]], t: f64, half: Vec2) -> Mat4 {
+    const TURN: Vec3 = Vec3::new(0.0075, 0.0105, 0.005);    // radians: nod, turn, tilt
+    const RISE: f32 = 0.006;                                // of the device's height
+    let k = holding(spans, t);
+    if k <= 0.0 {
+        return Mat4::IDENTITY;
+    }
+    let turn = TURN * k * Vec3::new(wander(t, 1.9), wander(t * 0.83, 5.2), wander(t * 0.91, 3.4));
+    let wrist = Vec3::new(0.0, -1.3 * half.y, 0.0);
+    Mat4::from_translation(wrist + Vec3::new(0.0, wander(t * 0.77, 8.6) * RISE * k * 2.0 * half.y, 0.0))
+        * Mat4::from_quat(Quat::from_euler(glam::EulerRot::YXZ, turn.y, turn.x, turn.z))
+        * Mat4::from_translation(-wrist)
 }
 
 /// The pointing hand stays over the screen when the next touch is this soon; else it leaves and
@@ -1550,6 +1609,33 @@ mod tests {
         // Where it lies in the hand stays put but for the push straight back.
         let held = nudge(&tracks, 2.075, half).transform_point3(Vec3::new(0.0, -0.6, 0.0));
         assert!(held.x == 0.0 && (held.y + 0.6).abs() < 1e-6 && (held.z + 0.008).abs() < 1e-4, "{held}");
+    }
+
+    #[test]
+    fn a_holding_hand_is_never_quite_still_and_never_jumps() {
+        let half = Vec2::new(0.46, 1.0);
+        let top = |spans: &[[f64; 2]], t: f64| sway(spans, t, half).transform_point3(Vec3::new(0.0, 1.0, 0.0)) - Vec3::Y;
+        let throughout: Vec<Vec3> = (0..600).map(|i| top(&[], i as f64 / 30.0)).collect();
+        let far = throughout.iter().map(|p| p.length()).fold(0.0, f32::max);
+        assert!(far > 0.01 && far < 0.05, "{far}");
+        // In the picture for a time: still before it has the device and after, no jump in between.
+        let spans = [[2.0, 9.0]];
+        assert_eq!(sway(&spans, 2.0, half), Mat4::IDENTITY);
+        assert_eq!(sway(&spans, 9.0, half), Mat4::IDENTITY);
+        for i in 0..660 {
+            let t = i as f64 / 60.0;
+            assert!((top(&spans, t + 1.0 / 60.0) - top(&spans, t)).length() < 0.0015, "{t}");
+            assert!((easing(&spans, &[tap(5.0, 0.5, 0.5)], t + 1.0 / 60.0) - easing(&spans, &[tap(5.0, 0.5, 0.5)], t)).abs() < 0.05, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_grip_is_firm_round_a_touch() {
+        let tracks = [tap(5.0, 0.5, 0.5)];
+        for i in 0..=20 {
+            assert_eq!(easing(&[], &tracks, 5.0 - APPROACH + i as f64 / 20.0 * APPROACH), 0.0);
+        }
+        assert!((0..100).any(|i| easing(&[], &tracks, 10.0 + i as f64 / 10.0) > 0.5));
     }
 
     #[test]

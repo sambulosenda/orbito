@@ -72,8 +72,14 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
       PY=<Blender>/Contents/Resources/<version>/python/bin/python3.13
       $PY align.py out back back_raw.png back.png 1.5        # and palm
       TONE=108,70,52 $PY project.py out painted_dark back=back.png palm=palm.png thumbside=ts.png littleside=ls.png thumbpad=tp.png
+      $PY mend.py out        # nails and unpainted skin, all three tones, in place; after project.py
       ./look.sh look.jpg SKIN=hand_painted_dark.png
       ./install.sh painted      # out/hand_painted_{light,medium,dark}.png become the app's three skins
+
+  `mend.py` puts right what the paintings leave: a nail's wall painted twice where two of them
+  meet, the middle of the thumb's nail (none sees it), and the fine grain of skin none saw. Where
+  each nail lies is `NAIL_AT` in `texgen.py`, measured off the paintings: with new paintings or a
+  new hand, measure again and re-run `texgen.py`, or the skin round the nails shines like nail.
 
   A painter gives every hand much the same warm mid tone, and marks each knuckle with a dark
   flushed patch. `TONE` (r,g,b) sets the tone the skin's average is brought to: 204,152,124

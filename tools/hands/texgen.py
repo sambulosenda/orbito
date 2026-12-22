@@ -89,6 +89,20 @@ def texel_mm(P, sel, size):
     right = idx[np.minimum(sel + 1, size * size - 1)]; ok = (right >= 0) & ((sel + 1) % size != 0)
     return float(np.median(np.linalg.norm(P[ok] - P[right[ok]], axis=1)))
 
+def blur_space(vals, P, mm):
+    """A Gaussian blur through space, `mm` wide, on a grid: one that no seam of the atlas shows in."""
+    step = mm / 2; q = (P - P.min(0)) / step + 7; i = q.astype(int); f = (q - i).astype(np.float32)
+    dim = i.max(0) + 9; n = int(np.prod(dim)); a = np.zeros(n); w = np.zeros(n); at = []
+    for c in np.ndindex(2, 2, 2):
+        j = i + np.array(c); k = (np.abs(1 - np.array(c) - f)).prod(1); flat = (j[:, 0] * dim[1] + j[:, 1]) * dim[2] + j[:, 2]
+        a += np.bincount(flat, vals * k, n); w += np.bincount(flat, k, n); at.append((flat, k))
+    a = a.reshape(dim); w = w.reshape(dim)
+    for axis in range(3):
+        k = np.exp(-0.5 * (np.arange(-6, 7) / 2.0) ** 2)
+        a = sum(kk * np.roll(a, o, axis) for o, kk in zip(range(-6, 7), k)); w = sum(kk * np.roll(w, o, axis) for o, kk in zip(range(-6, 7), k))
+    a = (a / np.maximum(w, 1e-9)).ravel()
+    return sum(a[flat] * k for flat, k in at).astype(np.float32)
+
 def blur_atlas(vals, sel, size, sigma, weight=None):
     """A Gaussian blur on the atlas, `sigma` texels, of the hand's texels only (the rest, and those
     of no weight, don't count)."""
@@ -103,42 +117,52 @@ def blur_atlas(vals, sel, size, sigma, weight=None):
         img, w = a, b
     return (img / np.maximum(w, 1e-6)).ravel()[sel]
 
+# Each nail as it is painted on this hand's skins (thumb to little finger), measured in mm on the
+# fingertip laid flat (`nail_frame`): its middle across the finger, half its width, and how far
+# its base and its free edge are from the tip. A size guessed from the finger's own came out half
+# as big again: the skin round every nail then shone like nail and had no pores.
+NAIL_AT = {1: (-0.7, 6.7, 13.9, 1.1), 2: (0.4, 5.05, 11.2, 1.2), 3: (0.75, 5.4, 11.1, 1.1),
+           4: (0.2, 5.35, 13.5, 2.0), 5: (-0.9, 4.15, 9.8, 1.1)}
+
+def nail_frame(P, N, bones, palm_n, old, k):
+    """Finger `k`'s tip laid flat: which texels are near it, how far each is from the tip along
+    the finger and from its middle across it (mm), and how squarely it faces the nail's way."""
+    A, B = (np.array(v, np.float32) for v in bones[f"finger{k}-3.R"]); a = unit(B - A); d = P - A; s = d @ a
+    r = d - np.outer(s, a); near = (s > 0.2 * np.linalg.norm(B - A)) & (np.linalg.norm(r, axis=1) < 14.0)
+    # The fingertip's back: across the finger is the way its section is widest; of the two
+    # ways left, the one the template's nail (or the back of the hand) is on.
+    tip = np.percentile(s[near], 99.8)
+    band = near & (s > tip - 14.0) & (s < tip - 4.0)
+    c = r[band].mean(0); q = r[band] - c
+    w_, v_ = np.linalg.eigh(q.T @ q)
+    side = unit(v_[:, 2] - (v_[:, 2] @ a) * a)
+    hint = unit(N[near & (old > 0.6)].mean(0)) if (near & (old > 0.6)).sum() > 50 else -palm_n
+    up = unit(np.cross(a, side));  up = up if up @ hint > 0 else -up
+    side = unit(np.cross(up, a))
+    return near, tip - s, (r - c) @ side, N @ up
+
+def nail_coords(k, back, x):
+    """A point's place on nail `k`: 0 at the base to 1 at the free edge, -1..1 across, and how
+    many mm inside the nail's outline it is (straight walls, a base and a free edge both bowed)."""
+    mid, hw, base, end = NAIL_AT[k]; ln = base - end
+    u = (base - back) / ln; xn = (x - mid) / hw
+    sd = np.minimum(np.minimum((1 - np.abs(xn)) * hw, (u - 0.30 * np.abs(xn) ** 3.2) * ln), ((1 - 0.36 * np.abs(xn) ** 2.2) - u) * ln)
+    return u, xn, sd
+
 def nails(P, N, bones, palm_n, old):
-    """The nails, laid out on each fingertip's own shape: how far inside a nail's outline each
-    texel is (0 well outside, 0.5 on the outline, 1 well inside), and the nail's own coordinates
-    (0 at its base to 1 at its free edge; -1..1 across). The template's nails came through the
-    fit as small ovals off to one side of where the scanned fingers have theirs."""
+    """How far inside a nail's outline each texel is (0 well outside, 0.5 on the outline, 1 well
+    inside), the nail's own coordinates (0 at its base to 1 at its free edge; -1..1 across), and
+    how many mm outside the nearest nail it is."""
+    out = np.full(len(P), 1e3, np.float32)
     nail = np.zeros(len(P), np.float32); nv = np.zeros(len(P), np.float32); nu = np.zeros(len(P), np.float32)
-    for name, (A, B) in bones.items():
-        if not name.endswith("-3.R"): continue
-        A = np.array(A, np.float32); B = np.array(B, np.float32); a = unit(B - A); d = P - A; s = d @ a
-        r = d - np.outer(s, a); near = (s > 0.2 * np.linalg.norm(B - A)) & (np.linalg.norm(r, axis=1) < 14.0)
-        if near.sum() < 100: continue
-        # The fingertip's back: across the finger is the way its section is widest; of the two
-        # ways left, the one the old nail (or the back of the hand) is on.
-        tip = np.percentile(s[near], 99.8)
-        band = near & (s > tip - 14.0) & (s < tip - 4.0)
-        c = r[band].mean(0); q = r[band] - c
-        w_, v_ = np.linalg.eigh(q.T @ q)
-        side = unit(v_[:, 2] - (v_[:, 2] @ a) * a)
-        hint = unit(N[near & (old > 0.6)].mean(0)) if (near & (old > 0.6)).sum() > 50 else -palm_n
-        up = unit(np.cross(a, side));  up = up if up @ hint > 0 else -up
-        side = unit(np.cross(up, a))
-        x = (r - c) @ side; half = np.percentile(np.abs(x[band]), 98)
-        hw = NAIL_WIDE * half; ln = NAIL_LONG * tip; s1 = tip - NAIL_EDGE; s0 = s1 - ln
-        u = (s - s0) / ln; xn = x / hw
-        # Its outline: straight walls, a base bowed back at the middle (the cuticle), a free edge
-        # bowed forward. In millimetres inside it.
-        sd = np.minimum(np.minimum((1 - np.abs(xn)) * hw, (u - 0.22 * xn ** 4) * ln), ((1 - 0.16 * xn * xn) - u) * ln)
-        on = near & ((N @ up) > 0.05)
-        f = np.clip(0.5 + sd / 2.4, 0, 1) * on
+    for k in NAIL_AT:
+        near, back, x, face = nail_frame(P, N, bones, palm_n, old, k)
+        u, xn, sd = nail_coords(k, back, x)
+        f = np.clip(0.5 + sd / 0.9, 0, 1) * smoothstep(0.1, 0.35, face) * near
+        out = np.where(near, np.minimum(out, -sd), out)
         take = f > nail
         nail = np.where(take, f, nail); nv = np.where(take, np.clip(u, 0, 1), nv); nu = np.where(take, np.clip(xn, -1, 1), nu)
-    return nail.astype(np.float32), nv.astype(np.float32), nu.astype(np.float32)
-
-# A nail against its fingertip: its width of the finger's, its length of the last bone's (joint to
-# tip), and how far short of the tip its free edge stops (mm).
-NAIL_WIDE, NAIL_LONG, NAIL_EDGE = 0.75, 0.46, 1.4
+    return nail.astype(np.float32), nv.astype(np.float32), nu.astype(np.float32), out.astype(np.float32)
 
 def main(out):
     geo = np.load(os.path.join(out, "geometry.npz"))
@@ -153,7 +177,7 @@ def main(out):
     back = np.clip(-(N @ palm_n), -1, 1)            # +1 the back of the hand, -1 the palm
     on_back = smoothstep(0.05, 0.5, back)
     on_palm = smoothstep(0.05, 0.5, -back)
-    nail, nv, nu = nails(P, N, J["bones"], palm_n, nail)
+    nail, nv, nu, off_nail = nails(P, N, J["bones"], palm_n, nail)
     skin = 1 - smoothstep(0.3, 0.7, nail)
 
     # Each texel's nearest finger bone: the frame its wrinkles and creases are drawn in.
@@ -268,6 +292,8 @@ def main(out):
         local = np.where(ok, local, 0.0)
         fade = smoothstep(0.75, 0.97, blur_atlas(ok.astype(np.float32), sel, size, 1.2 / texel))
         forearm0 = geo["forearm"].astype(np.float32)
+        # Round a nail the scanner saw little but its own noise.
+        fade = fade * smoothstep(1.0, 4.5, off_nail)
         local = local * fade * (1 - 0.85 * tips) * (1 - 0.7 * forearm0)         # the forearm's is mostly the scanner's seams
         height = local * skin + 0.4 * (-grain * (0.03 * on_back + 0.012 * on_palm)) * skin + 0.07 * rim + nail * (0.02 + 0.002 * ridges)
         # a crease is a groove a few tenths of a mm across, not one pit in the grain
@@ -304,7 +330,8 @@ def main(out):
     detail = np.zeros((size * size, 4), np.float32)
     detail[sel, 0] = np.clip(height * 0.5 + 0.5, 0, 1)
     detail[sel, 1] = ao * (1 - 0.5 * fold)
-    detail[sel, 2] = thin0
+    # (worked out a point of the mesh at a time: its steps show as a zigzag round each fingertip)
+    detail[sel, 2] = blur_space(thin0, P, 2.5)
     detail[sel, 3] = nail
     write_png(os.path.join(out, "hand_detail.png"), detail.reshape(size, size, 4)[::-1])
 

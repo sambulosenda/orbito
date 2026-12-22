@@ -203,7 +203,7 @@ struct GpuHold {
     thumb: bool,
     /// The hand as last posed, and what it was posed as (rounded): it is skinned again only
     /// when it has moved. No mesh while it is out of the picture.
-    mesh: std::sync::Mutex<(Option<[[i32; 4]; 4]>, Option<GpuMesh>)>,
+    mesh: std::sync::Mutex<(Option<[[i32; 4]; 5]>, Option<GpuMesh>)>,
 }
 
 struct GpuPointer {
@@ -1619,12 +1619,12 @@ impl Engine {
         if self.hand_spans.is_empty() && hold.is_none_or(|hold| hold.thumb) {
             let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &self.touches, at, self.touch_offset, aspect, hold.left));
             let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(hold.map(|hold| (&hold.grip, hold.left)), &self.touches, at, aspect));
-            return (thumb, pointer);
+            return (hand::Held { loose: hand::easing(&[], &self.touches, at), ..thumb }, pointer);
         }
         let (thumbs, points) = hand::dealt(&self.hand_spans, &self.touches, hold.map(|hold| (&hold.grip, hold.left)), hold.is_some_and(|hold| hold.thumb), aspect);
         let thumb = hold.map_or(hand::Held::REST, |hold| hold.grip.held(&h.model, &thumbs, at, self.touch_offset, aspect, hold.left));
         let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
-        (hand::Held { away: hand::away(&self.hand_spans, at), ..thumb }, pointer)
+        (hand::Held { away: hand::away(&self.hand_spans, at), loose: hand::easing(&self.hand_spans, &self.touches, at), ..thumb }, pointer)
     }
 
     fn pointer_placement(&self, h: &GpuHand, p: &GpuPointer, pose: hand::PointerPose) -> Mat4 {
@@ -2468,8 +2468,13 @@ impl Engine {
             group_mat * local_offset * style_rot * Mat4::from_rotation_z(-rot_z)
         };
         let video_t = t + self.touch_offset;
-        // Held in a hand, the device gives a little under each touch.
-        let model = if self.hand.as_ref().is_some_and(|h| h.hold.is_some()) && hand::away(&self.hand_spans, video_t) <= 0.0 { model * hand::nudge(&self.touches, video_t, self.dims.screen_half()) } else { model };
+        // Held in a hand, the device drifts with it, and gives a little under each touch.
+        let model = if self.hand.as_ref().is_some_and(|h| h.hold.is_some()) && hand::away(&self.hand_spans, video_t) <= 0.0 {
+            let half = self.dims.screen_half();
+            model * hand::sway(&self.hand_spans, video_t, half) * hand::nudge(&self.touches, video_t, half)
+        } else {
+            model
+        };
         // Auto-zoom: glide the camera towards the tapped point and closer, then back.
         let mut target = Vec3::new(0.0, -lift, 0.0);
         let mut dist = rest_dist;

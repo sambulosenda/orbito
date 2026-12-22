@@ -1677,10 +1677,13 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let diffuse = albedo * (lit * crease * (1.0 - 0.16 * closed) + (room * occl + glows) * bounce + glow);
     // The room in the skin's sheen, and the lights' own highlights.
     let r = reflect(-v, n);
-    let fe = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(0.5, 0.9, nail);
-    let spec = (env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.35, 0.22, dark), 0.85, nail) + shine * mix(1.0, det.g, 0.7)) * bounce;
+    // On dark skin the room's sheen is most of what is seen where skin turns away, and a plain
+    // room's is a grey film: there it keeps to the lights' own highlights.
+    let pale = smoothstep(0.04, 0.3, dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)));
+    let fe = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(mix(0.2, 0.5, pale), 0.9, nail);
+    let spec = (env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.35, 0.22, dark) * mix(0.5, 1.0, pale), mix(0.5, 0.85, pale), nail) + shine * mix(1.0, det.g, 0.7)) * bounce;
     // Fine hairs catch light at grazing angles.
-    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade;
+    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade * mix(0.3, 1.0, pale);
     return vec4<f32>(shoulder(diffuse + spec + sheen), 1.0);
 }
 
