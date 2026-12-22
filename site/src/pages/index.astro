@@ -107,9 +107,9 @@ const schemaGraph = [
     name: 'Bezelcut in 28 seconds',
     description:
       'Raw screen recordings staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape locally on Mac.',
-    thumbnailUrl: `${SITE.url}/media/film.webp`,
-    contentUrl: `${SITE.url}/media/film.mp4`,
-    uploadDate: '2026-12-15T00:00:00Z',
+    thumbnailUrl: `${SITE.url}/media/v4/film.webp`,
+    contentUrl: `${SITE.url}/media/v4/film.mp4`,
+    uploadDate: '2026-12-22T00:00:00Z',
     duration: 'PT28S',
     publisher: { '@id': `${SITE.url}/#organization` },
   },
@@ -155,7 +155,7 @@ const schemaGraph = [
         <img src="/media/v4/hero-w.webp" width="1920" height="800" alt="A sleep app on a 3D iPhone, close up on a pale grey studio floor" fetchpriority="high" />
       </picture>
       <video id="heroLoop" data-wide="/media/v4/hero-w.mp4" data-phone="/media/v4/hero-p.mp4" muted loop playsinline preload="none" aria-label="One sleep app staged in Bezelcut: on an iPhone, a MacBook as it opens, an Apple Watch and an iPhone Duo as it unfolds"></video>
-      <video id="filmVideo" data-src="/media/film.mp4" playsinline preload="none" hidden aria-label="Bezelcut's 28-second film: raw screen recordings staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape"></video>
+      <video id="filmVideo" data-src="/media/v4/film.mp4" playsinline preload="none" hidden aria-label="Bezelcut's 28-second film: one app, from a flat screen recording to shots staged in 3D across iPhone, foldable iPhone Duo, MacBook, Apple Watch and Android, exported in every shape"></video>
       <button class="hero-pause" id="heroPause" type="button" aria-label="Pause the video" hidden>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path class="i-pause" d="M3 2h3v10H3zM8 2h3v10H8z" fill="currentColor"/><path class="i-play" d="M3 1.5v11l9-5.5z" fill="currentColor"/></svg>
       </button>
