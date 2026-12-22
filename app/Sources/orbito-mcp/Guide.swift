@@ -496,7 +496,8 @@ let guideSections: [(title: String, body: String)] = [
     - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
       a second hand reaches in for the far ones (`hand_second` false: ripples only there).
       `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
-      press; `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
+      press; `hand_hold` false floats the device, with only a finger reaching in for each tap;
+      `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
       the phone and let go again, in place of holding it throughout: a strong opening is the
       phone alone for a second or two, then the hand coming in. On a 3D laptop it opens the lid,
       then goes on to the trackpad: its finger follows the recording's pointer and presses at

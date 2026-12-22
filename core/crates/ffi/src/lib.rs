@@ -148,6 +148,10 @@ pub struct Style {
     pub bg_grain: f32,
     #[uniffi(default = false)]
     pub grain_whole_frame: bool,
+    /// The background is as bright at its edges as in the middle (pure white is white all over);
+    /// if not its corners are a little darker.
+    #[uniffi(default = false)]
+    pub bg_even: bool,
     /// Darkening towards the frame's corners (under Front titles), 0 (off) ..1, and how
     /// gradually it sets in, 0 (a tight edge) ..1.
     #[uniffi(default = 0.0)]
@@ -168,6 +172,10 @@ pub struct Style {
     /// hand's too.
     #[uniffi(default = true)]
     pub hand_thumb: bool,
+    /// A hand holds the phone or iPad. If not the device floats and only a pointing hand reaches
+    /// in, for each touch: the one `hand_left` says. (A Duo is always held.)
+    #[uniffi(default = true)]
+    pub hand_hold: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -1138,6 +1146,7 @@ impl From<Style> for engine::Style {
             bg_motion_amount: if s.bg_motion_amount.is_finite() { s.bg_motion_amount } else { 1.0 },
             bg_grain: if s.bg_grain.is_finite() { s.bg_grain } else { 0.0 },
             grain_whole_frame: s.grain_whole_frame,
+            bg_even: s.bg_even,
             vignette: if s.vignette.is_finite() { s.vignette } else { 0.0 },
             vignette_softness: if s.vignette_softness.is_finite() { s.vignette_softness } else { 0.5 },
             bg_parallax: if s.bg_parallax.is_finite() { s.bg_parallax } else { 0.0 },
@@ -1487,12 +1496,14 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 bg_motion_amount: d.bg_motion_amount,
                 bg_grain: d.bg_grain,
                 grain_whole_frame: d.grain_whole_frame,
+                bg_even: d.bg_even,
                 vignette: d.vignette,
                 vignette_softness: d.vignette_softness,
                 hand: 0,
                 hand_left: false,
                 hand_pointer: true,
                 hand_thumb: true,
+                hand_hold: true,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -2496,6 +2507,8 @@ struct HandConfig {
     pointer: bool,
     /// The holding hand's thumb presses the touches it can reach.
     thumb: bool,
+    /// No hand holds the device: the pointing one (then the left if `left`) presses every touch.
+    points: bool,
 }
 
 /// The file of the hand that opens a laptop's lid: a `Pointer`, not a grip.
@@ -2521,11 +2534,11 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     if style.device_size == DeviceSize::Duo {
         // By its right half, with the right hand: the left one would have to let go as it opens.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false, points: false });
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
         // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false, points: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2548,7 +2561,8 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
             (false, true) => "tablet_11_wide.txt",
         },
     };
-    Some(HandConfig { folder, skin, size: style.device_size, grip, left: style.hand_left, pointer: style.hand_pointer, thumb: style.hand_thumb })
+    let points = !style.hand_hold;
+    Some(HandConfig { folder, skin, size: style.device_size, grip, left: style.hand_left, pointer: style.hand_pointer || points, thumb: style.hand_thumb && !points, points })
 }
 
 fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {
@@ -2583,11 +2597,11 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
     }
     // The phone's own grip, or the usual one where the folder has none.
     let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip.starts_with("grip_") { hand_grip(&c.folder, "grip.txt") } else { Err(e) })?;
-    let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, !c.left)) } else { None };
+    let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, c.left == c.points)) } else { None };
     let device_height = grip.device_height;
     engine.set_hand(Some(engine::HandSetup {
         model: assets.model.clone(),
-        hold: Some((grip, c.left)),
+        hold: (!c.points).then_some((grip, c.left)),
         hold_tall: if c.grip == "duo.txt" { Some(hand_grip(&c.folder, "duo_tall.txt")?) } else { None },
         thumb: c.thumb,
         pointer,

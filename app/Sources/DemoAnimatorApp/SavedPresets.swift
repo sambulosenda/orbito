@@ -103,6 +103,7 @@ extension Style {
         bgMotionAmount = o.bgMotionAmount
         bgGrain = o.bgGrain
         grainWholeFrame = o.grainWholeFrame
+        bgEven = o.bgEven
         vignette = o.vignette
         vignetteSoftness = o.vignetteSoftness
         bgParallax = o.bgParallax
@@ -114,6 +115,7 @@ extension Style {
         hand = o.hand
         handLeft = o.handLeft
         handThumb = o.handThumb
+        handHold = o.handHold
         handPointer = o.handPointer
         screenSharpen = o.screenSharpen
         gradeExposure = o.gradeExposure

@@ -86,7 +86,7 @@ struct Globals {
     inv_model: [[f32; 4]; 4],
     /// largest lens blur radius (px), focus distance, screen plane z (device space), unused
     dof: [f32; 4],
-    /// amount, threshold, unused, screen light
+    /// amount, threshold, 1 for an even background, screen light
     bloom: [f32; 4],
     /// vignette amount, its softness, whole-frame grain, 1 when the output takes sRGB-encoded floats
     post: [f32; 4],
@@ -2911,7 +2911,7 @@ impl Engine {
                 self.dims.screen_z,
                 0.0,
             ],
-            bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), 0.0, st.screen_light.clamp(0.0, 1.0)],
+            bloom: [st.bloom.clamp(0.0, 1.0), st.bloom_threshold.clamp(0.3, 2.0), st.bg_even as u32 as f32, st.screen_light.clamp(0.0, 1.0)],
             post: [
                 st.vignette.clamp(0.0, 1.0),
                 st.vignette_softness.clamp(0.0, 1.0),

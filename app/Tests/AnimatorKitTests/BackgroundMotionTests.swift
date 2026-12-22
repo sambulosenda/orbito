@@ -69,6 +69,27 @@ final class BackgroundMotionTests: XCTestCase {
         XCTAssertNil(json["vignette"])
     }
 
+    /// An even background is pure white into the corners; without it they are darker, as they
+    /// always were. It is kept with the project, and older ones open without it.
+    func testAnEvenBackgroundIsWhiteIntoTheCorners() throws {
+        var style = try JSONDecoder().decode(Style.self, from: Data("{}".utf8))
+        XCTAssertFalse(style.bgEven)
+        style.bgEven = true
+        XCTAssertTrue(try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style)).bgEven)
+
+        let folder = try scratchFolder(self)
+        let input = folder.appendingPathComponent("in.png")
+        try writePNG(testImage(width: 603, height: 1311), to: input)
+        func corner(_ name: String, _ extra: [String]) throws -> [UInt8] {
+            let out = folder.appendingPathComponent(name + ".png")
+            let run = try runCLI([input.path, out.path, "--res", "1080p", "--preset", "static", "--bg", "solid", "--color1", "#FFFFFF"] + extra)
+            XCTAssertEqual(run.status, 0, run.output)
+            return Array(try pixels(of: out).bytes[0..<3])
+        }
+        XCTAssertEqual(try corner("even", ["--bg-even"]), [255, 255, 255])
+        XCTAssertLessThan(try corner("usual", [])[0], 245)
+    }
+
     /// Out-of-range intensity and vignette from a file are brought into range.
     func testNewFinishesAreClamped() throws {
         let style = try JSONDecoder().decode(Style.self, from: Data(#"{"bgMotion": "silk", "bgMotionAmount": 9, "vignette": -1, "vignetteSoftness": 4}"#.utf8))

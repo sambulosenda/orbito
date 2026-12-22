@@ -724,7 +724,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -743,6 +743,10 @@ extension AgentBridge {
             if let name = args["hand_taps"] as? String {
                 guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
                 taps = t
+            }
+            let hold = args["hand_hold"] as? Bool
+            if hold == false, !Hands.canOnlyPoint(model.style) {
+                throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
             }
             // The times the hand is in the picture for, recording seconds; none: throughout.
             var times: [HandClip]?
@@ -769,6 +773,7 @@ extension AgentBridge {
                     if let skin { model.style.hand = skin }
                 }
                 if let taps { taps.apply(to: &model.style) }
+                if let hold { model.style.handHold = hold }
                 if let times { model.hands = times }
             }
         }
@@ -877,7 +882,7 @@ extension AgentBridge {
         if args["background_motion"] != nil || args["background_speed"] != nil || args["background_intensity"] != nil
             || args["parallax"] != nil || args["grain"] != nil || args["grain_whole_frame"] != nil
             || args["gradient_style"] != nil || args["gradient_angle"] != nil
-            || args["background_blur"] != nil || args["background_dim"] != nil
+            || args["background_even"] != nil || args["background_blur"] != nil || args["background_dim"] != nil
             || args["background_blend"] != nil || args["background_blend_color"] != nil || args["background_blend_opacity"] != nil {
             var motion: BackgroundMotion?
             if let name = args["background_motion"] as? String {
@@ -907,7 +912,7 @@ extension AgentBridge {
             }
             let speed = Self.number(args["background_speed"]), parallax = Self.number(args["parallax"]), grain = Self.number(args["grain"])
             let intensity = Self.number(args["background_intensity"]), grainEverywhere = args["grain_whole_frame"] as? Bool
-            let gradAngle = Self.number(args["gradient_angle"])
+            let gradAngle = Self.number(args["gradient_angle"]), even = args["background_even"] as? Bool
             let bgBlur = Self.number(args["background_blur"]), bgDim = Self.number(args["background_dim"])
             let blendOpacity = Self.number(args["background_blend_opacity"])
             parts.append("Background")
@@ -918,6 +923,7 @@ extension AgentBridge {
                 if let intensity { model.style.bgMotionAmount = Float(min(2, max(0.1, intensity))) }
                 if let grain { model.style.bgGrain = Float(min(1, max(0, grain))) }
                 if let grainEverywhere { model.style.grainWholeFrame = grainEverywhere }
+                if let even { model.style.bgEven = even }
                 if let gradient { model.style.bgGradient = gradient }
                 if let gradAngle { model.style.bgGradientAngleDeg = Float(min(180, max(-180, gradAngle))) }
                 if let bgBlur {
@@ -1318,6 +1324,7 @@ extension AgentBridge {
                        "pan_y": Double(st.cameraPanY), "distance": Double(st.cameraDistance), "focal": Double(st.cameraLens * 50)]
         r["lens_blur"] = Double(st.lensBlur)
         r["focus"] = Double(st.focusOffset)
+        if st.bgEven { r["background_even"] = true }
         r["grain"] = Double(st.bgGrain)
         if st.bgGrain > 0 { r["grain_whole_frame"] = st.grainWholeFrame }
         let r3 = { (v: Float) in (Double(v) * 1000).rounded() / 1000 }
@@ -1330,6 +1337,7 @@ extension AgentBridge {
             r["hand_left"] = st.handLeft
             r["hand_second"] = st.handPointer
             r["hand_taps"] = Hands.Taps(st).rawValue
+            if Hands.canOnlyPoint(st) { r["hand_hold"] = st.handHold }
             if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()
