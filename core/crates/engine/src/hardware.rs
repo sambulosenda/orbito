@@ -16,12 +16,12 @@ use crate::mesh::{
 
 /// A surface finish: which shader path, and for MAT_PBR the linear colour, metalness, roughness.
 #[derive(Clone, Copy)]
-struct Finish {
-    kind: f32,
-    color: [f32; 3],
-    pbr: [f32; 2],
+pub(crate) struct Finish {
+    pub kind: f32,
+    pub color: [f32; 3],
+    pub pbr: [f32; 2],
     /// Fine surface grain, 0 (none) to 1: the sparkle of blasted metal in a close-up.
-    grain: f32,
+    pub grain: f32,
 }
 
 /// Blasted, anodised metal: mostly a reflection, with some of the matte body the texture gives
@@ -92,6 +92,44 @@ pub(crate) fn phone_finish(model: DeviceSize, color: DeviceColor, custom: Option
     (pal.body.color, pal.back_glass.color, pal.accent)
 }
 
+/// What Samsung's own model of the Galaxy (see `galaxy_model`) is painted with: the drawn one's.
+pub(crate) struct GalaxyFinish {
+    pub body: Finish,
+    pub glass: Finish,
+    pub collar: Finish,
+    pub bevel: Finish,
+}
+
+pub(crate) fn galaxy_finish(color: DeviceColor, custom: Option<[f32; 3]>) -> GalaxyFinish {
+    let mut pal = custom.map_or_else(|| Palette::of_device(DeviceSize::Galaxy, color), Palette::custom);
+    pal.galaxy();
+    GalaxyFinish { body: pal.body, glass: pal.back_glass, collar: GRAPHITE, bevel: BRIGHT_BEVEL }
+}
+
+/// What Samsung's model lacks: the soft shadows round the camera island and the lenses, and a
+/// flash that isn't a photograph. Places and heights are the file's, in millimetres, `place` taking them to the scene.
+pub(crate) fn galaxy_details(mesh: &mut Mesh, place: Mat4, f: &GalaxyFinish, half_depth: f32) {
+    let mut pal = Palette::of(DeviceColor::Black);
+    pal.back_glass = f.glass;
+    let mut b = Builder { mesh: std::mem::replace(mesh, Mesh { vertices: Vec::new(), indices: Vec::new() }), pal, occ: 0.0, glazed: false, xf: place };
+    let lift = 0.05;
+    let island = outline(10.6, 28.8, 10.5, 32);
+    let (large, small) = (circle(8.46, 96), circle(4.7, 64));
+    // (x is as from the front, the back's outline being the same either way.)
+    for (ring, x, y, z, width, strength) in [
+        (&island, 24.2, 48.7, half_depth, 2.2, 0.34),
+        (&large, 24.17, 66.9, 6.62, 0.8, 0.5),
+        (&large, 24.17, 48.69, 6.62, 0.8, 0.5),
+        (&large, 24.17, 30.49, 6.62, 0.8, 0.5),
+        (&small, 6.17, 66.89, half_depth, 1.6, 0.5),
+        (&small, 6.17, 48.7, half_depth, 1.6, 0.5),
+    ] {
+        b.at(translate(x, y, -z) * Mat4::from_rotation_y(PI), |b| b.skirt_onto(ring, width, lift, 0.01, f.glass, strength));
+    }
+    b.at(translate(6.17, 57.76, -half_depth) * Mat4::from_rotation_y(PI), |b| galaxy_flash(b, 1.95, 1.0, 0.02));
+    *mesh = b.mesh;
+}
+
 impl Palette {
     /// `color` as `model` has it: the iPhone 17's black and white are its own (a grey glass, a
     /// warmer white), not the Pro's or the Galaxy's.
@@ -116,6 +154,13 @@ impl Palette {
             _ => {}
         }
         pal
+    }
+
+    /// A Galaxy's materials in the colours it has.
+    fn galaxy(&mut self) {
+        self.body = Finish { kind: MAT_PBR, color: self.body.color, pbr: [0.85, 0.34], grain: 0.0 };
+        self.button = Finish { pbr: [0.85, 0.3], ..self.body };
+        self.back_glass = Finish { kind: ETCHED, color: self.back_glass.color, pbr: [0.0, 0.42], grain: 0.5 };
     }
 
     /// The same parts in other colours: `metal_c` for the frame and `glass_c` for the back glass.
@@ -585,9 +630,7 @@ pub(crate) fn detailed_body_with(d: &PhoneDims, color: DeviceColor, logo: bool, 
     }
     if android && d.model == DeviceSize::Galaxy {
         // Satin metal round frosted glass.
-        pal.body = Finish { kind: MAT_PBR, color: pal.body.color, pbr: [0.85, 0.34], grain: 0.0 };
-        pal.button = Finish { pbr: [0.85, 0.3], ..pal.body };
-        pal.back_glass = Finish { kind: ETCHED, color: pal.back_glass.color, pbr: [0.0, 0.42], grain: 0.5 };
+        pal.galaxy();
     } else if android {
         // A Pixel's frame is polished, where the others' is blasted; its back frosted glass.
         pal.body = metal(pal.body.color, 0.2);
@@ -1607,10 +1650,15 @@ const ETCHED: f32 = MAT_COATED + 0.2;
 
 /// The glass over an Android phone's cameras and what's under it, drawn by the shader: MAT_OPTIC
 /// and one of these.
-const STACK: f32 = MAT_OPTIC + 0.3;
+pub(crate) const STACK: f32 = MAT_OPTIC + 0.3;
 const PERISCOPE: f32 = MAT_OPTIC + 0.35;
 const PANE: f32 = MAT_OPTIC + 0.4;
-const FLASH: f32 = MAT_OPTIC + 0.45;
+pub(crate) const FLASH: f32 = MAT_OPTIC + 0.45;
+
+/// A Galaxy's lens collars, the bevel round each one's mouth, and its lenses' coating.
+const GRAPHITE: Finish = metal([0.075, 0.077, 0.086], 0.30);
+const BRIGHT_BEVEL: Finish = metal([0.40, 0.41, 0.44], 0.16);
+pub(crate) const GALAXY_COATING: [f32; 3] = [0.16, 0.24, 1.0];
 
 /// A flat window filling `ring` at `z`, its UV the place across it with `unit` as 1.
 fn window(b: &mut Builder, ring: &[(Vec2, Vec2)], unit: f32, z: f32, kind: f32, color: [f32; 3], glass: f32) {
@@ -1727,19 +1775,21 @@ fn galaxy_back(b: &mut Builder, w: f32, mm: f32) {
     for from_top in [14.5, 32.8] {
         b.at(translate(side_x, 1.0 - from_top * mm, DECAL), |b| galaxy_lens(b, 4.6 * mm, 0.36, 1.6 * mm, mm));
     }
-    b.at(translate(side_x, 1.0 - 23.8 * mm, DECAL), |b| {
-        let ring = circle(1.9 * mm, 48);
-        b.sweep(&ring, &[(0.14 * mm, DECAL), (0.0, DECAL)], LENS_TRIM);
-        window(b, &ring, 1.9 * mm, DECAL, FLASH, [1.0, 0.84, 0.58], 0.0);
-    });
+    b.at(translate(side_x, 1.0 - 23.8 * mm, DECAL), |b| galaxy_flash(b, 1.9 * mm, mm, DECAL));
+}
+
+/// Its flash, in a hair-thin dark seat.
+fn galaxy_flash(b: &mut Builder, r: f32, mm: f32, z: f32) {
+    let ring = circle(r, 48);
+    b.sweep(&ring, &[(0.14 * mm, z), (0.0, z)], LENS_TRIM);
+    window(b, &ring, r, z, FLASH, [1.0, 0.84, 0.58], 0.0);
 }
 
 /// One of a Galaxy's cameras, standing on its own: a graphite collar whatever the phone's
 /// colour, a fine bright bevel round its mouth, and black glass almost to its edge. `glass` is
 /// the front element's radius as a share of the glass, `shadow` how far its shadow has to spread.
 fn galaxy_lens(b: &mut Builder, r: f32, glass: f32, shadow: f32, mm: f32) {
-    let graphite = metal([0.075, 0.077, 0.086], 0.30);
-    let bevel = metal([0.40, 0.41, 0.44], 0.16);
+    let (graphite, bevel) = (GRAPHITE, BRIGHT_BEVEL);
     let (h, turn, lip) = (1.5 * mm, 0.20 * mm, 0.30 * mm);
     let ring = circle(r, 96);
     b.skirt_onto(&ring, shadow, DECAL, 0.02 * DECAL, b.pal.back_glass, 0.5);
@@ -1749,7 +1799,7 @@ fn galaxy_lens(b: &mut Builder, r: f32, glass: f32, shadow: f32, mm: f32) {
     b.sweep(&ring, &round, bevel);
     b.sweep(&ring, &[(-turn, h), (-turn - lip, h), (-turn - lip, h - 0.18 * mm)], graphite);
     let pane = r - turn - lip;
-    window(b, &circle(pane, 96), pane, h - 0.18 * mm, STACK, [0.16, 0.24, 1.0], glass);
+    window(b, &circle(pane, 96), pane, h - 0.18 * mm, STACK, GALAXY_COATING, glass);
 }
 
 #[cfg(test)]

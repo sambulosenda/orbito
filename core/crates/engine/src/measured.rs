@@ -1,6 +1,6 @@
-//! Devices built from measured models (Apple's own AR models, converted by
+//! Devices built from measured models (their makers' own 3D models, converted by
 //! `scripts/device-model`) in place of the drawn ones: a laptop (`laptop_model`) or a phone
-//! (`phone_model`).
+//! (`phone_model`; Samsung's Galaxy, `galaxy_model`).
 //!
 //! The file (`BCLM` version 3, little-endian): the kind (0 a laptop, 1 a phone); a header of
 //! measurements; a table of materials (class, colour, metallic, roughness, unused, lid); the
@@ -50,7 +50,7 @@ pub fn register(size: DeviceSize, bytes: &[u8]) -> Result<(), String> {
     let raw = parse(bytes)?;
     let model = match raw.kind {
         0 if size.laptop() => Model::Laptop(Arc::new(LaptopModel::from_raw(raw)?)),
-        1 if size.iphone() => Model::Phone(Arc::new(PhoneModel::from_raw(raw)?)),
+        1 if size.iphone() || size == DeviceSize::Galaxy => Model::Phone(Arc::new(PhoneModel::from_raw(raw)?)),
         _ => return Err(format!("device model: not a model of a {size:?}")),
     };
     let mut all = MODELS.write().map_err(|_| "device model: poisoned")?;

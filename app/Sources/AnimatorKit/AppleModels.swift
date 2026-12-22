@@ -1,8 +1,9 @@
 import Foundation
 import AnimatorBindings
 
-/// The devices the renderer draws from Apple's own AR models in place of its own: the MacBook
-/// Pro (OLED), the iPhone 18 Pro and Pro Max, the iPhone 17 and the iPhone Air, converted by scripts/device-model. The files
+/// The devices the renderer draws from their makers' own 3D models in place of its own: Apple's
+/// MacBook Pro (OLED), iPhone 18 Pro and Pro Max, iPhone 17 and iPhone Air, and Samsung's Galaxy
+/// S26 Ultra, converted by scripts/device-model. The files
 /// ship in the app's Resources (AppleModels/); `ORBITO_APPLE_MODELS` names another folder (tests,
 /// the QA copy), empty for none. Without one, the renderer draws its own.
 public enum AppleModels {
@@ -15,6 +16,7 @@ public enum AppleModels {
         (.proMax, "iphone-18-pro-max"),
         (.iphone17, "iphone-17"),
         (.air, "iphone-air"),
+        (.galaxy, "galaxy-s26-ultra"),
     ]
 
     private static let lock = NSLock()

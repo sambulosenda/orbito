@@ -1,8 +1,10 @@
 #!/bin/bash
 # Builds app/Resources/AppleModels from Apple's own AR models on apple.com: the MacBook Pro (OLED)
 # the iPhone 18 Pro and Pro Max (one file holds both, in four colours), the iPhone 17 and the
-# iPhone Air (one colour each, tinted by the engine). Blender (export.py) reads each .usdz,
-# convert_laptop.py, convert_phone.py and convert_iphone.py pose and pack them (format: common.py).
+# iPhone Air (one colour each, tinted by the engine); and from Samsung's own on samsung.com the
+# Galaxy S26 Ultra (its shape alone: lenses, flash and finishes are the engine's). Blender
+# (export.py) reads each .usdz, convert_laptop.py, convert_phone.py, convert_iphone.py and
+# convert_galaxy.py pose and pack them (format: common.py).
 # Needs Blender and a python3 with numpy and Pillow.  scripts/device-model/convert.sh [python3]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -13,6 +15,7 @@ MAC="https://www.apple.com/105/media/us/macbook-pro/proled-xdr-display/2026/6d28
 PHONE="https://www.apple.com/105/media/us/iphone-18-pro/2026/591df885-5ee2-4173-86e6-401021249f7c/ar/iphone-18-pro-e-sim.usdz"
 IPHONE17="https://www.apple.com/105/media/us/iphone-17/2025/b2c72de3-1cbc-4e24-b4d3-23c7abcec4ec/ar/iphone-17-e-sim.usdz"
 AIR="https://www.apple.com/105/media/us/iphone-air/2025/731189b1-a606-493f-afa4-7c766a8fd08d/ar/iphone-air-e-sim.usdz"
+GALAXY="https://images.samsung.com/common/smartphones/compare/galaxy-s26/viewer/models/galaxy-s26-ultra/galaxy-s26-ultra-black.usdz"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT" "$WORK/src" "$WORK/tex"
@@ -61,3 +64,7 @@ for one in "17 iphone-17 $IPHONE17" "air iphone-air $AIR"; do
     export_usd "$WORK/src/$name.usdz" "$WORK/$name"
     convert "$HERE/convert_iphone.py" "$which" "$OUT/$name.bclm" "$WORK/$name-tex" "$WORK/$name"
 done
+
+curl -fsSL -o "$WORK/src/galaxy-s26-ultra.usdz" "$GALAXY"
+export_usd "$WORK/src/galaxy-s26-ultra.usdz" "$WORK/galaxy-s26-ultra"
+convert "$HERE/convert_galaxy.py" "$OUT/galaxy-s26-ultra.bclm" "$WORK/galaxy-s26-ultra"
