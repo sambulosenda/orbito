@@ -30,7 +30,7 @@ struct Globals {
     inv_view_proj: mat4x4<f32>,
     inv_model: mat4x4<f32>,
     dof: vec4<f32>,          // largest blur radius (px), focus distance, screen plane z (device space), unused
-    bloom: vec4<f32>,        // amount, threshold, unused, screen light
+    bloom: vec4<f32>,        // amount, threshold, 1 for a background as bright at its edges, screen light
     post: vec4<f32>,         // vignette amount, its softness, whole-frame grain, 1 = output takes sRGB-encoded floats
     pattern: vec4<f32>,      // kind (0 none, 1 dots, 2 grid, 3 lines, 4 checks, 5 diagonal, 6 waves), spacing, weight, rotation
     pattern_color: vec4<f32>, // linear colour, opacity
@@ -701,9 +701,9 @@ fn fs_bg(in: BgOut) -> @location(0) vec4<f32> {
     } else if (motion == 7u) {
         c += bg_horizon(uvp) * amount;
     }
-    // Vignette.
+    // The corners a little darker, unless the background is even.
     let v = uv - 0.5;
-    c *= 1.0 - 0.35 * dot(v, v);
+    c *= 1.0 - 0.35 * dot(v, v) * (1.0 - g.bloom.z);
     // Grain, new each frame: hides banding in soft gradients, as film does. In proportion to
     // the colour under it (added evenly, it would swamp a dark background).
     if (g.bg_motion.w > 0.0) {
@@ -1565,6 +1565,18 @@ fn hand_light_col(i: i32, dark: f32) -> vec3<f32> {
     }
 }
 
+// What is left of it in a dark scene when the screen faces the camera: little but what comes from
+// behind, and that warm, as light that has been through skin is.
+fn hand_light_shown(i: i32) -> vec3<f32> {
+    switch i {
+        case 0: { return vec3<f32>(0.36, 0.31, 0.28); }
+        case 1: { return vec3<f32>(1.15, 1.0, 0.92); }
+        case 2: { return vec3<f32>(1.9, 1.5, 1.28); }
+        case 3: { return vec3<f32>(0.4, 0.36, 0.33); }
+        default: { return vec3<f32>(0.3, 0.26, 0.24); }
+    }
+}
+
 // How big it is (soft shadows, wide highlights).
 fn hand_light_size(i: i32) -> f32 {
     switch i {
@@ -1636,8 +1648,11 @@ fn skin_shadow(s: f32) -> vec3<f32> {
 // How dark the backdrop is, 0 to 1. It counts as light if any of it is (a gradient that runs dark
 // is still a light scene).
 fn hand_dark() -> f32 {
-    let backdrop = max(dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), dot(g.bg_bottom.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    return 1.0 - smoothstep(0.03, 0.3, backdrop);
+    return 1.0 - smoothstep(0.03, 0.3, hand_backdrop());
+}
+
+fn hand_backdrop() -> f32 {
+    return max(dot(g.bg_top.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), dot(g.bg_bottom.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
 }
 
 // The hand's skin. What the fingers keep from each other is worked out here, not for each pixel:
@@ -1708,25 +1723,44 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let pressed = clamp(in.pbr.y, 0.0, 1.0);
     let grey = dot(base, vec3<f32>(0.2126, 0.7152, 0.0722));
     let blanched = mix(base, vec3<f32>(1.24, 1.0, 0.86) * grey * 1.18, nail * pressed * 0.45);
-    let albedo = blanched * (vec3<f32>(1.0) + contact * vec3<f32>(0.035, 0.12, 0.14) + pressed * (1.0 - nail) * vec3<f32>(0.01, 0.05, 0.06));
+    // Skin before a white backdrop has light all round it: paler, and less red. (Light skin: dark
+    // skin only goes grey by it.)
+    let pallor = smoothstep(0.35, 0.8, hand_backdrop()) * smoothstep(0.06, 0.3, grey);
+    let pale_skin = mix(vec3<f32>(grey), blanched, mix(1.0, 0.74, pallor)) * mix(1.0, 1.1, pallor);
+    let albedo = pale_skin * (vec3<f32>(1.0) + contact * vec3<f32>(0.035, 0.12, 0.14) + pressed * (1.0 - nail) * vec3<f32>(0.01, 0.05, 0.06));
     // Light scatters under skin, red furthest: red is lit as if the surface were smooth and goes
     // on round past where it turns from the light, blue sees every furrow and stops at the edge.
     let n_red = normalize(mix(n, ng, 0.75));
     let n_green = normalize(mix(n, ng, 0.35));
-    let wrap = vec3<f32>(0.28, 0.16, 0.11);
     let axes = view_axes();
     let dark = hand_dark();
+    let night = 1.0 - smoothstep(0.006, 0.035, hand_backdrop());
     // (With the lights down round a laptop, the hand goes nearly as dark as it.)
     let lights = max(g.env_bg.w, 0.05);
-    let exposure = mix(1.0, g.env.x / lights, 0.5) * mix(1.0, lights, 0.65);
+    // It follows the studio's brightness half way; turned down in a dark scene, all but all the
+    // way, or a hand in daylight would hold a phone in the dark.
+    let studio = g.env.x / lights;
+    let exposure = mix(1.0, studio, mix(0.5, 0.96, night * step(studio, 1.0))) * mix(1.0, lights, 0.65);
+    // In a dark scene the light is behind the device: seen from the back the hand is well lit, and
+    // as the screen comes round to the camera it sinks into shadow. Its edges stay lit, and the
+    // screen's own light is on it.
+    let shown = night * smoothstep(-0.35, 0.45, dot(normalize(g.model[2].xyz), axes[2]));
+    // (A hand out before the screen is between it and the camera: all but its outline is dark.)
+    // (Dark skin keeps enough of the light to be seen.)
+    let kept = mix(1.0, 1.7, shown * (1.0 - smoothstep(0.03, 0.25, grey)));
+    let before = kept * mix(1.0, 0.22, shown * smoothstep(0.1, 0.5, p.z) * (1.0 - g.laptop_hinge.z));
+    let wrap = vec3<f32>(0.28, 0.16, 0.11) * mix(1.0, 0.6, shown);
     let rough = mix(0.54 + 0.07 * (1.0 - det.g) - 0.055 * taut, 0.30, nail);
     let f0 = mix(0.023, 0.042, nail);
     var lit = vec3<f32>(0.0);
     var shine = vec3<f32>(0.0);
     var through = vec3<f32>(0.0);
     for (var i = 0; i < HAND_LIGHTS; i++) {
-        let l = normalize(axes * hand_light_dir(i, dark));
-        let col = hand_light_col(i, dark) * exposure;
+        var toward = hand_light_dir(i, dark);
+        // (Round to the side, on the fingertips that come round the device's edge.)
+        if (i == 2) { toward = normalize(mix(toward, vec3<f32>(-0.95, 0.3, -0.06), shown)); }
+        let l = normalize(axes * toward);
+        let col = hand_light_col(i, dark) * exposure * before * mix(vec3<f32>(1.0), hand_light_shown(i), shown);
         let size = hand_light_size(i);
         let l_own = normalize((g.inv_model * vec4<f32>(l, 0.0)).xyz);
         // The device in the way, and (for the key) a finger in the way of it.
@@ -1750,8 +1784,9 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
         through += col * behind * s;
     }
     // The room's own light fills in, more on a light backdrop.
-    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.3, 0.12, dark);
-    // The screen lights what is over it and turned towards it, in its own colours.
+    let room = vec3<f32>(irradiance(n_red).r, irradiance(n_green).g, irradiance(n).b) * mix(0.3, 0.12, dark) * mix(vec3<f32>(1.0), vec3<f32>(0.4, 0.34, 0.31), shown);
+    // The screen lights what is over it and turned towards it, in its own colours; with the studio
+    // turned down in the dark it is what the hand is seen by.
     // (`q` is over a glass `glass` half wide and high, its plane at z 0)
     var q = vec3<f32>(p.xy, p.z - g.dof.z);
     var glass = g.phone.xy;
@@ -1763,11 +1798,19 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     }
     let over = q.z;
     let beside = max(abs(q.x) - glass.x, abs(q.y) - glass.y);
-    let screen_d = (vec2<f32>(q.x / glass.x, -q.y / glass.y) * 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
-    let screen_light = textureSampleLevel(hand_screen, hand_samp, video_uv(clamp(screen_d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb;
-    let glow = screen_light * (1.0 - clamp(g.style.y, 0.0, 1.0)) * smoothstep(-0.02, 0.03, over) * exp(-max(over, 0.0) / 0.42)
-        * (1.0 - smoothstep(-0.05, 0.3, beside)) * pow(clamp(0.5 - 0.5 * facing, 0.0, 1.0), 1.5) * 0.62;
-    let glows = (through * 0.3 + irradiance(-ng) * 0.1) * vec3<f32>(1.0, 0.36, 0.24) * (0.15 + 0.85 * det.b);
+    // Skin sees as wide a patch of the screen as it is far from it: from any distance the picture's
+    // colours have run together, not landed on it like a slide.
+    let patch_r = 0.03 + 0.9 * max(over, 0.0) + 0.5 * max(beside, 0.0);
+    var screen_light = vec3<f32>(0.0);
+    for (var i = 0; i < 12; i++) {
+        let turn = f32(i) * 2.39996;
+        let at = q.xy + patch_r * sqrt((f32(i) + 0.5) / 12.0) * vec2<f32>(cos(turn), sin(turn));
+        let screen_d = (vec2<f32>(at.x / glass.x, -at.y / glass.y) * 0.5) * g.screen_uv.xy + 0.5 + g.screen_uv.zw;
+        screen_light += textureSampleLevel(hand_screen, hand_samp, video_uv(clamp(screen_d, vec2<f32>(0.0), vec2<f32>(1.0))), 0.0).rgb / 12.0;
+    }
+    let glow = screen_light * (1.0 - clamp(g.style.y, 0.0, 1.0)) * smoothstep(-0.02, 0.03, over) * exp(-max(over, 0.0) / mix(0.42, 0.7, night))
+        * (1.0 - smoothstep(-0.05, mix(0.3, 0.5, night), beside)) * pow(clamp(0.5 - 0.5 * facing, 0.0, 1.0), 1.5) * mix(0.62, 1.8 + 3.2 * (1.0 - min(studio, 1.0)), night);
+    let glows = (through * mix(0.3, 0.1, shown) + irradiance(-ng) * mix(0.1, 0.04, shown)) * vec3<f32>(1.0, 0.36, 0.24) * (0.15 + 0.85 * det.b);
     // Shadow in skin is warm: where little light reaches (between fingers, in creases, against
     // the device) red is lost last.
     // Over the glass there is the screen's own light: only what all but touches it is closed in.
@@ -1786,9 +1829,9 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     // room's is a grey film: there it keeps to the lights' own highlights.
     let pale = smoothstep(0.04, 0.3, dot(base, vec3<f32>(0.2126, 0.7152, 0.0722)));
     let fe = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0) * mix(mix(0.2, 0.5, pale), 0.9, nail);
-    let spec = (env_lod_at(r, env_lod(rough)) * fe * shade * mix(mix(0.35, 0.22, dark) * mix(0.5, 1.0, pale), mix(0.5, 0.85, pale), nail) + shine * mix(1.0, det.g, 0.7)) * bounce;
+    let spec = (env_lod_at(r, env_lod(rough)) * mix(1.0, 0.35, shown) * fe * shade * mix(mix(0.35, 0.22, dark) * mix(0.5, 1.0, pale), mix(0.5, 0.85, pale), nail) + shine * mix(1.0, det.g, 0.7) * mix(1.0, 0.35, shown * nail)) * bounce;
     // Fine hairs catch light at grazing angles.
-    let sheen = irradiance(ng) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade * mix(0.3, 1.0, pale);
+    let sheen = irradiance(ng) * mix(1.0, 0.35, shown) * pow(1.0 - max(dot(ng, v), 0.0), 3.0) * 0.028 * (1.0 - nail) * shade * mix(0.3, 1.0, pale);
     // Skin that is closed in and seen edge on would mirror a room that the hand itself is in the way
     // of: under a palm held over a laptop it shone as a grey patch.
     let hidden = 1.0 - min(closed * 2.2, 1.0) * (1.0 - smoothstep(0.05, 0.55, ndv)) * (1.0 - nail);

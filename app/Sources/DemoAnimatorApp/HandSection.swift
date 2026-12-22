@@ -130,11 +130,16 @@ private struct HandLookRows: View {
         @Bindable var model = model
         HandSkinRow()
         // The Duo is held by the half that stays still as it opens: the right one.
-        if model.style.deviceSize != .duo {
-            InspectorSegmented("Holds With", selection: $model.style.handLeft,
+        if Hands.canOnlyPoint(model.style) {
+            InspectorSegmented("The Hand", selection: $model.style.handHold,
+                               items: [SegmentItem(true, "Holds"), SegmentItem(false, "Only Points")])
+                .help("Holds: it has the device in it. Only Points: the device floats, and a finger reaches in for each tap and leaves again.")
+            InspectorSegmented(model.style.handHold ? "Holds With" : "Points With", selection: $model.style.handLeft,
                                items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
         }
-        if !Hands.thumbReaches(model.style, displayAspect: model.preview.displayAspect) {
+        if Hands.canOnlyPoint(model.style), !model.style.handHold {
+            // The finger presses them all.
+        } else if !Hands.thumbReaches(model.style, displayAspect: model.preview.displayAspect) {
             InspectorSegmented("Taps With", selection: Binding(get: { model.style.handPointer }, set: { ($0 ? Hands.Taps.both : .thumb).apply(to: &model.style) }),
                                items: [SegmentItem(true, "Finger"), SegmentItem(false, "None")])
                 .help("Held by its side, the thumb stays at the edge: the other hand's finger presses the taps, or they show as ripples only.")

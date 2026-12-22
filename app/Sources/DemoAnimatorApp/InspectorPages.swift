@@ -143,6 +143,10 @@ struct BackgroundSection: View {
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.backgroundMode != .transparent {
+                Toggle("Even to the Edges", isOn: $model.style.bgEven)
+                    .help("The same brightness all over: white is pure white into the corners. Off, the corners are a little darker.")
+            }
         }
         if [.auto, .gradient, .solid].contains(model.backgroundMode) {
             PatternSection()

@@ -191,6 +191,9 @@ pub struct Style {
     /// the whole picture (device and titles too), as film has.
     pub bg_grain: f32,
     pub grain_whole_frame: bool,
+    /// The background keeps its colour to the edges: without it the corners are a little darker,
+    /// so pure white is only white in the middle.
+    pub bg_even: bool,
     /// Darkening towards the frame's corners over the whole picture (under Front titles),
     /// 0 (off) ..1, and how gradually it sets in, 0 (a tight edge) ..1 (from near the middle).
     pub vignette: f32,
@@ -427,6 +430,7 @@ impl Default for Style {
             bg_motion_amount: 1.0,
             bg_grain: 0.0,
             grain_whole_frame: false,
+            bg_even: false,
             vignette: 0.0,
             vignette_softness: 0.5,
             bg_parallax: 0.0,

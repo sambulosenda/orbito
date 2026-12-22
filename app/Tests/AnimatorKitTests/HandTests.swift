@@ -121,6 +121,56 @@ final class HandTests: XCTestCase {
         XCTAssertEqual(bad.status, 2)
     }
 
+    /// Only pointing is kept with the project, written only when it's chosen, and not for the Duo.
+    func testOnlyPointingIsSaved() throws {
+        var style = defaultStyle
+        XCTAssertTrue(style.handHold)
+        XCTAssertTrue(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 1}"#.utf8)).handHold, "an older project's hand holds")
+        style.hand = Hands.Skin.light.rawValue
+        XCTAssertNil(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as? [String: Any])["handHold"])
+        style.handHold = false
+        XCTAssertFalse(try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style)).handHold)
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        XCTAssertTrue(Hands.canOnlyPoint(style))
+        style.deviceSize = .duo
+        XCTAssertFalse(Hands.canOnlyPoint(style))
+        style.deviceSize = .laptop
+        XCTAssertFalse(Hands.canOnlyPoint(style))
+    }
+
+    /// With only a pointing hand the phone floats: no hand is seen but round a tap, and it comes
+    /// from the side of the hand it is.
+    func testOnlyAPointingHandComesForATap() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let folder = try scratchFolder(self)
+        let clip = folder.appendingPathComponent("clip.mp4"), log = folder.appendingPathComponent("taps.json")
+        try await writeVideo(width: 1206, height: 2622, seconds: 6, to: clip)
+        try Data(#"[{"t":3.0,"x":0.5,"y":0.4,"phase":"began"},{"t":4.0,"x":0.5,"y":0.4,"phase":"ended"}]"#.utf8).write(to: log)
+        func still(_ name: String, at time: String, _ extra: [String]) throws -> URL {
+            let out = folder.appendingPathComponent(name + ".png")
+            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--taps", log.path, "--still-time", time] + extra)
+            XCTAssertEqual(run.status, 0, run.output)
+            return out
+        }
+        let points = ["--hand", "light", "--hand-points"]
+        XCTAssertLessThan(try difference(try still("plain-early", at: "1", []), try still("points-early", at: "1", points)), 0.0005, "a hand is there with nothing to tap")
+        let plain = try pixels(of: try still("plain-tap", at: "3.5", []))
+        /// How much of each half of the picture the hand changes.
+        func sides(_ url: URL) throws -> (left: Int, right: Int) {
+            let p = try pixels(of: url)
+            var n = (left: 0, right: 0)
+            for i in stride(from: 0, to: p.bytes.count, by: 4) {
+                let d = (0..<3).reduce(0) { $0 + abs(Int(p.bytes[i + $1]) - Int(plain.bytes[i + $1])) }
+                guard d > 24 else { continue }
+                if i / 4 % p.width < p.width / 2 { n.left += 1 } else { n.right += 1 }
+            }
+            return n
+        }
+        let right = try sides(try still("right", at: "3.5", points)), left = try sides(try still("left", at: "3.5", points + ["--hand-left"]))
+        XCTAssertGreaterThan(right.right, 3 * right.left, "\(right)")
+        XCTAssertGreaterThan(left.left, 3 * left.right, "\(left)")
+    }
+
     /// Only a 3D phone is held: not a laptop, a flat frame or the screen alone.
     func testOnlyA3DPhoneIsHeld() throws {
         try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")

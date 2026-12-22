@@ -350,6 +350,24 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertEqual(style["device_color"] as? String, "black-titanium")
     }
 
+    func testSetStyleEvenBackgroundAndOnlyAPointingHandOverBridge() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let model = try await makeLoadedModel(duration: 8)
+        model.style.deviceSize = .pro
+        AgentBridge.shared.testModels = [model]
+        let proj = "live:\(model.agentID)"
+        let reply = try await callBridge("set_style", args: ["project": proj, "background_even": true, "hand": "light", "hand_hold": false])
+        XCTAssertEqual(reply["ok"] as? Bool, true, "\(reply)")
+        XCTAssertTrue(model.style.bgEven)
+        XCTAssertFalse(model.style.handHold)
+        let res = try XCTUnwrap(reply["result"] as? [String: Any])
+        XCTAssertEqual(res["background_even"] as? Bool, true)
+        XCTAssertEqual(res["hand_hold"] as? Bool, false)
+        model.style.deviceSize = .duo
+        let refused = try await callBridge("set_style", args: ["project": proj, "hand_hold": false])
+        XCTAssertEqual(refused["ok"] as? Bool, false, "\(refused)")
+    }
+
     func testSetStyleCustomFinishNotchGradingChromeOuterVideoAndCustomSizeOverBridge() async throws {
         let model = try await makeLoadedModel(duration: 8)
         let cover = try makeTempStill(width: 140, height: 204)
