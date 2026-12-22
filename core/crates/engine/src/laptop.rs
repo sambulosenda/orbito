@@ -43,6 +43,45 @@ pub fn lid_open_by_hand(t: f64) -> f32 {
     pushed(u, 92.0, 1.4)
 }
 
+/// A key's legend, which the keyboard's light shines through (a MAT_PBR part).
+pub const KEY_LEGEND: f32 = MAT_PBR + 0.2;
+/// The light under the keys leaks out round their feet: how much of it (0..1), as -1 to -2 in the
+/// place of the metalness, which these black parts have none of. (At the keys' edges a value runs
+/// on past its range. As a part of the material's number it became some other material there; from
+/// 0 down, it became a little metal.)
+pub fn key_leak(share: f32) -> f32 { -1.0 - share.clamp(0.0, 1.0) }
+/// How much of it the floor between the keys takes. (Lit as they are, the gaps were one flat
+/// grey, like paint.)
+pub const KEY_LEAK_FLOOR: f32 = 0.18;
+
+/// How brightly the keys are lit (0..1) with the lid `open` (0 shut, 1 at rest): by the style's
+/// own level, or by how dark the scene is, and coming on as the lid opens.
+pub fn key_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], open: f32) -> f32 {
+    let smooth = |x: f32, lo: f32, hi: f32| {
+        let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let level = if st.key_light_auto { scene_dark(st, bg_top, bg_bottom, smooth) } else { st.key_light.clamp(0.0, 1.0) };
+    level * smooth(open, 0.3, 0.95)
+}
+
+/// How dark the room the laptop is in is, 0 a bright one and 1 a dark one: the desk's own light
+/// where there is a desk, else the backdrop's.
+fn scene_dark(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], smooth: impl Fn(f32, f32, f32) -> f32) -> f32 {
+    use crate::stage::{Stage, StageMood};
+    if st.stage != Stage::None {
+        return match (st.stage_mood, st.stage) {
+            (StageMood::Night, _) => 1.0,
+            (StageMood::Daylight, _) => 0.0,
+            (StageMood::GoldenHour, _) | (StageMood::Auto, Stage::Loft) => 0.4,
+            (StageMood::Auto, Stage::Walnut | Stage::Obsidian | Stage::Midnight) => 1.0,
+            (StageMood::Auto, _) => 0.0,
+        };
+    }
+    let lum = |c: [f32; 3]| Vec3::from(srgb_to_linear(c)).dot(Vec3::new(0.2126, 0.7152, 0.0722));
+    1.0 - smooth((lum(bg_top) + lum(bg_bottom)) * 0.5, 0.05, 0.40)
+}
+
 /// A lid key's ease: how far of the way at `u` (0..1) of its time.
 fn eased(u: f32) -> f32 {
     let s = u * u * (3.0 - 2.0 * u);
@@ -882,7 +921,9 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
         chassis_mm: Option::None,
     };
     // (Printed legends are near white.)
-    let ink: Part = (MAT_PBR, [0.97, 0.97, 0.98], [0.0, 0.65]);
+    let ink: Part = (KEY_LEGEND, [0.97, 0.97, 0.98], [0.0, 0.65]);
+    // (Caps lock's own light, which is off.)
+    let unlit: Part = (MAT_PBR, ink.1, ink.2);
     // The bars on F and J, and Touch ID's sensor: a glossier black disc set in its key.
     let bar: Part = (MAT_PBR, [0.1, 0.1, 0.105], [0.0, 0.5]);
     let sensor: Part = (MAT_PBR, [0.009, 0.009, 0.011], [0.42, 0.21]);
@@ -962,7 +1003,7 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
                     Caps => {
                         text(mesh, "caps lock", small, Vec2::new(-half_w + inset, foot), top, ink);
                         let dot = "\u{E00E}";
-                        text(mesh, dot, pitch * 0.4, Vec2::new(-half_w + pitch * 0.107, half_h - pitch * 0.543), top, ink);
+                        text(mesh, dot, pitch * 0.4, Vec2::new(-half_w + pitch * 0.107, half_h - pitch * 0.543), top, unlit);
                     }
                     Globe => {
                         let g = "\u{E00D}";
@@ -998,6 +1039,13 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
     // aluminium: the well and the gaps between keys darkest, the keys a little less (their own
     // finish, above), the legends least (the shader's baked contact shadow).
     for v in &mut mesh.vertices[keyboard_from..] {
+        // The keyboard's light, brightest at the keys' feet and gone by their tops.
+        if v.color == floor.1 {
+            v.pbr[0] = key_leak(KEY_LEAK_FLOOR);
+        } else if v.color == key.1 {
+            let down = -(Vec3::from(v.pos) - base.point(0.0, 0.0, 0.0)).dot(up) / well_depth;
+            v.pbr[0] = key_leak((down - 0.2) / 0.8);
+        }
         if v.color == well.1 { v.uv[0] = 0.96 } else if v.color == floor.1 { v.uv[0] = 0.72 } else if v.color == sensor.1 { v.uv[0] = 0.54 } else if v.color == key.1 { v.uv[1] = 1.20 }
     }
     // The trackpad: wide and deep, a shade darker and smoother than the deck, near the front.
@@ -1044,6 +1092,36 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_light_in_the_dark_and_with_the_lid_open() {
+        let mut st = crate::Style::default();
+        let (black, white) = ([0.02; 3], [1.0; 3]);
+        assert!(st.key_light_auto);
+        assert!(key_light(&st, black, black, 1.0) > 0.95);
+        assert_eq!(key_light(&st, white, white, 1.0), 0.0);
+        assert_eq!(key_light(&st, black, black, 0.0), 0.0, "a shut lid's keys are out");
+        // On a desk it's the desk's light that counts, not the backdrop behind it.
+        st.stage = crate::stage::Stage::Oak;
+        assert_eq!(key_light(&st, black, black, 1.0), 0.0);
+        st.stage_mood = crate::stage::StageMood::Night;
+        assert_eq!(key_light(&st, white, white, 1.0), 1.0);
+        // Set by hand, it's what was asked for in any light.
+        (st.key_light_auto, st.key_light) = (false, 0.6);
+        assert!((key_light(&st, white, white, 1.0) - 0.6).abs() < 1e-6);
+        st.key_light = 0.0;
+        assert_eq!(key_light(&st, black, black, 1.0), 0.0);
+        // The light is the keyboard's alone.
+        let d = dims(1.54, DeviceSize::Laptop);
+        let mesh = body(&d, DeviceColor::Silver, true);
+        let (base, mm) = (d.base.unwrap(), MM * d.hardware_scale);
+        let lit: Vec<_> = mesh.vertices.iter().filter(|v| v.material == KEY_LEGEND || v.pbr[0] < -1.0).collect();
+        assert!(lit.iter().any(|v| v.material == KEY_LEGEND) && lit.iter().any(|v| v.material != KEY_LEGEND));
+        for v in lit {
+            let along = (Vec3::from(v.pos) - base.point(0.0, 0.0, 0.0)).dot(base.dir()) / mm;
+            assert!((KEYS_BACK - 2.0..KEYS_BACK + 6.0 * 18.8 + 2.0).contains(&along), "lit {along} mm from the deck's back");
+        }
+    }
 
     #[test]
     fn the_screen_takes_the_recording_and_the_base_lies_before_it() {

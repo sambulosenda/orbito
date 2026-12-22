@@ -2802,9 +2802,12 @@ impl Engine {
         let shadow_up = if shadow_light.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
         let light_vp = Mat4::orthographic_rh(-5.7, 5.7, -3.6, 6.3, 0.5, 20.0) * Mat4::look_at_rh(shadow_eye, shadow_center, shadow_up);
         let highlights = self.highlight_uniforms(t);
-        let lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
+        let mut lid = self.dims.base.map_or(([1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]), |b| {
             b.lid_uniform(self.dims.half_h, self.dims.half_depth, self.lid_open(&b, t))
         });
+        if self.dims.base.is_some() {
+            lid.1[3] = laptop::key_light(st, self.cfg.bg_top, self.cfg.bg_bottom, lid.1[2]);
+        }
         // The lens's focus goes with a laptop's lid: its middle, shut, lies on the deck well in
         // front of where it stands open, and left behind the shut laptop was a blur.
         let lid_focus = if self.dims.base.is_some() {
@@ -3199,6 +3202,9 @@ impl Engine {
             };
             b.lid_uniform(dev.dims.half_h, dev.dims.half_depth, if st.lid_intro { laptop::lid_open_at(motion_t) } else { 1.0 })
         });
+        if dev.dims.base.is_some() {
+            g.lid_slide[3] = laptop::key_light(&self.cfg.style, self.cfg.bg_top, self.cfg.bg_bottom, g.lid_slide[2]);
+        }
         g.censor = censor;
         g.censor_params = [censor_count as f32, 0.025, 0.0, 0.0];
         g.touch_params = [r0, cfg.indicator_radius, visible.len() as f32, 0.0];

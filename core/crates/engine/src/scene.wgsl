@@ -53,7 +53,7 @@ struct Globals {
     bg_grad: vec4<f32>,     // gradient kind (0 linear, 1 radial, 2 mesh), angle (rad), blend kind (0..5), motion amount (0..2)
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
     lid: vec4<f32>,         // a laptop's lid turning shut: cos, sin of the turn, pivot y, z (`LaptopBase::lid_uniform`)
-    lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, unused x2
+    lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, how open it is, how brightly the keys are lit
     env_bg: vec4<f32>,      // the studio as the background (1 = on), its tilt (rad), its contrast, unused
     stage_model: mat4x4<f32>, // 3D desk stage world transform (stage-local y = 0 is the resting surface)
     stage: vec4<f32>,         // kind, wall_z, mood, unused
@@ -1194,7 +1194,7 @@ fn fs_reflect_phone(in: VOut) -> @location(0) vec4<f32> {
     let c = phone_color(in);
     let a = reflection_alpha(in.world.y);
     if (a <= 0.0) { discard; }
-    return vec4<f32>(shoulder(c) * a, a);
+    return vec4<f32>(shoulder(c + key_glow(in)) * a, a);
 }
 
 @fragment
@@ -1856,7 +1856,23 @@ fn hand_on_body(in: VOut) -> f32 {
 @fragment
 fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
     let lit = textureLoad(occl_tex, vec2<i32>(in.pos.xy), 0).r * hand_on_body(in);
-    return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit)), 1.0);
+    return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit) + key_glow(in)), 1.0);
+}
+
+// The light under a laptop's keys: it shines white through their legends, and leaks out faintly
+// round their feet (`laptop::KEY_LEGEND`, `key_leak`).
+fn key_glow(in: VOut) -> vec3<f32> {
+    let footprint = length(fwidth((g.inv_model * vec4<f32>(in.world, 1.0)).xyz)) * 620.0;
+    let level = g.lid_slide.w;
+    let past = in.material - 3.0;
+    if (level <= 0.0 || g.laptop_hinge.z < 0.5 || g.clay.w > 0.5 || g.refl.z > 0.5 || past < -0.01 || past > 0.21) { return vec3<f32>(0.0); }
+    let white = vec3<f32>(0.94, 0.97, 1.0);
+    if (past > 0.19) {
+        // Strokes finer than a pixel give up some of it, as their ink does (`phone_color`).
+        return white * level * mix(0.98, 0.85, smoothstep(2.0, 9.0, footprint));
+    }
+    let leak = clamp(-1.0 - in.pbr.x, 0.0, 1.0);
+    return white * level * 0.17 * leak * leak;
 }
 
 // A laptop's screen lighting its own base: the deck, the keys and the trackpad take the picture's
@@ -1890,7 +1906,7 @@ fn lid_spill(in: VOut) -> vec3<f32> {
     }
     // (Never more than all of it.)
     let gain = 0.9 + 1.2 * g.bloom.w;
-    let metal = in.pbr.x;
+    let metal = max(in.pbr.x, 0.0);
     let matte = screen_average() * seen / (1.0 + seen) * gain * in.color * (1.0 - metal);
     // And the screen mirrored in it: where the view, bounced off the surface, meets the screen,
     // softened by the surface's roughness and stronger seen edge-on. This is what lights a

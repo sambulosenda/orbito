@@ -69,6 +69,10 @@ pub struct Style {
     pub duo_hinge_shade: bool,
     /// A Realistic laptop opens its lid as it enters.
     pub lid_intro: bool,
+    /// How bright a Realistic laptop's keys are lit from under, 0..1 (unused when automatic).
+    pub key_light: f32,
+    /// The keys light themselves by how dark the scene is, as a Mac's do.
+    pub key_light_auto: bool,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
     /// The island the recording shows of its own, which the phone's grows to cover: its width,
@@ -1064,6 +1068,8 @@ impl From<Style> for engine::Style {
             duo_fold_deg: s.duo_fold_deg,
             duo_hinge_shade: s.duo_hinge_shade,
             lid_intro: s.lid_intro,
+            key_light: s.key_light,
+            key_light_auto: s.key_light_auto,
             device_logo: s.device_logo,
             island: if [s.island_width, s.island_height, s.island_y].iter().all(|v| v.is_finite() && *v > 0.0 && *v < 0.6) {
                 [s.island_width, s.island_height, s.island_y]
@@ -1441,6 +1447,8 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 duo_fold_deg: 180.0,
                 duo_hinge_shade: d.duo_hinge_shade,
                 lid_intro: d.lid_intro,
+                key_light: d.key_light,
+                key_light_auto: d.key_light_auto,
                 device_logo: d.device_logo,
                 island_width: 0.0,
                 island_height: 0.0,

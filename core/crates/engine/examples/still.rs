@@ -115,6 +115,8 @@ fn main() {
     if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
     if std::env::var("LID").as_deref() == Ok("0") { cfg.style.lid_intro = false; }
+    // KEY_LIGHT=0..1: the laptop's keys lit that brightly, not by how dark the scene is.
+    if let Some(v) = knob("KEY_LIGHT") { (cfg.style.key_light, cfg.style.key_light_auto) = (v, false); }
     if std::env::var("SHADOW_BELOW").is_ok() { cfg.style.shadow_below = true; }
     if let Some(v) = knob("SHADOW_DISTANCE") { cfg.style.shadow_distance = v; }
     // DEVICE_X / DEVICE_Y: where the device sits in the frame (for a close-up of one part, with

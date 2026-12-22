@@ -176,6 +176,7 @@ extension AppModel {
             (a.deviceModel != b.deviceModel || a.deviceSize != b.deviceSize, "Device Model"),
             (a.flat != b.flat || a.screenOnly != b.screenOnly, "Device Style"),
             (a.lidIntro != b.lidIntro, "Lid Opening"),
+            (a.keyLight != b.keyLight || a.keyLightAuto != b.keyLightAuto, "Keyboard Light"),
             (a.watchBand != b.watchBand, "Watch Strap"),
             (a.deviceColor != b.deviceColor || a.clay != b.clay || a.clayColor != b.clayColor || a.customFinish != b.customFinish || a.customFinishColor != b.customFinishColor || a.deviceLogo != b.deviceLogo, "Device Finish"),
             (a.hideNotch != b.hideNotch, "Notch"),

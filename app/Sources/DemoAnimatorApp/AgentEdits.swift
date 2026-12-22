@@ -1158,6 +1158,17 @@ extension AgentBridge {
             parts.append("Lid Opening")
             changes.append { model.style.lidIntro = open }
         }
+        if args["key_light"] != nil || args["key_light_auto"] != nil {
+            // (A level given on its own is meant to show, so it takes over from the automatic one.)
+            let level = Self.number(args["key_light"])
+            let auto = args["key_light_auto"] as? Bool ?? (level == nil ? nil : false)
+            guard level != nil || auto != nil else { throw Refusal("BAD_REQUEST", "key_light is a number, 0 to 1; key_light_auto is true or false.") }
+            parts.append("Keyboard Light")
+            changes.append {
+                if let level { model.style.keyLight = Float(min(max(level, 0), 1)) }
+                if let auto { model.style.keyLightAuto = auto }
+            }
+        }
         if let scale = Self.number(args["device_scale"]) {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
@@ -1241,7 +1252,7 @@ extension AgentBridge {
             changes.append { model.setPointerScale(Float(scale)) }
         }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, key_light, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
@@ -1294,7 +1305,10 @@ extension AgentBridge {
                 "screen_backdrop_image": sc.screenBackdropImage ?? "",
             ] as [String: Any]
         }
-        if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
+        if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly {
+            r["lid_opens"] = model.style.lidIntro
+            r["key_light"] = model.style.keyLightAuto ? "auto" : Double(model.style.keyLight)
+        }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         let st = model.style
         r["camera"] = ["orbit": Double(st.cameraYawDeg), "tilt": Double(st.cameraPitchDeg), "pan_x": Double(st.cameraPanX),

@@ -175,6 +175,8 @@ if let v = float("--roll") { options.style.deviceRollDeg = v }
 if let v = float("--lens-blur") { options.style.lensBlur = v }
 if let v = float("--bloom") { options.style.bloom = v }
 if let v = float("--screen-light") { options.style.screenLight = v }
+// --key-light 0..1: a laptop's keys lit that brightly (left out, by how dark the scene is).
+if let v = float("--key-light") { options.style.keyLight = min(max(v, 0), 1); options.style.keyLightAuto = false }
 if let v = take("--studio") {
     guard let s = Studio.named(v) else { print("unknown studio \(v); use soft, strips, ring, rim or bright"); exit(2) }
     options.style.studio = s

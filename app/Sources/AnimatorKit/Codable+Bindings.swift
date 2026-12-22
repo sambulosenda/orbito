@@ -247,7 +247,7 @@ extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, rippleShape, rippleOpacity, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, watchBand, duoPose, duoFoldDeg, duoHingeShade, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, watchBand, duoPose, duoFoldDeg, duoHingeShade, lidIntro, keyLight, keyLightAuto, deviceLogo, islandWidth, islandHeight, islandY,
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
@@ -293,6 +293,9 @@ extension Style: Codable {
         if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
         s.duoHingeShade = try b(.duoHingeShade) ?? s.duoHingeShade
         s.lidIntro = try b(.lidIntro) ?? s.lidIntro
+        // A project from before the keys had a light keeps them unlit, as it was made.
+        s.keyLightAuto = try b(.keyLightAuto) ?? false
+        if let k = try f(.keyLight), k.isFinite { s.keyLight = min(1, max(0, k)) }
         s.deviceLogo = try c.decodeIfPresent(Bool.self, forKey: .deviceLogo) ?? s.deviceLogo
         if let w = try f(.islandWidth), let h = try f(.islandHeight), let y = try f(.islandY), [w, h, y].allSatisfy({ $0.isFinite && $0 > 0 && $0 < 0.6 }) {
             (s.islandWidth, s.islandHeight, s.islandY) = (w, h, y)
@@ -415,6 +418,8 @@ extension Style: Codable {
         if duoHingeShade { try c.encode(duoHingeShade, forKey: .duoHingeShade) }
         if !deviceLogo { try c.encode(deviceLogo, forKey: .deviceLogo) }
         if !lidIntro { try c.encode(lidIntro, forKey: .lidIntro) }
+        if keyLightAuto { try c.encode(keyLightAuto, forKey: .keyLightAuto) }
+        if keyLight > 0 { try c.encode(keyLight, forKey: .keyLight) }
         if islandWidth > 0 {
             try c.encode(islandWidth, forKey: .islandWidth)
             try c.encode(islandHeight, forKey: .islandHeight)

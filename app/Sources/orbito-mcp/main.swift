@@ -368,6 +368,8 @@ let toolDefinitions: [[String: Any]] = [
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
                 "duo_hinge_shade": ["type": "boolean", "description": "The foldable's screens follow its hinge: the turning half and the cover blur and fall to black towards their free edge by how far it's folded, even held still (off: they soften only while folding)."],
                 "lid_opens": ["type": "boolean", "description": "A Realistic laptop starts shut and swings its lid open as it enters (true by default)."],
+                "key_light": ["type": "number", "description": "A Realistic laptop's keyboard light, 0 (off) to 1: its keys' letters glow white. Giving it turns key_light_auto off."],
+                "key_light_auto": ["type": "boolean", "description": "The keys light up in a dark scene and go out in a bright one, as a Mac's do (on in a new project, off in one made before the light)."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Bezelcut: how big Bezelcut draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
@@ -1260,7 +1262,10 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     if f.style.stage != .none { d["stage"] = f.style.stage.id }
     if let scene = f.scene { d["scene"] = ["id": scene.id, "brightness": secs(Double(scene.brightness)), "screen": scene.mainScreen ?? "auto"] as [String: Any] }
     var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
-    if f.style.deviceSize.isLaptop && !f.style.flat && !f.style.screenOnly { devDict["lid_opens"] = f.style.lidIntro }
+    if f.style.deviceSize.isLaptop && !f.style.flat && !f.style.screenOnly {
+        devDict["lid_opens"] = f.style.lidIntro
+        devDict["key_light"] = f.style.keyLightAuto ? "auto" : Double(f.style.keyLight)
+    }
     if f.style.deviceSize == .duo {
         devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))

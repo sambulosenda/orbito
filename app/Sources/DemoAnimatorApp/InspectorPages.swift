@@ -1895,6 +1895,11 @@ struct DeviceMotionSection: View {
             if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly && model.style.deviceModel.isEmpty {
                 Toggle("Open the Lid", isOn: $model.style.lidIntro)
                     .help("The laptop starts shut and its lid swings open as it enters")
+                Toggle("Automatic Keyboard Light", isOn: $model.style.keyLightAuto)
+                    .help("The keys light up in a dark scene and go out in a bright one, as a Mac's do")
+                if !model.style.keyLightAuto {
+                    ValueSlider("Keyboard Light", value: $model.style.keyLight, in: 0...1, format: .percent, default: resting.keyLight)
+                }
                 HStack {
                     Text("Lid")
                     Spacer()

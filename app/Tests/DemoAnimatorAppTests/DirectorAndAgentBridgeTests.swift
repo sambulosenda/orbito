@@ -348,6 +348,7 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
             "height": 900,
             "device_color": "#22AA55",
             "hide_notch": true,
+            "key_light": 0.7,
             "screen_sharpen": 0.9,
             "exposure": 0.5,
             "contrast": 1.2,
@@ -369,6 +370,8 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertTrue(model.style.customFinish)
         XCTAssertEqual(model.style.customFinishColor.g, 0xAA / 255.0, accuracy: 0.01)
         XCTAssertTrue(model.style.hideNotch)
+        XCTAssertFalse(model.style.keyLightAuto, "a level of its own takes over")
+        XCTAssertEqual(model.style.keyLight, 0.7, accuracy: 0.01)
         XCTAssertEqual(model.style.screenSharpen, 0.9, accuracy: 0.01)
         XCTAssertEqual(model.style.gradeExposure, 0.5, accuracy: 0.01)
         XCTAssertEqual(model.style.gradeContrast, 1.2, accuracy: 0.01)
