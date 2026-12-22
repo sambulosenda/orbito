@@ -35,6 +35,83 @@ pub fn lid_open_at(t: f64) -> f32 {
     (1.0 - (1.0 - u).powi(3)) as f32
 }
 
+/// `lid_open_at` for a lid a hand opens (`lid_hand`): it waits for the hand to come, then goes at
+/// a hand's pace, as a lid key does.
+pub const HAND_WAIT: f64 = 0.7;
+pub fn lid_open_by_hand(t: f64) -> f32 {
+    let u = ((t - HAND_WAIT) / 1.4).clamp(0.0, 1.0) as f32;
+    pushed(u, 92.0, 1.4)
+}
+
+/// A key's legend, which the keyboard's light shines through (a MAT_PBR part).
+pub const KEY_LEGEND: f32 = MAT_PBR + 0.2;
+/// The light under the keys leaks out round their feet: how much of it (0..1), as -1 to -2 in the
+/// place of the metalness, which these black parts have none of. (At the keys' edges a value runs
+/// on past its range. As a part of the material's number it became some other material there; from
+/// 0 down, it became a little metal.)
+pub fn key_leak(share: f32) -> f32 { -1.0 - share.clamp(0.0, 1.0) }
+/// How much of it the floor between the keys takes. (Any more, and the gaps were one flat
+/// grey, like paint.)
+pub const KEY_LEAK_FLOOR: f32 = 0.35;
+
+fn smooth(x: f32, lo: f32, hi: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// How brightly the keys are lit (0..1) with the lid `open` (0 shut, 1 at rest): by the style's
+/// own level, or by how dark the scene is, and coming on as the lid opens.
+pub fn key_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], open: f32) -> f32 {
+    let level = if st.key_light_auto { scene_dark(st, bg_top, bg_bottom) } else { st.key_light.clamp(0.0, 1.0) };
+    level * smooth(open, 0.3, 0.95)
+}
+
+/// How much of the studio's light is left on a laptop whose keys light by themselves: the lights go
+/// down on an all but black backdrop, or its body stays a mid grey the keys can't glow against.
+/// (On a deep colour the keys light, but the laptop keeps its own light: dimmed there too, a
+/// silver one went dull. A desk has its own light.)
+pub fn room_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3]) -> f32 {
+    if !st.key_light_auto || st.env_background || st.stage != crate::stage::Stage::None { return 1.0; }
+    1.0 - ROOM_DIM * (1.0 - smooth(luminance(bg_top).max(luminance(bg_bottom)), 0.02, 0.10))
+}
+
+/// How far they go down in the darkest scene.
+const ROOM_DIM: f32 = 0.72;
+
+fn luminance(c: [f32; 3]) -> f32 { Vec3::from(srgb_to_linear(c)).dot(Vec3::new(0.2126, 0.7152, 0.0722)) }
+
+/// How dark the room the laptop is in is, 0 a bright one and 1 a dark one: the desk's own light
+/// where there is a desk, else the backdrop's.
+fn scene_dark(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3]) -> f32 {
+    use crate::stage::{Stage, StageMood};
+    if st.stage != Stage::None {
+        return match (st.stage_mood, st.stage) {
+            (StageMood::Night, _) => 1.0,
+            (StageMood::Daylight, _) => 0.0,
+            (StageMood::GoldenHour, _) | (StageMood::Auto, Stage::Loft) => 0.4,
+            (StageMood::Auto, Stage::Walnut | Stage::Obsidian | Stage::Midnight) => 1.0,
+            (StageMood::Auto, _) => 0.0,
+        };
+    }
+    1.0 - smooth((luminance(bg_top) + luminance(bg_bottom)) * 0.5, 0.05, 0.40)
+}
+
+/// A lid key's ease: how far of the way at `u` (0..1) of its time.
+fn eased(u: f32) -> f32 {
+    let s = u * u * (3.0 - 2.0 * u);
+    1.0 - (1.0 - s).powf(1.6)
+}
+
+/// `eased` for a lid a hand opens by `deg` degrees in `takes` seconds: it holds back a little as
+/// it comes off its magnets, and as the hand has let go of it before it is there, it swings a
+/// little past and settles back. It is there on time all the same.
+fn pushed(u: f32, deg: f32, takes: f64) -> f32 {
+    let hump = |from: f32, to: f32| (std::f32::consts::PI * ((u - from) / (to - from)).clamp(0.0, 1.0)).sin().powi(2);
+    // (a slow lid has no swing to it)
+    let past = 2.6 * (1.5 / takes.max(0.1) as f32).min(1.0);
+    eased(u - 0.035 * hump(0.02, 0.32)) + past / deg.max(1.0) * hump(0.70, 1.0)
+}
+
 /// The widest a lid opens, degrees from shut (a MacBook Pro's stops at about 135).
 pub const LID_MAX_DEG: f32 = 135.0;
 
@@ -44,6 +121,15 @@ pub const LID_MAX_DEG: f32 = 135.0;
 /// and landing softly, as a hand does it. Before the first marker the lid is where `base_at`
 /// (the opening as the laptop enters, or at rest) puts it.
 pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32) -> f32 {
+    keyed(markers, rest_deg, t, base_at, false)
+}
+
+/// `lid_open_with`, a hand opening the lid wherever it opens from shut (`pushed`).
+pub fn lid_opened_by_hand(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32) -> f32 {
+    keyed(markers, rest_deg, t, base_at, true)
+}
+
+fn keyed(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32, hand: bool) -> f32 {
     let mut sorted: Vec<&crate::FoldMarker> = markers.iter().collect();
     sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
     let Some(first) = sorted.first() else { return base_at(t) };
@@ -59,8 +145,8 @@ pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_
         let sample = sorted.get(i + 1).map_or(t, |next| t.min(next.at));
         let target = m.fold_deg.clamp(0.0, LID_MAX_DEG) / rest_deg.max(1.0);
         let u = (((sample - m.at) / m.duration.max(0.05)) as f32).clamp(0.0, 1.0);
-        let s = u * u * (3.0 - 2.0 * u);
-        open += (target - open) * (1.0 - (1.0 - s).powf(1.6));
+        let pushes = hand && open * rest_deg <= crate::lid_hand::SHUT && target * rest_deg >= crate::lid_hand::OPENED;
+        open += (target - open) * if pushes { pushed(u, (target - open) * rest_deg, m.duration) } else { eased(u) };
     }
     open
 }
@@ -228,6 +314,38 @@ pub fn dims(screen_aspect: f32, size: DeviceSize) -> PhoneDims {
         }),
         centre_y: 0.0,
     }
+}
+
+/// Where a laptop's trackpad is on its deck.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trackpad {
+    /// Its middle, along the deck from the back edge (it is in the middle across), and half its
+    /// width and depth.
+    pub along: f32,
+    pub half: Vec2,
+}
+
+/// The keys' pitch: a MacBook Pro's own 18.8 mm, smaller only where a narrow lid leaves no room.
+fn pitch(d: &PhoneDims) -> f32 {
+    (18.8 * MM * d.hardware_scale).min(d.half_w * 2.0 * 0.885 / 14.5)
+}
+
+/// How far the keys' first row is from the deck's back edge (mm).
+const KEYS_BACK: f32 = 16.5;
+
+pub fn trackpad(d: &PhoneDims) -> Trackpad {
+    let depth = d.base.map_or(0.0, |b| b.depth);
+    let mm = MM * d.hardware_scale;
+    let sixteen = matches!(d.model, DeviceSize::Laptop16 | DeviceSize::Laptop16Oled);
+    if d.base.is_some_and(|b| b.pivot.is_some()) {
+        // Apple's own model (`laptop_model`): the pad's edges as `body` there tells it from the deck.
+        let (back, front, half_w) = if sixteen { (140.5, 239.0, 77.0) } else { (133.5, 212.0, 62.5) };
+        return Trackpad { along: (back + front) / 2.0 * mm, half: Vec2::new(half_w, (front - back) / 2.0) * mm };
+    }
+    let (w, deep) = if sixteen { (160.0, 99.0) } else { (131.0, 82.0) };
+    let (w, deep) = ((w * mm).min(d.half_w * 2.0 * 0.45), (deep * mm).min(depth * 0.38));
+    let along = (depth - 4.5 * mm - deep / 2.0).max((KEYS_BACK + 5.0) * mm + pitch(d) * 6.0 + deep / 2.0);
+    Trackpad { along, half: Vec2::new(w, deep) / 2.0 }
 }
 
 /// The aluminium of the lid and the base, by finish.
@@ -725,10 +843,10 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
     // it and the hinge. It's sunk into the deck, the keys standing on its floor with their tops
     // just under the aluminium. (A black plate on the deck with the keys on that, the caps stood
     // 2 mm over the aluminium and looked hung above it.)
-    let pitch = (18.8 * mm).min(d.half_w * 2.0 * 0.885 / 14.5);
+    let pitch = pitch(d);
     let width = pitch * 14.5;
     let rows_depth = pitch * 6.0;
-    let kb_back = 16.5 * mm;
+    let kb_back = KEYS_BACK * mm;
     let well: Part = (MAT_PBR, [0.004, 0.004, 0.005], [0.0, 0.85]);
     // (Its floor is the keys' own black, lit a little less: between keys it shows as dark grey
     // with each key's wall a fine black line against it. Black as the walls, every gap was one
@@ -817,7 +935,9 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
         chassis_mm: Option::None,
     };
     // (Printed legends are near white.)
-    let ink: Part = (MAT_PBR, [0.97, 0.97, 0.98], [0.0, 0.65]);
+    let ink: Part = (KEY_LEGEND, [0.97, 0.97, 0.98], [0.0, 0.65]);
+    // (Caps lock's own light, which is off.)
+    let unlit: Part = (MAT_PBR, ink.1, ink.2);
     // The bars on F and J, and Touch ID's sensor: a glossier black disc set in its key.
     let bar: Part = (MAT_PBR, [0.1, 0.1, 0.105], [0.0, 0.5]);
     let sensor: Part = (MAT_PBR, [0.009, 0.009, 0.011], [0.42, 0.21]);
@@ -897,7 +1017,7 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
                     Caps => {
                         text(mesh, "caps lock", small, Vec2::new(-half_w + inset, foot), top, ink);
                         let dot = "\u{E00E}";
-                        text(mesh, dot, pitch * 0.4, Vec2::new(-half_w + pitch * 0.107, half_h - pitch * 0.543), top, ink);
+                        text(mesh, dot, pitch * 0.4, Vec2::new(-half_w + pitch * 0.107, half_h - pitch * 0.543), top, unlit);
                     }
                     Globe => {
                         let g = "\u{E00D}";
@@ -933,15 +1053,21 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
     // aluminium: the well and the gaps between keys darkest, the keys a little less (their own
     // finish, above), the legends least (the shader's baked contact shadow).
     for v in &mut mesh.vertices[keyboard_from..] {
+        // The keyboard's light, brightest at the keys' feet and gone by their tops.
+        if v.color == floor.1 {
+            v.pbr[0] = key_leak(KEY_LEAK_FLOOR);
+        } else if v.color == key.1 {
+            let down = -(Vec3::from(v.pos) - base.point(0.0, 0.0, 0.0)).dot(up) / well_depth;
+            v.pbr[0] = key_leak((down - 0.2) / 0.8);
+        }
         if v.color == well.1 { v.uv[0] = 0.96 } else if v.color == floor.1 { v.uv[0] = 0.72 } else if v.color == sensor.1 { v.uv[0] = 0.54 } else if v.color == key.1 { v.uv[1] = 1.20 }
     }
     // The trackpad: wide and deep, a shade darker and smoother than the deck, near the front.
     // A satin finish over the glass sensor.
     let pad: Part = (MAT_PBR, [alu[0] * 0.76, alu[1] * 0.78, alu[2] * 0.81], [0.32, 0.32]);
     // (131 by 82 mm on a 14-inch MacBook Pro, 160 by 99 on the 16-inch; 3.5 mm under the well.)
-    let (pad_w, pad_d) = if sixteen { (160.0, 99.0) } else { (131.0, 82.0) };
-    let (pad_w, pad_d) = ((pad_w * mm).min(d.half_w * 2.0 * 0.45), (pad_d * mm).min(base.depth * 0.38));
-    let pad_at = (base.depth - 4.5 * mm - pad_d / 2.0).max(kb_back + rows_depth + 5.0 * mm + pad_d / 2.0);
+    let on = trackpad(d);
+    let (pad_w, pad_d, pad_at) = (on.half.x * 2.0, on.half.y * 2.0, on.along);
     slab(&mut mesh, Vec2::new(pad_w / 2.0, pad_d / 2.0), 4.0 * mm, 0.0006, 0.00005, frame(on_top(0.0, pad_at, 0.0006)), pad, pad, pad);
     // The hairline gap round its edge: a crisp dark line, in shadow. (Mid-grey, with the pad's
     // edge rolled and catching the light beside it, the pad had no outline and read as a patch.)
@@ -980,6 +1106,45 @@ pub fn body_with(d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_light_in_the_dark_and_with_the_lid_open() {
+        let mut st = crate::Style::default();
+        let (black, white) = ([0.02; 3], [1.0; 3]);
+        assert!(st.key_light_auto);
+        assert!(key_light(&st, black, black, 1.0) > 0.95);
+        assert_eq!(key_light(&st, white, white, 1.0), 0.0);
+        assert_eq!(key_light(&st, black, black, 0.0), 0.0, "a shut lid's keys are out");
+        // On a desk it's the desk's light that counts, not the backdrop behind it.
+        st.stage = crate::stage::Stage::Oak;
+        assert_eq!(key_light(&st, black, black, 1.0), 0.0);
+        st.stage_mood = crate::stage::StageMood::Night;
+        assert_eq!(key_light(&st, white, white, 1.0), 1.0);
+        // Set by hand, it's what was asked for in any light.
+        (st.key_light_auto, st.key_light) = (false, 0.6);
+        assert!((key_light(&st, white, white, 1.0) - 0.6).abs() < 1e-6);
+        st.key_light = 0.0;
+        assert_eq!(key_light(&st, black, black, 1.0), 0.0);
+        // The room goes down with it, by itself and in a dark scene only.
+        let mut st = crate::Style::default();
+        assert!(room_light(&st, black, black) < 0.4);
+        assert_eq!(room_light(&st, white, white), 1.0);
+        assert_eq!(room_light(&st, [0.36, 0.42, 0.98], [0.09, 0.07, 0.25]), 1.0, "the default indigo isn't a dark room");
+        st.stage = crate::stage::Stage::Obsidian;
+        assert_eq!(room_light(&st, black, black), 1.0, "a desk has its own light");
+        (st.stage, st.key_light_auto) = (crate::stage::Stage::None, false);
+        assert_eq!(room_light(&st, black, black), 1.0, "a project from before is as it was");
+        // The light is the keyboard's alone.
+        let d = dims(1.54, DeviceSize::Laptop);
+        let mesh = body(&d, DeviceColor::Silver, true);
+        let (base, mm) = (d.base.unwrap(), MM * d.hardware_scale);
+        let lit: Vec<_> = mesh.vertices.iter().filter(|v| v.material == KEY_LEGEND || v.pbr[0] < -1.0).collect();
+        assert!(lit.iter().any(|v| v.material == KEY_LEGEND) && lit.iter().any(|v| v.material != KEY_LEGEND));
+        for v in lit {
+            let along = (Vec3::from(v.pos) - base.point(0.0, 0.0, 0.0)).dot(base.dir()) / mm;
+            assert!((KEYS_BACK - 2.0..KEYS_BACK + 6.0 * 18.8 + 2.0).contains(&along), "lit {along} mm from the deck's back");
+        }
+    }
 
     #[test]
     fn the_screen_takes_the_recording_and_the_base_lies_before_it() {
@@ -1052,6 +1217,28 @@ mod tests {
             assert_eq!(feet, [true; 4]);
             assert_eq!(contacts, [true; 2]);
         }
+    }
+
+    /// Under a hand it goes a little past its angle and is back on it in time; without one, or
+    /// opening slowly, it doesn't (much).
+    #[test]
+    fn a_pushed_lid_swings_past_and_settles() {
+        let key = |at: f64, deg: f32, takes: f64| crate::FoldMarker { at, pose: crate::DuoPose::Open, fold_deg: deg, duration: takes, turned: false };
+        let top = |takes: f64, hand: bool| {
+            let keys = [key(0.0, 0.0, 0.05), key(1.0, 92.0, takes)];
+            let at = |t: f64| 92.0 * if hand { lid_opened_by_hand(&keys, 92.0, t, |_| 0.0) } else { lid_open_with(&keys, 92.0, t, |_| 0.0) };
+            assert!((at(1.0 + takes) - 92.0).abs() < 0.01 && at(1.0).abs() < 0.01);
+            // It never turns back before it is there.
+            let path: Vec<f32> = (0..=200).map(|i| at(1.0 + takes * i as f64 / 200.0)).collect();
+            assert!(path.windows(2).all(|w| w[1] >= w[0] - 1e-4 || w[0] > 92.0), "{path:?}");
+            path.iter().fold(0.0f32, |m, a| m.max(*a))
+        };
+        assert!((93.0..95.0).contains(&top(1.5, true)), "{}", top(1.5, true));
+        assert!(top(1.5, false) < 92.01 && top(5.0, true) < 92.9);
+        assert!((lid_open_by_hand(HAND_WAIT + 1.4) - 1.0).abs() < 1e-4);
+        // From half open, no hand has it.
+        let keys = [key(0.0, 50.0, 0.05), key(1.0, 92.0, 1.5)];
+        assert_eq!(lid_opened_by_hand(&keys, 92.0, 2.2, |_| 0.0), lid_open_with(&keys, 92.0, 2.2, |_| 0.0));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 import AnimatorKit
 import SwiftUI
 
-/// A hand holding the phone: its thumb plays the recording's taps, and a second hand reaches in
-/// for the ones the thumb can't reach. Only round a 3D phone. It holds the phone throughout, or
-/// reaches in to take it and lets go again at the times given (`AppModel.hands`).
+/// A hand holding the phone (or an iPad, or the Duo): its thumb plays the recording's taps, and a
+/// second hand reaches in for the ones the thumb can't reach. Only round a 3D device. It holds the phone throughout, or
+/// reaches in to take it and lets go again at the times given (`AppModel.hands`). A laptop's hand
+/// opens its lid and works its trackpad.
 struct DeviceHandSection: View {
     @Environment(AppModel.self) private var model
 
@@ -13,13 +14,7 @@ struct DeviceHandSection: View {
             InspectorSection("Hand", id: "deviceHand", isOn: Binding(
                 get: { model.style.hand != 0 },
                 set: { model.style.hand = $0 ? Hands.Skin.medium.rawValue : 0 })) {
-                InspectorSegmented("Skin", selection: $model.style.hand,
-                                   items: Hands.Skin.allCases.map { SegmentItem($0.rawValue, $0.title) })
-                InspectorSegmented("Holds With", selection: $model.style.handLeft,
-                                   items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-                InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
-                                   items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
-                    .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
+                HandLookRows()
                 if !model.preview.isStill, model.sourceDuration >= HandClip.shortest {
                     InspectorSegmented("In the Picture", selection: Binding(get: { !model.hands.isEmpty }, set: { model.handForATime($0) }),
                                        items: [SegmentItem(false, "Throughout"), SegmentItem(true, "For a Time")])
@@ -35,6 +30,117 @@ struct DeviceHandSection: View {
                 }
             }
             .help("A hand holds the phone and its thumb plays the recording's taps.")
+        } else if Hands.opensLid(model.style) {
+            InspectorSection("Hand", id: "deviceHand", isOn: Binding(
+                get: { model.style.hand != 0 },
+                set: { on in
+                    model.checkpoint()
+                    model.setLaptopHand(on ? Hands.Skin.medium.rawValue : 0)
+                })) {
+                HandSkinRow()
+                InspectorSegmented("Which Hand", selection: $model.style.handLeft,
+                                   items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
+                Toggle("Use the Trackpad", isOn: Binding(get: { model.style.handPointer }, set: { on in
+                    model.checkpoint()
+                    model.setLaptopHand(model.style.hand, trackpad: on)
+                }))
+                    .help("The hand's finger follows the recording's pointer on the trackpad and presses at its clicks. Two fingers push what's scrolled.")
+                if model.handIsOnTrackpad, !model.cameraShowsTrackpad {
+                    Button("Look at the Trackpad") {
+                        model.checkpoint()
+                        model.lookAtTrackpad()
+                    }
+                        .buttonStyle(InspectorPillButtonStyle())
+                        .help("Tilts the camera down: from straight ahead the arm is in front of the screen.")
+                }
+                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and is on the trackpad while the pointer moves, clicks or scrolls.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .help("A hand opens the laptop's lid and works its trackpad.")
+        }
+    }
+}
+
+extension AppModel {
+    /// Whether a hand works the laptop's trackpad in this video: it is on, with something to do.
+    var handIsOnTrackpad: Bool {
+        style.hand != 0 && style.handPointer && Hands.opensLid(style) && (!touches.isEmpty || touches.pointer != nil)
+    }
+
+    /// Whether the camera looks down at the deck, where the hand is.
+    var cameraShowsTrackpad: Bool {
+        let camera = shots.filter { !$0.isDevice }
+        let keyed = camera.flatMap(\.keys).map(\.pitch).min() ?? 0
+        return style.cameraPitchDeg + keyed >= Hands.leastPitch
+    }
+
+    /// Brings the camera to the trackpad: the director's move made again for it, or the scene's camera.
+    func lookAtTrackpad() {
+        if hasDirectorMove, !isLocked(.camera) {
+            direct()
+        } else {
+            Hands.lookAtTrackpad(&style)
+        }
+    }
+
+    private func direct() {
+        let chosen = selectedShot
+        if applyDirector() { selectedShot = chosen.flatMap { id in shots.contains { $0.id == id } ? id : nil } }
+    }
+
+    /// Gives a laptop a hand (0: takes it away), on its trackpad or only to open its lid. The
+    /// camera goes to the trackpad with a hand that is on it, and back without: the director's
+    /// move is made again, or the scene's camera moves. One of the user's own stays as it is.
+    func setLaptopHand(_ skin: UInt32, trackpad: Bool? = nil) {
+        let was = handIsOnTrackpad
+        var s = style
+        s.hand = skin
+        if let trackpad { s.handPointer = trackpad }
+        style = s
+        guard handIsOnTrackpad != was else { return }
+        if hasUntouchedDirectorMove, !isLocked(.camera) {
+            direct()
+        } else if was {
+            Hands.lookBack(&style)
+        } else if !shots.contains(where: { !$0.isDevice }), Hands.cameraIsUntouched(style) {
+            Hands.lookAtTrackpad(&style)
+        }
+    }
+}
+
+private struct HandSkinRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSwatches(title: "Skin", selection: $model.style.hand, items: Hands.Skin.allCases.map {
+            SwatchItem(value: $0.rawValue, name: $0.title, color: Color(.sRGB, red: $0.tone.red / 255, green: $0.tone.green / 255, blue: $0.tone.blue / 255))
+        })
+    }
+}
+
+/// What the hand looks like and which one it is: the same for every time it is in the picture.
+private struct HandLookRows: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        HandSkinRow()
+        // The Duo is held by the half that stays still as it opens: the right one.
+        if model.style.deviceSize != .duo {
+            InspectorSegmented("Holds With", selection: $model.style.handLeft,
+                               items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
+        }
+        if !Hands.thumbReaches(model.style, displayAspect: model.preview.displayAspect) {
+            InspectorSegmented("Taps With", selection: Binding(get: { model.style.handPointer }, set: { ($0 ? Hands.Taps.both : .thumb).apply(to: &model.style) }),
+                               items: [SegmentItem(true, "Finger"), SegmentItem(false, "None")])
+                .help("Held by its side, the thumb stays at the edge: the other hand's finger presses the taps, or they show as ripples only.")
+        } else {
+            InspectorSegmented("Taps With", selection: Binding(get: { Hands.Taps(model.style) }, set: { $0.apply(to: &model.style) }),
+                               items: Hands.Taps.allCases.map { SegmentItem($0, $0.title) })
+                .help("Both: the thumb presses the taps it can reach and the other hand's finger the rest. Thumb: the far ones show as ripples only. Finger: the other hand presses them all.")
         }
     }
 }
@@ -77,7 +183,10 @@ struct HandClipInspector: View {
         if let clip = model.hands.first(where: { $0.id == id }) {
             InspectorSection("Hand", id: "handClip") {
                 HandClipRow(clip: clip, removable: false)
-                Text("The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves. Its skin and which hand it is are in the Device tab.")
+                HandLookRows()
+                Text(model.hands.count > 1
+                     ? "The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves. Its skin and which hand it is are the same each time."
+                     : "The hand reaches in to take the phone, plays the taps made while it holds it, and lets go and leaves.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

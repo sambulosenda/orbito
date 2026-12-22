@@ -147,6 +147,21 @@ final class NewFeaturesTests: XCTestCase {
         XCTAssertEqual(legacyStyle.gradeExposure, 0, accuracy: 0.001)
         XCTAssertEqual(legacyStyle.gradeContrast, 1, accuracy: 0.001)
         XCTAssertEqual(legacyStyle.gradeSaturation, 1, accuracy: 0.001)
+        // (A project from before the keyboard's light looks as it did.)
+        XCTAssertFalse(legacyStyle.keyLightAuto)
+        XCTAssertEqual(legacyStyle.keyLight, 0)
+    }
+
+    func testKeyboardLightIsAutomaticInANewProjectAndSurvivesSaving() throws {
+        func saved(_ s: Style) throws -> Style { try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(s)) }
+        XCTAssertTrue(defaultStyle.keyLightAuto)
+        XCTAssertTrue(try saved(defaultStyle).keyLightAuto)
+        var set = defaultStyle
+        set.keyLightAuto = false
+        set.keyLight = 0.4
+        let back = try saved(set)
+        XCTAssertFalse(back.keyLightAuto)
+        XCTAssertEqual(back.keyLight, 0.4, accuracy: 0.001)
     }
 
     // MARK: - ScreenChrome Renderer

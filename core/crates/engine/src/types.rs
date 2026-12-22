@@ -113,6 +113,10 @@ pub struct Style {
     pub duo_hinge_shade: bool,
     /// A Realistic laptop opens its lid as it enters, from shut (see `laptop::lid_open_at`).
     pub lid_intro: bool,
+    /// How bright a Realistic laptop's keys are lit from under (0..1; see `laptop::key_light`).
+    pub key_light: f32,
+    /// The keys light themselves by how dark the scene is, as a Mac's do: `key_light` is then unused.
+    pub key_light_auto: bool,
     /// The maker's mark on the back of the procedural phone.
     pub device_logo: bool,
     /// The island the recording shows of its own (width, height, middle from the top, as shares
@@ -385,6 +389,8 @@ impl Default for Style {
             duo_fold_deg: 180.0,
             duo_hinge_shade: false,
             lid_intro: true,
+            key_light: 0.0,
+            key_light_auto: true,
             device_logo: true,
             island: [0.0; 3],
             studio: envmap::Studio::Soft,

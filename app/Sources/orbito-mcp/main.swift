@@ -296,9 +296,10 @@ let toolDefinitions: [[String: Any]] = [
                 "bloom_threshold": ["type": "number", "description": "0.5-1.5: how bright a part must be to glow (default about 1)."],
                 "bloom_spread": ["type": "number", "description": "0-1: how far the glow reaches."],
                 "motion_blur": ["type": "number", "description": "0-1: smears fast moves as a camera's shutter does (0 off; 0.5 the default)."],
-                "hand": ["type": "string", "enum": ["none", "light", "medium", "dark"], "description": "A hand holds the phone, in that skin; its thumb plays the recording's taps (3D phones only; none takes it away)."],
-                "hand_left": ["type": "boolean", "description": "The left hand holds it (default the right)."],
+                "hand": ["type": "string", "enum": ["none"] + Hands.Skin.allCases.map { $0.title.lowercased() }, "description": "A hand holds the device, in that skin (fair to deep; none takes it away): 3D phones upright or sideways, iPads and the iPhone Duo. On an upright phone its thumb plays the recording's taps; sideways, on an iPad and on the Duo the other hand's finger does. It holds the Duo by its right half as it opens and shuts, and lets go for tabletop, tent and handheld poses. On a 3D laptop the hand opens the lid: it reaches in when the lid opens from shut (as the laptop enters, or at a lid key), pushes it up and leaves; then its finger works the trackpad, following the recording's pointer and pressing at the clicks (`hand_trackpad`)."],
+                "hand_left": ["type": "boolean", "description": "The left hand holds it, or opens the laptop (default the right; always the right on the Duo)."],
                 "hand_second": ["type": "boolean", "description": "A second hand reaches in to press the taps the thumb can't reach (default true)."],
+                "hand_trackpad": ["type": "boolean", "description": "On a 3D laptop: the hand's finger follows the recording's pointer on the trackpad and presses at the clicks, and two fingers push what's scrolled; it comes and goes with them (default true). With such a hand the camera looks down at the deck, as long as it wasn't moved by hand: the directed move is made again with the whole laptop in every shot, or an untouched camera tilts 28 degrees."],
                 "hand_taps": ["type": "string", "enum": ["both", "thumb", "finger"], "description": "Whose fingers press the taps. both (default): the holding hand's thumb where it reaches, the other hand's finger elsewhere. thumb: the far taps show as ripples only. finger: the other hand presses them all and the holding hand only holds."],
                 "hand_times": ["type": "array", "items": ["type": "array", "items": ["type": "number"]], "description": "When the hand is in the picture: a list of [from, to] in the recording's seconds (each 2 s or more). It reaches in to take the phone at from, and lets go and leaves at to; taps outside those times show as ripples only. An empty list: it holds the phone throughout (the default)."],
                 "vignette_softness": ["type": "number", "description": "0-1: how gradually the vignette sets in (0 a tight edge, 1 from near the middle; 0.5 by default)."],
@@ -367,6 +368,8 @@ let toolDefinitions: [[String: Any]] = [
                 "duo_fold_deg": ["type": "number", "description": "How far the foldable's hinge is open, 0 (shut) to 180 (flat), when the pose's own angle isn't it."],
                 "duo_hinge_shade": ["type": "boolean", "description": "The foldable's screens follow its hinge: the turning half and the cover blur and fall to black towards their free edge by how far it's folded, even held still (off: they soften only while folding)."],
                 "lid_opens": ["type": "boolean", "description": "A Realistic laptop starts shut and swings its lid open as it enters (true by default)."],
+                "key_light": ["type": "number", "description": "A Realistic laptop's keyboard light, 0 (off) to 1: its keys' letters glow white. Giving it turns key_light_auto off."],
+                "key_light_auto": ["type": "boolean", "description": "The keys light up in a dark scene and go out in a bright one, as a Mac's do (on in a new project, off in one made before the light)."],
                 "device_scale": ["type": "number", "description": "The device's size (0.2-1.5; 0.9 fills a 16:9 frame's height)."],
                 "pointer_scale": ["type": "number", "description": "A Mac window recorded in Bezelcut: how big Bezelcut draws its pointer along the path it took (1 the system's size, 1.5 the default, up to 3; 0 hides it). describe_project says whether there is one."],
                 "intro": ["type": "boolean", "description": "An intro card before the video (the app's name, a line under it, its icon)."],
@@ -1259,7 +1262,10 @@ func describeProject(_ p: OpenedProject) -> [String: Any] {
     if f.style.stage != .none { d["stage"] = f.style.stage.id }
     if let scene = f.scene { d["scene"] = ["id": scene.id, "brightness": secs(Double(scene.brightness)), "screen": scene.mainScreen ?? "auto"] as [String: Any] }
     var devDict: [String: Any] = ["size": "\(f.style.deviceSize)", "scale": secs(Double(f.style.deviceScale)), "screen_only": f.style.screenOnly, "flat": f.style.flat]
-    if f.style.deviceSize.isLaptop && !f.style.flat && !f.style.screenOnly { devDict["lid_opens"] = f.style.lidIntro }
+    if f.style.deviceSize.isLaptop && !f.style.flat && !f.style.screenOnly {
+        devDict["lid_opens"] = f.style.lidIntro
+        devDict["key_light"] = f.style.keyLightAuto ? "auto" : Double(f.style.keyLight)
+    }
     if f.style.deviceSize == .duo {
         devDict["duo_pose"] = DuoPose.names.first { $0.1 == f.style.duoPose }?.0 ?? "open"
         devDict["duo_fold_deg"] = secs(Double(f.style.duoFoldDeg))

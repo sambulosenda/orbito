@@ -400,7 +400,13 @@ extension AppModel {
         // camera can go, so before the beats are found).
         let had = shots
         shots.removeAll { !$0.isDevice }
-        let (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
+        var (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
+        // A hand on the laptop's trackpad is off the picture in a close-up of the screen, just as
+        // it clicks: every shot has the whole laptop instead, from over the deck, a little closer
+        // for each click. (A storyboard's shots are framed as its author asked.)
+        let onPad = plan == nil && handIsOnTrackpad && motion != .frontOn
+        if onPad { wide = Set(beats.indices) }
+        let looksDown = style.cameraPitchDeg >= Hands.leastPitch
         guard !beats.isEmpty else {
             shots = had
             return false
@@ -429,7 +435,13 @@ extension AppModel {
             k.pitch = f.pitch
             k.panX = f.panX
             k.panY = f.panY
-            k.blur = f.zoom > 1.05 && !headlineBehind(t) ? 0.35 : 0
+            k.blur = f.zoom > 1.05 && !onPad && !headlineBehind(t) ? 0.35 : 0
+            // (unless the scene's own camera looks down at the deck already)
+            if onPad, !looksDown {
+                k.pitch += Hands.deskPitch - 5 - style.cameraPitchDeg
+                k.zoom /= Hands.deskDistance
+                k.panY += Hands.deskPan
+            }
             k.easing = ease
             if ease == .custom { k.curve = Self.fastOut }
             return k
@@ -582,7 +594,7 @@ extension AppModel {
                     let wide = Framing(zoom: 1, yaw: -14 * sides[i] * turnScale, pitch: 5, panX: 0, panY: 0)
                     cut(to: wide, at: at + (tap - at) / 2, takes: 0.7)
                 }
-                let shot = Framing(zoom: zooms[i], yaw: turns[i] * sides[i] * flat(zooms[i]), pitch: tilts[i] * flat(zooms[i]),
+                let shot = Framing(zoom: onPad ? 1.08 : zooms[i], yaw: turns[i] * sides[i] * flat(zooms[i]), pitch: tilts[i] * flat(zooms[i]),
                                    panX: zooms[i] > 1 ? aims[i].x : 0, panY: zooms[i] > 1 ? aims[i].y : 0)
                 // Into a close-up from a wide framing, every other time: a cut on the action, the
                 // framing changing on the tap itself, as an editor would cut, instead of a move.

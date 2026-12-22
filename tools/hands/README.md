@@ -72,8 +72,14 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
       PY=<Blender>/Contents/Resources/<version>/python/bin/python3.13
       $PY align.py out back back_raw.png back.png 1.5        # and palm
       TONE=108,70,52 $PY project.py out painted_dark back=back.png palm=palm.png thumbside=ts.png littleside=ls.png thumbpad=tp.png
+      $PY mend.py out        # nails and unpainted skin, all three tones, in place; after project.py
       ./look.sh look.jpg SKIN=hand_painted_dark.png
       ./install.sh painted      # out/hand_painted_{light,medium,dark}.png become the app's three skins
+
+  `mend.py` puts right what the paintings leave: a nail's wall painted twice where two of them
+  meet, the middle of the thumb's nail (none sees it), and the fine grain of skin none saw. Where
+  each nail lies is `NAIL_AT` in `texgen.py`, measured off the paintings: with new paintings or a
+  new hand, measure again and re-run `texgen.py`, or the skin round the nails shines like nail.
 
   A painter gives every hand much the same warm mid tone, and marks each knuckle with a dark
   flushed patch. `TONE` (r,g,b) sets the tone the skin's average is brought to: 204,152,124
@@ -85,6 +91,30 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   JPEG (under 2 MB each; a render from them is the PNGs' to 42 dB, nothing to see at any zoom)
   and the detail map's nail channel as a grey PNG beside it. The engine (`hand::picture`) reads
   a `.jpg` first and a `.png` where there is none.
+
+- `shades.py` makes the skins between and beyond the three painted ones (fair, brown, deep) from the
+  app's own JPEGs: the nearest painting with its average brought to another tone. `install.sh` runs it.
+
+- `lid.py` poses the hand that opens a laptop (`lid.txt`), as one does it: palm down, the thumb
+  under the lid's lip at the notch and the fingers flat on top; part of the way up the fingers come
+  off over the edge and the thumb pushes the lid on. Its lines are `point.py`'s, but the hand is
+  aimed by its forearm and `tip` is the middle of the index fingertip's ball. After the hold of a
+  shut lid come six more poses, each after a `pose` line: open round the lip, the holds of a lid
+  open by 15, 30, 45 and 60 degrees, and at ease as it leaves. They are fitted: at each angle the
+  thumb's ball has to be on the lid's face and the fingers' on its back. It prints `HOLD`, the table
+  that `lid_hand.rs` has to have; the engine goes between the poses by the lid's own angle, so hand
+  and lid can't part, and draws the last of the upper arm out longer, the way it already goes: a
+  laptop's picture is wider than an arm.
+
+- `trackpad.py` poses the same hand on the trackpad (`trackpad.txt`, laid out as `lid.txt`): palm
+  down, the index fingertip on the glass, the others resting just over it. Its other poses are the
+  index reaching out, drawn in and raised before a click, the whole hand loose as it comes and
+  goes, and two fingers down to scroll. They are fitted: the engine (`pad_hand.rs`) moves the hand
+  by its index fingertip, so a reach has to be level and a lift straight up, or the palm bobs with
+  every click. `SLOPE`, `ROLL` and `RAISE` are in both files and have to agree. The finger strokes
+  the pad as the recording's pointer moves and lifts to start again where the pointer rests; with
+  no pointer path it goes from click to click. Its joints are listed as `lid.txt`'s are, in the
+  same order, so the hand that opened the lid can turn into this one.
 
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
@@ -142,19 +172,51 @@ In the engine: `HAND=$PWD/tools/hands/out GRIP=held.txt cargo run -p engine --re
 
 In the app: `./install.sh` copies the hand to `app/Resources/Hands` (bundled by
 `scripts/bundle-app.sh`; `ORBITO_HANDS=<folder>` names another). A style's `hand` (0 none, 1 light,
-2 medium, 3 dark), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
-`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. There `grip.txt` (from
-`held.txt`) holds the Pro-sized phones (71.9 x 150 mm) and `grip_max.txt` (from `held_max.txt`)
-the larger ones; the larger hold is fitted with:
+2 medium, 3 dark, 4 fair, 5 brown, 6 deep), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
+`demo-animator-cli --hand fair|light|medium|brown|dark|deep [--hand-left] [--no-second-hand]`. Every phone
+has a hold of its own there (`grip.txt` the Pro's, `grip_<phone>.txt` the others'), made by
+`relax.sh` from two fitted ones in `settled/`: `held.txt` for the Pro-sized phones (71.9 x 150 mm)
+and `held_max.txt` for the larger. `relax.py` slides the index, middle and ring fingertips along
+the phone's edge and bends each differently, pressed on that phone's own width and thickness; the
+seven arrangements are the table in `relax.sh`. The larger hold is fitted with:
 
       <python> grip.py out/hand_r.glb out/grip_max.json 78.0 163.4 8.75 --grid 6 8 --from out/grip.json
 
-**Before running `install.sh`:** `grip.txt`, `grip_max.txt` and `pointer.txt` in
-`app/Resources/Hands` were changed after these scripts last wrote them (a finger under the
-phone's bottom edge, the index finger's pad flat on the glass). `install.sh` overwrites all
-three: keep copies, compare, and run the engine's
-`bundled_grips_support_the_bottom_and_touch_with_the_index_pad` test afterwards.
+`settled/` is what the app ships from: its two holds and `pointer.txt` were changed by eye after
+`out/` was last written (a finger under the phone's bottom edge, the index finger's pad flat on
+the glass). To take up a new fit, copy it there, run `install.sh`, then the engine's `hand::` tests.
+`install.sh` also runs `web.py`, which smooths a burr the scan has between the middle and ring finger.
+Then `seams.py` closes the seams the scan was stitched along: grooves up the index and ring finger (the
+longest 46 mm) that a light from the side drew as cracks in the skin. They are in the mesh, not in the
+painted skins: a render with a blank skin and a blank detail map still has them.
+Last, `arm.py` makes the arm behind the hand again, from the wrist's seam on: the scan has 22 cm of it,
+near enough a tube in a plain drawn skin. The new one is 56 cm with the knob of the ulna, the forearm's
+muscles, an elbow and an upper arm (tables at the top of the file), in skin grown from the painted back
+of the hand, with veins, hairs and a paler inside. It also paints the web of the thumb. It works once on
+a mesh and says so the second time. `ONLY=medium` does one tone. `out/` is older than the last repairs to
+the nails, which are only in the app's pictures: to change the arm alone, give it those (`git show` the
+mesh, the three painted skins, `hand_detail.jpg` and `hand_detail_a.png` from before the arm, into a
+folder), not `out/`.
 
 The files are 15 MB (9.8 MB under the DMG's LZMA: the pictures 6.6, the mesh 3.7 of its 9),
 which takes a 21 MB DMG past the site's 25 MiB limit for one file.
 `look.sh <out.jpg>` renders three fixed views side by side, to judge the skin by eye.
+
+- `side.sh` writes the holds by a device's side edge (20 s, six at a time): `side*.txt`, each phone
+  turned on its side, and `tablet_*.txt`, the iPads both ways round. `side.py` seats a fitted hold
+  on another device's size, presses the five fingertips on its faces and fits the hand that lets go.
+  The two it starts from are in `settled/`, from `grip.py`, whose `LIE` is the way the thumb lies:
+
+      SEAT="24,-0.70,6,2" TAP_TIPS="82,60,-10, 74,40,-6, 78,20,-6, 92,-5,0" ARM_TO="0.70,-0.70,-0.15" LIE="-0.75,0.65,0" REST="46,-24,10.5" \
+        ROLL="-30,60" TILT="-60,60" STARTS=2 TRIES=3500 $PY grip.py out/hand_r.glb out/side.json 150 71.9 8.75 --taps --grid 0 0
+      SEAT="20,-0.10,2,3" TAP_TIPS="142.9,164.6,-8.55, 134.9,142.64,-6, 138.9,119.64,-6, 154.9,98.64,-8.55" ARM_TO="0.75,-0.64,-0.15" LIE="-0.7,0.7,0" \
+        REST="44,-24,8.55" ROLL="-30,60" TILT="-60,60" STARTS=2 TRIES=3000 $PY grip.py out/hand_r.glb out/tablet.json 214.9 281.6 5.1 --taps --grid 0 0
+
+- `duo.sh` writes the Duo's (20 s): `duo.txt`, a hand on its right half, and `duo_tall.txt`, open and
+  turned a quarter. In `duo.txt` the hold has the thumb on the inner screen, `taps` has it on the
+  cover of the shut phone, and `between` has it out beside the edge, where `duo.py` fits it clear of
+  the other half as that comes over (`duo::thumb_over` times it).
+
+None of these holds has thumb cells: the thumb rests, and the other hand's finger presses the taps.
+The engine's tests check them all: fingertips on the device, and no more than 3 mm of flesh in it,
+held, folding and letting go.

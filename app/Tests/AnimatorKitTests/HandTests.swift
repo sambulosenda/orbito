@@ -26,7 +26,33 @@ final class HandTests: XCTestCase {
         XCTAssertNil(json["handLeft"])
         XCTAssertNil(json["handPointer"])
         // A skin that doesn't exist is the last that does.
-        XCTAssertEqual(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 9}"#.utf8)).hand, 3)
+        XCTAssertEqual(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 9}"#.utf8)).hand, 6)
+    }
+
+    /// Every skin has a picture, keeps its number, and the first three keep the ones old projects have.
+    func testEverySkinIsThere() throws {
+        let folder = try XCTUnwrap(Hands.folder)
+        XCTAssertEqual([Hands.Skin.light, .medium, .dark].map(\.rawValue), [1, 2, 3])
+        XCTAssertEqual(Set(Hands.Skin.allCases.map(\.rawValue)), Set(1...6))
+        for skin in Hands.Skin.allCases {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("hand_\(skin.title.lowercased()).jpg").path), skin.title)
+            var style = defaultStyle
+            style.hand = skin.rawValue
+            XCTAssertEqual(try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style)).hand, skin.rawValue)
+        }
+    }
+
+    /// The Duo can be held; only an upright phone's holding thumb presses taps.
+    func testWhatCanBeHeld() {
+        var style = defaultStyle
+        XCTAssertTrue(Hands.thumbReaches(style, displayAspect: 0.46))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 2.17))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 0.75))
+        style.deviceSize = .duo
+        XCTAssertTrue(Hands.holds(style))
+        XCTAssertFalse(Hands.thumbReaches(style, displayAspect: 0.46))
+        style.flat = true
+        XCTAssertFalse(Hands.holds(style))
     }
 
     /// Whose fingers press the taps is kept with the project, and written only when it isn't the usual.
@@ -105,7 +131,9 @@ final class HandTests: XCTestCase {
         XCTAssertTrue(Hands.holds(style))
         style.deviceSize = .laptop
         XCTAssertFalse(Hands.holds(style))
+        XCTAssertTrue(Hands.opensLid(style))
         style.deviceSize = .pro
+        XCTAssertFalse(Hands.opensLid(style))
         style.flat = true
         XCTAssertFalse(Hands.holds(style))
         style.flat = false
@@ -114,15 +142,15 @@ final class HandTests: XCTestCase {
     }
 
     /// The tool draws the hand beside the phone, each skin its own, the left hand on the other
-    /// side; and a laptop gets none.
+    /// side; and a laptop's opens its lid and is gone.
     func testTheToolDrawsTheHand() async throws {
         try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
         let folder = try scratchFolder(self)
         let clip = folder.appendingPathComponent("clip.mp4")
-        try await writeVideo(width: 1206, height: 2622, to: clip)
-        func still(_ name: String, _ extra: [String]) throws -> URL {
+        try await writeVideo(width: 1206, height: 2622, seconds: 5, to: clip)
+        func still(_ name: String, _ extra: [String], at time: String = "0.4") throws -> URL {
             let out = folder.appendingPathComponent(name + ".png")
-            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", "0.4"] + extra)
+            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", time] + extra)
             XCTAssertEqual(run.status, 0, run.output)
             return out
         }
@@ -133,10 +161,30 @@ final class HandTests: XCTestCase {
         XCTAssertGreaterThan(try difference(plain, light), 0.01, "no hand is drawn")
         XCTAssertGreaterThan(try difference(light, dark), 0.003, "the skins look the same")
         XCTAssertGreaterThan(try difference(light, left), 0.01, "the left hand is the right one")
-        let laptop = try still("laptop", ["--device-size", "laptop"])
-        let laptopHand = try still("laptop-hand", ["--device-size", "laptop", "--hand", "light"])
-        XCTAssertLessThan(try difference(laptop, laptopHand), 0.0005, "a hand holds a laptop")
+        let laptop = ["--device-size", "laptop"], hand = laptop + ["--hand", "light"]
+        XCTAssertGreaterThan(try difference(still("laptop", laptop, at: "0.65"), still("laptop-hand", hand, at: "0.65")), 0.01, "no hand opens the lid")
+        XCTAssertLessThan(try difference(still("open", laptop, at: "4"), still("open-hand", hand, at: "4")), 0.0005, "the hand stays")
+        // With clicks to make, it is on the trackpad for them, unless it is to open the lid only.
+        let log = folder.appendingPathComponent("taps.json")
+        try Data(#"[{"t":3.9,"x":0.5,"y":0.5,"phase":"began"},{"t":4.1,"x":0.5,"y":0.5,"phase":"ended"}]"#.utf8).write(to: log)
+        let clicks = ["--taps", log.path]
+        let bare = try still("click", laptop + clicks, at: "4")
+        XCTAssertGreaterThan(try difference(bare, still("click-hand", hand + clicks, at: "4")), 0.01, "no hand is on the trackpad")
+        XCTAssertLessThan(try difference(bare, still("click-lid", hand + clicks + ["--no-trackpad"], at: "4")), 0.0005, "it only opens the lid")
         let bad = try runCLI([clip.path, folder.appendingPathComponent("o.png").path, "--hand", "green"])
         XCTAssertEqual(bad.status, 2)
+    }
+
+    func testTheCameraLooksAtTheTrackpadAndBack() {
+        var s = defaultStyle
+        XCTAssertTrue(Hands.cameraIsUntouched(s))
+        Hands.lookAtTrackpad(&s)
+        XCTAssertGreaterThan(s.cameraPitchDeg, 15)
+        XCTAssertFalse(Hands.cameraIsUntouched(s))
+        Hands.lookBack(&s)
+        XCTAssertTrue(Hands.cameraIsUntouched(s))
+        s.cameraPitchDeg = 40
+        Hands.lookBack(&s)
+        XCTAssertEqual(s.cameraPitchDeg, 40, "a camera of the user's own stays")
     }
 }

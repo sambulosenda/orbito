@@ -289,6 +289,37 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         }
     }
 
+    /// With a hand on a laptop's trackpad the director keeps the deck in every shot; without it
+    /// goes back to close-ups, and a camera the user moved is left alone.
+    func testTheCameraFollowsTheTrackpadHand() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let model = try await makeLoadedModel(duration: 12, width: 1512, height: 982)
+        model.style.deviceSize = .laptop
+        model.touches = TouchSet(tracks: [TouchSet.tap(at: 3, x: 0.3, y: 0.25), TouchSet.tap(at: 7, x: 0.7, y: 0.75)])
+        model.applyDirector()
+        func keys() -> [CameraKeyframe] { model.shots.first { !$0.isDevice }?.keys ?? [] }
+        XCTAssertGreaterThan(keys().map(\.zoom).max() ?? 0, 1.2, "close-ups of the clicks")
+        model.setLaptopHand(2)
+        XCTAssertTrue(model.handIsOnTrackpad && model.cameraShowsTrackpad)
+        XCTAssertLessThan(keys().map(\.zoom).max() ?? 9, 1.1, "the whole laptop, always")
+        XCTAssertGreaterThan(keys().map(\.pitch).min() ?? 0, 15)
+        model.setLaptopHand(2, trackpad: false)
+        XCTAssertGreaterThan(keys().map(\.zoom).max() ?? 0, 1.2, "only the lid: close-ups again")
+        // Moved by hand: it stays.
+        let i = try XCTUnwrap(model.shots.firstIndex { !$0.isDevice })
+        model.shots[i].keys[1].yaw += 5
+        let own = model.shots
+        model.setLaptopHand(2, trackpad: true)
+        XCTAssertEqual(model.shots, own)
+        // No moves at all: the scene's camera goes there and back.
+        model.setLaptopHand(0)
+        model.shots.removeAll()
+        model.setLaptopHand(2)
+        XCTAssertEqual(model.style.cameraPitchDeg, Hands.deskPitch)
+        model.setLaptopHand(0)
+        XCTAssertTrue(Hands.cameraIsUntouched(model.style))
+    }
+
     func testUltra4OverBridge() async throws {
         let model = try await makeLoadedModel(width: 422, height: 514)
         AgentBridge.shared.testModels = [model]
@@ -317,6 +348,7 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
             "height": 900,
             "device_color": "#22AA55",
             "hide_notch": true,
+            "key_light": 0.7,
             "screen_sharpen": 0.9,
             "exposure": 0.5,
             "contrast": 1.2,
@@ -338,6 +370,8 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertTrue(model.style.customFinish)
         XCTAssertEqual(model.style.customFinishColor.g, 0xAA / 255.0, accuracy: 0.01)
         XCTAssertTrue(model.style.hideNotch)
+        XCTAssertFalse(model.style.keyLightAuto, "a level of its own takes over")
+        XCTAssertEqual(model.style.keyLight, 0.7, accuracy: 0.01)
         XCTAssertEqual(model.style.screenSharpen, 0.9, accuracy: 0.01)
         XCTAssertEqual(model.style.gradeExposure, 0.5, accuracy: 0.01)
         XCTAssertEqual(model.style.gradeContrast, 1.2, accuracy: 0.01)

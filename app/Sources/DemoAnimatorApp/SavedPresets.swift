@@ -69,6 +69,8 @@ extension Style {
         watchBand = o.watchBand
         deviceLogo = o.deviceLogo
         lidIntro = o.lidIntro
+        keyLight = o.keyLight
+        keyLightAuto = o.keyLightAuto
         studio = o.studio
         envIntensity = o.envIntensity
         envYawDeg = o.envYawDeg

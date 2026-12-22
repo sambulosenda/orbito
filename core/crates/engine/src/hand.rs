@@ -38,6 +38,8 @@ pub struct HandModel {
     indices: Vec<u32>,
     /// The mesh with its knuckles' folds let out (see `HandModel::let_out`), made when first posed.
     let_out: std::sync::OnceLock<Vec<(Vec3, Vec3)>>,
+    /// The vertices of each finger's end (see `HandModel::tip`).
+    tips: std::sync::OnceLock<[Vec<u32>; 5]>,
 }
 
 /// A knuckle whose joint is bent, in the hand's own space at rest (metres): where the joint is,
@@ -150,6 +152,7 @@ impl Taut {
             .map(|k| {
                 let d = p - k.head;
                 let along = d.dot(k.axis);
+                if along.abs() >= k.reach { return 0.0; }
                 let off = (d - k.axis * along).length();
                 // Use the position around the bone. A wrinkle's normals can point in
                 // opposite directions on its two sides even when both are stretched.
@@ -237,12 +240,13 @@ impl std::fmt::Debug for HandModel {
 }
 
 /// A device's body as a hand's skin meets it, in the device's units: half its width, height and
-/// depth, the radius of its corners (seen from the front), and the height of its middle.
+/// depth, the radius of its corners (seen from the front), and how far up and out its middle is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
     pub half: Vec3,
     pub corner: f32,
     pub centre_y: f32,
+    pub centre_z: f32,
 }
 
 impl Body {
@@ -250,6 +254,9 @@ impl Body {
     /// sides, and just off its faces (skin on a face exactly would flicker against it).
     const SIDE: f32 = 0.5;
     const FACE: f32 = 0.2;
+    /// Flesh gives before it is pressed flat: within this many millimetres of the surface, to
+    /// either side of it, skin is eased off it, so that a pad spreads where it meets the device.
+    const GIVE: f32 = 1.4;
 
     /// Where skin at `p` lies once the body is in its way. A grip is fitted with the fingertips
     /// and the ball of the thumb a little way into the device, as flesh that presses on it;
@@ -259,20 +266,23 @@ impl Body {
     pub fn pressed(&self, p: Vec3, mm: f32) -> Vec3 {
         let (side, face) = (Self::SIDE * mm, Self::FACE * mm);
         let r = self.corner.min(self.half.x).min(self.half.y);
-        let (x, y) = (p.x, p.y - self.centre_y);
+        let (x, y, z) = (p.x, p.y - self.centre_y, p.z - self.centre_z);
         // How far outside the body's outline (a rectangle with round corners) and its faces.
         let q = Vec2::new(x.abs() - (self.half.x - r), y.abs() - (self.half.y - r));
         let out_xy = q.max(Vec2::ZERO).length() + q.x.max(q.y).min(0.0) - r;
-        let out_z = p.z.abs() - self.half.z;
-        if out_xy >= side || out_z >= face {
+        let out_z = z.abs() - self.half.z;
+        let (by_face, by_side, give) = (face - out_z, side - out_xy, Self::GIVE * mm);
+        let deep = by_face.min(by_side);
+        if deep <= -give {
             return p;
         }
-        if face - out_z <= side - out_xy {
-            return Vec3::new(p.x, p.y, (self.half.z + face).copysign(p.z));
+        let out = if deep >= give { deep } else { (deep + give) * (deep + give) / (4.0 * give) };
+        if by_face <= by_side {
+            return Vec3::new(p.x, p.y, p.z + out.copysign(z));
         }
         // Out through the side: straight out of a straight edge, along the radius of a corner.
         let way = if q.x > 0.0 && q.y > 0.0 { q.normalize() } else if q.x > q.y { Vec2::X } else { Vec2::Y };
-        let push = way * (side - out_xy);
+        let push = way * out;
         Vec3::new(x + push.x.copysign(x), y + push.y.copysign(y) + self.centre_y, p.z)
     }
 }
@@ -302,6 +312,8 @@ pub struct Grip {
     /// reaches in to take the device closes from this one, and one that leaves opens to it
     /// before it is carried off (see `Grip::pose`).
     pub free: Option<Box<Grip>>,
+    /// The spot of the thumb's pad that presses, in its end joint's space (see `Grip::pad`).
+    pad: std::sync::OnceLock<Option<Vec3>>,
 }
 
 /// The holding hand at one moment.
@@ -315,16 +327,18 @@ pub struct Held {
     pub slide: Vec2,
     /// How far it is from holding at all (see `away`): 0 holding, 1 out of the picture.
     pub away: f32,
+    /// How far its grip has eased while it only holds (see `easing`): 0 as fitted, 1 at its loosest.
+    pub loose: f32,
 }
 
 impl Held {
-    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO, away: 0.0 };
+    pub const REST: Held = Held { shift: 0.0, thumb: None, slide: Vec2::ZERO, away: 0.0, loose: 0.0 };
 
     /// Rounded, to tell whether the hand has moved since it was last skinned.
-    pub fn key(&self) -> [[i32; 4]; 4] {
+    pub fn key(&self) -> [[i32; 4]; 5] {
         let q = |i: usize| self.thumb.map_or([i32::MAX; 4], |t| t[i].to_array().map(|v| (v * 20000.0).round() as i32));
         let n = |v: f32| (v * 20000.0).round() as i32;
-        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), n(self.away)]]
+        [q(0), q(1), q(2), [n(self.shift), n(self.slide.x * 50.0), n(self.slide.y * 50.0), n(self.away)], [(self.loose * 1000.0).round() as i32, 0, 0, 0]]
     }
 }
 
@@ -354,17 +368,42 @@ fn mix(a: &Reach, b: &Reach, k: f32) -> Reach {
     (blend(&a.0, &b.0, k), a.1.lerp(b.1, k))
 }
 
+/// From `a` to `b`, `x` of the way in time: the thumb goes from its base and the tip follows, as
+/// a limb moves, in place of every joint starting and stopping together.
+fn reach(a: &Reach, b: &Reach, x: f64) -> Reach {
+    let k = |lag: f64| ease((x - lag) / 0.88);
+    let turned = |i: usize, k: f32| blend(&a.0, &b.0, k)[i];
+    ([turned(0, k(0.0)), turned(1, k(0.06)), turned(2, k(0.12))], a.1.lerp(b.1, k(0.0)))
+}
+
+/// How high the thumb lifts on its way between its rest beside the device and the glass
+/// (radians, at its base), and how much of that it does `out` of the way over: up first, over
+/// the edge, and down as it arrives.
+const OVER_EDGE: f32 = 0.37;
+const RISE_BY: f64 = 0.18;
+fn hump(out: f32) -> f32 {
+    ease(out as f64 / RISE_BY) * (1.0 - ease((out as f64 - 0.3) / 0.7))
+}
+
 /// A thumb within this many millimetres of a point is taken to reach it.
 const REACH_MM: f32 = 5.0;
-/// How far from a fitted point the thumb still presses, in screen heights.
-const NEAR: f32 = 0.11;
+/// How far from a fitted point the thumb still presses, in screen heights (the points are fitted
+/// 0.077 by 0.125 apart), and how far it goes on following a finger that moves.
+const NEAR: f32 = 0.076;
+const FOLLOW: f32 = 0.11;
+/// The furthest (mm) the hand slides in over the device for a touch: any further and its palm
+/// goes into the device's edge. A touch that needs more is the other hand's, and a finger that
+/// moves on past there is followed no further.
+const INWARD: f32 = 7.2;
+/// A phone's screen is this much of its height.
+const SCREEN: f32 = 0.966;
 /// The thumb sets off this long before a touch, is over the point this long before it, and
 /// takes this long to lift and to go home.
-const APPROACH: f64 = 0.34;
+const APPROACH: f64 = 0.48;
 const PRESS: f64 = 0.06;
 const LIFT: f64 = 0.10;
 const LINGER: f64 = 0.22;
-const HOME: f64 = 0.42;
+const HOME: f64 = 0.52;
 /// The shift to the typing grip takes this long, is done this long before the thumb sets off,
 /// and starts back this long after the last touch; touches this close together are typed
 /// without shifting back between them.
@@ -394,12 +433,27 @@ fn glide(x: f64) -> f32 {
 /// From `a` to `b` bending towards `m`.
 /// A hand reaches in over this long from the start of a time it is in the picture for, and
 /// leaves over this long before its end.
-pub const REACH_IN: f64 = 0.85;
-pub const REACH_OUT: f64 = 0.75;
+pub const REACH_IN: f64 = 1.0;
+pub const REACH_OUT: f64 = 0.8;
 /// The share of that it spends closing on the device (or letting go of it), and how far off it
 /// comes from (metres): out of any picture the device fills.
 const LET_GO: f32 = 0.45;
 const OFF: f32 = 0.6;
+/// How far it is turned about its forearm when it is that far off (radians): a hand comes
+/// in part way to palm up and rolls onto what it takes.
+const ROLL: f32 = 0.35;
+
+/// How open a joint of a hand `away` is: 1 let go, 0 closed on the device. The palm meets the
+/// device first; then the fingers close on it one after another, the little finger to the
+/// index and last the thumb, each from its knuckle to its tip.
+fn opened(away: f32, joint: Option<(u8, u8)>) -> f32 {
+    const EACH: f32 = 0.24;         // the share of the way in that one of them takes
+    let last = match joint {        // when it is done, as `away`
+        None => LET_GO - EACH,
+        Some((finger, along)) => (LET_GO - EACH) * 0.8 * if finger == 1 { 0.12 } else { (finger - 1) as f32 / 4.0 } - (along - 1) as f32 * 0.008,
+    };
+    glide(((away - last.max(0.0)) / EACH) as f64)
+}
 
 /// How far the hands are from the device at `t`: 0 there, 1 out of the picture. `spans` are the
 /// times they are in the picture for, each from, to; with none they are always there.
@@ -444,7 +498,7 @@ impl Grip {
     /// the lines are the typing grip's, after `between` the half-way hand's and after `free`
     /// the hand's that has let go (`regrip.py`).
     pub fn parse(text: &str) -> Result<Self, String> {
-        let blank = || Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new(), thumb: Vec::new(), taps: None, between: None, free: None };
+        let blank = || Grip { device_in_hand: Mat4::IDENTITY, device_height: 0.0, rotations: Vec::new(), thumb: Vec::new(), taps: None, between: None, free: None, pad: Default::default() };
         let mut done: Vec<(&str, Grip)> = Vec::new();
         let (mut part, mut grip) = ("", blank());
         for line in text.lines() {
@@ -514,6 +568,10 @@ impl Grip {
     /// its height): touching and lifted, or None where it can't reach. Blended from the fitted
     /// points round it, nearest counting most.
     pub fn thumb_at(&self, at: [f32; 2], aspect: f32) -> Option<(Reach, Reach)> {
+        self.thumb_within(NEAR, INWARD, at, aspect)
+    }
+
+    fn thumb_within(&self, reach: f32, inward: f32, at: [f32; 2], aspect: f32) -> Option<(Reach, Reach)> {
         let mut near: Vec<(f32, &ThumbCell)> = self
             .thumb
             .iter()
@@ -522,18 +580,61 @@ impl Grip {
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (d0, first) = *near.first()?;
-        if d0 > NEAR {
+        if d0 > reach {
             return None;
         }
         let (mut touching, mut lifted, mut slide, mut total) = (first.touching, first.lifted, first.slide, 0.0f32);
+        let (mut on, mut miss) = (Vec2::ZERO, 0.0f32);
         for (d, c) in near.iter().take(4) {
             let w = 1.0 / (d * d + 1e-4);
             total += w;
             touching = blend(&touching, &c.touching, w / total);
             lifted = blend(&lifted, &c.lifted, w / total);
             slide = slide.lerp(c.slide, w / total);
+            on = on.lerp(self.on_screen(c.at, aspect), w / total);
+            miss += (c.miss - miss) * w / total;
+        }
+        // Where the hand has to slide to for it, near enough (`aimed` does it to the point).
+        if (slide.x + self.on_screen(at, aspect).x - on.x) * 1000.0 - miss < -inward {
+            return None;
         }
         Some(((touching, slide), (lifted, slide)))
+    }
+
+    /// The thumb's end joint, in the device's space (metres), with its joints as `thumb`.
+    fn thumb_end(&self, model: &HandModel, thumb: [Quat; 3]) -> Option<Mat4> {
+        let tip = model.joints.iter().position(|j| j.name == THUMB[2])?;
+        Some(self.device_in_hand.inverse() * model.globals(&self.with_thumb(Some(thumb)))[tip])
+    }
+
+    /// A point of the screen from the device's middle, right and up, in metres.
+    fn on_screen(&self, at: [f32; 2], aspect: f32) -> Vec2 {
+        Vec2::new((at[0] - 0.5) * aspect, 0.5 - at[1]) * self.device_height * SCREEN
+    }
+
+    /// The spot of its pad the thumb was fitted to press with, in its end joint's space: where
+    /// the fitted points are, from the thumb that is on them.
+    fn pad(&self, model: &HandModel, aspect: f32) -> Option<Vec3> {
+        *self.pad.get_or_init(|| {
+            let spots: Vec<Vec3> = self.thumb.iter().filter(|c| c.miss < 0.6).filter_map(|c| {
+                let glass = (self.on_screen(c.at, aspect) - c.slide).extend(0.0042);
+                Some(self.thumb_end(model, c.touching)?.inverse().transform_point3(glass))
+            }).collect();
+            (!spots.is_empty()).then(|| spots.iter().sum::<Vec3>() / spots.len() as f32)
+        })
+    }
+
+    /// `thumb_within`, on the touch: between the fitted points and past the last of them the
+    /// blended thumb comes down some way off, and the hand slides along the device by that much.
+    fn aimed(&self, model: &HandModel, reach: f32, inward: f32, at: [f32; 2], aspect: f32) -> Option<(Reach, Reach)> {
+        let (mut touching, mut lifted) = self.thumb_within(reach, inward, at, aspect)?;
+        if let (Some(pad), Some(end)) = (self.pad(model, aspect), self.thumb_end(model, touching.0)) {
+            let off = self.on_screen(at, aspect) - end.transform_point3(pad).truncate() - touching.1;
+            touching.1 += off;
+            touching.1.x = touching.1.x.max(-INWARD / 1000.0);
+            lifted.1 = touching.1;
+        }
+        Some((touching, lifted))
     }
 
     /// The grip whose thumb plays the touches: the typing grip, or this one where there is none.
@@ -549,7 +650,7 @@ impl Grip {
         let playing = |g: &Grip| g.thumb_playing(model, tracks, t, aspect, left).map_or((None, Vec2::ZERO), |(joints, slide)| (Some(joints), slide));
         let Some(taps) = &self.taps else {
             let (thumb, slide) = playing(self);
-            return Held { shift: 0.0, thumb, slide, away: 0.0 };
+            return Held { shift: 0.0, thumb, slide, away: 0.0, loose: 0.0 };
         };
         let place = |p: [f32; 2]| if left { [1.0 - p[0], p[1]] } else { p };
         let mut mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && taps.thumb_at(place(tr.position(tr.begin())), aspect).is_some()).collect();
@@ -568,7 +669,7 @@ impl Grip {
             shift = shift.max(there.min(1.0 - glide((t - last - SHIFT_STAY) / SHIFT)));
         }
         let (thumb, slide) = if shift >= 1.0 { playing(taps) } else { (None, Vec2::ZERO) };
-        Held { shift, thumb, slide, away: 0.0 }
+        Held { shift, thumb, slide, away: 0.0, loose: 0.0 }
     }
 
     /// Where the hand is for `held` and how its joints are turned: the hand's space to the
@@ -578,25 +679,34 @@ impl Grip {
     /// let go of it: open, and off along its forearm the further away it is.
     pub fn pose(&self, model: &HandModel, held: Held) -> (Mat4, Vec<(String, Quat)>) {
         let (placed, mut rotations) = self.gripped(model, held);
+        // An easing hand opens a little of the way to one that has let go: off the device, never into it.
+        if let Some(free) = self.free.as_ref().filter(|_| held.loose > 0.0) {
+            for (name, q) in &mut rotations {
+                if let (Some((finger, _)), Some((_, open))) = (finger_joint(name), free.rotations.iter().find(|(n, _)| n == name)) {
+                    *q = q.slerp(*open, held.loose * if finger == 1 { LOOSE_THUMB } else { LOOSE_FINGERS });
+                }
+            }
+        }
         if held.away <= 0.0 {
             return (placed, rotations);
         }
         let wrist = model.wrist();
         let (mut r, mut p) = (Quat::from_mat4(&placed).normalize(), placed.transform_point3(wrist));
         if let Some(free) = &self.free {
-            let open = glide((held.away / LET_GO) as f64);
+            let open = opened(held.away, None);
             let rest = |name: &str| model.joints.iter().find(|j| j.name == name).map_or(Quat::IDENTITY, |j| j.rotation);
             let turn = |list: &[(String, Quat)], name: &str| list.iter().find(|(n, _)| n == name).map_or_else(|| rest(name), |(_, q)| *q);
             let mut names: Vec<&String> = rotations.iter().chain(&free.rotations).map(|(n, _)| n).collect();
             names.sort();
             names.dedup();
-            rotations = names.into_iter().map(|name| (name.clone(), turn(&rotations, name).slerp(turn(&free.rotations, name), open))).collect();
+            rotations = names.into_iter().map(|name| (name.clone(), turn(&rotations, name).slerp(turn(&free.rotations, name), opened(held.away, finger_joint(name))))).collect();
             let to = free.device_in_hand.inverse();
             r = r.slerp(Quat::from_mat4(&to).normalize(), open);
             p = p.lerp(to.transform_point3(wrist), open);
         }
         let go = ((held.away - LET_GO * 0.5) / (1.0 - LET_GO * 0.5)).clamp(0.0, 1.0);
         p += r * model.arm() * (go * go * OFF);
+        r = r * Quat::from_axis_angle(model.arm(), go * go * ROLL);
         (Mat4::from_rotation_translation(r, p - r * wrist), rotations)
     }
 
@@ -634,6 +744,18 @@ impl Grip {
         (Mat4::from_rotation_translation(r, p - r * wrist), rotations)
     }
 
+    /// The thumb's base joint turned a further `angle` up off the glass from `at`.
+    fn raised(&self, model: &HandModel, at: &Reach, angle: f32) -> Quat {
+        let find = |name: &str| model.joints.iter().position(|j| j.name == name);
+        let (Some(base), Some(tip)) = (find(THUMB[0]), find(THUMB[2])) else { return at.0[0] };
+        let globals = model.globals(&self.with_thumb(Some(at.0)));
+        let to_device = self.device_in_hand.inverse();
+        let along = to_device.transform_vector3((globals[tip].w_axis - globals[base].w_axis).truncate());
+        let parent = model.joints[base].parent.map_or(Mat4::IDENTITY, |p| globals[p]);
+        let axis = (to_device * parent).inverse().transform_vector3(along.cross(Vec3::Z)).normalize_or_zero();
+        if axis == Vec3::ZERO { at.0[0] } else { (Quat::from_axis_angle(axis, angle) * at.0[0]).normalize() }
+    }
+
     /// The thumb at `t` as it plays the touches it can reach (times and places as the touches',
     /// `t` in their seconds): it leaves its rest in time to be over each one, presses for as
     /// long as the finger was down, following it if it moved, lifts, and goes home unless the
@@ -643,19 +765,21 @@ impl Grip {
         let rest: Reach = (self.thumb_rest(model), Vec2::ZERO);
         // The touches the thumb takes: those that start where it reaches.
         let mine: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty() && self.thumb_at(place(tr.position(tr.begin())), aspect).is_some()).collect();
-        let pose = |tr: &TouchTrack, at: f64| self.thumb_at(place(tr.position(at)), aspect).or_else(|| self.thumb_at(place(tr.position(tr.begin())), aspect));
+        let pose = |tr: &TouchTrack, at: f64| self.aimed(model, FOLLOW, f32::MAX, place(tr.position(at)), aspect).or_else(|| self.aimed(model, FOLLOW, f32::MAX, place(tr.position(tr.begin())), aspect));
         // Where the thumb is after the last touch that began by now, were no other to come.
         let before = mine.iter().filter(|tr| tr.begin() <= t).max_by(|a, b| a.begin().total_cmp(&b.begin()));
         let mut now = rest;
+        let mut out = 0.0f32;           // how far it is from its rest to over the glass
         let mut busy = false;
         if let Some(tr) = before {
             if let Some((touching, lifted)) = pose(tr, t.min(tr.end())) {
                 let since = t - tr.end();
                 if since <= 0.0 {
-                    (now, busy) = (touching, true);
+                    (now, out, busy) = (touching, 1.0, true);
                 } else if since < LIFT + LINGER + HOME {
+                    let home = (since - LIFT - LINGER) / HOME;
                     let up = mix(&touching, &lifted, ease(since / LIFT));
-                    (now, busy) = (mix(&up, &rest, ease((since - LIFT - LINGER) / HOME)), true);
+                    (now, out, busy) = (reach(&up, &rest, home), 1.0 - ease(home), true);
                 }
             }
         }
@@ -665,10 +789,15 @@ impl Grip {
             let until = tr.begin() - t;
             if until < APPROACH && !before.is_some_and(|b| t <= b.end()) {
                 if let Some((touching, lifted)) = pose(tr, tr.begin()) {
-                    let over = mix(&now, &lifted, ease((APPROACH - until) / (APPROACH - PRESS)));
+                    let go = (APPROACH - until) / (APPROACH - PRESS);
+                    let over = reach(&now, &lifted, go);
+                    out += (1.0 - out) * ease(go);
                     (now, busy) = (mix(&over, &touching, ease((PRESS - until) / PRESS)), true);
                 }
             }
+        }
+        if out < 1.0 {
+            now.0[0] = self.raised(model, &now, OVER_EDGE * hump(out));
         }
         busy.then_some(now)
     }
@@ -683,13 +812,16 @@ pub struct Pointer {
     pub axis: Vec3,
     pub pad: Vec3,
     pub rotations: Vec<(String, Quat)>,
+    /// Other poses of the same hand, for one that moves its fingers (`lid_hand`): the joints in
+    /// each, in the order of the file's `pose` lines.
+    pub poses: Vec<Vec<(String, Quat)>>,
 }
 
 impl Pointer {
     /// From the text `tools/hands/point.py` writes: `tip`, `axis` and `pad` lines of three
-    /// numbers, then `joint` lines as a grip's.
+    /// numbers, then `joint` lines as a grip's. A `pose` line starts the joints of another pose.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new() };
+        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new(), poses: Vec::new() };
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let Some(kind) = words.next() else { continue };
@@ -699,7 +831,8 @@ impl Pointer {
                 ("tip", 3) => p.tip = Vec3::new(n[0], n[1], n[2]),
                 ("axis", 3) => p.axis = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
                 ("pad", 3) => p.pad = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
-                ("joint", 4) => p.rotations.push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
+                ("pose", 0) => p.poses.push(Vec::new()),
+                ("joint", 4) => p.poses.last_mut().unwrap_or(&mut p.rotations).push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
                 _ => return Err(format!("not a pointer line: {line}")),
             }
         }
@@ -708,6 +841,16 @@ impl Pointer {
         }
         Ok(p)
     }
+}
+
+/// A moving hand's joints: those of a file, `to` how far to each of its other poses (the wrist's
+/// first and then each finger's), and, while it `turning`s into another file's, that one's and
+/// how far. The two files' joints are in one order.
+#[derive(Clone, Copy, Debug)]
+pub struct Pointing<'a> {
+    pub of: &'a Pointer,
+    pub to: &'a [[f32; 6]],
+    pub turning: Option<(&'a Pointer, &'a [[f32; 6]], f32)>,
 }
 
 /// Where the pointing hand is at one moment.
@@ -719,6 +862,58 @@ pub struct PointerPose {
     pub lift: f32,
     /// How far it has drawn back out of the picture: 0 here, 1 gone.
     pub away: f32,
+    /// How hard the fingertip presses the glass: 0 touching, 1 its pad squashed as far as a tap does.
+    pub press: f32,
+}
+
+/// How much of the way to an open hand the thumb and the fingers ease at the most.
+const LOOSE_THUMB: f32 = 0.16;
+const LOOSE_FINGERS: f32 = 0.025;
+
+/// A slow wander about 0, within -1 to 1, that doesn't come round again in a clip's time.
+pub(crate) fn wander(t: f64, seed: f64) -> f32 {
+    let w = |period: f64, k: f64| (t / period * std::f64::consts::TAU + seed * k).sin();
+    (0.5 * w(5.3, 1.0) + 0.32 * w(3.1, 2.3) + 0.18 * w(1.9, 4.1)) as f32
+}
+
+/// How much a hand at `t` only holds: 1 while it does, coming to 0 as it takes the device or
+/// lets it go (`spans`, see `away`).
+fn holding(spans: &[[f64; 2]], t: f64) -> f32 {
+    (1.0 - away(spans, t - REACH_IN)) * (1.0 - away(spans, t)) * (1.0 - away(spans, t + REACH_OUT))
+}
+
+/// How far a holding hand's grip has eased at `t`: people settle a phone in their hand every few
+/// seconds. Not near a touch, where the thumb has work to do.
+pub fn easing(spans: &[[f64; 2]], tracks: &[TouchTrack], t: f64) -> f32 {
+    const CLEAR: f64 = 0.7;
+    let busy = |tr: &TouchTrack| {
+        let (from, to) = (tr.begin() - APPROACH, tr.end() + LIFT + LINGER + HOME);
+        ease(1.0 - (from - t).max(t - to).max(0.0) / CLEAR)
+    };
+    let quiet = tracks.iter().filter(|tr| !tr.points.is_empty()).map(busy).fold(1.0f32, |k, b| k.min(1.0 - b));
+    // Every step has the hand skinned anew: thirty a second are smooth at this pace, and the
+    // moments a frame's motion blur is made of share one.
+    let t = (t * 30.0).round() / 30.0;
+    let w = 0.5 + 0.5 * wander(t, 0.7);
+    holding(spans, t) * quiet * w * w
+}
+
+/// How a held device and its hand drift together at `t`: no one holds a phone quite still. It
+/// turns about the wrist, below the device, by a fraction of a degree. `half` as for `nudge`.
+pub fn sway(spans: &[[f64; 2]], t: f64, half: Vec2) -> Mat4 {
+    const TURN: Vec3 = Vec3::new(0.0075, 0.0105, 0.005);    // radians: nod, turn, tilt
+    const RISE: f32 = 0.006;                                // of the device's height
+    let k = holding(spans, t);
+    if away(spans, t) > 0.0 {
+        return Mat4::IDENTITY;
+    }
+    let turn = TURN * k * Vec3::new(wander(t, 1.9), wander(t * 0.83, 5.2), wander(t * 0.91, 3.4));
+    // And it gives as the hand closes on it: down into the palm, and up again.
+    let taken = spans.iter().map(|s| ((t - s[0] - REACH_IN) / 0.22) as f32).filter(|s| (0.0..9.0).contains(s)).map(|s| (s * (1.0 - s).exp()).powi(2)).fold(0.0, f32::max);
+    let wrist = Vec3::new(0.0, -1.3 * half.y, 0.0);
+    Mat4::from_translation(wrist + Vec3::new(0.0, (wander(t * 0.77, 8.6) * k - taken) * RISE * 2.0 * half.y, 0.0))
+        * Mat4::from_quat(Quat::from_euler(glam::EulerRot::YXZ, turn.y, turn.x, turn.z))
+        * Mat4::from_translation(-wrist)
 }
 
 /// The pointing hand stays over the screen when the next touch is this soon; else it leaves and
@@ -759,6 +954,16 @@ const P_LINGER: f64 = 0.16;
 /// A hovering fingertip is this far off the glass, in the device's units (2 to its height).
 const P_HOVER: f32 = 0.13;
 
+/// A tap's fingertip goes this much further than the glass (metres), as its pad gives; it takes
+/// this long to, from when it lands, and as long to come round again.
+const P_DEEP: f32 = 0.0014;
+const P_GIVE: f64 = 0.07;
+
+/// How hard the finger that plays `tr` presses at `t` (`PointerPose::press`).
+fn pressing(tr: &TouchTrack, t: f64) -> f32 {
+    ease((t.min(tr.end()) - tr.begin()) / P_GIVE) * (1.0 - ease((t - tr.end()) / P_GIVE))
+}
+
 /// A reach is quick off the mark and slow to arrive.
 fn settle(x: f64) -> f32 {
     let x = x.clamp(0.0, 1.0) as f32;
@@ -788,7 +993,7 @@ pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f6
     let next = kept.iter().find(|tr| tr.begin() > t);
     if let Some(p) = prev {
         if t <= p.end() {
-            return Some(PointerPose { at: p.position(t), lift: 0.0, away: 0.0 });
+            return Some(PointerPose { at: p.position(t), lift: 0.0, away: 0.0, press: pressing(p, t) });
         }
     }
     if let (Some(p), Some(n)) = (prev, next) {
@@ -801,20 +1006,20 @@ pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f6
             // It lifts, crosses in an arc that is higher the further it has to go, and comes down.
             let up = ease(since / P_LIFT).min(ease(until / P_PRESS));
             let lift = up * (1.0 + 1.4 * far.min(1.0) * (std::f32::consts::PI * k).sin());
-            return Some(PointerPose { at: [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k], lift, away: 0.0 });
+            return Some(PointerPose { at: [from[0] + (to[0] - from[0]) * k, from[1] + (to[1] - from[1]) * k], lift, away: 0.0, press: pressing(p, t) });
         }
     }
     if let Some(n) = next {
         let until = n.begin() - t;
         if until < P_IN {
-            return Some(PointerPose { at: n.position(n.begin()), lift: ease(until / P_PRESS), away: 1.0 - settle((P_IN - until) / (P_IN - P_PRESS)) });
+            return Some(PointerPose { at: n.position(n.begin()), lift: ease(until / P_PRESS), away: 1.0 - settle((P_IN - until) / (P_IN - P_PRESS)), press: 0.0 });
         }
     }
     if let Some(p) = prev {
         let since = t - p.end();
         if since < P_LIFT + P_LINGER + P_OUT {
             let out = ((since - P_LIFT - P_LINGER) / P_OUT).clamp(0.0, 1.0) as f32;
-            return Some(PointerPose { at: p.position(p.end()), lift: ease(since / P_LIFT), away: out * out * out });
+            return Some(PointerPose { at: p.position(p.end()), lift: ease(since / P_LIFT), away: out * out * out, press: pressing(p, t) });
         }
     }
     None
@@ -826,7 +1031,7 @@ pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f6
 pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f32, left: bool) -> Mat4 {
     // Worked out for a right hand, which comes up from the lower right, and mirrored for a left.
     let side = if left { -1.0 } else { 1.0 };
-    let target = Vec3::new(side * (pose.at[0] - 0.5) * 2.0 * screen.x, (0.5 - pose.at[1]) * 2.0 * screen.y, screen_z + pose.lift * P_HOVER);
+    let target = Vec3::new(side * (pose.at[0] - 0.5) * 2.0 * screen.x, (0.5 - pose.at[1]) * 2.0 * screen.y, screen_z + pose.lift * P_HOVER - pose.press * P_DEEP * unit);
     // The pad in pointer.txt is measured at this angle of approach. Keep the curled
     // fingers above the glass even when the index reaches across the whole screen.
     let d = (Vec3::new(-0.40, 0.56, -0.96) + Vec3::Z * 0.10 * pose.lift.min(1.5)).normalize();
@@ -903,26 +1108,113 @@ pub fn moved(mesh: &Mesh, m: &Mat4, flip: bool) -> Mesh {
     moved_above(mesh, m, flip, f32::NEG_INFINITY)
 }
 
+/// A fingertip pressed on glass: where (the middle of what touches), how deep its skin would be
+/// in the glass if it didn't give, the glass's height, and a millimetre, in the device's units.
+///
+/// Flesh keeps its bulk: what the glass pushes up out of the pad goes out to the sides, most just
+/// over the glass, so a pressed fingertip is broader; and the blood goes out of it, so its nail
+/// pales. (A fingertip under a tap's weight is a tenth or so broader.)
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Squash {
+    at: Vec3,
+    deep: f32,
+    mm: f32,
+}
+
+impl Squash {
+    /// The most a pad gives, and how far from the middle of what touches it spreads and pales (mm).
+    const MOST: f32 = 2.0;
+    const SPREADS: f32 = 13.0;
+    const PALES: f32 = 19.0;
+
+    /// The press of the skin at `tip` on glass at height `glass`, within `half` of the middle; None if none of it is in the glass.
+    fn of(tip: impl Iterator<Item = Vec3>, glass: f32, half: Vec2, mm: f32) -> Option<Self> {
+        let (mut sum, mut total, mut deep) = (Vec3::ZERO, 0.0f32, 0.0f32);
+        for p in tip {
+            let d = glass - p.z;
+            if d > 0.0 && p.x.abs() < half.x && p.y.abs() < half.y {
+                (sum, total, deep) = (sum + p * d, total + d, deep.max(d));
+            }
+        }
+        (total > 0.0).then(|| Squash { at: (sum / total).truncate().extend(glass), deep: deep.min(Self::MOST * mm), mm })
+    }
+
+    /// Where skin at `p`, facing `n`, goes.
+    fn spread(&self, p: Vec3, n: Vec3) -> Vec3 {
+        let near = 1.0 - (p.distance(self.at) / (Self::SPREADS * self.mm)).min(1.0);
+        let over = ((p.z - self.at.z) / self.mm).max(0.0);
+        let out = 0.62 * self.deep * near * near * (3.0 - 2.0 * near) * (1.0 - (over / 9.0).min(1.0)).powi(2);
+        p + n.truncate().extend(0.0) * out
+    }
+
+    /// How pale it is there, 0 to 1.
+    fn pale(&self, p: Vec3) -> f32 {
+        let near = 1.0 - (p.distance(self.at) / (Self::PALES * self.mm)).min(1.0);
+        near * near * (3.0 - 2.0 * near) * (self.deep / (1.4 * self.mm)).min(1.0)
+    }
+}
+
 /// Compress the pointing pad against the glass as it lands. Only the very
 /// end of the finger reaches this plane, and it recovers as the hand lifts.
 pub(crate) fn moved_above(mesh: &Mesh, m: &Mat4, flip: bool, glass: f32) -> Mesh {
-    let normal_m = Mat3::from_mat4(*m).inverse().transpose();
-    let vertices = mesh
-        .vertices
-        .iter()
-        .map(|v| {
-            let mut out = *v;
-            out.pos = m.transform_point3(Vec3::from(v.pos)).into();
-            out.pos[2] = out.pos[2].max(glass);
-            out.normal = (normal_m * Vec3::from(v.normal)).normalize_or_zero().into();
-            out
-        })
-        .collect();
+    let vertices = moved_vertices(&mesh.vertices, m, glass);
     let mut indices = mesh.indices.clone();
     if flip {
         indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
     }
     Mesh { vertices, indices }
+}
+
+/// The pointing hand's vertices (`HandModel::pointing`) where `m` puts them, its fingertip squashed
+/// on the glass at height `glass`. `tip` are the fingertip's own, `mm` a millimetre there.
+pub(crate) fn pointing_vertices(vertices: &[Vertex], tip: &[u32], m: &Mat4, glass: f32, mm: f32) -> Vec<Vertex> {
+    let Some(squash) = Squash::of(tip.iter().map(|&i| m.transform_point3(Vec3::from(vertices[i as usize].pos))), glass, Vec2::INFINITY, mm) else {
+        return moved_vertices(vertices, m, glass);
+    };
+    let normal_m = Mat3::from_mat4(*m).inverse().transpose();
+    shared_out(vertices.len(), |i| {
+        let mut out = vertices[i];
+        let (p, n) = (m.transform_point3(Vec3::from(out.pos)), (normal_m * Vec3::from(out.normal)).normalize_or_zero());
+        let spread = squash.spread(p, n);
+        // (eased onto the glass, not cut off flat at it, as skin on what it holds: `Body::pressed`;
+        // the more the harder it presses, so that nothing jumps as it lands)
+        let (over, give) = (spread.z - glass, (Body::GIVE * mm).min(squash.deep * 2.0).max(1e-9));
+        let over = if over >= give { over } else if over <= -give { 0.0 } else { (over + give).powi(2) / (4.0 * give) };
+        out.pos = spread.with_z(glass + over).into();
+        out.normal = n.into();
+        out.pbr[1] = squash.pale(p);
+        out
+    })
+}
+
+/// The vertices of `moved_above`.
+pub(crate) fn moved_vertices(vertices: &[Vertex], m: &Mat4, glass: f32) -> Vec<Vertex> {
+    let normal_m = Mat3::from_mat4(*m).inverse().transpose();
+    shared_out(vertices.len(), |i| {
+        let mut out = vertices[i];
+        out.pos = m.transform_point3(Vec3::from(out.pos)).into();
+        out.pos[2] = out.pos[2].max(glass);
+        out.normal = (normal_m * Vec3::from(out.normal)).normalize_or_zero().into();
+        out
+    })
+}
+
+/// `make` for each of `n` vertices, a hand's shared out over a few cores: it is posed again for
+/// every frame, and each vertex by itself.
+fn shared_out(n: usize, make: impl Fn(usize) -> Vertex + Sync) -> Vec<Vertex> {
+    const CORES: usize = 4;
+    if n < 8192 {
+        return (0..n).map(make).collect();
+    }
+    let mut out = vec![<Vertex as bytemuck::Zeroable>::zeroed(); n];
+    let each = n.div_ceil(CORES);
+    std::thread::scope(|s| {
+        for (c, part) in out.chunks_mut(each).enumerate() {
+            let make = &make;
+            s.spawn(move || part.iter_mut().enumerate().for_each(|(i, v)| *v = make(c * each + i)));
+        }
+    });
+    out
 }
 
 impl HandModel {
@@ -964,10 +1256,24 @@ impl HandModel {
     /// Skin both hands the same way. Keep the device scale and left-hand reflection
     /// outside the joint transforms, and press the skin only after posing it.
     fn deform(&self, globals: &[Mat4], rotations: &[(String, Quat)], place: Mat4, body: Option<(Body, f32)>) -> Vec<Vertex> {
+        // The thumb of a hand that holds a device, pressed on its screen.
+        let squash = body.and_then(|(b, mm)| {
+            let skin: Vec<_> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
+            let at = |&i: &u32| {
+                let v = &self.vertices[i as usize];
+                let m = v.joints.iter().zip(&v.weights).fold(Mat4::ZERO, |m, (&j, &w)| m + skin[j as usize] * w);
+                place.transform_point3(m.transform_point3(v.pos)) - Vec3::new(0.0, b.centre_y, b.centre_z)
+            };
+            let on = Squash::of(self.tip(1).iter().map(at), b.half.z + Body::FACE * mm, b.half.truncate(), mm)?;
+            // (a thumb behind the device, or on its edge, is not on the screen)
+            (on.deep < b.half.z).then(|| Squash { at: on.at + Vec3::new(0.0, b.centre_y, b.centre_z), ..on })
+        });
         let skin: Vec<_> = globals.iter().zip(&self.joints).map(|(g, j)| *g * j.inverse_bind).collect();
         let normal_m = Mat3::from_mat4(place).inverse().transpose();
         let taut = Taut::of(self, rotations);
-        self.vertices.iter().zip(self.let_out()).map(|(v, out)| {
+        let let_out = self.let_out();
+        shared_out(self.vertices.len(), |i| {
+            let (v, out) = (&self.vertices[i], &let_out[i]);
             let t = taut.at(v);
             let mut m = Mat4::ZERO;
             for (&joint, &weight) in v.joints.iter().zip(&v.weights) {
@@ -976,10 +1282,20 @@ impl HandModel {
                 }
             }
             let pos = place.transform_point3(m.transform_point3(v.pos.lerp(out.0, t)));
-            let pos = body.map_or(pos, |(b, mm)| b.pressed(pos, mm));
             let normal = (normal_m * Mat3::from_mat4(m) * v.normal.lerp(out.1, t)).normalize_or_zero();
-            Vertex { pbr: [t, 0.0], ..Vertex::new(pos.into(), normal.into(), v.uv, 0.0) }
-        }).collect()
+            let pale = squash.map_or(0.0, |s| s.pale(pos));
+            let pos = squash.map_or(pos, |s| s.spread(pos, normal));
+            let pos = body.map_or(pos, |(b, mm)| b.pressed(pos, mm));
+            Vertex { pbr: [t, pale], ..Vertex::new(pos.into(), normal.into(), v.uv, 0.0) }
+        })
+    }
+
+    /// The vertices of a finger's end (1 the thumb to 5).
+    pub(crate) fn tip(&self, finger: usize) -> &[u32] {
+        &self.tips.get_or_init(|| std::array::from_fn(|f| {
+            let of = |s: &SkinVertex| s.joints.iter().zip(s.weights).any(|(&j, w)| w > 0.5 && finger_joint(&self.joints[j as usize].name) == Some((f as u8 + 1, 3)));
+            self.vertices.iter().enumerate().filter(|(_, s)| of(s)).map(|(i, _)| i as u32).collect()
+        }))[finger - 1]
     }
 
     /// The hand pointing, in the pointer's own space: metres, the fingertip's pad at the origin,
@@ -991,6 +1307,63 @@ impl HandModel {
         let vertices = self.deform(&globals, &pointer.rotations, to_own, None);
         let limbs = self.limbs(&globals).iter().map(|l| l.transformed(&to_own, 1.0)).collect();
         (Mesh { vertices, indices: self.indices.clone() }, limbs)
+    }
+
+    /// The hand that opens a lid, its joints part of the way to its other poses: `to` has how far
+    /// for each pose, the wrist's first and then each finger's. In the pointer's own space with
+    /// the index fingertip at the origin whatever the pose.
+    pub fn pointing_as(&self, pose: &Pointing) -> Vec<Vertex> {
+        let (rotations, globals, to_own) = self.pose_across(pose);
+        self.deform(&globals, &rotations, to_own, None)
+    }
+
+    /// The same hand's fingers, palm and forearm as limbs.
+    pub fn pointing_limbs(&self, pose: &Pointing) -> Vec<Limb> {
+        let (_, globals, to_own) = self.pose_across(pose);
+        let mut limbs = self.limbs(&globals);
+        // (the palm and the arm are in the light's way here as the fingers are, so not `Limb::PALM`)
+        limbs.extend(self.palm(&globals).into_iter().map(|l| Limb { part: l.part - Limb::PALM + 20.0, ..l }));
+        let at = |name: &str| self.joints.iter().position(|j| j.name == name).map(|i| globals[i].w_axis.truncate());
+        if let (Some(elbow), Some(wrist)) = (at("lowerarm01.R"), at("wrist.R")) {
+            // (thicker past its middle; and on past the elbow)
+            let thick = wrist.lerp(elbow, 0.45);
+            limbs.push(Limb { a: wrist, b: thick, r: 0.027, part: 30.0 });
+            limbs.push(Limb { a: thick, b: wrist + (elbow - wrist) * 2.4, r: 0.035, part: 30.0 });
+        }
+        limbs.iter().map(|l| l.transformed(&to_own, 1.0)).collect()
+    }
+
+    fn pose_across(&self, pose: &Pointing) -> (Vec<(String, Quat)>, Vec<Mat4>, Mat4) {
+        let mut rotations = Self::pose_between(pose.of, pose.to);
+        let (mut own, mut over) = (pose.of.pad, 0.0);
+        if let Some((other, to, k)) = pose.turning {
+            for ((_, q), (_, o)) in rotations.iter_mut().zip(Self::pose_between(other, to)) {
+                *q = q.slerp(o, k);
+            }
+            (own, over) = (own.lerp(other.pad, k), k);
+        }
+        let globals = self.globals(&rotations);
+        // (the same point of the fingertip in either file, to a hair)
+        let tip = |p: &Pointer| match self.joints.iter().position(|j| j.name == "finger2-3.R") {
+            Some(i) => (globals[i] * self.globals(&p.rotations)[i].inverse()).transform_point3(p.tip),
+            None => p.tip,
+        };
+        let at = pose.turning.map_or(tip(pose.of), |(other, ..)| tip(pose.of).lerp(tip(other), over));
+        let axis = pose.of.axis;
+        let own = (own - axis * own.dot(axis)).normalize();
+        let basis = Mat3::from_cols(axis, own, axis.cross(own));
+        (rotations, globals, Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-at))
+    }
+
+    /// The joints of `pointer` part of the way to its other poses.
+    fn pose_between(pointer: &Pointer, to: &[[f32; 6]]) -> Vec<(String, Quat)> {
+        pointer.rotations.iter().map(|(name, q)| {
+            let which = finger_joint(name).map_or(0, |(f, _)| f as usize).min(5);
+            let q = pointer.poses.iter().zip(to).fold(*q, |q, (pose, k)| {
+                pose.iter().find(|(n, _)| n == name).map_or(q, |(_, other)| q.slerp(*other, k[which]))
+            });
+            (name.clone(), q)
+        }).collect()
     }
 
     /// The holding hand's fingers and palm as limbs in the device's space, the hand as `held` has it.
@@ -1110,7 +1483,7 @@ impl HandModel {
         if vertices.is_empty() {
             return Err("the file has no skinned mesh".into());
         }
-        Ok(HandModel { joints, root, vertices, indices, let_out: Default::default() })
+        Ok(HandModel { joints, root, vertices, indices, let_out: Default::default(), tips: Default::default() })
     }
 
     /// Metres of skin to a unit of the texture's coordinates, on the hand: the forearm's island
@@ -1164,12 +1537,13 @@ impl HandModel {
 
     /// The hand's shadow in `grip`, as four limbs in the device's plane (forearm, palm, fingers,
     /// thumb): each a line from x, y to x, y, and its half width, in the device's units. Soft
-    /// shadows of a few round limbs read as a hand's; its outline never shows in one.
-    pub fn shadow_limbs(&self, grip: &Grip, held: Held, half_h: f32, left: bool) -> ([[f32; 4]; 4], [f32; 4]) {
+    /// shadows of a few round limbs read as a hand's; its outline never shows in one. `on` is
+    /// the frame of the part it holds, in the device's.
+    pub fn shadow_limbs(&self, grip: &Grip, held: Held, half_h: f32, left: bool, on: Mat4) -> ([[f32; 4]; 4], [f32; 4]) {
         let unit = 2.0 * half_h / grip.device_height;
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let (placed, rotations) = grip.pose(self, held);
-        let to_device = Mat4::from_scale(mirror * unit) * placed;
+        let to_device = on * Mat4::from_scale(mirror * unit) * placed;
         let globals = self.globals(&rotations);
         let at = |name: &str| self.joints.iter().position(|j| j.name == name).map(|i| to_device.transform_point3(globals[i].w_axis.truncate()));
         let mean = |names: &[&str]| {
@@ -1204,17 +1578,27 @@ impl HandModel {
 
     /// As `posed_with`, the skin pressed flat where it meets `body` (see `Body::pressed`).
     pub fn posed_on(&self, grip: &Grip, held: Held, half_h: f32, left: bool, body: Option<Body>) -> Mesh {
+        Mesh { vertices: self.posed_vertices(grip, held, half_h, left, body), indices: self.triangles(left) }
+    }
+
+    /// The hand's triangles, the same however it is posed: the left hand is the right mirrored,
+    /// so its are wound the other way.
+    pub fn triangles(&self, left: bool) -> Vec<u32> {
+        let mut indices = self.indices.clone();
+        if left {
+            indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
+        }
+        indices
+    }
+
+    /// The vertices of `posed_on`.
+    pub fn posed_vertices(&self, grip: &Grip, held: Held, half_h: f32, left: bool, body: Option<Body>) -> Vec<Vertex> {
         let (placed, rotations) = grip.pose(self, held);
         let globals = self.globals(&rotations);
         let mirror = if left { Vec3::new(-1.0, 1.0, 1.0) } else { Vec3::ONE };
         let to_device = Mat4::from_scale(mirror * (2.0 * half_h / grip.device_height)) * placed;
         let mm = 2.0 * half_h / grip.device_height / 1000.0;
-        let vertices = self.deform(&globals, &rotations, to_device, body.map(|b| (b, mm)));
-        let mut indices = self.indices.clone();
-        if left {
-            indices.chunks_exact_mut(3).for_each(|t| t.swap(1, 2));
-        }
-        Mesh { vertices, indices }
+        self.deform(&globals, &rotations, to_device, body.map(|b| (b, mm)))
     }
 }
 
@@ -1237,12 +1621,12 @@ mod tests {
             root: Mat4::IDENTITY,
             vertices: vec![SkinVertex { pos: Vec3::new(0.0, 2.0, 0.0), normal: Vec3::Z, uv: [0.0; 2], joints: [1, 0, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }],
             indices: vec![0, 0, 0],
-            let_out: Default::default(),
+            let_out: Default::default(), tips: Default::default(),
         }
     }
 
     fn grip(rotations: Vec<(String, Quat)>) -> Grip {
-        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![], taps: None, between: None, free: None }
+        Grip { device_in_hand: Mat4::IDENTITY, device_height: 2.0, rotations, thumb: vec![], taps: None, between: None, free: None, pad: Default::default() }
     }
 
     /// The texture's scale on skin is the hand's: a forearm drawn at half the scale has a
@@ -1263,7 +1647,7 @@ mod tests {
     /// skin clear of the device stays where it is.
     #[test]
     fn skin_inside_the_device_is_pressed_flat_against_it() {
-        let body = Body { half: Vec3::new(0.48, 1.0, 0.06), corner: 0.1, centre_y: 0.0 };
+        let body = Body { half: Vec3::new(0.48, 1.0, 0.06), corner: 0.1, centre_y: 0.0, centre_z: 0.0 };
         let mm = 0.013;                                   // 2 units is a 150 mm phone
         // A fingertip 2 mm into the back: out through the back, where it was across the phone.
         let p = body.pressed(Vec3::new(0.1, 0.3, -0.06 + 2.0 * mm), mm);
@@ -1300,7 +1684,7 @@ mod tests {
             root: Mat4::IDENTITY,
             vertices: vec![skin(0.04, -1.0), skin(0.04, 1.0), skin(0.06, -1.0)],
             indices: vec![0, 1, 2],
-            let_out: Default::default(),
+            let_out: Default::default(), tips: Default::default(),
         };
         let taut = |bend: f32| -> Vec<f32> {
             let g = Grip { device_height: 0.15, ..grip(vec![("finger2-2.R".into(), Quat::from_rotation_x(bend))]) };
@@ -1511,7 +1895,7 @@ mod tests {
         g.free = Some(Box::new(free));
         let pose = |away: f32| g.pose(&h, Held { away, ..Held::REST });
         let joint = |p: &(Mat4, Vec<(String, Quat)>)| p.1.iter().find(|(n, _)| n == "b").unwrap().1.to_axis_angle().1;
-        let (there, opening, open, gone) = (pose(0.0), pose(LET_GO / 2.0), pose(LET_GO), pose(1.0));
+        let (there, opening, open, gone) = (pose(0.0), pose(LET_GO - 0.12), pose(LET_GO), pose(1.0));
         assert!((joint(&there) - 1.0).abs() < 1e-5 && there.0.w_axis.truncate().length() < 1e-6);
         assert!((joint(&opening) - 0.5).abs() < 1e-4 && joint(&open).abs() < 1e-4);                  // it opens first
         assert!((open.0.w_axis.truncate() - Vec3::new(0.0, 0.0, -0.02)).length() < OFF * 0.2);      // near the device still
@@ -1553,6 +1937,33 @@ mod tests {
     }
 
     #[test]
+    fn a_holding_hand_is_never_quite_still_and_never_jumps() {
+        let half = Vec2::new(0.46, 1.0);
+        let top = |spans: &[[f64; 2]], t: f64| sway(spans, t, half).transform_point3(Vec3::new(0.0, 1.0, 0.0)) - Vec3::Y;
+        let throughout: Vec<Vec3> = (0..600).map(|i| top(&[], i as f64 / 30.0)).collect();
+        let far = throughout.iter().map(|p| p.length()).fold(0.0, f32::max);
+        assert!(far > 0.01 && far < 0.05, "{far}");
+        // In the picture for a time: still before it has the device and after, no jump in between.
+        let spans = [[2.0, 9.0]];
+        assert_eq!(sway(&spans, 2.0, half), Mat4::IDENTITY);
+        assert_eq!(sway(&spans, 9.0, half), Mat4::IDENTITY);
+        for i in 0..660 {
+            let t = i as f64 / 60.0;
+            assert!((top(&spans, t + 1.0 / 60.0) - top(&spans, t)).length() < 0.002, "{t}");
+            assert!((easing(&spans, &[tap(5.0, 0.5, 0.5)], t + 1.0 / 60.0) - easing(&spans, &[tap(5.0, 0.5, 0.5)], t)).abs() < 0.05, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_grip_is_firm_round_a_touch() {
+        let tracks = [tap(5.0, 0.5, 0.5)];
+        for i in 0..=20 {
+            assert_eq!(easing(&[], &tracks, 5.0 - APPROACH + i as f64 / 20.0 * APPROACH), 0.0);
+        }
+        assert!((0..100).any(|i| easing(&[], &tracks, 10.0 + i as f64 / 10.0) > 0.5));
+    }
+
+    #[test]
     fn the_pointer_leaves_the_typing_thumb_its_touches() {
         let g = typing_grip();
         let tracks = vec![tap(5.0, 0.9, 0.5)];
@@ -1564,7 +1975,7 @@ mod tests {
         let g = thumb_grip();
         assert!((turn(g.thumb_at([0.9, 0.5], 0.46).unwrap().0) - 0.4).abs() < 1e-3);
         // Between two fitted points: between their poses.
-        let mid = turn(g.thumb_at([0.9, 0.6], 0.46).unwrap().0);
+        let mid = turn(g.thumb_at([0.9, 0.57], 0.46).unwrap().0);
         assert!(mid > 0.45 && mid < 0.75, "{mid}");
         // The far side was fitted but missed by 30 mm, and nothing fitted is near the top.
         assert!(g.thumb_at([0.1, 0.5], 0.46).is_none());
@@ -1600,7 +2011,8 @@ mod tests {
         let tracks = vec![tap(2.0, 0.9, 0.5), tap(5.0, 0.1, 0.5)];
         let at = |t: f64| pointer_playing(Some((&g, false)), &tracks, t, 0.46);
         assert_eq!(at(2.05), None);                                              // the thumb's
-        assert_eq!(at(5.05), Some(PointerPose { at: [0.1, 0.5], lift: 0.0, away: 0.0 }));
+        let down = at(5.05).unwrap();
+        assert_eq!((down.at, down.lift, down.away), ([0.1, 0.5], 0.0, 0.0));
         assert_eq!(at(3.0), None);                                               // not yet in the picture
         let coming = at(5.0 - 0.3).unwrap();
         assert!(coming.away > 0.0 && coming.away < 0.5 && coming.lift == 1.0, "{coming:?}");
@@ -1623,7 +2035,7 @@ mod tests {
 
     #[test]
     fn the_pointing_fingertip_lands_on_the_touch() {
-        let pose = PointerPose { at: [0.25, 0.75], lift: 0.0, away: 0.0 };
+        let pose = PointerPose { at: [0.25, 0.75], lift: 0.0, away: 0.0, press: 0.0 };
         let (screen, z) = (Vec2::new(0.45, 0.96), 0.06);
         let right = pointer_placement(pose, screen, z, 13.0, false).transform_point3(Vec3::ZERO);
         assert!((right - Vec3::new(-0.225, -0.48, 0.06)).length() < 1e-5, "{right}");
@@ -1654,7 +2066,7 @@ mod tests {
             });
             assert!(touches_bottom, "{file} lacks support under the bottom edge");
 
-            let down = PointerPose { at: [0.5, 0.5], lift: 0.0, away: 0.0 };
+            let down = PointerPose { at: [0.5, 0.5], lift: 0.0, away: 0.0, press: 0.0 };
             let place = pointer_placement(down, Vec2::new(0.45, 0.96), 0.0, unit, !left);
             let glass = 0.2 * mm;
             let pressed = moved_above(&finger, &place, !left, glass);
@@ -1669,6 +2081,220 @@ mod tests {
             }
             assert!(count > 5, "no contact patch on {file}");
         }
+    }
+
+    /// How far the hand's skin is inside a phone, in mm, at its deepest (before it is pressed out
+    /// to the surface), on its way in and as its thumb goes to touches and home.
+    fn deepest(hand: &HandModel, grip: &Grip, held: Held, phone: Vec3) -> f32 {
+        let mm = grip.device_height * 500.0;
+        hand.posed_with(grip, held, 1.0, false).vertices.iter().map(|v| (phone * 0.5 - (Vec3::from(v.pos) * mm).abs()).min_element()).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_moving_hand_goes_round_the_device_not_through_it() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
+        let hand = HandModel::load(&dir.join("hand_r.glb")).unwrap();
+        for (file, phone) in [("grip.txt", Vec3::new(71.9, 150.0, 8.8)), ("grip_17.txt", Vec3::new(71.9, 150.0, 8.0)), ("grip_max.txt", Vec3::new(78.0, 163.4, 8.8)), ("grip_galaxy.txt", Vec3::new(78.1, 163.4, 7.9))] {
+            let grip = Grip::parse(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+            let still = deepest(&hand, &grip, Held::REST, phone);
+            let coming: Vec<f32> = (0..=20).map(|i| deepest(&hand, &grip, Held { away: i as f32 / 20.0 * 0.6, ..Held::REST }, phone)).collect();
+            // (grips are fitted with flesh up to 3 mm in, which is pressed out to the surface)
+            assert!(coming.iter().all(|&d| d < 3.1), "{file}: holding {still:.2}, coming in {coming:.2?}");
+            // The thumb goes over the edge to the glass and back over it, not through (that is half
+            // the phone's depth, 4.4 mm). Its pad is pressed a little way into the glass by the touch.
+            let typing = deepest(&hand, &grip, Held { shift: 1.0, ..Held::REST }, phone);
+            for (x, y) in [(0.8, 0.75), (0.5, 0.6), (0.6, 0.85), (0.75, 0.45)] {
+                let tracks = [tap(5.0, x, y)];
+                for i in 0..=24 {
+                    let t = 5.0 - APPROACH + i as f64 / 24.0 * (APPROACH + 0.1 + LIFT + LINGER + HOME);
+                    let d = deepest(&hand, &grip, grip.held(&hand, &tracks, t, 0.0, 0.46, false), phone);
+                    assert!(d < typing + 0.8, "{file}: {d:.2} mm in at {t:.2}, for a touch at {x}, {y}");
+                }
+            }
+        }
+    }
+
+    /// The thumb comes down where the touch is, all over what it reaches, and not only at the
+    /// points it was fitted to. The spot it presses with is a point of its skin: the one that is
+    /// on the glass at the best fitted point.
+    #[test]
+    fn the_thumb_lands_on_the_touch() {
+        let hand = shipped_hand();
+        for (file, half, thick) in [("grip", Vec2::new(33.3, 72.35), 8.75), ("grip_17", Vec2::new(33.3, 72.35), 7.95), ("grip_air", Vec2::new(33.3, 72.35), 5.64), ("grip_pixel", Vec2::new(32.4, 72.1), 8.6), ("grip_max", Vec2::new(36.4, 79.0), 8.75), ("grip_pixel_xl", Vec2::new(35.4, 78.8), 8.5), ("grip_galaxy", Vec2::new(36.6, 79.2), 7.9)] {
+            let (grip, aspect) = (shipped(&format!("{file}.txt")), half.x / half.y);
+            let mm = grip.device_height * 500.0;
+            let skin = |(thumb, slide): Reach| hand.posed_with(&grip, Held { shift: 1.0, thumb: Some(thumb), slide, ..Held::REST }, 1.0, false).vertices;
+            let target = |at: [f32; 2]| Vec2::new((at[0] - 0.5) * 2.0 * half.x, (0.5 - at[1]) * 2.0 * half.y);
+            let typing = grip.typing();
+            let best = typing.thumb.iter().min_by(|a, b| a.miss.total_cmp(&b.miss)).unwrap();
+            let on = target(best.at).extend(thick * 0.5);
+            let far = |v: &Vertex| (Vec3::from(v.pos) * mm).distance(on);
+            let fitted = skin((best.touching, best.slide));
+            let pad = (0..fitted.len()).min_by(|&a, &b| far(&fitted[a]).total_cmp(&far(&fitted[b]))).unwrap();
+            let mut off: Vec<(f32, [f32; 2], f32)> = Vec::new();
+            let mut deep = 0.0f32;
+            for y in 0..20 { for x in 0..10 {
+                let at = [(x as f32 + 0.5) / 10.0, (y as f32 + 0.5) / 20.0];
+                if typing.thumb_at(at, aspect).is_none() { continue; }
+                let (reach, plain) = (typing.aimed(&hand, NEAR, INWARD, at, aspect).unwrap().0, typing.thumb_at(at, aspect).unwrap().0);
+                let miss = |r: Reach| (Vec3::from(skin(r)[pad].pos) * mm).truncate().distance(target(at));
+                deep = deep.max(deepest(&hand, &grip, Held { shift: 1.0, thumb: Some(reach.0), slide: reach.1, ..Held::REST }, Vec3::new(half.x * 2.0 + 5.3, mm * 2.0, thick)));
+                off.push((miss(reach), at, miss(plain)));
+            } }
+            let sorted = |f: fn(&(f32, [f32; 2], f32)) -> f32| { let mut v: Vec<f32> = off.iter().map(f).collect(); v.sort_by(f32::total_cmp); (v[v.len() / 2], v[v.len() * 9 / 10], v[v.len() - 1]) };
+            println!("THUMB {file}: {} of 200; off by (middle, 90%, most) {:.1?} mm, was {:.1?}; into the phone {deep:.1}", off.len(), sorted(|o| o.0), sorted(|o| o.2));
+            assert!(sorted(|o| o.0).2 < 1.3, "{file}: {:.1?}", sorted(|o| o.0));
+            assert!(off.len() > 75, "{file} reaches {} of 200", off.len());
+            assert!(deep < 3.1, "{file} goes {deep:.1} mm into the phone");
+        }
+    }
+
+    /// A pressed fingertip is broader than one that only touches, comes round again, and never
+    /// goes through the glass; a press lands and lifts with the touch, not at once.
+    #[test]
+    fn a_pressed_fingertip_spreads_and_comes_round_again() {
+        let hand = shipped_hand();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
+        let (finger, _) = hand.pointing(&Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).unwrap()).unwrap());
+        let (unit, screen) = (13.0, Vec2::new(0.45, 0.96));
+        let (mm, glass) = (unit / 1000.0, 0.2 * unit / 1000.0);
+        let tip = hand.tip(2);
+        let at = |lift: f32, press: f32, left: bool| {
+            let m = pointer_placement(PointerPose { at: [0.5, 0.5], lift, away: 0.0, press }, screen, 0.0, unit, left);
+            let posed = pointing_vertices(&finger.vertices, tip, &m, glass, mm);
+            assert!(posed.iter().all(|v| v.pos[2] >= glass - 1e-6), "through the glass");
+            // How broad the end of the finger is near the glass (area of its outline's box, mm).
+            let low: Vec<Vec3> = tip.iter().map(|&i| Vec3::from(posed[i as usize].pos) / mm).filter(|p| p.z < 4.0).collect();
+            let (a, b) = low.iter().fold((Vec3::MAX, Vec3::MIN), |(a, b), p| (a.min(*p), b.max(*p)));
+            let pale = tip.iter().map(|&i| posed[i as usize].pbr[1]).fold(0.0, f32::max);
+            ((b - a).truncate(), pale)
+        };
+        for left in [false, true] {
+            let ((touch, _), (press, pale)) = (at(0.0, 0.0, left), at(0.0, 1.0, left));
+            let wider = press / touch;
+            assert!(wider.min_element() > 1.02 && wider.max_element() < 1.35, "{touch} -> {press}");
+            assert!(pale > 0.5 && at(1.0, 0.0, left).1 == 0.0, "{pale}");
+        }
+        let tr = tap(5.0, 0.5, 0.5);
+        assert!(pressing(&tr, 5.0) == 0.0 && pressing(&tr, 5.09) > 0.9 && pressing(&tr, 5.4) == 0.0);
+    }
+
+    /// Each phone has a hold of its own, fitted to its width and thickness.
+    #[test]
+    fn every_phone_has_all_five_fingers_on_it() {
+        use crate::mesh::{DeviceSize as D, PhoneDims};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
+        let hand = HandModel::load(&dir.join("hand_r.glb")).unwrap();
+        for (size, file, aspect) in [(D::Pro, "grip", 0.46), (D::Iphone17, "grip_17", 0.46), (D::Air, "grip_air", 0.4605), (D::Android, "grip_pixel", 0.448), (D::ProMax, "grip_max", 0.4603), (D::PixelXl, "grip_pixel_xl", 0.449), (D::Galaxy, "grip_galaxy", 0.4615)] {
+            let grip = Grip::parse(&std::fs::read_to_string(dir.join(format!("{file}.txt"))).unwrap()).unwrap();
+            assert!(grip.taps.is_some() && grip.between.is_some() && grip.free.is_some(), "{file} only holds");
+            let d = PhoneDims::for_device(aspect, 0.17, false, size);
+            let (mm, half) = (2.0 * d.half_h / grip.device_height / 1000.0, Vec3::new(d.half_w, d.half_h, d.half_depth));
+            let m = hand.posed_with(&grip, Held::REST, d.half_h, false);
+            for f in 1..=5 {
+                let on = |s: &SkinVertex| s.joints.iter().zip(s.weights).any(|(&i, w)| w > 0.5 && finger_joint(&hand.joints[i as usize].name).is_some_and(|(n, k)| n == f && k >= 2));
+                let off = m.vertices.iter().zip(&hand.vertices).filter(|(_, s)| on(s)).map(|(v, _)| {
+                    let q = (Vec3::from(v.pos) - Vec3::Y * d.centre_y).abs() - half;
+                    (q.max(Vec3::ZERO).length() + q.max_element().min(0.0)) / mm
+                }).fold(f32::MAX, f32::min);
+                assert!((-2.0..=-0.4).contains(&off), "finger {f} is {off:.1} mm off {size:?}");
+            }
+        }
+    }
+
+    /// How far each finger's end (thumb first) is off `body`, in millimetres.
+    fn tips_off(hand: &HandModel, m: &Mesh, body: Body, mm: f32) -> [f32; 5] {
+        std::array::from_fn(|i| {
+            let on = |s: &SkinVertex| s.joints.iter().zip(s.weights).any(|(&j, w)| w > 0.5 && finger_joint(&hand.joints[j as usize].name).is_some_and(|(n, k)| n as usize == i + 1 && k >= 2));
+            m.vertices.iter().zip(&hand.vertices).filter(|(_, s)| on(s)).map(|(v, _)| {
+                let q = (Vec3::from(v.pos) - Vec3::new(0.0, body.centre_y, body.centre_z)).abs() - body.half;
+                (q.max(Vec3::ZERO).length() + q.max_element().min(0.0)) / mm
+            }).fold(f32::MAX, f32::min)
+        })
+    }
+
+    fn shipped(file: &str) -> Grip {
+        Grip::parse(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands").join(file)).unwrap()).unwrap()
+    }
+
+    fn shipped_hand() -> HandModel {
+        HandModel::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands/hand_r.glb")).unwrap()
+    }
+
+    /// A phone on its side and an iPad are held by their side edge, each with a hold fitted to
+    /// it, and the hand takes hold and lets go round it.
+    #[test]
+    fn every_side_hold_has_all_five_fingers_on_it() {
+        let hand = shipped_hand();
+        // (their sizes in millimetres: the measured phones' own models aren't loaded in a test)
+        for (file, w, h, t) in [
+            ("side", 150.0, 71.9, 8.75), ("side_17", 150.0, 71.9, 7.95), ("side_air", 150.0, 71.8, 5.4), ("side_pixel", 150.0, 70.3, 8.4),
+            ("side_max", 163.4, 78.1, 8.75), ("side_pixel_xl", 163.4, 76.6, 8.5), ("side_galaxy", 163.4, 78.1, 7.9),
+            ("tablet_13", 214.9, 281.6, 5.1), ("tablet_13_wide", 281.6, 214.9, 5.1), ("tablet_11", 177.5, 249.7, 5.3), ("tablet_11_wide", 249.7, 177.5, 5.3),
+            ("duo_tall", 117.8, 164.6, 5.2),
+        ] {
+            let grip = shipped(&format!("{file}.txt"));
+            assert!(grip.free.is_some(), "{file} can't let go");
+            let (phone, mm) = (Vec3::new(w, h, t), 2.0 / h);
+            assert!((grip.device_height * 1000.0 - h).abs() < 0.1, "{file} is fitted to another height");
+            let body = Body { half: phone * 0.5 * mm, corner: 0.0, centre_y: 0.0, centre_z: 0.0 };
+            let off = tips_off(&hand, &hand.posed_with(&grip, Held::REST, 1.0, false), body, mm);
+            let deep: Vec<f32> = (0..=20).map(|i| deepest(&hand, &grip, Held { away: i as f32 / 20.0 * 0.6, ..Held::REST }, phone)).collect();
+            assert!(off.iter().all(|o| (-2.6..=-0.2).contains(o)), "{file}: {off:.1?}");
+            // (flesh up to 3 mm in is pressed out to the surface, as the upright holds')
+            assert!(deep.iter().all(|&d| d < 3.1), "{file}: holding and letting go {deep:.1?}");
+        }
+    }
+
+    /// A hand on the Duo's right half stays on it, and out of the other half, as that opens and
+    /// shuts, its thumb going from the inner screen to the cover and back.
+    #[test]
+    fn a_hand_on_the_duo_keeps_clear_of_the_half_that_folds() {
+        use crate::duo::{self, DuoPose, FoldMarker};
+        let (hand, grip) = (shipped_hand(), shipped("duo.txt"));
+        let shut = [FoldMarker { at: 1.0, pose: DuoPose::Closed, fold_deg: 0.0, duration: 1.2, turned: false }, FoldMarker { at: 4.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.2, turned: false }];
+        let (half, mm) = (duo::right_half_body(false), 2.0 / 117.8);
+        let mut over = Vec::new();
+        for i in 0..=60 {
+            let t = i as f64 * 0.1;
+            let state = duo::state_at(DuoPose::Open, 180.0, &shut, t);
+            let shift = duo::thumb_over(DuoPose::Open, 180.0, &shut, state.fold_deg, t);
+            let m = hand.posed_with(&grip, Held { shift, ..Held::REST }, half.half.y, false);
+            let [right, left] = duo::halves(&state);
+            let to_left = left.inverse() * right;
+            let deep = m.vertices.iter().flat_map(|v| [Vec3::from(v.pos), to_left.transform_point3(Vec3::from(v.pos))]).map(|p| (half.half - p.abs()).min_element() / mm).fold(0.0, f32::max);
+            // (flesh pressed into what it holds, as the other grips')
+            assert!(deep < 3.1, "{deep:.2} mm in at {t:.1} s, {:.0} degrees open", state.fold_deg);
+            if shift == 0.0 || shift == 1.0 {
+                over.push(shift);
+                let off = tips_off(&hand, &m, duo::right_half_body(shift == 1.0), mm);
+                assert!(off.iter().all(|o| (-2.6..=-0.2).contains(o)), "at {t:.1} s: {off:.1?}");
+            }
+        }
+        // It lets go of it, open or shut, going round it.
+        for shift in [0.0, 1.0] {
+            let body = duo::right_half_body(shift == 1.0);
+            let deep: Vec<f32> = (0..=20).map(|i| {
+                let away = i as f32 / 20.0 * 0.6;
+                let m = hand.posed_with(&grip, Held { shift: duo::thumb_lifted(shift, away), away, ..Held::REST }, half.half.y, false);
+                m.vertices.iter().map(|v| (body.half - (Vec3::from(v.pos) - Vec3::new(0.0, body.centre_y, body.centre_z)).abs()).min_element() / mm).fold(0.0, f32::max)
+            }).collect();
+            assert!(deep.iter().all(|&d| d < 3.1), "letting go of it {}: {deep:.1?}", if shift == 1.0 { "shut" } else { "open" });
+        }
+        over.dedup();
+        assert_eq!(over, [0.0, 1.0, 0.0], "the thumb goes over to the cover and back");
+    }
+
+    #[test]
+    fn a_hand_lets_go_of_a_duo_that_is_put_down() {
+        use crate::duo::{held_at, held_spans, DuoPose::*, FoldMarker, HeldBy};
+        let to = |at, pose, fold_deg| FoldMarker { at, pose, fold_deg, duration: 1.0, turned: false };
+        let markers = [to(2.0, Closed, 0.0), to(5.0, Tabletop, 100.0), to(8.0, Open, 180.0), to(12.0, OpenPortrait, 180.0)];
+        assert_eq!(held_spans(Open, 180.0, &markers), [[f64::NEG_INFINITY, 5.0], [9.0, 12.0], [13.0, f64::INFINITY]]);
+        assert_eq!([1.0, 6.0, 9.5, 14.0].map(|t| held_at(Open, 180.0, &markers, t)), [HeldBy::Half, HeldBy::Nothing, HeldBy::Half, HeldBy::Tall]);
+        assert!(held_spans(Tent, 100.0, &[]).is_empty());
+        assert_eq!(away(&[[f64::NEG_INFINITY, 5.0]], -3.0), 0.0);
+        assert_eq!(away(&[[f64::NEG_INFINITY; 2]], 3.0), 1.0);
     }
 
     fn m_y(m: &Mesh) -> f32 {

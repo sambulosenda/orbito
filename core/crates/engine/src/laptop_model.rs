@@ -7,7 +7,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::laptop::{LaptopBase, LID};
+use crate::laptop::{key_leak, LaptopBase, KEY_LEAK_FLOOR, KEY_LEGEND, LID};
 use crate::measured::Raw;
 use crate::mesh::{srgb_to_linear, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_GLASS, MAT_PBR};
 
@@ -397,9 +397,18 @@ impl LaptopModel {
                             ([0.009, 0.009, 0.011], [0.44, 0.20])
                         } else {
                             let light = KEYS_SHADE * ramp(h14, -0.50, 0.07);
+                            // The keyboard's light: brightest at the keys' feet, a little of it on
+                            // the plate between them. (The hinge's black parts share the finish.)
+                            let leak = if (0.545..0.575).contains(&m.pbr[1]) && h14 > -1.5 {
+                                key_leak(1.0 - ramp(h14, -1.1, -0.1))
+                            } else if well && h14 < -0.5 {
+                                key_leak(KEY_LEAK_FLOOR)
+                            } else {
+                                0.0
+                            };
                             uv[0] = if well { 0.90 } else { 1.0 - light.max(0.04) };
                             uv[1] = if well { 0.0 } else { 1.20 };
-                            ([0.007, 0.007, 0.008], [0.0, if well { 0.58 } else { 0.46 }])
+                            ([0.007, 0.007, 0.008], [leak, if well { 0.58 } else { 0.46 }])
                         }
                     } else {
                         uv[0] = 0.5;
@@ -407,7 +416,12 @@ impl LaptopModel {
                     }
                 }
                 // Printed white key legends: matte ink so small glyphs don't sparkle at grazing angles.
-                Class::Given if is_legend => ([0.78, 0.78, 0.80], [0.0, 0.68]),
+                Class::Given if is_legend => {
+                    // (All but caps lock's own light, which is off.)
+                    let caps = v[0] < -131.5 && (76.5..79.5).contains(&along14);
+                    if !caps { material = KEY_LEGEND; }
+                    ([0.78, 0.78, 0.80], [0.0, 0.68])
+                }
                 Class::Given => (m.color, m.pbr),
             };
             let mut out = Vertex { pos: pos.into(), normal: normal.into(), uv, material, color, pbr };
@@ -506,6 +520,7 @@ mod tests {
             let base = d.base.unwrap();
             let body = m.body(&d, DeviceColor::Silver, true);
             let mut pad = 0.0f32;
+            let mut pad_along = Vec2::new(f32::INFINITY, 0.0);
             let mut foot_min = Vec2::splat(f32::INFINITY);
             let mut foot_max = -foot_min;
             let mut contacts = Vec::new();
@@ -514,7 +529,10 @@ mod tests {
                 let x = pos.x / k.x;
                 let along = pos.dot(base.dir()) / k.y;
                 let height = pos.dot(base.up()) / k.y;
-                if v.pbr == [0.34, 0.24] { pad = pad.max(x); }
+                if v.pbr == [0.34, 0.24] {
+                    pad = pad.max(x);
+                    pad_along = Vec2::new(pad_along.x.min(along), pad_along.y.max(along));
+                }
                 if height < -11.5 && x > 0.0 && along > 150.0 {
                     let p = Vec2::new(x, along);
                     foot_min = foot_min.min(p);
@@ -524,6 +542,10 @@ mod tests {
                     contacts.push(d.half_w / k.x - x.abs());
                 }
             }
+            // (where the hand takes the pad to be)
+            let on = crate::laptop::trackpad(&d);
+            let (half_w, ends) = (on.half.x / k.y, Vec2::new(on.along - on.half.y, on.along + on.half.y) / k.y);
+            assert!((half_w - pad).abs() < 2.0 && ends.distance(pad_along) < 3.0, "{half_w} {ends} is not the pad's {pad} {pad_along}");
             (pad, foot_max - foot_min, contacts)
         };
         let (small, feet, pins) = spans(DeviceSize::LaptopOled);

@@ -56,4 +56,28 @@ final class MacWindowTests: XCTestCase {
         // Taps cleared, the pointer stays.
         XCTAssertEqual(TouchSet.pointerOnly(set.pointer).pointer, set.pointer)
     }
+
+    /// What's scrolled is kept with the pointer, a point a frame, and what was scrolled in a
+    /// moment that's cut doesn't jump into the rest.
+    func testScrollsAreRecordedAndFollowTheCuts() throws {
+        var raw: [(t: Double, x: Float, y: Float)] = []
+        for i in 0..<120 { MacWindowRecording.addScroll(&raw, t: 1 + Double(i) / 240, dx: 0, dy: -0.01) }
+        MacWindowRecording.addScroll(&raw, t: 4, dx: 0, dy: -0.2)
+        MacWindowRecording.addScroll(&raw, t: 9, dx: 0, dy: 0.5)
+        XCTAssertLessThan(raw.count, 45, "about a point a frame")
+        XCTAssertEqual(raw.last?.y ?? 0, -0.9, accuracy: 1e-4)
+        let scroll = TouchTrack(points: raw.map { TouchPoint(t: Float($0.t), x: $0.x, y: $0.y) })
+        var set = TouchSet()
+        set.pointer = PointerPath(path: TouchTrack(points: [TouchPoint(t: 0, x: 0.5, y: 0.5)]), height: 0.02, scroll: scroll)
+        XCTAssertEqual(try JSONDecoder().decode(TouchSet.self, from: JSONEncoder().encode(set)), set)
+        // An older project's pointer has none.
+        let old = try JSONDecoder().decode(PointerPath.self, from: Data(#"{"path":{"points":[]},"height":0.02,"scale":1.5}"#.utf8))
+        XCTAssertNil(old.scroll)
+        // Without 3-6 s, the 0.2 scrolled there is gone from the sum.
+        var e = EditList(duration: 12)
+        e.segments = [EditSegment(sourceStart: 0, sourceEnd: 3), EditSegment(sourceStart: 6, sourceEnd: 12)]
+        let cut = try XCTUnwrap(e.remap(set).pointer?.scroll)
+        XCTAssertEqual(cut.points.last?.t ?? 0, 6, accuracy: 1e-4)
+        XCTAssertEqual(cut.points.last?.y ?? 0, -0.7, accuracy: 1e-4)
+    }
 }

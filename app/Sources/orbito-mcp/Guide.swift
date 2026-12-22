@@ -498,7 +498,12 @@ let guideSections: [(title: String, body: String)] = [
       `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
       press; `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
       the phone and let go again, in place of holding it throughout: a strong opening is the
-      phone alone for a second or two, then the hand coming in. 3D phones only. Suits a hands-on demo; leave it off for
+      phone alone for a second or two, then the hand coming in. On a 3D laptop it opens the lid,
+      then goes on to the trackpad: its finger follows the recording's pointer and presses at
+      the clicks, and two fingers push what's scrolled (`hand_trackpad` false: the lid only). The
+      directed camera then keeps the whole laptop in every shot, from over the deck; with a
+      camera of your own keep it 15-35 degrees down (from straight ahead the arm hides the
+      screen) and don't zoom into the screen as it clicks. 3D phones, iPads and laptops only. Suits a hands-on demo; leave it off for
       App Store previews, which may show only the app.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,

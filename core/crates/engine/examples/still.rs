@@ -115,6 +115,8 @@ fn main() {
     if let Some(v) = knob("SCALE") { cfg.style.device_scale = v; }
     if std::env::var("CLAY").is_ok() { cfg.style.clay = true; }
     if std::env::var("LID").as_deref() == Ok("0") { cfg.style.lid_intro = false; }
+    // KEY_LIGHT=0..1: the laptop's keys lit that brightly, not by how dark the scene is.
+    if let Some(v) = knob("KEY_LIGHT") { (cfg.style.key_light, cfg.style.key_light_auto) = (v, false); }
     if std::env::var("SHADOW_BELOW").is_ok() { cfg.style.shadow_below = true; }
     if let Some(v) = knob("SHADOW_DISTANCE") { cfg.style.shadow_distance = v; }
     // DEVICE_X / DEVICE_Y: where the device sits in the frame (for a close-up of one part, with
@@ -276,6 +278,22 @@ fn main() {
             .collect();
         engine.set_touches(tracks, 0.0, 0.03);
     }
+    // CURSOR=t,x,y[;t,x,y…]: a Mac recording's pointer, at those places at those times.
+    if let Ok(list) = std::env::var("CURSOR") {
+        let points = list.split(';').filter_map(|one| {
+            let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+            (n.len() == 3).then(|| engine::TouchPoint { t: n[0], x: n[1], y: n[2] })
+        }).collect();
+        engine.set_pointer(Some(engine::TouchTrack { points }), 0.03);
+    }
+    // SCROLL=t,x,y[;…]: how far the fingers have scrolled by those times, in screens.
+    if let Ok(list) = std::env::var("SCROLL") {
+        let points = list.split(';').filter_map(|one| {
+            let n: Vec<f32> = one.split(',').filter_map(|v| v.parse().ok()).collect();
+            (n.len() == 3).then(|| engine::TouchPoint { t: n[0], x: n[1], y: n[2] })
+        }).collect();
+        engine.set_scroll(Some(engine::TouchTrack { points }));
+    }
     // HAND=<folder>: a hand round the device, from hand_r.glb, hand_light.png, hand_detail.png and GRIP=<file>
     // (default grip.txt) in that folder, as tools/hands writes them. HAND_LEFT=1 for the left hand.
     if let Ok(dir) = std::env::var("HAND") {
@@ -295,8 +313,11 @@ fn main() {
         engine.set_hand(Some(engine::HandSetup {
             model: std::sync::Arc::new(model),
             hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
+            hold_tall: std::fs::read_to_string(dir.join("duo_tall.txt")).ok().map(|text| engine::hand::Grip::parse(&text).expect("duo_tall")),
             thumb: std::env::var("THUMB").as_deref() != Ok("0"),
-            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
+            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(std::env::var("POINTER_FILE").unwrap_or_else(|_| "pointer.txt".into()))).expect("pointer")).expect("pointer"), !left)),
+            // TRACKPAD=<file>: a laptop's hand works its trackpad too (trackpad.txt).
+            trackpad: std::env::var("TRACKPAD").ok().map(|f| engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(f)).expect("trackpad")).expect("trackpad")),
             device_height: height,
             skin_rgba: &rgba,
             detail_rgba: &detail,
@@ -399,6 +420,24 @@ fn main() {
     }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());
+    // BENCH=frames: how long that many frames take, a 60th of a second apart from the first of
+    // TIMES, in place of writing any (MOTION_BLUR=1 as an export's; reading each back is counted).
+    if let Some(n) = std::env::var("BENCH").ok().and_then(|v| v.parse::<u32>().ok()) {
+        let blurred = std::env::var("MOTION_BLUR").is_ok();
+        let frame = |i: u32| {
+            let t = times[0] + i as f64 / 60.0;
+            if blurred { engine.render_to_rgba_blurred(t, 1.0 / 60.0, 8, &view) } else { engine.render_to_rgba(t, &view) }
+        };
+        (0..5).for_each(|i| drop(frame(i)));
+        let mut took: Vec<f64> = (0..n).map(|i| {
+            let started = std::time::Instant::now();
+            drop(frame(i));
+            started.elapsed().as_secs_f64() * 1000.0
+        }).collect();
+        took.sort_by(f64::total_cmp);
+        println!("{:.2} ms a frame (the middle one; the fastest {:.2})", took[took.len() / 2], took[0]);
+        return;
+    }
     for t in times {
         // MOTION_BLUR=1: 30 fps frames with the default 180 degree shutter.
         let px = if ecosystem {

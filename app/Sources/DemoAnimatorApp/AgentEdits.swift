@@ -723,7 +723,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -731,13 +731,13 @@ extension AgentBridge {
                 } else if let s = Hands.Skin.allCases.first(where: { $0.title.lowercased() == name.lowercased() }) {
                     skin = s.rawValue
                 } else {
-                    throw Refusal("BAD_REQUEST", "hand is none, light, medium or dark")
+                    throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
-                if skin != 0, !Hands.holds(model.style) {
-                    throw Refusal("BAD_REQUEST", "Only a 3D phone can be held: not a laptop, a flat frame or the screen alone.")
+                if skin != 0, !Hands.holds(model.style), !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
                 }
             }
-            let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
+            let left = args["hand_left"] as? Bool, second = (args["hand_trackpad"] ?? args["hand_second"]) as? Bool
             var taps: Hands.Taps?
             if let name = args["hand_taps"] as? String {
                 guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
@@ -759,9 +759,13 @@ extension AgentBridge {
             }
             parts.append("Hand")
             changes.append {
-                if let skin { model.style.hand = skin }
                 if let left { model.style.handLeft = left }
-                if let second { model.style.handPointer = second }
+                if Hands.opensLid(model.style) {
+                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second)
+                } else {
+                    if let second { model.style.handPointer = second }
+                    if let skin { model.style.hand = skin }
+                }
                 if let taps { taps.apply(to: &model.style) }
                 if let times { model.hands = times }
             }
@@ -1154,6 +1158,17 @@ extension AgentBridge {
             parts.append("Lid Opening")
             changes.append { model.style.lidIntro = open }
         }
+        if args["key_light"] != nil || args["key_light_auto"] != nil {
+            // (A level given on its own is meant to show, so it takes over from the automatic one.)
+            let level = Self.number(args["key_light"])
+            let auto = args["key_light_auto"] as? Bool ?? (level == nil ? nil : false)
+            guard level != nil || auto != nil else { throw Refusal("BAD_REQUEST", "key_light is a number, 0 to 1; key_light_auto is true or false.") }
+            parts.append("Keyboard Light")
+            changes.append {
+                if let level { model.style.keyLight = Float(min(max(level, 0), 1)) }
+                if let auto { model.style.keyLightAuto = auto }
+            }
+        }
         if let scale = Self.number(args["device_scale"]) {
             parts.append("Device Size")
             changes.append { model.style.deviceScale = Float(min(max(scale, 0.2), 1.5)) }
@@ -1237,7 +1252,7 @@ extension AgentBridge {
             changes.append { model.setPointerScale(Float(scale)) }
         }
         guard !changes.isEmpty else {
-            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
+            throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, key_light, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
@@ -1290,7 +1305,10 @@ extension AgentBridge {
                 "screen_backdrop_image": sc.screenBackdropImage ?? "",
             ] as [String: Any]
         }
-        if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly { r["lid_opens"] = model.style.lidIntro }
+        if model.style.deviceSize.isLaptop && !model.style.flat && !model.style.screenOnly {
+            r["lid_opens"] = model.style.lidIntro
+            r["key_light"] = model.style.keyLightAuto ? "auto" : Double(model.style.keyLight)
+        }
         if let pointer = model.touches.pointer { r["pointer_scale"] = Double(pointer.scale) }
         let st = model.style
         r["camera"] = ["orbit": Double(st.cameraYawDeg), "tilt": Double(st.cameraPitchDeg), "pan_x": Double(st.cameraPanX),
@@ -1310,6 +1328,10 @@ extension AgentBridge {
             r["hand_second"] = st.handPointer
             r["hand_taps"] = Hands.Taps(st).rawValue
             if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
+        } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
+            r["hand"] = skin.title.lowercased()
+            r["hand_left"] = st.handLeft
+            r["hand_trackpad"] = st.handPointer
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         r["screen_sharpen"] = r3(st.screenSharpen)
