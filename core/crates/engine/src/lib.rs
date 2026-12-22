@@ -1495,6 +1495,15 @@ impl Engine {
     }
 
     /// Sets the aspect ratio and display rotation of the optional paired outer cover video for iPhone Duo.
+    /// The Duo's pose and how lit its screens are at `t`, with the hinge's shade where the style asks for it.
+    fn duo_screens(&self, t: f64) -> (duo::DuoState, duo::DuoScreens, Option<duo::HingeShade>) {
+        let style = &self.cfg.style;
+        let (state, screens) = duo::sample_at(style.duo_pose, style.duo_fold_deg, &self.fold_markers, t);
+        if !style.duo_hinge_shade { return (state, screens, None); }
+        let (screens, shade) = duo::hinge_shade(&state, screens);
+        (state, screens, Some(shade))
+    }
+
     pub fn set_outer_screen_info(&mut self, screen_aspect: f32, input_quarter_turns: u32) {
         self.outer_screen_aspect = screen_aspect.max(0.1);
         self.outer_input_quarter_turns = input_quarter_turns % 4;
@@ -2556,8 +2565,8 @@ impl Engine {
         } else {
             ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
         };
-        let duo_sample = self.is_duo().then(|| duo::sample_at(st.duo_pose, st.duo_fold_deg, &self.fold_markers, t));
-        let floor_y = if let Some((pose, _)) = duo_sample {
+        let duo_sample = self.is_duo().then(|| self.duo_screens(t));
+        let floor_y = if let Some((pose, ..)) = duo_sample {
             pose.min_y - floor_gap
         } else if stage_on {
             self.stage_floor_y()
@@ -2619,7 +2628,7 @@ impl Engine {
             light_dir: [light.x, light.y, light.z, 0.0],
             bg_top: lin4(self.cfg.bg_top),
             bg_bottom: lin4(self.cfg.bg_bottom),
-            screen_uv: if let Some((st, _)) = duo_sample {
+            screen_uv: if let Some((st, ..)) = duo_sample {
                 let dst = duo::rotated_aspect(duo::INNER_ASPECT, st.inner_rotation);
                 duo::cover_screen_uv(self.cfg.screen_aspect, dst, self.cfg.crop, self.scroll_offset(t))
             } else {
@@ -2642,8 +2651,12 @@ impl Engine {
             // Inner OLED sleep difference between leaves. The mesh supplies
             // physical hinge distance independently of the video's orientation.
             bg_params: [self.cfg.background.mode(), self.bg_aspect, self.cfg.screen_aspect,
-                duo_sample.map_or(0.0, |(_, screens)| screens.inner_lag - screens.inner_lead)],
-            style: if let Some((pose, screens)) = duo_sample {
+                duo_sample.map_or(0.0, |(_, screens, shade)| match shade {
+                    // 2 and up: the hinge's shade, and how far in it comes.
+                    Some(shade) => 2.0 + shade.inner,
+                    None => screens.inner_lag - screens.inner_lead,
+                })],
+            style: if let Some((pose, screens, _)) = duo_sample {
                 let bend = (0.5 * (180.0 - pose.fold_deg)).to_radians().sin();
                 [0.35 + 1.25 * self.cfg.style.shadow_softness.clamp(0.0, 1.0), screens.inner_lead, 1.0, bend]
             } else {
@@ -3051,7 +3064,7 @@ impl Engine {
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
             self.sync_hand(ti);
             if self.is_duo() {
-                let (st, screens) = duo::sample_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, ti);
+                let (st, screens, shade) = self.duo_screens(ti);
                 self.sync_duo_meshes(&st);
                 let mut outer = primary;
                 let (o_aspect, o_crop, o_turns) = if outer_input.is_some() {
@@ -3066,7 +3079,7 @@ impl Engine {
                 // is off while the phone's open, as the phone's is.
                 outer.style[1] = screens.cover;
                 outer.bg_params[2] = o_aspect;
-                outer.bg_params[3] = 0.0;
+                outer.bg_params[3] = shade.map_or(0.0, |s| 2.0 + s.cover);
                 // (-1: a foldable's cover, which darkens off its face as the inner display does.)
                 outer.style[2] = -1.0;
                 outer.style[3] = 0.0;
@@ -3169,14 +3182,14 @@ impl Engine {
         // opposite half while folded, even if the phone is held still.
         let duo_screen_bgs = self.is_duo().then(|| {
             let outer = outer_input.unwrap_or(input);
-            let (pose, screens) = duo::sample_at(self.cfg.style.duo_pose, self.cfg.style.duo_fold_deg, &self.fold_markers, t);
+            let (pose, screens, shade) = self.duo_screens(t);
             let part_way = |s: f32| s > 0.004 && s < 0.996;
             let inner = part_way(screens.inner_lead) || part_way(screens.inner_lag)
                 || (screens.inner_lead - screens.inner_lag).abs() > 0.004
                 || (pose.fold_deg < 180.0 && screens.inner_lead.min(screens.inner_lag) < 1.0);
             for (needed, src, globals, to) in [
                 (inner, input, &self.globals_bg, &self.duo_soft.0),
-                (part_way(screens.cover), outer, &self.outer_globals_bg, &self.duo_soft.1),
+                (part_way(screens.cover) || shade.is_some_and(|s| s.cover > 0.0 && screens.cover < 1.0), outer, &self.outer_globals_bg, &self.duo_soft.1),
             ] {
                 if needed {
                     let group = video_group(src, &self.bg_view, &self.black_view);

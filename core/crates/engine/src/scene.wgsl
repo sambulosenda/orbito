@@ -240,7 +240,10 @@ const PHONE_COAT: f32 = 0.16;
 
 fn env_lod_tinted(dir: vec3<f32>, lod: f32, k: f32) -> vec3<f32> {
     let light = env_sample(dir, lod) * g.env.x;
-    let tint = mix(g.bg_bottom.rgb, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
+    // A solid backdrop is one colour all round. Its `bg_bottom` is a darkened copy kept for the
+    // shadow, and lit from that the underside of a device on white went grey.
+    let below = select(g.bg_bottom.rgb, g.bg_top.rgb, g.bg_params.x < 0.5);
+    let tint = mix(below, g.bg_top.rgb, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0)) * 0.35 * g.env.w * k;
     return light + tint;
 }
 
@@ -2479,7 +2482,11 @@ fn duo_bounce(in: VOut, ray: vec3<f32>, ndv: f32, d: vec2<f32>, dx: vec2<f32>, d
     // This includes the current crop, scroll and any in-progress rotation.
     let delta = hit - pos;
     let uv = d + (dx * dot(delta, vec2<f32>(py.y, -py.x)) + dy * dot(delta, vec2<f32>(-px.y, px.x))) / det;
-    let asleep = saturate(g.style.y + g.bg_params.w * smoothstep(-0.88, 0.06, hit.x));
+    var asleep = saturate(g.style.y + g.bg_params.w * smoothstep(-0.88, 0.06, hit.x));
+    if (g.bg_params.w > 1.5) {
+        let dark = select(0.0, hinge_shade(-hit.x, g.bg_params.w - 2.0).y, hit.x < 0.0);
+        asleep = 1.0 - (1.0 - saturate(g.style.y)) * (1.0 - dark);
+    }
     let coverage = smoothstep(0.0, 0.07, border) * smoothstep(1.0, 1.6, abs(in.pbr.x))
         * smoothstep(0.02, 0.35, facing) * smoothstep(0.02, 0.28, half_bend);
     if (asleep >= 1.0) { return vec4<f32>(0.0, 0.0, 0.0, coverage); }
@@ -2493,6 +2500,15 @@ fn duo_bounce(in: VOut, ray: vec3<f32>, ndv: f32, d: vec2<f32>, dx: vec2<f32>, d
         light += textureSampleLevel(small_tex, video_samp, uv + offset * corner, 0.0).rgb * 0.16;
     }
     return vec4<f32>(light * (1.0 - asleep) * coverage, coverage);
+}
+
+// The hinge's shade on a foldable's screen, `x` of the way from the hinge (0) to the free edge
+// (1), with `reach` of it come in: how soft the picture is there, and how dark.
+fn hinge_shade(x: f32, reach: f32) -> vec2<f32> {
+    // The black is an edge shadow, as in Apple's film: it comes in late and lets go early,
+    // leaving most of the half lit and blurred.
+    let edge = reach * reach * sqrt(reach);
+    return vec2<f32>(smoothstep(1.0 - 1.55 * reach, 1.5 - 1.2 * reach, x), smoothstep(1.0 - 0.55 * edge, 1.35 - 0.35 * edge, x));
 }
 
 fn screen_color(in: VOut) -> vec3<f32> {
@@ -2561,14 +2577,24 @@ fn screen_color(in: VOut) -> vec3<f32> {
     // Duo inner glass carries physical distance in bend and leaf half-widths.
     // The soft edge stays on the swinging leaf even as the recording rotates.
     let second = smoothstep(-0.88, 0.06, in.pbr.y);
-    let sleep = clamp(g.style.y + g.bg_params.w * second, 0.0, 1.0);
+    var sleep = clamp(g.style.y + g.bg_params.w * second, 0.0, 1.0);
+    var reach = select(0.0, 0.028 * smoothstep(0.04, 0.72, sleep), sleep > 0.004 && sleep < 0.996);
+    if (g.bg_params.w > 1.5) {
+        // The shade follows the hinge: sharp and lit beside it, soft and then black further out.
+        // On the inner display it's the turning half's; the other half only softens at the fold.
+        let shade_in = g.bg_params.w - 2.0;
+        let x = select(in.pbr.y, -in.pbr.y, g.style.z > 0.5);
+        var shade = hinge_shade(max(x, 0.0), shade_in);
+        if (x < 0.0) { shade = vec2<f32>(0.0); }
+        sleep = 1.0 - (1.0 - saturate(g.style.y)) * (1.0 - shade.y);
+        reach = select(0.0, 0.09 * shade.x, sleep < 0.996);
+    }
     // Going to sleep, and waking, the picture goes soft before it goes dark: a disc of samples,
     // most of the weight at its middle. Spread wide, samples of the picture itself show as so
     // many faint copies of it (a weave, over a grid of small things), so as the disc widens
     // they're taken from the picture averaged small instead (`small_tex`, for these screens),
     // where each is already an area of it.
-    if (sleep > 0.004 && sleep < 0.996) {
-        let reach = 0.028 * smoothstep(0.04, 0.72, sleep);
+    if (reach > 0.0 || (g.bg_params.w < 1.5 && sleep > 0.004 && sleep < 0.996)) {
         let small = smoothstep(0.006, 0.016, reach);
         let wide = vec2<f32>(1.0 / max(g.bg_params.z, 1e-3), 1.0);
         var soft = vec3<f32>(0.0);

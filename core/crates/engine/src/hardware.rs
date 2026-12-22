@@ -85,6 +85,13 @@ struct Palette {
     accent: [f32; 3],
 }
 
+/// A phone's finish for a measured model that comes in one colour (see `phone_model`): the
+/// frame's metal, the back glass and the camera pill, linear.
+pub(crate) fn phone_finish(model: DeviceSize, color: DeviceColor, custom: Option<[f32; 3]>) -> ([f32; 3], [f32; 3], [f32; 3]) {
+    let pal = custom.map_or_else(|| Palette::of_device(model, color), Palette::custom);
+    (pal.body.color, pal.back_glass.color, pal.accent)
+}
+
 impl Palette {
     /// `color` as `model` has it: the iPhone 17's black and white are its own (a grey glass, a
     /// warmer white), not the Pro's or the Galaxy's.

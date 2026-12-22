@@ -1263,6 +1263,8 @@ struct DeviceLookSection: View {
                 ValueSlider("Fold angle", value: $model.style.duoFoldDeg, in: 0...180, format: .degrees,
                             default: model.style.duoPose.defaultFoldDeg)
                     .help("Continuous hinge opening angle: 0° closed (outer cover screen) to 180° flat open (inner display)")
+                Toggle("Screens fade with hinge", isOn: $model.style.duoHingeShade)
+                    .help("The turning half and the cover blur and darken by how far the phone is folded, even held still")
                 HStack(spacing: 6) {
                     Text("Outer screen")
                     Spacer()

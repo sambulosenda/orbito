@@ -201,6 +201,7 @@ fn main() {
         }
     }
     if let Some(v) = knob("FOLD") { cfg.style.duo_fold_deg = v; }
+    if std::env::var("HINGE_SHADE").as_deref() == Ok("1") { cfg.style.duo_hinge_shade = true; }
     // COLOR=silver|black|burgundy|glacier|blue|orange|green|pink|yellow|purple: the procedural phone's colour.
     if let Ok(c) = std::env::var("COLOR") {
         use engine::mesh::DeviceColor::*;

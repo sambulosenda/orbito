@@ -18,8 +18,12 @@ pub struct PhoneModel {
     /// cover glass, 6 the maker's mark and 7 the window under the back's frosted coat, 8 the
     /// finish's metal (9 the most of it: the frame and plateau), 10 black glass mirroring the
     /// studio (the LiDAR window), 12 the lenses' rings, 13 their covers, 14 the
-    /// flash seen through its cover, 15 the island, 16 the front camera in it.
+    /// flash seen through its cover, 15 the island, 16 the front camera in it, 17 the iPhone
+    /// 17's camera pill.
     classes: Vec<u32>,
+    /// The middle of each lens, for the models that come in one colour (the iPhone 17 and Air),
+    /// which take their finishes from `hardware`; empty for the Pros, which come in their own.
+    lenses: Vec<Vec2>,
     /// Position, normal, uv.
     vertices: Vec<[f32; 8]>,
     vertex_materials: Vec<u32>,
@@ -54,6 +58,27 @@ const FRONT_CAMERA: f32 = 0.08;
 /// The island's black (Matte's reads ~10/255 on a light app).
 const ISLAND: f32 = 0.002;
 
+/// Where the shader's `barrel_offset` has the Pro's first lens: another phone's lenses are each
+/// laid there, so they're drawn by the same optics.
+const PRO_LENS: Vec2 = Vec2::new(-9.08, 0.09);
+
+/// The middles of the lenses' covers (class 13), one per lens.
+fn lens_middles(r: &Raw) -> Vec<Vec2> {
+    let mut seen: Vec<(Vec2, Vec2)> = Vec::new();
+    for (v, &m) in r.vertices.iter().zip(&r.vertex_materials) {
+        if r.materials[m as usize][0] as u32 != 13 {
+            continue;
+        }
+        let p = Vec2::new(v[0], v[1]);
+        // (A cover is 13 mm across, and the 17's two are 18 mm apart.)
+        match seen.iter_mut().find(|(lo, hi)| p.distance(*lo).min(p.distance(*hi)) < 14.0 && (hi.max(p) - lo.min(p)).max_element() < 14.0) {
+            Some((lo, hi)) => (*lo, *hi) = (lo.min(p), hi.max(p)),
+            None => seen.push((p, p)),
+        }
+    }
+    seen.into_iter().map(|(lo, hi)| (lo + hi) * 0.5).collect()
+}
+
 /// Studio PBR palettes per Apple finish: `(metal, back_glass, logo)` in linear RGB.
 /// Kept distinct and faithful across every pitch angle and studio preset without blowing out
 /// Silver/Glacier to pure white or washing out Space Black/Burgundy.
@@ -74,6 +99,7 @@ fn linear(c: u8) -> f32 {
 
 impl PhoneModel {
     pub(crate) fn from_raw(r: Raw) -> Result<Self, String> {
+        let lenses = if r.colours.len() == 1 { lens_middles(&r) } else { Vec::new() };
         let h = r.header;
         if h.len() < 7 {
             return Err("phone model: short header".into());
@@ -82,6 +108,7 @@ impl PhoneModel {
             return Err("phone model: no colours".into());
         }
         Ok(PhoneModel {
+            lenses,
             screen_half: Vec2::new(h[0], h[1]),
             screen_corner: h[2],
             body_half: Vec2::new(h[3], h[4]),
@@ -185,7 +212,26 @@ impl PhoneModel {
         // Studio PBR finishes: frame/plateau metal and frosted Ceramic Shield back glass respond
         // naturally to every studio preset and pitch angle, preserving per-vertex variations
         // (antenna bands, button grooves, glass gradient) in proportion to the finish.
+        let own = !self.lenses.is_empty();
+        let mut pill = Vec3::ZERO;
         let (metal, glass, mark, metal_pbr, ring_pbr, glass_pbr, ring_lift) = match custom_color {
+            _ if own => {
+                let (m, g, p) = crate::hardware::phone_finish(d.model, color, custom_color);
+                let (m, g) = (Vec3::from(m), Vec3::from(g));
+                pill = Vec3::from(p) * 1.45;
+                // Dark glass and its lens ring hold their depth under a bright studio, as the
+                // Pro's black does.
+                let dark = 1.0 - (g.dot(Vec3::new(0.2126, 0.7152, 0.0722)) / 0.25).clamp(0.0, 1.0);
+                let gp = [0.10 + 0.45 * dark, 0.44 + 0.02 * dark];
+                let lift = 1.04 - 0.55 * dark;
+                if d.model == DeviceSize::Air {
+                    // Polished titanium round frosted glass, its mark as pale as the glass.
+                    (m, g, g + Vec3::splat(0.03), [0.88, 0.20], [0.90, 0.14], gp, lift)
+                } else {
+                    // Anodised aluminium round glass coloured through, its mark a shade deeper.
+                    (m, g, g * 0.72 + Vec3::splat(0.03 + 0.10 * dark), [0.58, 0.35], [0.78, 0.20], gp, lift)
+                }
+            }
             Some(srgb) => {
                 let m = Vec3::from(srgb_to_linear(srgb)).clamp(Vec3::splat(0.02), Vec3::splat(0.80));
                 let g = (m * 1.08 + Vec3::splat(0.008)).min(Vec3::splat(0.86));
@@ -221,7 +267,7 @@ impl PhoneModel {
             };
             Vec3::new(at(0, &mut v), at(1, &mut v), at(2, &mut v)).max(Vec3::splat(1e-4))
         };
-        let (metal_k, glass_k) = (metal / median(9), glass / median(7));
+        let (metal_k, glass_k, pill_k) = (metal / median(9), glass / median(7), pill / median(17));
         // Keep optical coordinates in the original millimetres before fitting the device.
         // The Pro Max shifts the whole camera group but keeps its spacing. The bounding
         // box of the three discarded cover discs gives us the origin in either file.
@@ -294,7 +340,8 @@ impl PhoneModel {
                     // 0.04) so they stay deep light-absorbing black rather than grey/slate under
                     // bright overhead studios, while the curved optical elements keep their AR sheen.
                     5 => {
-                        uv = (xy - cluster).into();
+                        let lens = self.lenses.iter().min_by(|a, b| xy.distance(**a).total_cmp(&xy.distance(**b)));
+                        uv = lens.map_or(xy - cluster, |l| xy - *l + PRO_LENS).into();
                         let p = c.pbr[mi as usize];
                         if p[1] > 0.9 {
                             (MAT_GLAZED, Vec3::splat(0.003), [0.95, 0.82])
@@ -307,6 +354,8 @@ impl PhoneModel {
                     }
                     // The maker's mark: mirror-polished into the frosted back glass; without it,
                     // seamless frosted back glass.
+                    // (Under the 17's and Air's glass it's a deeper tint of it, not a mirror.)
+                    6 if logo && own => (MAT_PBR, mark, [0.30, 0.16]),
                     6 if logo => (MAT_PBR, mark, [0.85, 0.12]),
                     6 => (MAT_COATED, glass, glass_pbr),
                     // Frosted Ceramic Shield back glass window.
@@ -315,8 +364,16 @@ impl PhoneModel {
                         (MAT_COATED, (lin(rgb) * glass_k).min(Vec3::splat(0.92)), glass_pbr)
                     }
                     // Bead-blasted anodised aluminium unibody, plateau, buttons and antenna bands.
+                    17 => {
+                        uv[1] = 1.15;
+                        (MAT_COATED, (lin(rgb) * pill_k).min(Vec3::splat(0.92)), glass_pbr)
+                    }
                     8 => {
                         uv[1] = 0.75;
+                        (MAT_PBR, (lin(rgb) * metal_k).min(Vec3::splat(0.95)), metal_pbr)
+                    }
+                    9 if own => {
+                        uv[1] = if d.model == DeviceSize::Air { 0.0 } else { 0.75 };
                         (MAT_PBR, (lin(rgb) * metal_k).min(Vec3::splat(0.95)), metal_pbr)
                     }
                     9 => {
@@ -337,7 +394,7 @@ impl PhoneModel {
                     // lifted for `MAT_GLAZED`'s 0.54 interior transmission so the concentric rings
                     // read crisply.
                     14 => {
-                        uv = ((xy - flash) / 3.36).into();
+                        uv = ((xy - flash) / if own { 3.04 } else { 3.36 }).into();
                         let luma = lin(rgb).dot(Vec3::new(0.2126, 0.7152, 0.0722));
                         let tone = (0.55 + 0.55 * luma).min(1.0);
                         (MAT_GLAZED + 0.2, Vec3::new(1.0, 0.95, 0.86) * tone, [0.06, 0.34])
@@ -490,6 +547,46 @@ mod tests {
             for j in 0..i {
                 assert!((all[i] - all[j]).abs() > 1.0, "colours {i} and {j} look the same");
             }
+        }
+    }
+
+    #[test]
+    fn the_17_and_the_air_take_every_finish() {
+        use DeviceColor::*;
+        for (name, size, lenses, colours) in [
+            ("iphone-17", DeviceSize::Iphone17, 2, vec![Lavender, Sage, MistBlue, White, Black]),
+            ("iphone-air", DeviceSize::Air, 1, vec![SkyBlue, LightGold, CloudWhite, SpaceBlack]),
+        ] {
+            let Some(m) = bundled(name) else { continue };
+            assert_eq!(m.lenses.len(), lenses, "{name}");
+            let d = m.dims(0.46, size);
+            // The middle of the back's glass and of the frame, per finish: the finish's own colour.
+            let of = |body: &Mesh, class: u32| {
+                let mut v: Vec<f32> = body.vertices.iter().zip(&m.vertex_materials).filter(|(_, &i)| m.classes[i as usize] == class).map(|(v, _)| v.color[0] + v.color[1] * 3.0 + v.color[2] * 7.0).collect();
+                v.sort_by(f32::total_cmp);
+                v[v.len() / 2]
+            };
+            let mut seen: Vec<f32> = Vec::new();
+            for &c in &colours {
+                let body = m.body(&d, c, true);
+                assert!(body.vertices.iter().all(|v| v.color.iter().chain(&v.pos).chain(&v.uv).all(|x| x.is_finite())));
+                let (metal, glass, _) = crate::hardware::phone_finish(size, c, None);
+                let sum = |c: [f32; 3]| c[0] + c[1] * 3.0 + c[2] * 7.0;
+                assert!((of(&body, 7) - sum(glass)).abs() < 0.35, "{name} {c:?} glass");
+                assert!((of(&body, 9) - sum(metal)).abs() < 0.35, "{name} {c:?} metal");
+                assert!(seen.iter().all(|s| (s - of(&body, 7)).abs() > 0.05), "{name} {c:?} looks like another");
+                seen.push(of(&body, 7));
+                // The lens optics sit round the shader's first lens (`barrel_offset`).
+                for (v, &i) in body.vertices.iter().zip(&m.vertex_materials) {
+                    if m.classes[i as usize] == 5 {
+                        assert!(Vec2::from(v.uv).distance(PRO_LENS) < 9.5, "{name} optics off their lens");
+                    }
+                }
+            }
+            // A colour of the user's own reaches the glass.
+            let red = m.body_with(&d, colours[0], true, Some([0.8, 0.1, 0.1]), false);
+            let glass = red.vertices.iter().zip(&m.vertex_materials).find(|(_, &i)| m.classes[i as usize] == 7).unwrap().0.color;
+            assert!(glass[0] > glass[1] * 5.0, "{name} {glass:?}");
         }
     }
 }

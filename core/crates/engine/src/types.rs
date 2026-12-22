@@ -107,6 +107,10 @@ pub struct Style {
     pub duo_pose: DuoPose,
     /// Foldable iPhone Duo hinge opening angle in degrees (0 = closed, 180 = flat open).
     pub duo_fold_deg: f32,
+    /// The foldable's screens follow its hinge: the turning half, and the cover, blur and fall to
+    /// black towards their free edge by how far the hinge is from flat (or shut), moving or held.
+    /// Off, they soften only while a fold is under way.
+    pub duo_hinge_shade: bool,
     /// A Realistic laptop opens its lid as it enters, from shut (see `laptop::lid_open_at`).
     pub lid_intro: bool,
     /// The maker's mark on the back of the procedural phone.
@@ -379,6 +383,7 @@ impl Default for Style {
             watch_band: Default::default(),
             duo_pose: DuoPose::Open,
             duo_fold_deg: 180.0,
+            duo_hinge_shade: false,
             lid_intro: true,
             device_logo: true,
             island: [0.0; 3],

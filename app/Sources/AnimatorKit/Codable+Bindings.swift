@@ -247,7 +247,7 @@ extension Style: Codable {
     enum K: String, CodingKey {
         case cornerRadius, deviceScale, shadowSoftness, shadowOpacity, lightAngleDeg, reflection, flat, screenOnly, screenCorner, motionSpeed,
              motionBounce, rippleSize, rippleColor, rippleAutoColor, rippleShape, rippleOpacity, hideIndicators, autoZoom, zoomHold, motionDelay,
-             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, watchBand, duoPose, duoFoldDeg, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
+             deviceX, deviceY, deviceYawDeg, devicePitchDeg, deviceRollDeg, deviceModel, deviceColor, deviceSize, watchBand, duoPose, duoFoldDeg, duoHingeShade, lidIntro, deviceLogo, islandWidth, islandHeight, islandY,
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
@@ -291,6 +291,7 @@ extension Style: Codable {
         s.watchBand = try c.decodeIfPresent(WatchBand.self, forKey: .watchBand) ?? .automatic
         s.duoPose = try c.decodeIfPresent(DuoPose.self, forKey: .duoPose) ?? s.duoPose
         if let f = try f(.duoFoldDeg), f.isFinite { s.duoFoldDeg = min(180, max(0, f)) }
+        s.duoHingeShade = try b(.duoHingeShade) ?? s.duoHingeShade
         s.lidIntro = try b(.lidIntro) ?? s.lidIntro
         s.deviceLogo = try c.decodeIfPresent(Bool.self, forKey: .deviceLogo) ?? s.deviceLogo
         if let w = try f(.islandWidth), let h = try f(.islandHeight), let y = try f(.islandY), [w, h, y].allSatisfy({ $0.isFinite && $0 > 0 && $0 < 0.6 }) {
@@ -411,6 +412,7 @@ extension Style: Codable {
         if deviceSize != .pro { try c.encode(deviceSize, forKey: .deviceSize) }
         if duoPose != .open { try c.encode(duoPose, forKey: .duoPose) }
         if abs(duoFoldDeg - defaultStyle.duoFoldDeg) > 0.01 { try c.encode(duoFoldDeg, forKey: .duoFoldDeg) }
+        if duoHingeShade { try c.encode(duoHingeShade, forKey: .duoHingeShade) }
         if !deviceLogo { try c.encode(deviceLogo, forKey: .deviceLogo) }
         if !lidIntro { try c.encode(lidIntro, forKey: .lidIntro) }
         if islandWidth > 0 {

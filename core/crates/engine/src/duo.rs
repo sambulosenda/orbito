@@ -239,6 +239,34 @@ impl DuoScreens {
     }
 }
 
+/// How far the hinge's shade comes in over each screen from its free edge: 0 not at all, past 1
+/// all the way to the hinge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HingeShade {
+    pub inner: f32,
+    pub cover: f32,
+}
+
+/// The screens and their shade from the hinge's angle alone (`Style::duo_hinge_shade`), so a
+/// phone held half open looks as it does passing through. Only while the hinge stands upright:
+/// laid across (tabletop, tent) each half is a screen to read, and `screens` stays as it was.
+pub fn hinge_shade(state: &DuoState, screens: DuoScreens) -> (DuoScreens, HingeShade) {
+    let upright = smoothstep(0.35, 0.95, (state.pose_rot * Vec3::Y).y.abs());
+    let fold = state.fold_deg;
+    // Most of the way in within the first 40 degrees, then slowly on.
+    let reach = |off: f32, rate: f32| upright * 1.12 * (1.0 - (-(off / 180.0) / rate).exp());
+    let mix = |a: f32, b: f32| a + (b - a) * upright;
+    let inner = smoothstep(9.0, 1.0, fold);
+    (
+        DuoScreens {
+            inner_lead: mix(screens.inner_lead, inner),
+            inner_lag: mix(screens.inner_lag, inner),
+            cover: mix(screens.cover, smoothstep(80.0, 130.0, fold)),
+        },
+        HingeShade { inner: reach(180.0 - fold, 0.15), cover: reach(fold, 0.09) },
+    )
+}
+
 pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
     sample_at(base_pose, base_fold_deg, markers, t).1
 }
@@ -481,10 +509,20 @@ impl DuoPalette {
         // - Night Sky  -> deep teal-navy glass (sRGB ~47,62,76 on a white set) in a steel-blue rail
         // - Star White -> frosted warm-white glass in a satin silver titanium frame
         let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match DeviceSize::Duo.fit(color) {
-            DeviceColor::StarWhite => ([0.66, 0.66, 0.645], [0.70, 0.695, 0.675]),
+            DeviceColor::StarWhite => ([0.66, 0.66, 0.645], [0.83, 0.806, 0.766]),
             _ => ([0.083, 0.100, 0.112], [0.0094, 0.0275, 0.049]),
         };
-        Self::from_linear(frame_c, glass_c)
+        let mut palette = Self::from_linear(frame_c, glass_c);
+        if DeviceSize::Duo.fit(color) == DeviceColor::StarWhite {
+            // Apple's white rail is a warm silver, sRGB 160-200 with highlights near 230 on a white
+            // set. Fully metal it mirrored the studio's dim floor and sat at a flat grey 150, so part
+            // of its light is its own.
+            let satin = |rough| Finish { kind: MAT_PBR, color: [0.84, 0.825, 0.785], pbr: [0.75, rough], grain: 0.0 };
+            palette.frame = satin(0.36);
+            palette.button = satin(0.32);
+            palette.hinge = Finish { grain: palette.hinge.grain, ..satin(0.36) };
+        }
+        palette
     }
 
     fn custom(srgb: [f32; 3]) -> Self {
@@ -1511,6 +1549,10 @@ pub fn outer_screen(state: &DuoState) -> Mesh {
     for p in &ring {
         mesh.vertices.push(Vertex::new(xf.transform_point3(Vec3::new(p.x, p.y, z)).into(), normal, uv_of(*p), MAT_GLASS));
     }
+    // How far each point is from the hinge edge, 0..1, whichever way up the picture is.
+    for v in std::iter::once((cx, 0)).chain(ring.iter().enumerate().map(|(i, p)| (p.x, i + 1))) {
+        mesh.vertices[v.1].pbr = [0.0, (x_max - v.0) / (2.0 * hw)];
+    }
     let n = ring.len() as u32;
     for i in 0..n {
         let a = 1 + i;
@@ -1782,5 +1824,33 @@ mod tests {
         let book = [FoldMarker { at: 1.0, pose: DuoPose::Book, fold_deg: 110.0, duration: 0.8, turned: false }];
         assert_eq!(screens_at(DuoPose::Open, 180.0, &book, 1.4).inner_lead, 0.0);
         assert_eq!(screens_at(DuoPose::Tent, DuoPose::Tent.default_fold_deg(), &[], 0.0), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
+    }
+
+    #[test]
+    fn hinge_shade_follows_the_angle() {
+        let at = |pose: DuoPose, fold: f32| {
+            let (state, screens) = sample_at(pose, fold, &[], 0.0);
+            hinge_shade(&state, screens)
+        };
+        // Flat, the inner display is clear; shut, the cover is.
+        let (open, shade) = at(DuoPose::Open, 180.0);
+        assert!(shade.inner.abs() < 1e-4 && open.inner_lead == 0.0 && open.inner_lag == 0.0);
+        let (shut, shade) = at(DuoPose::Closed, 0.0);
+        assert!(shade.cover.abs() < 1e-4 && shut.cover == 0.0);
+        // It comes in steadily with the angle, held still at any of them, and never jumps.
+        let mut last = at(DuoPose::Book, 180.0);
+        for step in 1..=360 {
+            let now = at(DuoPose::Book, 180.0 - step as f32 * 0.5);
+            assert!(now.1.inner >= last.1.inner && now.1.cover <= last.1.cover, "{step}");
+            assert!((now.1.inner - last.1.inner).abs() < 0.05 && (now.1.cover - last.1.cover).abs() < 0.05, "{step}");
+            last = now;
+        }
+        // Laid across the hinge each half is a screen to read: no shade, and lit as it was.
+        for pose in [DuoPose::Tabletop, DuoPose::Handheld, DuoPose::Tent] {
+            let (state, screens) = sample_at(pose, pose.default_fold_deg(), &[], 0.0);
+            let (now, shade) = hinge_shade(&state, screens);
+            assert_eq!(now, screens);
+            assert_eq!(shade, HingeShade { inner: 0.0, cover: 0.0 });
+        }
     }
 }

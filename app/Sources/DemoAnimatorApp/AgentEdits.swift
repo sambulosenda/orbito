@@ -1146,6 +1146,10 @@ extension AgentBridge {
                 model.style.duoFoldDeg = Float(min(max(deg, 0), 180))
             }
         }
+        if let on = args["duo_hinge_shade"] as? Bool {
+            parts.append("Duo Screens")
+            changes.append { model.style.duoHingeShade = on }
+        }
         if let open = args["lid_opens"] as? Bool {
             parts.append("Lid Opening")
             changes.append { model.style.lidIntro = open }
@@ -1265,6 +1269,7 @@ extension AgentBridge {
         if model.style.deviceSize == .duo {
             r["duo_pose"] = DuoPose.names.first { $0.1 == model.style.duoPose }?.0 ?? "open"
             r["duo_fold_deg"] = Double(model.style.duoFoldDeg)
+            r["duo_hinge_shade"] = model.style.duoHingeShade
             if let outer = model.outerVideo {
                 r["outer_video"] = outer.path
                 r["outer_video_offset"] = model.outerVideoOffset
