@@ -2,13 +2,14 @@ import type { APIRoute } from 'astro';
 import { SITE } from '../data/site';
 
 const ROUTES = [
-  { path: '/', lastmod: '2026-12-18' },
-  { path: '/app-store-preview-video', lastmod: '2026-12-18' },
-  { path: '/tools/app-store-preview-checker', lastmod: '2026-12-18' },
+  { path: '/', lastmod: '2026-12-21' },
+  { path: '/app-store-preview-video', lastmod: '2026-12-21' },
+  { path: '/iphone-duo-app-preview', lastmod: '2026-12-21' },
+  { path: '/tools/app-store-preview-checker', lastmod: '2026-12-21' },
   { path: '/ios-simulator-demo-video', lastmod: '2026-12-18' },
   { path: '/mcp-video-agent', lastmod: '2026-12-18' },
   { path: '/vs/rotato', lastmod: '2026-12-18' },
-  { path: '/vs/matte', lastmod: '2026-12-18' },
+  { path: '/vs/matte', lastmod: '2026-12-21' },
   { path: '/start', lastmod: '2026-12-18' },
   { path: '/whats-new', lastmod: '2026-12-18' },
   { path: '/support', lastmod: '2026-12-18' },

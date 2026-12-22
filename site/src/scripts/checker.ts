@@ -9,8 +9,8 @@ const previewEmpty = document.getElementById('previewEmpty');
 
 if (dropZone && fileInput && fileNameEl && fileMetaEl && overallBadge && checkList && previewVideo && previewEmpty) {
   const VALID_SIZES: Record<string, string> = {
-    '886x1920': 'iPhone 6.9" / 6.7" / 6.5" / 6.1" (Portrait)',
-    '1920x886': 'iPhone 6.9" / 6.7" / 6.5" / 6.1" (Landscape)',
+    '886x1920': 'iPhone 6.9" / 6.7" / 6.5" / 6.1" and iPhone Duo (Portrait)',
+    '1920x886': 'iPhone 6.9" / 6.7" / 6.5" / 6.1" and iPhone Duo (Landscape)',
     '1080x1920': 'iPhone 5.5" / 16:9 Portrait slot',
     '1920x1080': 'iPhone 5.5" / macOS / Apple TV (16:9 Landscape)',
     '1200x1600': 'iPad Pro 13" / 12.9" / 11" (Portrait)',
